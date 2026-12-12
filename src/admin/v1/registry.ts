@@ -50,7 +50,7 @@ export type V1Transport = 'json' | 'sse' | 'ws' | 'multipart' | 'binary';
  * services that legacy routes already use.
  */
 export interface V1Deps {
-  /** Frozen domain facades; unimplemented methods throw a 409-shaped error. */
+  /** Frozen facade surface; currently unconsumed by domains, defaults throw 409 (facades.ts). */
   facades: V1Facades;
   /** Repository/runtime root directory. */
   rootDir: string;

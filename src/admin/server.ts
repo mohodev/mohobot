@@ -126,7 +126,7 @@ export interface AdminServerOptions {
   guildPlanner?: GuildPlanner;
   /** Auth-domain hooks for public v1 routes (login/setup/...); see v1/auth.ts. */
   v1Auth?: V1AuthHooks;
-  /** Real domain facade implementations overriding the 409 defaults. */
+  /** Optional facade overrides; no domain consumes facades today (see v1/facades.ts). */
   v1Facades?: Partial<V1Facades>;
   /** Files-domain store exposed as `ctx.deps.filesStore`. */
   v1FilesStore?: unknown;
@@ -320,7 +320,6 @@ export class AdminServer {
     this.#apiRouter = new AdminApiRouter({
       opts: this.#opts,
       dataDir: this.#dataDir,
-      setup: this.#setup,
       auth: this.#auth,
       characters: this.#characters,
       affinity: this.#affinity,

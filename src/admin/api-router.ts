@@ -9,7 +9,6 @@ import { handleOperationsRoutes } from './api-routes/ops.js';
 import { handleConfigUserRoutes } from './api-routes/config-users.js';
 import { handleCharacterMcpRoutes } from './api-routes/characters-mcp.js';
 import { handleKnowledgeRoutes } from './api-routes/knowledge.js';
-import { handleV1 } from './astrbot-v1.js';
 import { AdminAuthService, type AuthenticatedAdmin } from './auth-service.js';
 import { can, permissionsFor, type AdminPrincipal, type AdminRole } from './rbac.js';
 import { routePolicy, type RoutePolicy } from './route-policy.js';
@@ -32,7 +31,6 @@ import type { AffinityStore } from './affinity.js';
 import { DeviceStore } from './device.js';
 import { WorldStore } from './world.js';
 import type { ModelCatalogStore } from '../ai/model-catalog.js';
-import type { SetupControl } from './setup-control.js';
 import { recommend } from '../ai/model-catalog.js';
 import type { ModelOperationsDashboard } from '../ai/model-operations.js';
 import type { MemoryAdminService } from '../memory/admin-service.js';
@@ -53,12 +51,6 @@ export interface AdminApiRouterDeps {
   opts: AdminServerOptions;
   /** Resolved DATA_DIR from AdminServer; absent = env / `<rootDir>/data`. */
   dataDir?: string;
-  /**
-   * SetupControl shared with the legacy /api/setup routes. The astrbot-v1
-   * fallback reads real setup state from it; absent = that fallback
-   * declines setup-status instead of inventing an initialized shape.
-   */
-  setup?: SetupControl;
   auth: AdminAuthService;
   characters: CharacterCatalog;
   affinity: AffinityStore;
@@ -198,7 +190,12 @@ export class AdminApiRouter {
       return this.#ok({logs:this.#deps.opts.logs.query({after,limit,level:level as LogLevel|undefined,component})});
     }
     if (method === 'GET' && pathname === '/api/status') return this.#ok({ now: new Date().toISOString(), bots: this.#deps.opts.snapshots() });
-    if (pathname.startsWith('/api/v1/')) { const v1 = await handleV1(routeRequest, routeContext); if (v1) return v1; }
+    // /api/v1/* is owned by the v1 registry (AdminServer dispatches it
+    // before this router and 404s unregistered paths). The pre-framework
+    // shape-fallback handlers were deleted once every branch had a real
+    // domain route; a direct caller landing here fails closed instead of
+    // receiving invented empty/fake-success shapes.
+    if (pathname.startsWith('/api/v1/')) throw new HttpError(404, 'v1 routes are served by the v1 registry, not the legacy router');
     if(method==='GET'&&pathname==='/api/debug/chat/capabilities'){if(!this.#deps.opts.debugChat)throw new HttpError(409,'debug chat unavailable');return this.#ok({capabilities:this.#deps.opts.debugChat.capabilities()});}
     if(method==='POST'&&pathname==='/api/debug/chat'){if(!this.#deps.opts.debugChat)throw new HttpError(409,'debug chat unavailable');const botId=typeof input.botId==='string'?input.botId:'';const content=typeof input.content==='string'?input.content:'';const result=await this.#deps.opts.debugChat.chat({actorId:auth.principal.id,botId,content,task:'admin'});return this.#ok({reply:result});}
     const modelsRoute = await handleModelBotRoutes(routeContext, routeRequest);
