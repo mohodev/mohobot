@@ -77,7 +77,7 @@ npm start                            # node app.js，加载 dist/ 编译产物
 一条命令跑阻塞集（与 CI 阻塞 job 一致，失败即停并标明哪步）：
 
 ```bash
-npm run verify   # typecheck + scan-secrets + dashboard:typecheck + dashboard:test
+npm run verify   # typecheck + scan-secrets + dashboard:typecheck + dashboard:test + vitest 全量
 ```
 
 单项命令：
@@ -87,31 +87,36 @@ npm run typecheck           # 后端 tsc --noEmit
 npm run scan-secrets        # 扫 tracked 文件里的疑似真实密钥
 npm run dashboard:typecheck # 前端 vue-tsc --noEmit
 npm run dashboard:test      # 前端 node 测试
-npx vitest run              # 后端 vitest（当前非阻塞，见下）
+npx vitest run              # 后端 vitest（CI 阻塞，见下）
 npm test                    # 后端 vitest run + dashboard:test（串行，任一红则整体红）
 node scripts/gen-domain-barrel.mjs --check  # 生成物新鲜度（CI 阻塞，见下）
 node scripts/gen-degraded-all.mjs --check
 node scripts/gen-openapi.mjs --check
-node scripts/acceptance-check.mjs           # /api/v1 验收爬虫（当前非阻塞，见下）
+node scripts/acceptance-check.mjs           # /api/v1 验收爬虫（CI 阻塞，见下）
 ```
 
 CI：`.github/workflows/ci.yml`，push/PR 触发，Node 22 + `npm ci`，
-三个 job——backend（typecheck + scan-secrets 阻塞，vitest 非阻塞）、
-dashboard（typecheck + test 阻塞）、contracts（三个 gen `--check` 阻塞、
-acceptance 非阻塞）。
+三个 job 全部阻塞（无 continue-on-error）——backend（typecheck +
+scan-secrets + vitest 全量）、dashboard（typecheck + test）、
+contracts（三个 gen `--check` + acceptance 爬虫）。
 
-2026-12-12 基线（`8bfaeb9`）实测：`dashboard:test` 180/180；三个 gen
-`--check` 全绿且已转 CI 阻塞（barrel/degraded/openapi up to date，
-注册表 363 条 = real 319 / degraded 43 / unsupported 1、棘轮 44、
-SDK 334 差集零、extra 29，parity 现状见 `docs/ASTRBOT_PARITY.md`）。
-非阻塞项两项，原因与转阻塞条件：
+2026-12-13 基线（`f811940`）实测：`dashboard:test` 180/180；三个 gen
+`--check` 全绿（barrel/degraded/openapi up to date，注册表 421 条 =
+real 390 / degraded 30 / unsupported 1、棘轮 31、degraded-all 0、
+SDK 334 差集零、extra 87（moho 域 74 + 别名 13），parity 现状与
+degraded 31 条逐条归类见 `docs/ASTRBOT_PARITY.md`）。
+已知红一项（收口中，不要为变绿改断言）：
 
-- 后端 vitest：全量 217 文件 / 1844 用例，1840 过、4 红（硬编码计数
-  停留在旧基线的契约测试，待刷新）；收口后删 `continue-on-error`
-  并加入 `verify`；在此之前红不等于自己改动引入，先对照基线。
-- acceptance 爬虫：本基线爬 363 路由 passed=190 / acceptable=168 /
-  failedRoutes=5（fixtures 19/20），失败项收口（爬虫 fixture/分类与
-  需 query 的集合读）后转阻塞。
+- acceptance 爬虫：本基线爬 421 路由 passed=211 / acceptable=200 /
+  **failedRoutes=10，退出码 1**（fixtures 21/21）。392 路由基线曾
+  PASS（210/182/0）；10 条失败为 ws 101 分类误判×2、moho memory
+  集合读缺 botId×5、爬虫宿主 facade 未注入 409×3，待协调者改
+  爬虫分类/fixture 或注入 facade。CI contracts job 会因此红。
+- 后端 vitest 全量：392 路由基线 217 文件 / 1858 用例全绿；
+  421 基线未在 docs-refresh2 包复跑。
+- 未验证/待决策：docker build 未实测、Maritime 平台待确认、
+  t2i PNG 光栅化、AstrBot 参考版本未 pin、人格 prompt 许可、
+  真实外部服务未实测、push 待用户指令（见 ASTRBOT_PARITY）。
 
 不要为变绿改断言或删检查。
 

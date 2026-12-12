@@ -6,30 +6,35 @@
 payload fixture，再爬全部 v1 路由）；本文是它的人工对照表，状态变化时
 两边一起更新。覆盖 12 个入口 + moho C 类专属面（§13）、130+ 行可点动作（同状态的批量动作合并一行）。
 
-## 基线（2026-12-12，`pkg/acceptance-final` 基于 `a1a94d2`，acceptance-final 复跑）
+## 基线（2026-12-13，`f811940`，docs-refresh2 复跑；历史：2026-12-12
+acceptance-final 在 392 路由基线爬虫 PASS）
 
 - 侧边栏 9 入口（`dashboard/src/layouts/full/vertical-sidebar/sidebarItem.ts`）：
   `/welcome`、`/platforms`、`/providers`、`/extension`、`/config`、`/data`、
   `/persona`、`/knowledge-base`、`/tasks`；另加 `/chat`、`/settings`、
   `/auth/login`、`/auth/setup`。旧 moho `/bots` 页仍有路由、无侧边栏入口。
 - 已分发的 v1 注册表（`src/admin/v1/domains/index.ts` barrel）：
-  **392 条路由 = real 352 / degraded 39 / unsupported 1**
-  （json 360、binary 12、multipart 12、sse 5、ws 3；
-  read 178、impact 112、dangerous 59、reversible 43）。
-  degraded 棘轮 `degraded-ratchet.json` 40 条，只许缩小。
-- 全部 domain 文件均已接线进 barrel（含新增 `skills`、`trace`（misc 内）、
-  `chat/tts`、`webhooks` 与 moho C 类 45 条 `moho` 域），外加
-  `degraded-all` 兜底（未实现的 SDK 路由仍登记为 degraded）。
+  **421 条路由 = real 390 / degraded 30 / unsupported 1**
+  （json 389、binary 12、multipart 12、sse 5、ws 3；
+  read 193、impact 121、dangerous 63、reversible 44；
+  327 条唯一路径）。
+  degraded 棘轮 `degraded-ratchet.json` 31 条，只许缩小；
+  `degraded-all` 兜底已清零（0 条，剩余 degraded 全是域内显式标注，
+  逐条归类见 ASTRBOT_PARITY）。
+- 全部 domain 文件均已接线进 barrel（含 `skills`、`trace`（misc 内）、
+  `chat/tts`、chat WS、`webhooks`、ModelScope sync 与 moho 域
+  74 条全 real；legacy `astrbot-v1.ts` 已删除）。
   下表逐行期望仍有部分行停留在接线前的 degraded 标注，
   以注册表 status 与附录 A/B 为准；逐行翻转随各页验收推进。
+  本基线爬虫复跑有 10 条真失败（见附录 B），392 基线 PASS 未复现。
 - 前端生成 SDK（`dashboard/src/api/generated/openapi-v1/sdk.gen.ts`）
   334 个操作**全部已登记**（334/334），不存在未登记 404；未实现功能走
   degraded 空态/明确错误，而不是死按钮。registry 比 SDK 多出的部分为
   registry-only 路由（moho C 类、t2i render、chat/tts 等前端尚无调用面）。
-- MohoBot 专属页（bots/providers/tasks/persona 的 moho tab/data 的
-  logs+sessions/welcome/settings 的 access 区）走 legacy `/api/*`
-  （`dashboard/src/api/moho.ts`），是既有真实后端，下表标 `real (legacy)`；
-  验收脚本只爬 `/api/v1`，legacy 面由既有 server 测试覆盖。
+- MohoBot 专属页已迁 v1（moho 域 74 条），前端残余 legacy 调用只剩
+  SessionsPage `opsChatLogRead` 1 处 + confirmation 发行；下表
+  `real (legacy)` 标注为历史行、待逐行翻转。验收脚本只爬
+  `/api/v1`，legacy 面（旧后端路由一条未删）由既有 server 测试覆盖。
 
 ## 期望状态定义
 
@@ -200,7 +205,7 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 | --- | --- | --- | --- |
 | 会话列表/新建/打开/改名/删除/批量删 | `GET/POST/PATCH/DELETE /api/v1/chat/sessions*`、`POST /api/v1/chat/sessions/batch-delete`、`GET /api/v1/chat/sessions/new` | degraded | 读空列表、写 409；页面为空态，不能新建会话属已知降级（chat domain 已写未接线；脚本 fixture 断言明确空态/拒绝，接线后自动断言真创建） |
 | 发送消息（SSE）/停止/续流 | `POST /api/v1/chat`（sse）、`POST /api/v1/chat/sessions/{id}/stop`、`GET /api/v1/chat/runs/{run_id}/stream` | degraded | 409 error envelope 显式失败，不假装流式回复 |
-| WebSocket 连接 | `GET /api/v1/chat/ws`、`GET /api/v1/unified-chat/ws`、`GET /api/v1/live-chat/ws` | degraded | upgrade 拒绝 501 + error envelope；前端应显示断开 |
+| WebSocket 连接 | `GET /api/v1/chat/ws`、`GET /api/v1/unified-chat/ws`、`GET /api/v1/live-chat/ws` | real / degraded | chat/ws 与 unified-chat/ws 真 WebSocket（101 升级，与 SSE runs 同 dispatch/stop；爬虫 101 分类误判见附录 B）；live-chat 无实时语音管线 501 明示 |
 | 消息编辑/重新生成 | `PATCH /api/v1/chat/sessions/{id}/messages/{mid}`、`POST .../regenerate` | degraded | 写 409 |
 | 线程（thread）新建/查看/删除/发消息 | `POST/GET/DELETE /api/v1/chat/threads*`、`POST /api/v1/chat/threads/{id}/messages`（sse） | degraded | 读空态、写/流 409 |
 | 项目列表/新建/编辑/删除/会话归属 | `GET/POST/PATCH/DELETE /api/v1/chat/projects*` | degraded | 读空态、写 409 |
@@ -210,7 +215,7 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 | 语音合成 TTS | `POST /api/v1/chat/tts`（registry-only，前端暂无调用面） | real | 经已配置 text_to_speech provider 真合成、产物落 files 附件并回 attachment 元数据；空 text 400 校验拒绝 |
 | 模型/provider 选择与配置弹窗 | `GET /api/v1/providers`、provider CRUD（见 §3） | real | 选择列表与配置增删改均真实 |
 | 聊天配置/视图/workbench | `GET /api/v1/chat/configs`、`GET /api/v1/chat/views/{view_id}`、`GET /api/v1/chat/workbench/views*`、`POST .../actions` | degraded | 读空态、写 409 |
-| IM 机器人/消息 | `GET /api/v1/im/bots`、`POST /api/v1/im/messages` | degraded | 读空态、写 409 |
+| IM 机器人/消息 | `GET /api/v1/im/bots`、`POST /api/v1/im/messages` | real | bots 真列表；messages 经 Discord gateway 真投递（仅 Discord/文本 part，confirmation + 限流，delivered 只在 gateway 确认后为 true；真网关未实测） |
 | `/chatbox` 独立聊天页 | 同 chat v1 | degraded（隐藏） | 无侧边栏入口；直达同上降级 |
 | `/debug` | 重定向 `/chat` | 隐藏 | 直达应重定向 |
 
@@ -227,7 +232,7 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 | 访问控制：用户列表/新建/编辑/改密 | `GET/POST/PATCH /api/admin/users*`、`POST /api/admin/users/{id}/password` | real (legacy) | 真实账号管理（confirmation 链） |
 | 访问控制：会话/临时令牌 | `GET /api/auth/sessions`、`DELETE /api/auth/sessions/{id}`、`GET /api/auth/temporary-tokens` | real (legacy) | 真实会话/令牌列表与撤销 |
 | OpenAPI/API Key 列表/新建/撤销/删除 | `GET/POST/DELETE /api/v1/api-keys*`、`POST /api/v1/api-keys/{key_id}/revoke` | real | 新建只显示一次明文、列表脱敏、只存 hash；撤销后 key 立即不可认证（fixture 断言） |
-| 资源 section 外链/动作 | 本地 resourceItems | real（本地） | 仅前端动作；涉及更新/代理测速的 v1（`POST /api/v1/stats/ghproxy|pypi-index/*`、`POST /api/v1/pip/install`）为 degraded 空态/409 |
+| 资源 section 外链/动作 | 本地 resourceItems | real（本地） | 仅前端动作；代理测速 v1（`POST /api/v1/stats/ghproxy|pypi-index/*`）真探测只测量不落配置；`POST /api/v1/pip/install` degraded 409（Node 运行时无 pip 消费者） |
 | 旧路由 `/users`、`/system` | 重定向 `/settings#access`、`/settings#system-config` | 隐藏 | 直达应重定向 |
 
 ## 12. 认证 `/auth/login`、`/auth/setup`（+ 顶栏账号菜单）
@@ -247,13 +252,17 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 
 ---
 
-## 13. MohoBot 专属 C 类面 `/api/v1/moho/*`（45 条，全 real）
+## 13. MohoBot 专属 C 类面 `/api/v1/moho/*`（74 条，全 real）
 
 旧 legacy `/api/*` 专属面（world/device/affinity/memory/users/ops/guild/
-tasks 等）的 v1 形状迁移，权限/risk/confirmation 与旧 route-policy 一致；
-前端 moho 页仍走 legacy 调用（下表期望为直调 v1 的验收判据），脚本爬取
+tasks/config 发布/mcp policy·audit·call/extensions/debug capabilities
+等）的 v1 形状迁移，权限/risk/confirmation 与旧 route-policy 一致；
+前端 moho 页已迁 v1（残余 legacy 真调用 1 处，见基线），脚本爬取
 全覆盖，audit/discord-chat-log/guild 另有 fixture 断言成功路径（脚本
-harness 注入与生产宿主相同的 ops/discordChatLog/guildPlanner facade）。
+harness 注入与生产宿主相同的 ops/discordChatLog/guildPlanner facade；
+mcp/audit、config/activation-receipts、debug/chat/capabilities 与
+memory expressions/semantic 集合读在爬虫下 10 条失败之列，见附录 B）。
+下表为代表行，非 74 条逐条清单。
 
 | 动作 | 前端调用 | 期望 | 验收要点 |
 | --- | --- | --- | --- |
@@ -279,7 +288,7 @@ harness 注入与生产宿主相同的 ops/discordChatLog/guildPlanner facade）
 | backups | 14 | 14 | 0 | 0 |
 | bot-types / bots | 16 | 15 | 1 | 0 |
 | changelogs | 2 | 2 | 0 | 0 |
-| chat / live-chat / unified-chat / im | 39 | 29 | 10 | 0 |
+| chat / live-chat / unified-chat / im | 39 | 36 | 3 | 0 |
 | commands / tools | 6 | 6 | 0 | 0 |
 | config-profiles / config-routes / system-config | 15 | 15 | 0 | 0 |
 | conversations / session-groups / sessions | 18 | 18 | 0 | 0 |
@@ -287,83 +296,117 @@ harness 注入与生产宿主相同的 ops/discordChatLog/guildPlanner facade）
 | file / files | 13 | 13 | 0 | 0 |
 | knowledge-bases | 20 | 20 | 0 | 0 |
 | logs / trace | 7 | 7 | 0 | 0 |
-| mcp | 11 | 10 | 1 | 0 |
-| moho（C 类专属面，§13） | 45 | 45 | 0 | 0 |
+| mcp | 11 | 11 | 0 | 0 |
+| moho（C 类专属面，§13） | 74 | 74 | 0 | 0 |
 | persona-folders / personas | 15 | 15 | 0 | 0 |
 | pip / updates / stats / system | 19 | 15 | 4 | 0 |
-| plugin-sources / plugins / skills | 84 | 63 | 21 | 0 |
+| plugin-sources / plugins / skills | 84 | 64 | 20 | 0 |
 | provider-sources / providers | 32 | 31 | 0 | 1 |
 | t2i | 9 | 9 | 0 | 0 |
 | webhooks | 2 | 2 | 0 | 0 |
-| **合计** | **392** | **352** | **39** | **1** |
+| **合计** | **421** | **390** | **30** | **1** |
 
-real 的 352 条分布：plugins/plugin-sources/skills 63、moho 45、
-providers/provider-sources 31、chat/im 29、knowledge-bases 20、
-conversations/sessions 18、personas/persona-folders 15、config 15、
-bots/bot-types 15、stats/updates 15、backups 14、files/file 13、
-mcp 10、t2i 9、auth 8、logs/trace 7、commands/tools 6、agent 6、
-cron 5、api-keys 4、changelogs 2、webhooks 2。逐条清单以
+real 的 390 条分布：moho 74、plugins/plugin-sources/skills 64、
+chat/live-chat/unified-chat/im 36、providers/provider-sources 31、
+knowledge-bases 20、conversations/sessions 18、
+personas/persona-folders 15、config 15、bots/bot-types 15、
+stats/updates 15、backups 14、files/file 13、mcp 11、t2i 9、
+auth 8、logs/trace 7、commands/tools 6、agent 6、cron 5、
+api-keys 4、changelogs 2、webhooks 2。逐条清单以
 `node scripts/acceptance-check.mjs --json --verbose` 为准，不在此手抄。
 
-## 附录 B：验收脚本当前运行结果（2026-12-12，基线 `8bfaeb9`）
+## 附录 B：验收脚本当前运行结果（2026-12-13，基线 `f811940`，docs-refresh2 复跑）
 
-`node scripts/acceptance-check.mjs`（临时 rootDir + MemoryStorage +
+`node scripts/acceptance-check.mjs --json`（临时 rootDir + MemoryStorage +
 真实首启 setup + bootstrap admin + 无网络 provider 投影/env 占位密钥 +
-生产宿主同款 ops/discordChatLog/guildPlanner facade 注入，退出码 0）：
+生产宿主同款 ops/discordChatLog/guildPlanner facade 注入）：
+**退出码 1，有 10 条真失败**（392 路由基线曾 PASS，见本节末历史）。
 
-- registry 392（real 352 / degraded 39 / unsupported 1）；
-  SDK 覆盖 334/334；侧边栏 9 入口齐全；
-  probe：未知 v1 路由 envelope 404 ✓、匿名 session 路由 envelope 401 ✓、
-  爬取登出真撤销 bootstrap session ✓。无 warning。
+- registry 421（real 390 / degraded 30 / unsupported 1；json 389、
+  binary 12、multipart 12、sse 5、ws 3；read 193、reversible 44、
+  dangerous 63、impact 121）；SDK 覆盖 334/334（missing=0，
+  extra 87 = moho 74 + 别名 13）；侧边栏 9 入口齐全；
+  probe：未知 v1 路由 envelope 404 ✓、匿名 session 路由 envelope
+  401 ✓、爬取登出真撤销 bootstrap session ✓。无 warning。
 - fixture **21/21 通过**：auth setup+bootstrap、auth 登录+登出撤销、
-  personas 建/改、persona-folders 建、provider-sources 建（env 占位密钥
-  不外泄）、providers 建、config-profiles 建、files 单传、files 分片
-  round-trip、bots enabled、bots restart（facade）、stats cleanup 真删、
-  api-keys 建+撤销后不可认证、knowledge-base 真建（201）、
-  chat session 真建（200）、logs history/export、cron job 建
-  （future task 背书 + prompt payload 409 + 删除）、plugins 列表、
-  mcp server 建（持久化 + duplicate 409 + 不可达 probe 502 + 删除）、
-  config-routes/t2i applied+回读、skills upload/list/files/archive/
-  batch 部分成功与全失败/delete + moho audit/discord-chat-log/guild
-  inventory/plan。
-- 爬取 392 条：**通过 210，可接受 182，真失败 0**；real 路由
-  181/352 成功、171 条可接受拒绝。HTTP 分布 200×168、201×15、400×59、
-  403×1、404×101、409×35、422×5、501×8。无未登记 404、无 401、
-  无 envelope 形状错误、无 5xx；唯一 403 是伪造 public HMAC asset
-  token（设计内拒绝，计可接受）。
-- 可接受 182 条按类别（逐条见脚本输出，不静默）：
+  personas 建/改、persona-folders 建、provider-sources 建（env 占位
+  密钥不外泄）、providers 建、config-profiles 建、files 单传、
+  files 分片 round-trip、bots enabled、bots restart（facade）、
+  stats cleanup 真删、api-keys 建+撤销后不可认证、knowledge-base
+  真建（201）、chat session 真建（200）、logs history/export、cron
+  job 建（future task 背书 + prompt payload 409 + 删除）、plugins
+  列表、mcp server 建（持久化 + duplicate 409 + 不可达 probe 502 +
+  删除）、config-routes/t2i applied+回读、skills upload/list/files/
+  archive/batch 部分成功与全失败/delete + moho audit/discord-chat-log/
+  guild inventory/plan。
+- 爬取 421 条：**通过 211，可接受 200，真失败 10**；real 路由
+  185/390 成功、195 条可接受拒绝、10 条失败。HTTP 分布 101×2、
+  200×172、201×15、400×76、403×1、404×106、409×41、422×5、501×3。
+  无未登记 404、无 401、无 envelope 形状错误、无 5xx；唯一 403 是
+  伪造 public HMAC asset token（设计内拒绝，计可接受）。
+- 真失败 10 条逐条（收口归协调者，本包只改文档）：
+  1. `GET /api/v1/chat/ws`、`GET /api/v1/unified-chat/ws`（2）：
+     真 WebSocket 升级回 HTTP 101，爬虫按「real 路由无 ok envelope」
+     判失败——是爬虫分类未适配 ws 101，不是路由坏。
+  2. `GET /api/v1/moho/memory/expressions`、
+     `.../expressions/recycle-bin`、`.../expressions/export`、
+     `.../semantic/recycle-bin`、`.../semantic/export`（5）：
+     集合读需 `botId` query，爬虫未带回 400 `botId required`，
+     爬虫按集合读失败计——需爬虫带 query 或改分类。
+  3. `GET /api/v1/moho/mcp/audit`、
+     `GET /api/v1/moho/config/activation-receipts`、
+     `GET /api/v1/moho/debug/chat/capabilities`（3）：爬虫宿主未
+     注入对应 facade 时 409 明示不可用（不假空态），爬虫按集合读
+     失败计——需注入 facade 或改分类。
+- 可接受 200 条按类别（逐条见脚本输出，不静默）：
 
   | 类别 | 条数 | 行为 |
   | --- | ---: | --- |
-  | entity-404 | 98 | 合成 id 的实体 404（含需 query 的 plugins/skills by-name 读） |
-  | validation-rejected | 62 | real 路由对空/合成请求的明确 400/422（如 account 空 body、投影 provider embedding 422、webhook 非 UUID 400、tts 空 text 400） |
-  | conflict-explicit | 10 | 如重复 setup 409、bots 停用/无配置文件 409、guild/task facade 未接线时 409 明示 |
-  | degraded-read-explicit-error | 7 | degraded 读明确错误：chat workspace 501×3、chat views 409×2、skills neo payload 404、plugins extensions 409 |
-  | degraded-write-validation-rejected | 4 | degraded 写先被参数/实体校验拒绝（chat view action 422、im messages 400、plugins log-level/source 合成 id 404） |
+  | entity-404 | 103 | 合成 id 的实体 404（含需 query 的 plugins/skills by-name 读） |
+  | validation-rejected | 75 | real 路由对空/合成请求的明确 400/422 |
+  | conflict-explicit | 16 | 明确状态冲突 409 |
+  | degraded-read-explicit-error | 3 | degraded 读明确错误 |
+  | degraded-write-validation-rejected | 2 | degraded 写先被参数/实体校验拒绝 |
   | public-token-rejected | 1 | 伪造 `/_t/{token}/` asset token 403（public + HMAC 设计） |
 
 - `GET /api/v1/logs/live`（real SSE）以 `?after=0` 回放 backlog，
-  读到首帧（seeded 日志条目）后主动断开判定通过，不再超时。
-- 同期全量后端测试：`npx vitest run` 217 文件 / 1858 用例全绿
-  （acceptance-final 包修复 4 条基线陈旧 pin 后；CI 与
-  `npm run verify` 已转阻塞，见 `.github/workflows/ci.yml` 头注）。
+  读到首帧（seeded 日志条目）后主动断开判定通过。
+- 同期其它实测：`dashboard:test` 180/180（本包复跑）；
+  `v1-contract.test.ts` 4/4；三个 gen `--check` 全绿
+  （`sdk=334 degraded=0 ratchet=31`、openapi v1 段 421 操作）。
+  后端 vitest 全量未在本包复跑；392 路由基线为 217 文件 /
+  1858 用例全绿（acceptance-final）。
+- 历史（2026-12-12，392 路由基线，acceptance-final）：爬取 392 条
+  通过 210 / 可接受 182 / 真失败 0，fixture 21/21，退出码 0；
+  CI 与 `npm run verify` 当时转全部阻塞。421 基线新增 moho 29 条
+  与 chat WS 翻 real 后出现上列 10 条失败，CI contracts job
+  （含 acceptance）会因此红，收口前不要声称爬虫 PASS。
 
 ## 附录 C：degraded 面与后续翻转
 
-全部 domain 文件已接线（见基线）；剩余 degraded 39 + unsupported 1
-由两部分组成：`degraded-all` 兜底的未实现 SDK 路由，以及已接线
-domain 内自报 degraded 的路由（如 skills neo、chat ws/views、
-plugins 部分写、updates/pip/system 写、auth totp）。
-棘轮 `degraded-ratchet.json` 40 条只许缩小。
+全部 domain 文件已接线（见基线）；剩余 degraded 30 + unsupported 1
+全部是已接线 domain 内显式标注（`degraded-all` 兜底已清零 0 条）：
+无子系统 17（skills neo 9、plugins extensions 5、chat views
+actions 2、live-chat 1）、受控拒绝 11（install/git、source、
+plugin-sources 写、updates/pip/system/restart、bot registration）、
+待决策 3（TOTP 2、providers/enabled unsupported 1），逐条见
+ASTRBOT_PARITY。chat WS、im/messages、ModelScope sync、
+ghproxy/pypi 测速、plugins log-level 已翻 real。
+棘轮 `degraded-ratchet.json` 31 条只许缩小（历史 322 → 243 → 44 → 40 → 31）。
 翻转一条 degraded 路由为 real 时至少要处理：① 实现后重跑
 `gen-degraded-all.mjs`（条目自动掉出、棘轮缩小）与
 `gen-domain-barrel.mjs`/`gen-openapi.mjs` 并确认 `--check`；
 ② 给新 real 写补 fixture 或爬取 payload 证明成功路径，不能只靠
 可接受校验拒绝凑绿（real 成功率 35% 护栏会拦）；
 ③ 同步本表对应行与附录 A/B 数字并重跑验收脚本。
-已知小疵（不阻塞验收，见正文）：bots enabled 停用方向无 stop 能力
-明确 409、登录后跳不存在的 `/dashboard/default`（onboarding 完成时）、
-正文逐行期望仍有接线前 degraded 标注待逐行翻转（skills/trace/tts/webhooks/moho C 类代表行已于 acceptance-final 更新）。
+已知小疵：bots enabled 停用方向无 stop 能力明确 409、登录后跳
+不存在的 `/dashboard/default`（onboarding 完成时）、正文逐行期望
+仍有接线前 degraded 标注待逐行翻转（以注册表 status 与附录 A/B
+为准）；**阻塞项**：421 基线爬虫 10 条真失败（附录 B），CI
+contracts job 会红，待协调者收口爬虫分类/fixture/facade 注入。
+未验证/待决策清单见 ASTRBOT_PARITY（docker build、Maritime、
+PNG 光栅化、AstrBot 版本 pin、人格 prompt 许可、真实外部服务、
+push 待用户指令）。
 
 ## 维护约定
 
