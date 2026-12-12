@@ -58,7 +58,6 @@ import {
   type UpdateRequest,
 } from './generated/openapi-v1';
 import { apiV1Client, fetchWithAuth, httpClient } from './http';
-import { degradedTotpMessage } from '../utils/authFlow.mjs';
 
 openApiV1Client.setConfig({
   axios: httpClient,
@@ -574,23 +573,18 @@ export const providerApi = {
   },
 };
 
-// v1 auth 已做真（src/admin/v1/domains/auth.ts）：login 发 token、
-// logout 撤销 session、setup-status/setup 查真实初始化状态、
-// account 改密。以下方法不再 fallback 旧 /api 路径。TOTP 是阉割
-// 功能：后端返回 degraded 501，这里翻译成明确的不支持提示，
-// 不再 fallback 到不存在的旧 TOTP 路径假装可用。
-function rejectDegradedTotp<T>(response: Promise<T>): Promise<T> {
-  return response.then(
-    (res) => {
-      const message = degradedTotpMessage(res);
-      if (message) throw new Error(message);
-      return res;
-    },
-    (error) => {
-      const message = degradedTotpMessage(error);
-      throw message ? new Error(message) : error;
-    },
-  );
+// v1 auth 已做真（src/admin/v1/domains/auth.ts + account.ts）：login
+// 发 token（TOTP 账户须带 code 第二因子）、logout 撤销 session、
+// setup-status/setup 查真实初始化状态、account 改密、TOTP
+// setup/recovery 真实现。以下方法不再 fallback 旧 /api 路径。
+// TOTP 请求体超出 generated TotpSetupRequest {code, secret}：begin /
+// confirm / disable 都须当前密码确认，rotate begin 还须 current_code，
+// 故直接走 httpClient（validateStatus 全开，错误 envelope 交调用方读）。
+export interface TotpSetupPayload extends TotpSetupRequest {
+  password?: string;
+  current_code?: string;
+  action?: 'begin' | 'disable';
+  disable?: boolean;
 }
 export const authApi = {
   login(payload: LoginRequest) {
@@ -605,13 +599,24 @@ export const authApi = {
   setup(payload: SetupAuthRequest) {
     return typed<OpenConfig>(openApiV1.setupAuth({ body: payload }));
   },
-  setupTotp(payload?: TotpSetupRequest) {
+  setupTotp(payload: TotpSetupPayload) {
     return typed<any>(
-      rejectDegradedTotp(openApiV1.setupTotp({ body: payload })),
+      httpClient.post('/api/v1/auth/totp/setup', payload, {
+        validateStatus: () => true,
+      }),
     );
   },
-  recoverTotp() {
-    return typed<any>(rejectDegradedTotp(openApiV1.recoverTotp()));
+  recoverTotp(payload: { password: string; code: string }) {
+    return typed<any>(
+      httpClient.post('/api/v1/auth/totp/recovery', payload, {
+        validateStatus: () => true,
+      }),
+    );
+  },
+  getAccount() {
+    return typed<any>(
+      httpClient.get('/api/v1/auth/account', { validateStatus: () => true }),
+    );
   },
   updateAccount(payload: UpdateAccountRequest) {
     return typed<OpenConfig>(openApiV1.updateAuthAccount({ body: payload }));

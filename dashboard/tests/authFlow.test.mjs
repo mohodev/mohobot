@@ -10,9 +10,8 @@ import {
   POST_LOGIN_ROUTE,
   SETUP_ROUTE,
   SETUP_STATUS_PATH,
-  TOTP_UNSUPPORTED_MESSAGE,
   accountUpdateOutcome,
-  degradedTotpMessage,
+  totpLoginOutcome,
   parseSetupStatus,
   safeReturnUrl,
   setupRedirectFor,
@@ -141,31 +140,41 @@ test('account update requires_relogin is detected from the envelope', () => {
   assert.ok(read('src/views/authentication/auth/LoginPage.vue').includes('reloginNotice'));
 });
 
-test('degraded TOTP answers become an explicit unsupported message', () => {
-  const body = {
-    status: 'degraded',
-    message: 'TOTP two-factor authentication is not supported in this build',
-    data: { supported: false, feature: 'totp' },
-  };
-  assert.equal(degradedTotpMessage({ response: { status: 501, data: body } }), TOTP_UNSUPPORTED_MESSAGE);
-  assert.equal(degradedTotpMessage({ status: 501, data: body }), TOTP_UNSUPPORTED_MESSAGE);
-  assert.equal(degradedTotpMessage(body), TOTP_UNSUPPORTED_MESSAGE);
-  // Current backend shape: standard error envelope + degraded markers in data.
-  const errorBody = {
+test('TOTP login outcome drives the second-factor stage', () => {
+  const prompt = {
     status: 'error',
-    message: 'TOTP two-factor authentication is not supported in this build',
-    data: { supported: false, feature: 'totp', degraded: true },
+    message: 'totp_required',
+    data: { totp_required: true, two_factor_required: true, supported: true, feature: 'totp' },
   };
-  assert.equal(degradedTotpMessage({ response: { status: 501, data: errorBody } }), TOTP_UNSUPPORTED_MESSAGE);
-  assert.equal(degradedTotpMessage(errorBody), TOTP_UNSUPPORTED_MESSAGE);
-  assert.equal(degradedTotpMessage({ status: 200, data: { status: 'ok', data: {} } }), null);
-  assert.equal(degradedTotpMessage(new Error('network down')), null);
-  assert.equal(degradedTotpMessage(null), null);
-  // API layer: no legacy TOTP fallback left, degraded is translated.
+  assert.deepEqual(totpLoginOutcome(prompt), { required: true, invalid: false });
+  assert.deepEqual(totpLoginOutcome({ data: prompt }), { required: true, invalid: false });
+  const invalid = {
+    status: 'error',
+    message: 'invalid totp code',
+    data: { totp_required: true, totp_invalid: true },
+  };
+  assert.deepEqual(totpLoginOutcome(invalid), { required: true, invalid: true });
+  assert.deepEqual(totpLoginOutcome({ status: 'ok', data: { token: 'x' } }),
+    { required: false, invalid: false });
+  assert.deepEqual(totpLoginOutcome(new Error('network down')),
+    { required: false, invalid: false });
+  assert.deepEqual(totpLoginOutcome(null), { required: false, invalid: false });
+  // API layer: real v1 TOTP endpoints, no legacy fallback, no degraded stub.
   const v1 = read('src/api/v1.ts');
   assert.ok(!v1.includes('/api/auth/totp/'), 'legacy TOTP fallback must be gone');
-  assert.ok(v1.includes('degradedTotpMessage'));
-  // Settings must not render the dead dashboard.totp.enable toggle.
+  assert.ok(v1.includes('/api/v1/auth/totp/setup'));
+  assert.ok(v1.includes('/api/v1/auth/totp/recovery'));
+  assert.ok(!v1.includes('degradedTotpMessage'));
+  // Login page + store wire the code stage; account dialog manages TOTP.
+  const login = read('src/views/authentication/authForms/AuthLogin.vue');
+  assert.ok(login.includes('totp_required'));
+  assert.ok(login.includes('useRecovery'));
+  const store = read('src/stores/auth.ts');
+  assert.ok(store.includes('totpLoginOutcome'));
+  const header = read('src/layouts/full/vertical-header/VerticalHeader.vue');
+  assert.ok(header.includes('TotpSettings'));
+  // Settings must not render the dead dashboard.totp.enable toggle
+  // (TOTP is per-account opt-in in the account dialog).
   assert.ok(!read('src/views/Settings.vue').includes("'dashboard.totp.enable',"));
 });
 

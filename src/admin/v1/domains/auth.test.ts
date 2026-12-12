@@ -23,6 +23,7 @@ import {
   updateAccountHandler,
   type AuthDomainDeps,
 } from './auth.js';
+import { TotpStore, base32Decode, totpCode } from './totp-store.js';
 
 interface Fixture {
   root: string;
@@ -317,5 +318,123 @@ describe('v1 auth account update', () => {
       ctx({ body: { username: 'mikochan', password: 'correct horse battery' } }),
     );
     expect(relogin.body.username).toBe('MikoChan');
+  });
+});
+
+describe('v1 auth login TOTP second factor', () => {
+  let totpNow: number;
+  let totpStore: TotpStore;
+  let secret: string;
+  let recoveryCodes: string[];
+
+  beforeEach(async () => {
+    await seedUser();
+    totpNow = 1_700_000_000_000;
+    totpStore = new TotpStore({ rootDir: fixture.root, now: () => totpNow });
+    fixture.deps.totpStore = totpStore;
+    const user = await fixture.auth.getUser('miko');
+    const begin = totpStore.beginSetup(user!.id, 'miko');
+    secret = begin.secret;
+    const confirm = totpStore.confirmSetup(
+      user!.id, totpCode(base32Decode(secret), totpNow),
+    );
+    expect(confirm.ok).toBe(true);
+    recoveryCodes = confirm.ok ? confirm.recoveryCodes! : [];
+    totpNow += 30_000; // confirming code step is consumed
+  });
+
+  afterEach(() => {
+    totpStore.close();
+  });
+
+  function code(): string {
+    return totpCode(base32Decode(secret), totpNow);
+  }
+
+  it('password alone prompts totp_required and issues no session', async () => {
+    const result = await loginHandler(
+      ctx({ body: { username: 'miko', password: 'correct horse battery' } }),
+    );
+    expect(result.status).toBe(401);
+    expect(result.body).toMatchObject({
+      status: 'error',
+      message: 'totp_required',
+      data: { totp_required: true, two_factor_required: true },
+    });
+    expect(result.body.token).toBeUndefined();
+    expect(await fixture.auth.listSessions()).toHaveLength(0);
+    // Repeated prompts do not lock the second factor.
+    for (let i = 0; i < 6; i += 1) {
+      await loginHandler(ctx({ body: { username: 'miko', password: 'correct horse battery' } }));
+    }
+    const ok = await loginHandler(ctx({
+      body: { username: 'miko', password: 'correct horse battery', code: code() },
+    }));
+    expect(ok.status).toBe(201);
+  });
+
+  it('wrong code is rejected, right code logs in, replay is rejected', async () => {
+    const wrong = await loginHandler(ctx({
+      body: { username: 'miko', password: 'correct horse battery', code: '000000' },
+    }));
+    expect(wrong.status).toBe(401);
+    expect(wrong.body).toMatchObject({ message: 'invalid totp code' });
+    expect(await fixture.auth.listSessions()).toHaveLength(0);
+
+    const ok = await loginHandler(ctx({
+      body: { username: 'miko', password: 'correct horse battery', code: code() },
+    }));
+    expect(ok.status).toBe(201);
+    expect(ok.body.token).toMatch(/^mohos_/);
+
+    const replay = await loginHandler(ctx({
+      body: { username: 'miko', password: 'correct horse battery', code: code() },
+    }));
+    expect(replay.status).toBe(401);
+    expect(replay.body).toMatchObject({ message: 'invalid totp code' });
+
+    totpNow += 30_000;
+    const next = await loginHandler(ctx({
+      body: { username: 'miko', password: 'correct horse battery', code: code() },
+    }));
+    expect(next.status).toBe(201);
+  });
+
+  it('recovery code logs in once and only once; TOTP stays enabled', async () => {
+    const ok = await loginHandler(ctx({
+      body: { username: 'miko', password: 'correct horse battery', code: recoveryCodes[0] },
+    }));
+    expect(ok.status).toBe(201);
+    const reuse = await loginHandler(ctx({
+      body: { username: 'miko', password: 'correct horse battery', code: recoveryCodes[0] },
+    }));
+    expect(reuse.status).toBe(401);
+    const user = await fixture.auth.getUser('miko');
+    expect(totpStore.isEnabled(user!.id)).toBe(true);
+  });
+
+  it('locks the second factor after repeated wrong codes', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      const res = await loginHandler(ctx({
+        body: { username: 'miko', password: 'correct horse battery', code: '000000' },
+      }));
+      expect(res.status).toBe(401);
+    }
+    const locked = await loginHandler(ctx({
+      body: { username: 'miko', password: 'correct horse battery', code: code() },
+    }));
+    expect(locked.status).toBe(409);
+    expect(locked.body).toMatchObject({ message: 'account locked' });
+    totpNow += 16 * 60_000;
+    const ok = await loginHandler(ctx({
+      body: { username: 'miko', password: 'correct horse battery', code: code() },
+    }));
+    expect(ok.status).toBe(201);
+  });
+
+  it('wrong password still fails generically before any TOTP prompt', async () => {
+    await expect(loginHandler(ctx({
+      body: { username: 'miko', password: 'wrong password', code: code() },
+    }))).rejects.toMatchObject({ status: 401, message: 'invalid credentials' });
   });
 });

@@ -711,8 +711,8 @@ const systemConfigGroups = computed(() => {
             'dashboard.auth_rate_limit.enable',
             'dashboard.auth_rate_limit.average_interval',
             'dashboard.auth_rate_limit.max_burst'
-            // dashboard.totp.enable 不展示：TOTP 已阉割（v1 返回
-            // degraded 501），这个开关点了也没有任何效果。
+            // dashboard.totp.enable 不展示：TOTP 是 per-account opt-in
+            // （账户对话框里启用），不是全局配置开关。
         ]),
         createGroup('logs', [
             'log_level',

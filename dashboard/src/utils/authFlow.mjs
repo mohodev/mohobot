@@ -11,7 +11,11 @@
 //   POST /api/v1/auth/login|setup  -> data { token, username, ... }
 //   POST /api/v1/auth/logout       -> revokes the session server-side
 //   PATCH /api/v1/auth/account     -> data { ..., requires_relogin: true }
-//   POST /api/v1/auth/totp/*       -> 501 degraded (TOTP is a cut feature)
+//   POST /api/v1/auth/login        -> 401 data { totp_required: true }
+//                                     when the account has TOTP enabled
+//                                     and no/invalid code was sent
+//   POST /api/v1/auth/totp/setup   -> pending secret / enable / disable
+//   POST /api/v1/auth/totp/recovery-> regenerate recovery codes
 
 /** Real v1 setup-status endpoint (the legacy /api/setup/status is gone). */
 export const SETUP_STATUS_PATH = '/api/v1/auth/setup-status';
@@ -116,26 +120,29 @@ export function accountUpdateOutcome(payload) {
   };
 }
 
-export const TOTP_UNSUPPORTED_MESSAGE =
-  'TOTP 两步验证在此版本中不受支持（MohoBot 已阉割该功能），请勿在此配置。';
-
 /**
- * Detect the backend's degraded TOTP answer (501, status 'degraded',
- * data { supported: false, feature: 'totp' }) in either a resolved
- * response or an axios-style error, and return the user-facing message.
- * Returns null for anything that is not a degraded TOTP result.
+ * Outcome of a login attempt that hit the TOTP second factor. The
+ * backend only reveals this after the password verified: a missing code
+ * answers message 'totp_required' (prompt for the code stage), a wrong
+ * or replayed code 'invalid totp code', both with
+ * data { totp_required: true, two_factor_required: true }.
  */
-export function degradedTotpMessage(errorOrPayload) {
-  if (!errorOrPayload || typeof errorOrPayload !== 'object') return null;
-  const status = errorOrPayload.response?.status ?? errorOrPayload.status;
+export function totpLoginOutcome(errorOrPayload) {
+  if (!errorOrPayload || typeof errorOrPayload !== 'object') {
+    return { required: false, invalid: false };
+  }
   const body =
     errorOrPayload.response?.data ?? errorOrPayload.data ?? errorOrPayload;
   const data = envelopeData(body);
-  const degraded =
-    status === 501 ||
-    body?.status === 'degraded' ||
-    (data?.supported === false && data?.feature === 'totp');
-  return degraded ? TOTP_UNSUPPORTED_MESSAGE : null;
+  const required =
+    data?.totp_required === true ||
+    data?.two_factor_required === true ||
+    body?.message === 'totp_required' ||
+    body?.message === 'invalid totp code';
+  return {
+    required,
+    invalid: required && (data?.totp_invalid === true || body?.message === 'invalid totp code'),
+  };
 }
 
 /**

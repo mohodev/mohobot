@@ -16,6 +16,7 @@ import { AdminAuthService } from '../../auth-service.js';
 import type { Storage, StoredRecord } from '../../../storage/types.js';
 import { routes, verifyApiKey, type AccountDeps } from './account.js';
 import { ApiKeysStore } from './apikeys-store.js';
+import { TotpStore, base32Decode, totpCode } from './totp-store.js';
 
 interface Result { status: number; body: any; headers?: Record<string, string> }
 
@@ -40,6 +41,7 @@ const NEW_PASSWORD = 'new-password-456';
 
 let rootDir: string;
 let store: ApiKeysStore;
+let totpStore: TotpStore;
 let auth: AdminAuthService;
 let deps: AccountDeps;
 let userId: string;
@@ -49,6 +51,7 @@ beforeEach(async () => {
   rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mohobot-account-test-'));
   nowMs = 1_700_000_000_000;
   store = new ApiKeysStore({ rootDir, now: () => nowMs });
+  totpStore = new TotpStore({ rootDir, now: () => nowMs });
   auth = new AdminAuthService({
     storage: new MemoryStorage(),
     now: () => nowMs,
@@ -58,11 +61,12 @@ beforeEach(async () => {
     username: 'alice', password: OLD_PASSWORD, role: 'admin',
   });
   userId = user.id;
-  deps = { auth, apiKeysStore: store, now: () => nowMs };
+  deps = { auth, apiKeysStore: store, totpStore, now: () => nowMs };
 });
 
 afterEach(() => {
   store.close();
+  totpStore.close();
   fs.rmSync(rootDir, { recursive: true, force: true });
 });
 
@@ -100,7 +104,7 @@ describe('account routes registration', () => {
     ].sort());
   });
 
-  it('marks writes with confirmation and totp degraded', () => {
+  it('marks writes with confirmation and totp real (password-confirmed)', () => {
     const byPath = (method: string, routePath: string) =>
       routes.find((r: any) => r.method === method && r.path === routePath) as any;
     expect(byPath('POST', '/api/v1/api-keys')).toMatchObject({
@@ -121,7 +125,9 @@ describe('account routes registration', () => {
       risk: 'reversible', confirmation: false, status: 'real',
     });
     for (const routePath of ['/api/v1/auth/totp/setup', '/api/v1/auth/totp/recovery']) {
-      expect(byPath('POST', routePath).status).toBe('degraded');
+      expect(byPath('POST', routePath)).toMatchObject({
+        risk: 'reversible', confirmation: false, auth: 'session', status: 'real',
+      });
     }
   });
 });
@@ -328,14 +334,178 @@ describe('api keys', () => {
   });
 });
 
-describe('totp degraded', () => {
-  it('answers 501 with an error envelope carrying degraded markers, never fake success', async () => {
-    for (const routePath of ['/api/v1/auth/totp/setup', '/api/v1/auth/totp/recovery']) {
-      const res = await call('POST', routePath, { body: { code: '123456' } });
-      expect(res.status).toBe(501);
-      expect(res.body.status).toBe('error');
-      expect(res.body.data).toMatchObject({ supported: false, feature: 'totp', degraded: true });
-      expect(res.body.message).toContain('not supported');
+describe('totp setup / recovery / disable', () => {
+  function codeFor(secret: string): string {
+    return totpCode(base32Decode(secret), nowMs);
+  }
+
+  async function enroll(): Promise<{ secret: string; recoveryCodes: string[] }> {
+    const begin = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: OLD_PASSWORD },
+    });
+    expect(begin.status).toBe(200);
+    const secret = begin.body.data.secret as string;
+    const confirm = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: OLD_PASSWORD, code: codeFor(secret), secret },
+    });
+    expect(confirm.status).toBe(200);
+    expect(confirm.body.data.totp_enabled).toBe(true);
+    return { secret, recoveryCodes: confirm.body.data.recovery_codes };
+  }
+
+  it('setup begin requires the current password and only mints a pending secret', async () => {
+    const noPassword = await call('POST', '/api/v1/auth/totp/setup', { body: {} });
+    expect(noPassword.status).toBe(400);
+    const wrong = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: 'wrong-password' },
+    });
+    expect(wrong.status).toBe(401);
+
+    const begin = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: OLD_PASSWORD },
+    });
+    expect(begin.status).toBe(200);
+    expect(begin.body.data).toMatchObject({
+      pending: true, totp_enabled: false, issuer: 'MohoBot', digits: 6, period: 30,
+    });
+    expect(begin.body.data.secret).toMatch(/^[A-Z2-7]{32}$/);
+    expect(begin.body.data.otpauth_uri).toContain('otpauth://totp/');
+    expect(begin.body.data.otpauth_uri).toContain(begin.body.data.secret);
+
+    const account = await call('GET', '/api/v1/auth/account');
+    expect(account.body.data).toMatchObject({ totp_enabled: false, totp_pending: true });
+  });
+
+  it('confirm enables, issues one-time recovery codes, and account reports enabled', async () => {
+    const begin = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: OLD_PASSWORD },
+    });
+    const secret = begin.body.data.secret as string;
+    const wrongCode = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: OLD_PASSWORD, code: '000000' },
+    });
+    expect(wrongCode.status).toBe(401);
+    expect(totpStore.isEnabled(userId)).toBe(false);
+
+    const { recoveryCodes } = await enrollAfterBegin(secret);
+    expect(recoveryCodes).toHaveLength(8);
+    const account = await call('GET', '/api/v1/auth/account');
+    expect(account.body.data).toMatchObject({
+      totp_enabled: true, two_factor_enabled: true, recovery_codes_remaining: 8,
+    });
+    // Confirming again without a pending setup is a conflict, not success.
+    nowMs += 30_000;
+    const again = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: OLD_PASSWORD, code: codeFor(secret) },
+    });
+    expect(again.status).toBe(409);
+
+    async function enrollAfterBegin(pendingSecret: string) {
+      const confirm = await call('POST', '/api/v1/auth/totp/setup', {
+        body: { password: OLD_PASSWORD, code: codeFor(pendingSecret), secret: pendingSecret },
+      });
+      expect(confirm.status).toBe(200);
+      return { recoveryCodes: confirm.body.data.recovery_codes as string[] };
+    }
+  });
+
+  it('recovery regeneration needs password + code and revokes the old set', async () => {
+    const { secret, recoveryCodes } = await enroll();
+    nowMs += 30_000;
+    const noCode = await call('POST', '/api/v1/auth/totp/recovery', {
+      body: { password: OLD_PASSWORD },
+    });
+    expect(noCode.status).toBe(400);
+    const wrongPassword = await call('POST', '/api/v1/auth/totp/recovery', {
+      body: { password: 'wrong-password', code: codeFor(secret) },
+    });
+    expect(wrongPassword.status).toBe(401);
+
+    const regen = await call('POST', '/api/v1/auth/totp/recovery', {
+      body: { password: OLD_PASSWORD, code: codeFor(secret) },
+    });
+    expect(regen.status).toBe(200);
+    const fresh = regen.body.data.recovery_codes as string[];
+    expect(fresh).toHaveLength(8);
+    expect(fresh).not.toEqual(recoveryCodes);
+    // Old codes are dead, new codes work exactly once.
+    expect(totpStore.verifyCode(userId, recoveryCodes[1]!)).toMatchObject({ ok: false });
+    expect(totpStore.verifyCode(userId, fresh[0]!)).toMatchObject({ ok: true });
+    expect(totpStore.verifyCode(userId, fresh[0]!)).toMatchObject({ ok: false });
+  });
+
+  it('recovery before enrollment is a conflict', async () => {
+    const res = await call('POST', '/api/v1/auth/totp/recovery', {
+      body: { password: OLD_PASSWORD, code: '123456' },
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it('disable requires password + code and revokes every session', async () => {
+    const { secret } = await enroll();
+    const session = await auth.login('alice', OLD_PASSWORD);
+    nowMs += 30_000;
+
+    const wrongCode = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { action: 'disable', password: OLD_PASSWORD, code: '000000' },
+    });
+    expect(wrongCode.status).toBe(401);
+    expect(totpStore.isEnabled(userId)).toBe(true);
+
+    const wrongPassword = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { action: 'disable', password: 'wrong-password', code: codeFor(secret) },
+    });
+    expect(wrongPassword.status).toBe(401);
+    expect(totpStore.isEnabled(userId)).toBe(true);
+
+    const disabled = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { action: 'disable', password: OLD_PASSWORD, code: codeFor(secret) },
+    });
+    expect(disabled.status).toBe(200);
+    expect(disabled.body.data).toMatchObject({
+      totp_enabled: false, disabled: true, requires_relogin: true,
+    });
+    expect(disabled.body.data.sessions_revoked).toBeGreaterThanOrEqual(1);
+    await expect(auth.authenticate(session.token)).resolves.toBeUndefined();
+    const account = await call('GET', '/api/v1/auth/account');
+    expect(account.body.data.totp_enabled).toBe(false);
+  });
+
+  it('rotation begin requires a current code; old secret works until confirm', async () => {
+    const { secret } = await enroll();
+    nowMs += 30_000;
+    const noCurrent = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: OLD_PASSWORD },
+    });
+    expect(noCurrent.status).toBe(400);
+
+    const begin = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: OLD_PASSWORD, action: 'begin', current_code: codeFor(secret) },
+    });
+    expect(begin.status).toBe(200);
+    expect(begin.body.data).toMatchObject({ pending: true, already_enabled: true });
+    const newSecret = begin.body.data.secret as string;
+    expect(newSecret).not.toBe(secret);
+
+    nowMs += 30_000;
+    // Old secret still verifies before the new one is confirmed.
+    expect(totpStore.verifyCode(userId, codeFor(secret))).toMatchObject({ ok: true });
+    const confirm = await call('POST', '/api/v1/auth/totp/setup', {
+      body: { password: OLD_PASSWORD, code: codeFor(newSecret) },
+    });
+    expect(confirm.status).toBe(200);
+    nowMs += 30_000;
+    expect(totpStore.verifyCode(userId, codeFor(secret))).toMatchObject({ ok: false });
+    expect(totpStore.verifyCode(userId, codeFor(newSecret))).toMatchObject({ ok: true });
+  });
+
+  it('refuses totp management from temp/api-key principals', async () => {
+    for (const id of ['temp:abc', 'apikey:abc']) {
+      const res = await call('POST', '/api/v1/auth/totp/setup', {
+        principal: { id, role: 'admin' },
+        body: { password: OLD_PASSWORD },
+      });
+      expect(res.status).toBe(403);
     }
   });
 });
