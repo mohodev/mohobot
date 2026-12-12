@@ -66,6 +66,8 @@ export class SessionManager implements SessionManagerLike {
   readonly #hydrating = new Map<string, Promise<Session | undefined>>();
   /** Future payloads are read-only until an explicit clear removes them. */
   readonly #writeBlocked = new Set<string>();
+  /** Per-key write generation; invalidate() bumps it so queued writes skip. */
+  readonly #generations = new Map<string, number>();
   /** Per-manager write queue, preserving append/delete order in storage. */
   #pending: Promise<void> = Promise.resolve();
   #summarizer: Summarizer | undefined;
@@ -482,6 +484,23 @@ export class SessionManager implements SessionManagerLike {
     return session.summary?.text;
   }
 
+  /**
+   * Drop the live cache for one persisted session key (e.g. the admin
+   * conversations domain deleted/replaced the stored record) WITHOUT
+   * touching storage. Queued write-behind saves for the key are
+   * generation-guarded and skipped, so a stale record cannot resurrect
+   * after the external delete/replace; the next get() re-hydrates.
+   */
+  invalidate(key: string): boolean {
+    this.#generations.set(key, (this.#generations.get(key) ?? 0) + 1);
+    const had = this.#cache.delete(key);
+    this.#compacting.delete(key);
+    this.#hydrated.delete(key);
+    this.#hydrating.delete(key);
+    this.#writeBlocked.delete(key);
+    return had;
+  }
+
   async clear(input: SessionKeyInput): Promise<void> {
     const key = this.keyFor(input);
     this.#cache.delete(key);
@@ -565,7 +584,9 @@ export class SessionManager implements SessionManagerLike {
       ...(session.summary ? { summary: { ...session.summary } } : {}),
       updatedAt: session.updatedAt,
     };
+    const generation = this.#generations.get(session.key) ?? 0;
     void this.#track(session.key, 'session persist failed', async () => {
+      if ((this.#generations.get(session.key) ?? 0) !== generation) return;
       await storage.save(session.key, record, this.#config.ttlSeconds);
     });
   }

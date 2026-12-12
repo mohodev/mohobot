@@ -30,16 +30,22 @@ describe('v1 registry contract', () => {
     const missing = [...sdk].filter((key) => !registered.has(key)).sort();
     const extra = [...registered].filter((key) => !sdk.has(key)).sort();
     // 334 SDK operations over 249 unique paths; registry-only routes
-    // are the account read/PUT alias, auth/me, bot restart, and the two
-    // remaining legacy providers aliases.
+    // are the account read/PUT alias, auth/me, bot restart, the two
+    // remaining legacy providers aliases, and the four knowledge
+    // search/bindings mirrors of the old /api surface.
     expect(sdk.size).toBe(334);
+    expect(v1Registry.routes).toHaveLength(344);
     expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
     expect(missing).toEqual([]);
     expect(extra).toEqual([
+      'DELETE /api/v1/knowledge-bases/{kb_id}/bindings/{target_type}/{target_id}',
       'GET /api/v1/auth/account',
       'GET /api/v1/auth/me',
+      'GET /api/v1/knowledge-bases/{kb_id}/bindings',
+      'GET /api/v1/knowledge-bases/{kb_id}/search',
       'GET /api/v1/providers/embedding-dimension',
       'POST /api/v1/bots/{bot_id}/restart',
+      'POST /api/v1/knowledge-bases/{kb_id}/bindings',
       'POST /api/v1/providers/enabled',
       'PUT /api/v1/auth/account',
     ]);
@@ -50,6 +56,9 @@ describe('v1 registry contract', () => {
       fs.readFileSync(path.join(repoRoot, 'src/admin/v1/degraded-ratchet.json'), 'utf8'),
     ) as { expires: string; count: number; routes: string[] };
     expect(ratchet.expires).toBe('2027-01-31');
+    // Ratchet history: 322 (framework) -> 243 (integration wire 1)
+    // -> 155 (wire 2: knowledge/chat/conversations/plugins/mcp/misc).
+    expect(ratchet.count).toBe(155);
     expect(ratchet.count).toBe(ratchet.routes.length);
     const degraded = v1Registry.routes
       .filter((route) => route.status === 'degraded' || route.status === 'unsupported')

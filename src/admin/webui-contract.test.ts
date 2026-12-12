@@ -55,8 +55,8 @@ describe('Vue control center API contract', () => {
     const tree = await readSourceTree(SRC);
     // knowledge base creation goes through the API client
     expect(tree).toContain('knowledgeApi.create');
-    // debug capabilities are read from the `capabilities` envelope
-    expect(tree).toContain('d.capabilities');
+    // provider capabilities are mapped from the provider type
+    expect(tree).toContain('providerTypeToCapabilities');
     // log streaming resumes from the last event id
     expect(tree).toContain('lastEventId');
     // device network matrix uses `wifi`, never the retired `online`

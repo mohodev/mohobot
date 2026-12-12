@@ -387,7 +387,7 @@ const RUNS_PENDING =
 
 async function chatConfigs(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
-  if (deps.chatConfigs) return ok(deps.chatConfigs());
+  if (deps.chatConfigs) return ok(await deps.chatConfigs());
   return err(501, 'chat config profiles are not wired into the v1 chat domain (deps.chatConfigs)');
 }
 
@@ -414,19 +414,19 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET', path: '/api/v1/chat/ws', action: 'v1.chat.ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'websocket',
+    status: 'degraded', transport: 'ws',
     handler: async () => err(501, RUNS_PENDING),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/live-chat/ws', action: 'v1.chat.live-ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'websocket',
+    status: 'degraded', transport: 'ws',
     handler: async () => err(501, 'live voice chat is not available in the MohoBot backend'),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/unified-chat/ws', action: 'v1.chat.unified-ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'websocket',
+    status: 'degraded', transport: 'ws',
     handler: async () => err(501, RUNS_PENDING),
   }),
   defineRoute({

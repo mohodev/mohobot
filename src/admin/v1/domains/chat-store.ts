@@ -108,7 +108,7 @@ export interface ChatDeps {
   /** Channel ids present in chat_log; chatlog.ts has no enumeration API. */
   chatLogChannels?: () => string[];
   /** Chat-selectable config profiles, if the wiring layer provides them. */
-  chatConfigs?: () => unknown;
+  chatConfigs?: () => unknown | Promise<unknown>;
   /**
    * Called after an external persisted session is deleted/replaced so the
    * wiring layer can drop SessionManager caches that would resurrect it.

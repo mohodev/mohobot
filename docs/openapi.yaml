@@ -6191,14 +6191,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.backups.list-backups
-      operationId: v1.backups.list-backups
-      x-moho-action: v1.backups.list-backups
+      summary: v1.backups.list
+      operationId: v1.backups.list
+      x-moho-action: v1.backups.list
       x-moho-permission: backups.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -6234,14 +6234,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.backups.create-backup
-      operationId: v1.backups.create-backup
-      x-moho-action: v1.backups.create-backup
+      summary: v1.backups.create
+      operationId: v1.backups.create
+      x-moho-action: v1.backups.create
       x-moho-permission: backups.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -6278,14 +6278,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.backups.delete-backup
-      operationId: v1.backups.delete-backup
-      x-moho-action: v1.backups.delete-backup
+      summary: v1.backups.delete
+      operationId: v1.backups.delete
+      x-moho-action: v1.backups.delete
       x-moho-permission: backups.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: filename
@@ -6327,14 +6327,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.backups.download-backup
-      operationId: v1.backups.download-backup
-      x-moho-action: v1.backups.download-backup
+      summary: v1.backups.download
+      operationId: v1.backups.download
+      x-moho-action: v1.backups.download
       x-moho-permission: backups.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: binary
       parameters:
       - name: filename
@@ -6376,14 +6376,14 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.backups.rename-backup
-      operationId: v1.backups.rename-backup
-      x-moho-action: v1.backups.rename-backup
+      summary: v1.backups.rename
+      operationId: v1.backups.rename
+      x-moho-action: v1.backups.rename
       x-moho-permission: backups.write
-      x-moho-risk: reversible
-      x-moho-confirmation: false
+      x-moho-risk: impact
+      x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: filename
@@ -6426,14 +6426,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.backups.check-backup
-      operationId: v1.backups.check-backup
-      x-moho-action: v1.backups.check-backup
-      x-moho-permission: backups.write
+      summary: v1.backups.check
+      operationId: v1.backups.check
+      x-moho-action: v1.backups.check
+      x-moho-permission: backups.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: filename
@@ -6476,14 +6476,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.backups.import-backup
-      operationId: v1.backups.import-backup
-      x-moho-action: v1.backups.import-backup
+      summary: v1.backups.import
+      operationId: v1.backups.import
+      x-moho-action: v1.backups.import
       x-moho-permission: backups.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: filename
@@ -6526,14 +6526,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.backups.get-backup-progress
-      operationId: v1.backups.get-backup-progress
-      x-moho-action: v1.backups.get-backup-progress
+      summary: v1.backups.tasks.progress
+      operationId: v1.backups.tasks.progress
+      x-moho-action: v1.backups.tasks.progress
       x-moho-permission: backups.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: task_id
@@ -6576,14 +6576,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.backups.upload-backup
-      operationId: v1.backups.upload-backup
-      x-moho-action: v1.backups.upload-backup
+      summary: v1.backups.upload
+      operationId: v1.backups.upload
+      x-moho-action: v1.backups.upload
       x-moho-permission: backups.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: multipart
       responses:
         '200':
@@ -6620,14 +6620,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.backups.abort-backup-upload
-      operationId: v1.backups.abort-backup-upload
-      x-moho-action: v1.backups.abort-backup-upload
+      summary: v1.backups.upload.abort
+      operationId: v1.backups.upload.abort
+      x-moho-action: v1.backups.upload.abort
       x-moho-permission: backups.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -6664,14 +6664,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.backups.upload-backup-chunk
-      operationId: v1.backups.upload-backup-chunk
-      x-moho-action: v1.backups.upload-backup-chunk
+      summary: v1.backups.upload.chunk
+      operationId: v1.backups.upload.chunk
+      x-moho-action: v1.backups.upload.chunk
       x-moho-permission: backups.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: multipart
       responses:
         '200':
@@ -6708,14 +6708,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.backups.complete-backup-upload
-      operationId: v1.backups.complete-backup-upload
-      x-moho-action: v1.backups.complete-backup-upload
+      summary: v1.backups.upload.complete
+      operationId: v1.backups.upload.complete
+      x-moho-action: v1.backups.upload.complete
       x-moho-permission: backups.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -6752,14 +6752,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.backups.init-backup-upload
-      operationId: v1.backups.init-backup-upload
-      x-moho-action: v1.backups.init-backup-upload
+      summary: v1.backups.upload.init
+      operationId: v1.backups.upload.init
+      x-moho-action: v1.backups.upload.init
       x-moho-permission: backups.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -6796,14 +6796,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.backups.status-backup-upload
-      operationId: v1.backups.status-backup-upload
-      x-moho-action: v1.backups.status-backup-upload
-      x-moho-permission: backups.write
+      summary: v1.backups.upload.status
+      operationId: v1.backups.upload.status
+      x-moho-action: v1.backups.upload.status
+      x-moho-permission: backups.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -7581,10 +7581,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.changelogs.list-changelog-versions
-      operationId: v1.changelogs.list-changelog-versions
-      x-moho-action: v1.changelogs.list-changelog-versions
-      x-moho-permission: status.read
+      summary: v1.changelogs.list
+      operationId: v1.changelogs.list
+      x-moho-action: v1.changelogs.list
+      x-moho-permission: updates.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -7625,10 +7625,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.changelogs.get-changelog
-      operationId: v1.changelogs.get-changelog
-      x-moho-action: v1.changelogs.get-changelog
-      x-moho-permission: status.read
+      summary: v1.changelogs.get
+      operationId: v1.changelogs.get
+      x-moho-action: v1.changelogs.get
+      x-moho-permission: updates.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -7675,9 +7675,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.chat.send-chat-message
-      operationId: v1.chat.send-chat-message
-      x-moho-action: v1.chat.send-chat-message
+      summary: v1.chat.send
+      operationId: v1.chat.send
+      x-moho-action: v1.chat.send
       x-moho-permission: chat.write
       x-moho-risk: reversible
       x-moho-confirmation: false
@@ -7719,9 +7719,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.list-chat-configs
-      operationId: v1.chat.list-chat-configs
-      x-moho-action: v1.chat.list-chat-configs
+      summary: v1.chat.configs
+      operationId: v1.chat.configs
+      x-moho-action: v1.chat.configs
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -7763,14 +7763,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.list-chat-projects
-      operationId: v1.chat.list-chat-projects
-      x-moho-action: v1.chat.list-chat-projects
+      summary: v1.chat.projects.list
+      operationId: v1.chat.projects.list
+      x-moho-action: v1.chat.projects.list
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -7806,14 +7806,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.chat.create-chat-project
-      operationId: v1.chat.create-chat-project
-      x-moho-action: v1.chat.create-chat-project
+      summary: v1.chat.projects.create
+      operationId: v1.chat.projects.create
+      x-moho-action: v1.chat.projects.create
       x-moho-permission: chat.write
-      x-moho-risk: impact
-      x-moho-confirmation: true
+      x-moho-risk: reversible
+      x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -7850,14 +7850,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.chat.delete-chat-project
-      operationId: v1.chat.delete-chat-project
-      x-moho-action: v1.chat.delete-chat-project
+      summary: v1.chat.projects.delete
+      operationId: v1.chat.projects.delete
+      x-moho-action: v1.chat.projects.delete
       x-moho-permission: chat.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: project_id
@@ -7899,14 +7899,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.get-chat-project
-      operationId: v1.chat.get-chat-project
-      x-moho-action: v1.chat.get-chat-project
+      summary: v1.chat.projects.get
+      operationId: v1.chat.projects.get
+      x-moho-action: v1.chat.projects.get
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: project_id
@@ -7948,14 +7948,14 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.chat.update-chat-project
-      operationId: v1.chat.update-chat-project
-      x-moho-action: v1.chat.update-chat-project
+      summary: v1.chat.projects.update
+      operationId: v1.chat.projects.update
+      x-moho-action: v1.chat.projects.update
       x-moho-permission: chat.write
-      x-moho-risk: impact
-      x-moho-confirmation: true
+      x-moho-risk: reversible
+      x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: project_id
@@ -7998,14 +7998,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.list-chat-project-sessions
-      operationId: v1.chat.list-chat-project-sessions
-      x-moho-action: v1.chat.list-chat-project-sessions
+      summary: v1.chat.projects.sessions
+      operationId: v1.chat.projects.sessions
+      x-moho-action: v1.chat.projects.sessions
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: project_id
@@ -8048,14 +8048,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.chat.add-chat-project-session
-      operationId: v1.chat.add-chat-project-session
-      x-moho-action: v1.chat.add-chat-project-session
+      summary: v1.chat.projects.sessions.add
+      operationId: v1.chat.projects.sessions.add
+      x-moho-action: v1.chat.projects.sessions.add
       x-moho-permission: chat.write
-      x-moho-risk: impact
-      x-moho-confirmation: true
+      x-moho-risk: reversible
+      x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: project_id
@@ -8103,15 +8103,15 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.get-chat-project-workspace-file
-      operationId: v1.chat.get-chat-project-workspace-file
-      x-moho-action: v1.chat.get-chat-project-workspace-file
+      summary: v1.chat.projects.workspace.file
+      operationId: v1.chat.projects.workspace.file
+      x-moho-action: v1.chat.projects.workspace.file
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
       x-moho-status: degraded
-      x-moho-transport: binary
+      x-moho-transport: json
       parameters:
       - name: project_id
         in: path
@@ -8153,9 +8153,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.download-chat-project-workspace-file
-      operationId: v1.chat.download-chat-project-workspace-file
-      x-moho-action: v1.chat.download-chat-project-workspace-file
+      summary: v1.chat.projects.workspace.download
+      operationId: v1.chat.projects.workspace.download
+      x-moho-action: v1.chat.projects.workspace.download
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -8203,9 +8203,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.list-chat-project-workspace-files
-      operationId: v1.chat.list-chat-project-workspace-files
-      x-moho-action: v1.chat.list-chat-project-workspace-files
+      summary: v1.chat.projects.workspace.files
+      operationId: v1.chat.projects.workspace.files
+      x-moho-action: v1.chat.projects.workspace.files
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -8253,14 +8253,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.chat.remove-chat-project-session
-      operationId: v1.chat.remove-chat-project-session
-      x-moho-action: v1.chat.remove-chat-project-session
+      summary: v1.chat.projects.sessions.remove
+      operationId: v1.chat.projects.sessions.remove
+      x-moho-action: v1.chat.projects.sessions.remove
       x-moho-permission: chat.write
-      x-moho-risk: impact
-      x-moho-confirmation: true
+      x-moho-risk: reversible
+      x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: session_id
@@ -8303,9 +8303,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.resume-chat-run
-      operationId: v1.chat.resume-chat-run
-      x-moho-action: v1.chat.resume-chat-run
+      summary: v1.chat.runs.stream
+      operationId: v1.chat.runs.stream
+      x-moho-action: v1.chat.runs.stream
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -8353,14 +8353,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.list-chat-sessions
-      operationId: v1.chat.list-chat-sessions
-      x-moho-action: v1.chat.list-chat-sessions
+      summary: v1.chat.sessions.list
+      operationId: v1.chat.sessions.list
+      x-moho-action: v1.chat.sessions.list
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -8397,14 +8397,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.chat.delete-chat-session
-      operationId: v1.chat.delete-chat-session
-      x-moho-action: v1.chat.delete-chat-session
+      summary: v1.chat.sessions.delete
+      operationId: v1.chat.sessions.delete
+      x-moho-action: v1.chat.sessions.delete
       x-moho-permission: chat.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: session_id
@@ -8446,14 +8446,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.get-chat-session
-      operationId: v1.chat.get-chat-session
-      x-moho-action: v1.chat.get-chat-session
+      summary: v1.chat.sessions.get
+      operationId: v1.chat.sessions.get
+      x-moho-action: v1.chat.sessions.get
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: session_id
@@ -8495,14 +8495,14 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.chat.update-chat-session
-      operationId: v1.chat.update-chat-session
-      x-moho-action: v1.chat.update-chat-session
+      summary: v1.chat.sessions.update
+      operationId: v1.chat.sessions.update
+      x-moho-action: v1.chat.sessions.update
       x-moho-permission: chat.write
-      x-moho-risk: impact
-      x-moho-confirmation: true
+      x-moho-risk: reversible
+      x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: session_id
@@ -8545,14 +8545,14 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.chat.update-chat-message
-      operationId: v1.chat.update-chat-message
-      x-moho-action: v1.chat.update-chat-message
+      summary: v1.chat.messages.update
+      operationId: v1.chat.messages.update
+      x-moho-action: v1.chat.messages.update
       x-moho-permission: chat.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: session_id
@@ -8600,15 +8600,15 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.chat.regenerate-chat-message
-      operationId: v1.chat.regenerate-chat-message
-      x-moho-action: v1.chat.regenerate-chat-message
+      summary: v1.chat.messages.regenerate
+      operationId: v1.chat.messages.regenerate
+      x-moho-action: v1.chat.messages.regenerate
       x-moho-permission: chat.write
-      x-moho-risk: impact
-      x-moho-confirmation: true
+      x-moho-risk: reversible
+      x-moho-confirmation: false
       x-moho-auth: session
       x-moho-status: degraded
-      x-moho-transport: json
+      x-moho-transport: sse
       parameters:
       - name: session_id
         in: path
@@ -8655,9 +8655,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.chat.stop-chat-session
-      operationId: v1.chat.stop-chat-session
-      x-moho-action: v1.chat.stop-chat-session
+      summary: v1.chat.sessions.stop
+      operationId: v1.chat.sessions.stop
+      x-moho-action: v1.chat.sessions.stop
       x-moho-permission: chat.write
       x-moho-risk: reversible
       x-moho-confirmation: false
@@ -8705,14 +8705,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.chat.batch-delete-chat-sessions
-      operationId: v1.chat.batch-delete-chat-sessions
-      x-moho-action: v1.chat.batch-delete-chat-sessions
+      summary: v1.chat.sessions.batch-delete
+      operationId: v1.chat.sessions.batch-delete
+      x-moho-action: v1.chat.sessions.batch-delete
       x-moho-permission: chat.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -8749,14 +8749,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.create-chat-session
-      operationId: v1.chat.create-chat-session
-      x-moho-action: v1.chat.create-chat-session
-      x-moho-permission: chat.read
-      x-moho-risk: read
+      summary: v1.chat.sessions.create
+      operationId: v1.chat.sessions.create
+      x-moho-action: v1.chat.sessions.create
+      x-moho-permission: chat.write
+      x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -8793,14 +8793,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.chat.create-chat-thread
-      operationId: v1.chat.create-chat-thread
-      x-moho-action: v1.chat.create-chat-thread
+      summary: v1.chat.threads.create
+      operationId: v1.chat.threads.create
+      x-moho-action: v1.chat.threads.create
       x-moho-permission: chat.write
-      x-moho-risk: impact
-      x-moho-confirmation: true
+      x-moho-risk: reversible
+      x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -8837,14 +8837,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.chat.delete-chat-thread
-      operationId: v1.chat.delete-chat-thread
-      x-moho-action: v1.chat.delete-chat-thread
+      summary: v1.chat.threads.delete
+      operationId: v1.chat.threads.delete
+      x-moho-action: v1.chat.threads.delete
       x-moho-permission: chat.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: thread_id
@@ -8886,14 +8886,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.get-chat-thread
-      operationId: v1.chat.get-chat-thread
-      x-moho-action: v1.chat.get-chat-thread
+      summary: v1.chat.threads.get
+      operationId: v1.chat.threads.get
+      x-moho-action: v1.chat.threads.get
       x-moho-permission: chat.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: thread_id
@@ -8936,9 +8936,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.chat.send-chat-thread-message
-      operationId: v1.chat.send-chat-thread-message
-      x-moho-action: v1.chat.send-chat-thread-message
+      summary: v1.chat.threads.send
+      operationId: v1.chat.threads.send
+      x-moho-action: v1.chat.threads.send
       x-moho-permission: chat.write
       x-moho-risk: reversible
       x-moho-confirmation: false
@@ -8986,9 +8986,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.chat.transcribe-chat-audio
-      operationId: v1.chat.transcribe-chat-audio
-      x-moho-action: v1.chat.transcribe-chat-audio
+      summary: v1.chat.transcriptions
+      operationId: v1.chat.transcriptions
+      x-moho-action: v1.chat.transcriptions
       x-moho-permission: chat.write
       x-moho-risk: reversible
       x-moho-confirmation: false
@@ -9284,11 +9284,11 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.chat.open-chat-web-socket
-      operationId: v1.chat.open-chat-web-socket
-      x-moho-action: v1.chat.open-chat-web-socket
+      summary: v1.chat.ws
+      operationId: v1.chat.ws
+      x-moho-action: v1.chat.ws
       x-moho-permission: chat.write
-      x-moho-risk: read
+      x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: session
       x-moho-status: degraded
@@ -9328,14 +9328,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.commands.list-commands
-      operationId: v1.commands.list-commands
-      x-moho-action: v1.commands.list-commands
+      summary: v1.commands.list
+      operationId: v1.commands.list
+      x-moho-action: v1.commands.list
       x-moho-permission: commands.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -9372,10 +9372,10 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.commands.update-command
-      operationId: v1.commands.update-command
-      x-moho-action: v1.commands.update-command
-      x-moho-permission: config.write
+      summary: v1.commands.update
+      operationId: v1.commands.update
+      x-moho-action: v1.commands.update
+      x-moho-permission: commands.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -9422,14 +9422,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.commands.list-command-conflicts
-      operationId: v1.commands.list-command-conflicts
-      x-moho-action: v1.commands.list-command-conflicts
+      summary: v1.commands.conflicts
+      operationId: v1.commands.conflicts
+      x-moho-action: v1.commands.conflicts
       x-moho-permission: commands.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -9794,9 +9794,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.config-routes.list-config-routes
-      operationId: v1.config-routes.list-config-routes
-      x-moho-action: v1.config-routes.list-config-routes
+      summary: v1.config-routes.list
+      operationId: v1.config-routes.list
+      x-moho-action: v1.config-routes.list
       x-moho-permission: config.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -9837,9 +9837,9 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.config-routes.replace-config-routes
-      operationId: v1.config-routes.replace-config-routes
-      x-moho-action: v1.config-routes.replace-config-routes
+      summary: v1.config-routes.replace
+      operationId: v1.config-routes.replace
+      x-moho-action: v1.config-routes.replace
       x-moho-permission: config.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -9881,9 +9881,9 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.config-routes.delete-config-route
-      operationId: v1.config-routes.delete-config-route
-      x-moho-action: v1.config-routes.delete-config-route
+      summary: v1.config-routes.delete
+      operationId: v1.config-routes.delete
+      x-moho-action: v1.config-routes.delete
       x-moho-permission: config.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -9930,9 +9930,9 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.config-routes.upsert-config-route
-      operationId: v1.config-routes.upsert-config-route
-      x-moho-action: v1.config-routes.upsert-config-route
+      summary: v1.config-routes.upsert
+      operationId: v1.config-routes.upsert
+      x-moho-action: v1.config-routes.upsert
       x-moho-permission: config.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -9980,14 +9980,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.conversations.list-conversations
-      operationId: v1.conversations.list-conversations
-      x-moho-action: v1.conversations.list-conversations
+      summary: v1.conversations.list
+      operationId: v1.conversations.list
+      x-moho-action: v1.conversations.list
       x-moho-permission: conversations.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -10024,14 +10024,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.conversations.delete-conversation
-      operationId: v1.conversations.delete-conversation
-      x-moho-action: v1.conversations.delete-conversation
+      summary: v1.conversations.delete
+      operationId: v1.conversations.delete
+      x-moho-action: v1.conversations.delete
       x-moho-permission: conversations.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: conversation_id
@@ -10073,14 +10073,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.conversations.get-conversation
-      operationId: v1.conversations.get-conversation
-      x-moho-action: v1.conversations.get-conversation
+      summary: v1.conversations.get
+      operationId: v1.conversations.get
+      x-moho-action: v1.conversations.get
       x-moho-permission: conversations.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: conversation_id
@@ -10122,14 +10122,14 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.conversations.update-conversation
-      operationId: v1.conversations.update-conversation
-      x-moho-action: v1.conversations.update-conversation
+      summary: v1.conversations.update
+      operationId: v1.conversations.update
+      x-moho-action: v1.conversations.update
       x-moho-permission: conversations.write
-      x-moho-risk: impact
-      x-moho-confirmation: true
+      x-moho-risk: reversible
+      x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: conversation_id
@@ -10172,14 +10172,14 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.conversations.replace-conversation-messages
-      operationId: v1.conversations.replace-conversation-messages
-      x-moho-action: v1.conversations.replace-conversation-messages
+      summary: v1.conversations.messages.replace
+      operationId: v1.conversations.messages.replace
+      x-moho-action: v1.conversations.messages.replace
       x-moho-permission: conversations.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: conversation_id
@@ -10222,14 +10222,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.conversations.batch-delete-conversations
-      operationId: v1.conversations.batch-delete-conversations
-      x-moho-action: v1.conversations.batch-delete-conversations
+      summary: v1.conversations.batch-delete
+      operationId: v1.conversations.batch-delete
+      x-moho-action: v1.conversations.batch-delete
       x-moho-permission: conversations.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -10266,15 +10266,15 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.conversations.export-conversations
-      operationId: v1.conversations.export-conversations
-      x-moho-action: v1.conversations.export-conversations
-      x-moho-permission: conversations.write
+      summary: v1.conversations.export
+      operationId: v1.conversations.export
+      x-moho-action: v1.conversations.export
+      x-moho-permission: conversations.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
-      x-moho-transport: json
+      x-moho-status: real
+      x-moho-transport: binary
       responses:
         '200':
           description: Success (AstrBot envelope)
@@ -10310,14 +10310,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.conversations.get-conversation-filter-options
-      operationId: v1.conversations.get-conversation-filter-options
-      x-moho-action: v1.conversations.get-conversation-filter-options
+      summary: v1.conversations.filter-options
+      operationId: v1.conversations.filter-options
+      x-moho-action: v1.conversations.filter-options
       x-moho-permission: conversations.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -10354,14 +10354,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.cron.list-cron-jobs
-      operationId: v1.cron.list-cron-jobs
-      x-moho-action: v1.cron.list-cron-jobs
+      summary: v1.cron.jobs.list
+      operationId: v1.cron.jobs.list
+      x-moho-action: v1.cron.jobs.list
       x-moho-permission: cron.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -10397,14 +10397,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.cron.create-cron-job
-      operationId: v1.cron.create-cron-job
-      x-moho-action: v1.cron.create-cron-job
+      summary: v1.cron.jobs.create
+      operationId: v1.cron.jobs.create
+      x-moho-action: v1.cron.jobs.create
       x-moho-permission: cron.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -10441,14 +10441,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.cron.delete-cron-job
-      operationId: v1.cron.delete-cron-job
-      x-moho-action: v1.cron.delete-cron-job
+      summary: v1.cron.jobs.delete
+      operationId: v1.cron.jobs.delete
+      x-moho-action: v1.cron.jobs.delete
       x-moho-permission: cron.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: job_id
@@ -10490,14 +10490,14 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.cron.update-cron-job
-      operationId: v1.cron.update-cron-job
-      x-moho-action: v1.cron.update-cron-job
+      summary: v1.cron.jobs.update
+      operationId: v1.cron.jobs.update
+      x-moho-action: v1.cron.jobs.update
       x-moho-permission: cron.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: job_id
@@ -10540,14 +10540,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.cron.run-cron-job
-      operationId: v1.cron.run-cron-job
-      x-moho-action: v1.cron.run-cron-job
+      summary: v1.cron.jobs.run
+      operationId: v1.cron.jobs.run
+      x-moho-action: v1.cron.jobs.run
       x-moho-permission: cron.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: job_id
@@ -11273,14 +11273,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.list-knowledge-bases
-      operationId: v1.knowledge-bases.list-knowledge-bases
-      x-moho-action: v1.knowledge-bases.list-knowledge-bases
+      summary: v1.knowledge.list
+      operationId: v1.knowledge.list
+      x-moho-action: v1.knowledge.list
       x-moho-permission: knowledge.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -11316,14 +11316,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.create-knowledge-base
-      operationId: v1.knowledge-bases.create-knowledge-base
-      x-moho-action: v1.knowledge-bases.create-knowledge-base
+      summary: v1.knowledge.create
+      operationId: v1.knowledge.create
+      x-moho-action: v1.knowledge.create
       x-moho-permission: knowledge.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -11360,14 +11360,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.delete-knowledge-base
-      operationId: v1.knowledge-bases.delete-knowledge-base
-      x-moho-action: v1.knowledge-bases.delete-knowledge-base
+      summary: v1.knowledge.delete
+      operationId: v1.knowledge.delete
+      x-moho-action: v1.knowledge.delete
       x-moho-permission: knowledge.delete
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: kb_id
@@ -11409,14 +11409,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.get-knowledge-base
-      operationId: v1.knowledge-bases.get-knowledge-base
-      x-moho-action: v1.knowledge-bases.get-knowledge-base
+      summary: v1.knowledge.get
+      operationId: v1.knowledge.get
+      x-moho-action: v1.knowledge.get
       x-moho-permission: knowledge.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: kb_id
@@ -11458,9 +11458,9 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.update-knowledge-base
-      operationId: v1.knowledge-bases.update-knowledge-base
-      x-moho-action: v1.knowledge-bases.update-knowledge-base
+      summary: v1.knowledge.update
+      operationId: v1.knowledge.update
+      x-moho-action: v1.knowledge.update
       x-moho-permission: knowledge.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -11504,13 +11504,172 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /api/v1/knowledge-bases/{kb_id}/bindings:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.knowledge.bindings.list
+      operationId: v1.knowledge.bindings.list
+      x-moho-action: v1.knowledge.bindings.list
+      x-moho-permission: knowledge.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: json
+      parameters:
+      - name: kb_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+    post:
+      tags:
+      - AstrBotV1
+      summary: v1.knowledge.bindings.create
+      operationId: v1.knowledge.bindings.create
+      x-moho-action: v1.knowledge.bindings.create
+      x-moho-permission: knowledge.write
+      x-moho-risk: impact
+      x-moho-confirmation: true
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: json
+      parameters:
+      - name: kb_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/knowledge-bases/{kb_id}/bindings/{target_type}/{target_id}:
+    delete:
+      tags:
+      - AstrBotV1
+      summary: v1.knowledge.bindings.delete
+      operationId: v1.knowledge.bindings.delete
+      x-moho-action: v1.knowledge.bindings.delete
+      x-moho-permission: knowledge.delete
+      x-moho-risk: dangerous
+      x-moho-confirmation: true
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: json
+      parameters:
+      - name: kb_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: target_type
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: target_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /api/v1/knowledge-bases/{kb_id}/chunks:
     get:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.list-knowledge-chunks
-      operationId: v1.knowledge-bases.list-knowledge-chunks
-      x-moho-action: v1.knowledge-bases.list-knowledge-chunks
+      summary: v1.knowledge.chunks.list
+      operationId: v1.knowledge.chunks.list
+      x-moho-action: v1.knowledge.chunks.list
       x-moho-permission: knowledge.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -11558,11 +11717,11 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.delete-knowledge-chunk
-      operationId: v1.knowledge-bases.delete-knowledge-chunk
-      x-moho-action: v1.knowledge-bases.delete-knowledge-chunk
+      summary: v1.knowledge.chunks.delete
+      operationId: v1.knowledge.chunks.delete
+      x-moho-action: v1.knowledge.chunks.delete
       x-moho-permission: knowledge.delete
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -11613,14 +11772,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.list-knowledge-documents
-      operationId: v1.knowledge-bases.list-knowledge-documents
-      x-moho-action: v1.knowledge-bases.list-knowledge-documents
+      summary: v1.knowledge.documents.list
+      operationId: v1.knowledge.documents.list
+      x-moho-action: v1.knowledge.documents.list
       x-moho-permission: knowledge.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: kb_id
@@ -11662,14 +11821,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.upload-knowledge-document
-      operationId: v1.knowledge-bases.upload-knowledge-document
-      x-moho-action: v1.knowledge-bases.upload-knowledge-document
+      summary: v1.knowledge.documents.upload
+      operationId: v1.knowledge.documents.upload
+      x-moho-action: v1.knowledge.documents.upload
       x-moho-permission: knowledge.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: multipart
       parameters:
       - name: kb_id
@@ -11712,14 +11871,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.delete-knowledge-document
-      operationId: v1.knowledge-bases.delete-knowledge-document
-      x-moho-action: v1.knowledge-bases.delete-knowledge-document
+      summary: v1.knowledge.documents.delete
+      operationId: v1.knowledge.documents.delete
+      x-moho-action: v1.knowledge.documents.delete
       x-moho-permission: knowledge.delete
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: kb_id
@@ -11766,14 +11925,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.get-knowledge-document
-      operationId: v1.knowledge-bases.get-knowledge-document
-      x-moho-action: v1.knowledge-bases.get-knowledge-document
+      summary: v1.knowledge.documents.get
+      operationId: v1.knowledge.documents.get
+      x-moho-action: v1.knowledge.documents.get
       x-moho-permission: knowledge.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: kb_id
@@ -11821,15 +11980,15 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.import-knowledge-documents
-      operationId: v1.knowledge-bases.import-knowledge-documents
-      x-moho-action: v1.knowledge-bases.import-knowledge-documents
+      summary: v1.knowledge.documents.import
+      operationId: v1.knowledge.documents.import
+      x-moho-action: v1.knowledge.documents.import
       x-moho-permission: knowledge.write
-      x-moho-risk: dangerous
+      x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
-      x-moho-transport: multipart
+      x-moho-transport: json
       parameters:
       - name: kb_id
         in: path
@@ -11871,11 +12030,11 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.import-knowledge-document-from-url
-      operationId: v1.knowledge-bases.import-knowledge-document-from-url
-      x-moho-action: v1.knowledge-bases.import-knowledge-document-from-url
+      summary: v1.knowledge.documents.import-url
+      operationId: v1.knowledge.documents.import-url
+      x-moho-action: v1.knowledge.documents.import-url
       x-moho-permission: knowledge.write
-      x-moho-risk: dangerous
+      x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -11921,14 +12080,64 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.retrieve-knowledge-base
-      operationId: v1.knowledge-bases.retrieve-knowledge-base
-      x-moho-action: v1.knowledge-bases.retrieve-knowledge-base
-      x-moho-permission: knowledge.write
+      summary: v1.knowledge.retrieve
+      operationId: v1.knowledge.retrieve
+      x-moho-action: v1.knowledge.retrieve
+      x-moho-permission: knowledge.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
+      x-moho-transport: json
+      parameters:
+      - name: kb_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/knowledge-bases/{kb_id}/search:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.knowledge.search
+      operationId: v1.knowledge.search
+      x-moho-action: v1.knowledge.search
+      x-moho-permission: knowledge.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: kb_id
@@ -11971,14 +12180,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.get-knowledge-base-stats
-      operationId: v1.knowledge-bases.get-knowledge-base-stats
-      x-moho-action: v1.knowledge-bases.get-knowledge-base-stats
+      summary: v1.knowledge.stats
+      operationId: v1.knowledge.stats
+      x-moho-action: v1.knowledge.stats
       x-moho-permission: knowledge.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: kb_id
@@ -12021,14 +12230,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.knowledge-bases.get-knowledge-task
-      operationId: v1.knowledge-bases.get-knowledge-task
-      x-moho-action: v1.knowledge-bases.get-knowledge-task
+      summary: v1.knowledge.tasks.get
+      operationId: v1.knowledge.tasks.get
+      x-moho-action: v1.knowledge.tasks.get
       x-moho-permission: knowledge.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: task_id
@@ -12071,11 +12280,11 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.live-chat.open-live-chat-web-socket
-      operationId: v1.live-chat.open-live-chat-web-socket
-      x-moho-action: v1.live-chat.open-live-chat-web-socket
+      summary: v1.chat.live-ws
+      operationId: v1.chat.live-ws
+      x-moho-action: v1.chat.live-ws
       x-moho-permission: chat.write
-      x-moho-risk: read
+      x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: session
       x-moho-status: degraded
@@ -12247,11 +12456,11 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.mcp.sync-model-scope-mcp-servers
-      operationId: v1.mcp.sync-model-scope-mcp-servers
-      x-moho-action: v1.mcp.sync-model-scope-mcp-servers
+      summary: v1.mcp.modelscope.sync
+      operationId: v1.mcp.modelscope.sync
+      x-moho-action: v1.mcp.modelscope.sync
       x-moho-permission: mcp.write
-      x-moho-risk: dangerous
+      x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -12291,14 +12500,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.mcp.list-mcp-servers
-      operationId: v1.mcp.list-mcp-servers
-      x-moho-action: v1.mcp.list-mcp-servers
+      summary: v1.mcp.servers.list
+      operationId: v1.mcp.servers.list
+      x-moho-action: v1.mcp.servers.list
       x-moho-permission: mcp.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -12334,14 +12543,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.mcp.create-mcp-server
-      operationId: v1.mcp.create-mcp-server
-      x-moho-action: v1.mcp.create-mcp-server
+      summary: v1.mcp.servers.create
+      operationId: v1.mcp.servers.create
+      x-moho-action: v1.mcp.servers.create
       x-moho-permission: mcp.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -12378,14 +12587,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.mcp.delete-mcp-server
-      operationId: v1.mcp.delete-mcp-server
-      x-moho-action: v1.mcp.delete-mcp-server
+      summary: v1.mcp.servers.delete-by-path
+      operationId: v1.mcp.servers.delete-by-path
+      x-moho-action: v1.mcp.servers.delete-by-path
       x-moho-permission: mcp.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: server_name
@@ -12427,14 +12636,14 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.mcp.update-mcp-server
-      operationId: v1.mcp.update-mcp-server
-      x-moho-action: v1.mcp.update-mcp-server
+      summary: v1.mcp.servers.update-by-path
+      operationId: v1.mcp.servers.update-by-path
+      x-moho-action: v1.mcp.servers.update-by-path
       x-moho-permission: mcp.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: server_name
@@ -12477,9 +12686,9 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.mcp.set-mcp-server-enabled
-      operationId: v1.mcp.set-mcp-server-enabled
-      x-moho-action: v1.mcp.set-mcp-server-enabled
+      summary: v1.mcp.servers.set-enabled-by-path
+      operationId: v1.mcp.servers.set-enabled-by-path
+      x-moho-action: v1.mcp.servers.set-enabled-by-path
       x-moho-permission: mcp.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -12527,14 +12736,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.mcp.test-mcp-server
-      operationId: v1.mcp.test-mcp-server
-      x-moho-action: v1.mcp.test-mcp-server
+      summary: v1.mcp.servers.test-by-path
+      operationId: v1.mcp.servers.test-by-path
+      x-moho-action: v1.mcp.servers.test-by-path
       x-moho-permission: mcp.write
-      x-moho-risk: read
-      x-moho-confirmation: false
+      x-moho-risk: dangerous
+      x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: server_name
@@ -12577,14 +12786,14 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.mcp.delete-mcp-server-by-name
-      operationId: v1.mcp.delete-mcp-server-by-name
-      x-moho-action: v1.mcp.delete-mcp-server-by-name
+      summary: v1.mcp.servers.delete
+      operationId: v1.mcp.servers.delete
+      x-moho-action: v1.mcp.servers.delete
       x-moho-permission: mcp.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -12620,14 +12829,14 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.mcp.update-mcp-server-by-name
-      operationId: v1.mcp.update-mcp-server-by-name
-      x-moho-action: v1.mcp.update-mcp-server-by-name
+      summary: v1.mcp.servers.update
+      operationId: v1.mcp.servers.update
+      x-moho-action: v1.mcp.servers.update
       x-moho-permission: mcp.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -12664,9 +12873,9 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.mcp.set-mcp-server-enabled-by-name
-      operationId: v1.mcp.set-mcp-server-enabled-by-name
-      x-moho-action: v1.mcp.set-mcp-server-enabled-by-name
+      summary: v1.mcp.servers.set-enabled
+      operationId: v1.mcp.servers.set-enabled
+      x-moho-action: v1.mcp.servers.set-enabled
       x-moho-permission: mcp.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -12708,14 +12917,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.mcp.test-mcp-server-by-name
-      operationId: v1.mcp.test-mcp-server-by-name
-      x-moho-action: v1.mcp.test-mcp-server-by-name
+      summary: v1.mcp.servers.test
+      operationId: v1.mcp.servers.test
+      x-moho-action: v1.mcp.servers.test
       x-moho-permission: mcp.write
-      x-moho-risk: read
-      x-moho-confirmation: false
+      x-moho-risk: dangerous
+      x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -13435,10 +13644,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.pip.install-pip-package
-      operationId: v1.pip.install-pip-package
-      x-moho-action: v1.pip.install-pip-package
-      x-moho-permission: config.write
+      summary: v1.pip.install
+      operationId: v1.pip.install
+      x-moho-action: v1.pip.install
+      x-moho-permission: updates.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
@@ -13479,9 +13688,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugin-sources.list-plugin-sources
-      operationId: v1.plugin-sources.list-plugin-sources
-      x-moho-action: v1.plugin-sources.list-plugin-sources
+      summary: v1.plugin-sources.list
+      operationId: v1.plugin-sources.list
+      x-moho-action: v1.plugin-sources.list
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -13522,9 +13731,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugin-sources.create-plugin-source
-      operationId: v1.plugin-sources.create-plugin-source
-      x-moho-action: v1.plugin-sources.create-plugin-source
+      summary: v1.plugin-sources.create
+      operationId: v1.plugin-sources.create
+      x-moho-action: v1.plugin-sources.create
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -13565,9 +13774,9 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.plugin-sources.replace-plugin-sources
-      operationId: v1.plugin-sources.replace-plugin-sources
-      x-moho-action: v1.plugin-sources.replace-plugin-sources
+      summary: v1.plugin-sources.replace
+      operationId: v1.plugin-sources.replace
+      x-moho-action: v1.plugin-sources.replace
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -13609,11 +13818,11 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.plugin-sources.delete-plugin-source
-      operationId: v1.plugin-sources.delete-plugin-source
-      x-moho-action: v1.plugin-sources.delete-plugin-source
+      summary: v1.plugin-sources.delete
+      operationId: v1.plugin-sources.delete
+      x-moho-action: v1.plugin-sources.delete
       x-moho-permission: plugins.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -13659,11 +13868,11 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.plugin-sources.delete-plugin-source-by-id
-      operationId: v1.plugin-sources.delete-plugin-source-by-id
-      x-moho-action: v1.plugin-sources.delete-plugin-source-by-id
+      summary: v1.plugin-sources.delete-by-id
+      operationId: v1.plugin-sources.delete-by-id
+      x-moho-action: v1.plugin-sources.delete-by-id
       x-moho-permission: plugins.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -13703,14 +13912,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-plugins
-      operationId: v1.plugins.list-plugins
-      x-moho-action: v1.plugins.list-plugins
+      summary: v1.plugins.list
+      operationId: v1.plugins.list
+      x-moho-action: v1.plugins.list
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -13747,9 +13956,9 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.plugins.uninstall-plugin
-      operationId: v1.plugins.uninstall-plugin
-      x-moho-action: v1.plugins.uninstall-plugin
+      summary: v1.plugins.uninstall-by-path
+      operationId: v1.plugins.uninstall-by-path
+      x-moho-action: v1.plugins.uninstall-by-path
       x-moho-permission: plugins.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
@@ -13796,14 +14005,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin
-      operationId: v1.plugins.get-plugin
-      x-moho-action: v1.plugins.get-plugin
+      summary: v1.plugins.get-by-path
+      operationId: v1.plugins.get-by-path
+      x-moho-action: v1.plugins.get-by-path
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -13846,15 +14055,15 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-changelog
-      operationId: v1.plugins.get-plugin-changelog
-      x-moho-action: v1.plugins.get-plugin-changelog
+      summary: v1.plugins.changelog-by-path
+      operationId: v1.plugins.changelog-by-path
+      x-moho-action: v1.plugins.changelog-by-path
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
-      x-moho-transport: binary
+      x-moho-status: real
+      x-moho-transport: json
       parameters:
       - name: plugin_id
         in: path
@@ -13896,14 +14105,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-config
-      operationId: v1.plugins.get-plugin-config
-      x-moho-action: v1.plugins.get-plugin-config
+      summary: v1.plugins.config.get-by-path
+      operationId: v1.plugins.config.get-by-path
+      x-moho-action: v1.plugins.config.get-by-path
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -13945,14 +14154,14 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.plugins.update-plugin-config
-      operationId: v1.plugins.update-plugin-config
-      x-moho-action: v1.plugins.update-plugin-config
+      summary: v1.plugins.config.update-by-path
+      operationId: v1.plugins.config.update-by-path
+      x-moho-action: v1.plugins.config.update-by-path
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -13995,11 +14204,11 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.plugins.delete-plugin-config-file
-      operationId: v1.plugins.delete-plugin-config-file
-      x-moho-action: v1.plugins.delete-plugin-config-file
+      summary: v1.plugins.config-files.delete-by-path
+      operationId: v1.plugins.config-files.delete-by-path
+      x-moho-action: v1.plugins.config-files.delete-by-path
       x-moho-permission: plugins.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -14045,14 +14254,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-plugin-config-files
-      operationId: v1.plugins.list-plugin-config-files
-      x-moho-action: v1.plugins.list-plugin-config-files
+      summary: v1.plugins.config-files.list-by-path
+      operationId: v1.plugins.config-files.list-by-path
+      x-moho-action: v1.plugins.config-files.list-by-path
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -14099,9 +14308,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.upload-plugin-config-files
-      operationId: v1.plugins.upload-plugin-config-files
-      x-moho-action: v1.plugins.upload-plugin-config-files
+      summary: v1.plugins.config-files.upload-by-path
+      operationId: v1.plugins.config-files.upload-by-path
+      x-moho-action: v1.plugins.config-files.upload-by-path
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -14154,14 +14363,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-config-schema
-      operationId: v1.plugins.get-plugin-config-schema
-      x-moho-action: v1.plugins.get-plugin-config-schema
+      summary: v1.plugins.config.schema-by-path
+      operationId: v1.plugins.config.schema-by-path
+      x-moho-action: v1.plugins.config.schema-by-path
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -14204,9 +14413,9 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.plugins.set-plugin-enabled
-      operationId: v1.plugins.set-plugin-enabled
-      x-moho-action: v1.plugins.set-plugin-enabled
+      summary: v1.plugins.set-enabled-by-path
+      operationId: v1.plugins.set-enabled-by-path
+      x-moho-action: v1.plugins.set-enabled-by-path
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -14254,9 +14463,9 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.plugins.update-plugin-log-level
-      operationId: v1.plugins.update-plugin-log-level
-      x-moho-action: v1.plugins.update-plugin-log-level
+      summary: v1.plugins.log-level
+      operationId: v1.plugins.log-level
+      x-moho-action: v1.plugins.log-level
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -14409,15 +14618,15 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-readme
-      operationId: v1.plugins.get-plugin-readme
-      x-moho-action: v1.plugins.get-plugin-readme
+      summary: v1.plugins.readme-by-path
+      operationId: v1.plugins.readme-by-path
+      x-moho-action: v1.plugins.readme-by-path
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
-      x-moho-transport: binary
+      x-moho-status: real
+      x-moho-transport: json
       parameters:
       - name: plugin_id
         in: path
@@ -14459,14 +14668,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.reload-plugin
-      operationId: v1.plugins.reload-plugin
-      x-moho-action: v1.plugins.reload-plugin
+      summary: v1.plugins.reload-by-path
+      operationId: v1.plugins.reload-by-path
+      x-moho-action: v1.plugins.reload-by-path
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -14509,9 +14718,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.bind-plugin-source
-      operationId: v1.plugins.bind-plugin-source
-      x-moho-action: v1.plugins.bind-plugin-source
+      summary: v1.plugins.source.bind
+      operationId: v1.plugins.source.bind
+      x-moho-action: v1.plugins.source.bind
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -14559,11 +14768,11 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.update-plugin
-      operationId: v1.plugins.update-plugin
-      x-moho-action: v1.plugins.update-plugin
+      summary: v1.plugins.update
+      operationId: v1.plugins.update
+      x-moho-action: v1.plugins.update
       x-moho-permission: plugins.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -14779,9 +14988,9 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.plugins.uninstall-plugin-by-id
-      operationId: v1.plugins.uninstall-plugin-by-id
-      x-moho-action: v1.plugins.uninstall-plugin-by-id
+      summary: v1.plugins.uninstall
+      operationId: v1.plugins.uninstall
+      x-moho-action: v1.plugins.uninstall
       x-moho-permission: plugins.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
@@ -14822,14 +15031,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-by-id
-      operationId: v1.plugins.get-plugin-by-id
-      x-moho-action: v1.plugins.get-plugin-by-id
+      summary: v1.plugins.get
+      operationId: v1.plugins.get
+      x-moho-action: v1.plugins.get
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -14866,15 +15075,15 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-changelog-by-id
-      operationId: v1.plugins.get-plugin-changelog-by-id
-      x-moho-action: v1.plugins.get-plugin-changelog-by-id
+      summary: v1.plugins.changelog
+      operationId: v1.plugins.changelog
+      x-moho-action: v1.plugins.changelog
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
-      x-moho-transport: binary
+      x-moho-status: real
+      x-moho-transport: json
       responses:
         '200':
           description: Success (AstrBot envelope)
@@ -14910,14 +15119,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-config-by-id
-      operationId: v1.plugins.get-plugin-config-by-id
-      x-moho-action: v1.plugins.get-plugin-config-by-id
+      summary: v1.plugins.config.get
+      operationId: v1.plugins.config.get
+      x-moho-action: v1.plugins.config.get
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -14953,14 +15162,14 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.plugins.update-plugin-config-by-id
-      operationId: v1.plugins.update-plugin-config-by-id
-      x-moho-action: v1.plugins.update-plugin-config-by-id
+      summary: v1.plugins.config.update
+      operationId: v1.plugins.config.update
+      x-moho-action: v1.plugins.config.update
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -14997,11 +15206,11 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.plugins.delete-plugin-config-file-by-id
-      operationId: v1.plugins.delete-plugin-config-file-by-id
-      x-moho-action: v1.plugins.delete-plugin-config-file-by-id
+      summary: v1.plugins.config-files.delete
+      operationId: v1.plugins.config-files.delete
+      x-moho-action: v1.plugins.config-files.delete
       x-moho-permission: plugins.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -15040,14 +15249,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-plugin-config-files-by-id
-      operationId: v1.plugins.list-plugin-config-files-by-id
-      x-moho-action: v1.plugins.list-plugin-config-files-by-id
+      summary: v1.plugins.config-files.list
+      operationId: v1.plugins.config-files.list
+      x-moho-action: v1.plugins.config-files.list
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -15083,9 +15292,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.upload-plugin-config-files-by-id
-      operationId: v1.plugins.upload-plugin-config-files-by-id
-      x-moho-action: v1.plugins.upload-plugin-config-files-by-id
+      summary: v1.plugins.config-files.upload
+      operationId: v1.plugins.config-files.upload
+      x-moho-action: v1.plugins.config-files.upload
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -15127,14 +15336,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-config-schema-by-id
-      operationId: v1.plugins.get-plugin-config-schema-by-id
-      x-moho-action: v1.plugins.get-plugin-config-schema-by-id
+      summary: v1.plugins.config.schema
+      operationId: v1.plugins.config.schema
+      x-moho-action: v1.plugins.config.schema
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -15171,9 +15380,9 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.plugins.set-plugin-enabled-by-id
-      operationId: v1.plugins.set-plugin-enabled-by-id
-      x-moho-action: v1.plugins.set-plugin-enabled-by-id
+      summary: v1.plugins.set-enabled
+      operationId: v1.plugins.set-enabled
+      x-moho-action: v1.plugins.set-enabled
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -15461,14 +15670,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-failed-plugins
-      operationId: v1.plugins.list-failed-plugins
-      x-moho-action: v1.plugins.list-failed-plugins
+      summary: v1.plugins.failed.list
+      operationId: v1.plugins.failed.list
+      x-moho-action: v1.plugins.failed.list
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -15505,11 +15714,11 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.plugins.uninstall-failed-plugin
-      operationId: v1.plugins.uninstall-failed-plugin
-      x-moho-action: v1.plugins.uninstall-failed-plugin
+      summary: v1.plugins.failed.uninstall
+      operationId: v1.plugins.failed.uninstall
+      x-moho-action: v1.plugins.failed.uninstall
       x-moho-permission: plugins.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -15555,9 +15764,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.reload-failed-plugin
-      operationId: v1.plugins.reload-failed-plugin
-      x-moho-action: v1.plugins.reload-failed-plugin
+      summary: v1.plugins.failed.reload
+      operationId: v1.plugins.failed.reload
+      x-moho-action: v1.plugins.failed.reload
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -15605,9 +15814,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.install-plugin-from-git
-      operationId: v1.plugins.install-plugin-from-git
-      x-moho-action: v1.plugins.install-plugin-from-git
+      summary: v1.plugins.install.git
+      operationId: v1.plugins.install.git
+      x-moho-action: v1.plugins.install.git
       x-moho-permission: plugins.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
@@ -15649,9 +15858,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.install-plugin-from-github
-      operationId: v1.plugins.install-plugin-from-github
-      x-moho-action: v1.plugins.install-plugin-from-github
+      summary: v1.plugins.install.github
+      operationId: v1.plugins.install.github
+      x-moho-action: v1.plugins.install.github
       x-moho-permission: plugins.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
@@ -15737,9 +15946,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.install-plugin-from-url
-      operationId: v1.plugins.install-plugin-from-url
-      x-moho-action: v1.plugins.install-plugin-from-url
+      summary: v1.plugins.install.url
+      operationId: v1.plugins.install.url
+      x-moho-action: v1.plugins.install.url
       x-moho-permission: plugins.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
@@ -15781,9 +15990,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-plugin-market
-      operationId: v1.plugins.list-plugin-market
-      x-moho-action: v1.plugins.list-plugin-market
+      summary: v1.plugins.market.list
+      operationId: v1.plugins.market.list
+      x-moho-action: v1.plugins.market.list
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -15825,9 +16034,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-plugin-market-categories
-      operationId: v1.plugins.list-plugin-market-categories
-      x-moho-action: v1.plugins.list-plugin-market-categories
+      summary: v1.plugins.market.categories
+      operationId: v1.plugins.market.categories
+      x-moho-action: v1.plugins.market.categories
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -15913,14 +16122,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-page-bridge-sdk
-      operationId: v1.plugins.get-plugin-page-bridge-sdk
-      x-moho-action: v1.plugins.get-plugin-page-bridge-sdk
+      summary: v1.plugins.page-bridge-sdk
+      operationId: v1.plugins.page-bridge-sdk
+      x-moho-action: v1.plugins.page-bridge-sdk
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: binary
       responses:
         '200':
@@ -16001,15 +16210,15 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-readme-by-id
-      operationId: v1.plugins.get-plugin-readme-by-id
-      x-moho-action: v1.plugins.get-plugin-readme-by-id
+      summary: v1.plugins.readme
+      operationId: v1.plugins.readme
+      x-moho-action: v1.plugins.readme
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
-      x-moho-transport: binary
+      x-moho-status: real
+      x-moho-transport: json
       responses:
         '200':
           description: Success (AstrBot envelope)
@@ -16045,14 +16254,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.reload-plugin-by-id
-      operationId: v1.plugins.reload-plugin-by-id
-      x-moho-action: v1.plugins.reload-plugin-by-id
+      summary: v1.plugins.reload
+      operationId: v1.plugins.reload
+      x-moho-action: v1.plugins.reload
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -16089,11 +16298,11 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.update-plugins
-      operationId: v1.plugins.update-plugins
-      x-moho-action: v1.plugins.update-plugins
+      summary: v1.plugins.update-batch
+      operationId: v1.plugins.update-batch
+      x-moho-action: v1.plugins.update-batch
       x-moho-permission: plugins.write
-      x-moho-risk: impact
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -16133,12 +16342,12 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.validate-plugin-repo
-      operationId: v1.plugins.validate-plugin-repo
-      x-moho-action: v1.plugins.validate-plugin-repo
+      summary: v1.plugins.validate-repo
+      operationId: v1.plugins.validate-repo
+      x-moho-action: v1.plugins.validate-repo
       x-moho-permission: plugins.write
-      x-moho-risk: read
-      x-moho-confirmation: false
+      x-moho-risk: impact
+      x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
       x-moho-transport: json
@@ -16177,12 +16386,12 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.check-plugin-version-support
-      operationId: v1.plugins.check-plugin-version-support
-      x-moho-action: v1.plugins.check-plugin-version-support
+      summary: v1.plugins.version-support.check
+      operationId: v1.plugins.version-support.check
+      x-moho-action: v1.plugins.version-support.check
       x-moho-permission: plugins.write
-      x-moho-risk: read
-      x-moho-confirmation: false
+      x-moho-risk: impact
+      x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
       x-moho-transport: json
@@ -17731,10 +17940,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.session-groups.list-session-groups
-      operationId: v1.session-groups.list-session-groups
-      x-moho-action: v1.session-groups.list-session-groups
-      x-moho-permission: conversations.read
+      summary: v1.session-groups.list
+      operationId: v1.session-groups.list
+      x-moho-action: v1.session-groups.list
+      x-moho-permission: sessions.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -17774,10 +17983,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.session-groups.create-session-group
-      operationId: v1.session-groups.create-session-group
-      x-moho-action: v1.session-groups.create-session-group
-      x-moho-permission: conversations.write
+      summary: v1.session-groups.create
+      operationId: v1.session-groups.create
+      x-moho-action: v1.session-groups.create
+      x-moho-permission: sessions.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -17818,10 +18027,10 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.session-groups.delete-session-group
-      operationId: v1.session-groups.delete-session-group
-      x-moho-action: v1.session-groups.delete-session-group
-      x-moho-permission: conversations.write
+      summary: v1.session-groups.delete
+      operationId: v1.session-groups.delete
+      x-moho-action: v1.session-groups.delete
+      x-moho-permission: sessions.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -17867,10 +18076,10 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.session-groups.update-session-group
-      operationId: v1.session-groups.update-session-group
-      x-moho-action: v1.session-groups.update-session-group
-      x-moho-permission: conversations.write
+      summary: v1.session-groups.update
+      operationId: v1.session-groups.update
+      x-moho-action: v1.session-groups.update
+      x-moho-permission: sessions.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -17917,14 +18126,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.sessions.list-active-umos
-      operationId: v1.sessions.list-active-umos
-      x-moho-action: v1.sessions.list-active-umos
-      x-moho-permission: conversations.read
+      summary: v1.sessions.active-umos
+      operationId: v1.sessions.active-umos
+      x-moho-action: v1.sessions.active-umos
+      x-moho-permission: sessions.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -17961,10 +18170,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.sessions.get-session-overrides
-      operationId: v1.sessions.get-session-overrides
-      x-moho-action: v1.sessions.get-session-overrides
-      x-moho-permission: conversations.read
+      summary: v1.sessions.overrides
+      operationId: v1.sessions.overrides
+      x-moho-action: v1.sessions.overrides
+      x-moho-permission: sessions.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -18005,10 +18214,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.sessions.list-session-rules
-      operationId: v1.sessions.list-session-rules
-      x-moho-action: v1.sessions.list-session-rules
-      x-moho-permission: conversations.read
+      summary: v1.sessions.rules.list
+      operationId: v1.sessions.rules.list
+      x-moho-action: v1.sessions.rules.list
+      x-moho-permission: sessions.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -18048,10 +18257,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.sessions.upsert-session-rule
-      operationId: v1.sessions.upsert-session-rule
-      x-moho-action: v1.sessions.upsert-session-rule
-      x-moho-permission: conversations.write
+      summary: v1.sessions.rules.upsert
+      operationId: v1.sessions.rules.upsert
+      x-moho-action: v1.sessions.rules.upsert
+      x-moho-permission: sessions.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18092,10 +18301,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.sessions.delete-session-rules
-      operationId: v1.sessions.delete-session-rules
-      x-moho-action: v1.sessions.delete-session-rules
-      x-moho-permission: conversations.write
+      summary: v1.sessions.rules.delete
+      operationId: v1.sessions.rules.delete
+      x-moho-action: v1.sessions.rules.delete
+      x-moho-permission: sessions.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18136,14 +18345,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.sessions.list-session-senders
-      operationId: v1.sessions.list-session-senders
-      x-moho-action: v1.sessions.list-session-senders
-      x-moho-permission: conversations.read
+      summary: v1.sessions.senders
+      operationId: v1.sessions.senders
+      x-moho-action: v1.sessions.senders
+      x-moho-permission: sessions.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -18180,9 +18389,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.list-skills
-      operationId: v1.skills.list-skills
-      x-moho-action: v1.skills.list-skills
+      summary: v1.skills.list
+      operationId: v1.skills.list
+      x-moho-action: v1.skills.list
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -18223,10 +18432,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.skills.upload-skill
-      operationId: v1.skills.upload-skill
-      x-moho-action: v1.skills.upload-skill
-      x-moho-permission: plugins.write
+      summary: v1.skills.upload
+      operationId: v1.skills.upload
+      x-moho-action: v1.skills.upload
+      x-moho-permission: skills.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18267,10 +18476,10 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.skills.delete-skill
-      operationId: v1.skills.delete-skill
-      x-moho-action: v1.skills.delete-skill
-      x-moho-permission: plugins.write
+      summary: v1.skills.delete
+      operationId: v1.skills.delete
+      x-moho-action: v1.skills.delete
+      x-moho-permission: skills.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18316,10 +18525,10 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.skills.update-skill
-      operationId: v1.skills.update-skill
-      x-moho-action: v1.skills.update-skill
-      x-moho-permission: plugins.write
+      summary: v1.skills.update
+      operationId: v1.skills.update
+      x-moho-action: v1.skills.update
+      x-moho-permission: skills.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18366,9 +18575,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.download-skill
-      operationId: v1.skills.download-skill
-      x-moho-action: v1.skills.download-skill
+      summary: v1.skills.archive
+      operationId: v1.skills.archive
+      x-moho-action: v1.skills.archive
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -18416,9 +18625,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.list-skill-files
-      operationId: v1.skills.list-skill-files
-      x-moho-action: v1.skills.list-skill-files
+      summary: v1.skills.files
+      operationId: v1.skills.files
+      x-moho-action: v1.skills.files
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -18466,15 +18675,15 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.get-skill-file
-      operationId: v1.skills.get-skill-file
-      x-moho-action: v1.skills.get-skill-file
+      summary: v1.skills.file
+      operationId: v1.skills.file
+      x-moho-action: v1.skills.file
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
       x-moho-status: degraded
-      x-moho-transport: binary
+      x-moho-transport: json
       parameters:
       - name: skill_name
         in: path
@@ -18520,10 +18729,10 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.skills.update-skill-file
-      operationId: v1.skills.update-skill-file
-      x-moho-action: v1.skills.update-skill-file
-      x-moho-permission: plugins.write
+      summary: v1.skills.file.update
+      operationId: v1.skills.file.update
+      x-moho-action: v1.skills.file.update
+      x-moho-permission: skills.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18575,9 +18784,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.download-skill-by-name
-      operationId: v1.skills.download-skill-by-name
-      x-moho-action: v1.skills.download-skill-by-name
+      summary: v1.skills.by-name.archive
+      operationId: v1.skills.by-name.archive
+      x-moho-action: v1.skills.by-name.archive
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -18619,10 +18828,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.skills.upload-skills-batch
-      operationId: v1.skills.upload-skills-batch
-      x-moho-action: v1.skills.upload-skills-batch
-      x-moho-permission: plugins.write
+      summary: v1.skills.batch
+      operationId: v1.skills.batch
+      x-moho-action: v1.skills.batch
+      x-moho-permission: skills.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18663,10 +18872,10 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.skills.delete-skill-by-name
-      operationId: v1.skills.delete-skill-by-name
-      x-moho-action: v1.skills.delete-skill-by-name
-      x-moho-permission: plugins.write
+      summary: v1.skills.by-name.delete
+      operationId: v1.skills.by-name.delete
+      x-moho-action: v1.skills.by-name.delete
+      x-moho-permission: skills.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18706,10 +18915,10 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.skills.update-skill-by-name
-      operationId: v1.skills.update-skill-by-name
-      x-moho-action: v1.skills.update-skill-by-name
-      x-moho-permission: plugins.write
+      summary: v1.skills.by-name.update
+      operationId: v1.skills.by-name.update
+      x-moho-action: v1.skills.by-name.update
+      x-moho-permission: skills.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18750,15 +18959,15 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.get-skill-file-by-name
-      operationId: v1.skills.get-skill-file-by-name
-      x-moho-action: v1.skills.get-skill-file-by-name
+      summary: v1.skills.by-name.file
+      operationId: v1.skills.by-name.file
+      x-moho-action: v1.skills.by-name.file
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
       x-moho-status: degraded
-      x-moho-transport: binary
+      x-moho-transport: json
       responses:
         '200':
           description: Success (AstrBot envelope)
@@ -18793,10 +19002,10 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.skills.update-skill-file-by-name
-      operationId: v1.skills.update-skill-file-by-name
-      x-moho-action: v1.skills.update-skill-file-by-name
-      x-moho-permission: plugins.write
+      summary: v1.skills.by-name.file.update
+      operationId: v1.skills.by-name.file.update
+      x-moho-action: v1.skills.by-name.file.update
+      x-moho-permission: skills.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -18837,9 +19046,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.list-skill-files-by-name
-      operationId: v1.skills.list-skill-files-by-name
-      x-moho-action: v1.skills.list-skill-files-by-name
+      summary: v1.skills.by-name.files
+      operationId: v1.skills.by-name.files
+      x-moho-action: v1.skills.by-name.files
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -18881,9 +19090,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.list-neo-skill-candidates
-      operationId: v1.skills.list-neo-skill-candidates
-      x-moho-action: v1.skills.list-neo-skill-candidates
+      summary: v1.skills.neo.candidates
+      operationId: v1.skills.neo.candidates
+      x-moho-action: v1.skills.neo.candidates
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -18925,11 +19134,11 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.skills.delete-neo-skill-candidate
-      operationId: v1.skills.delete-neo-skill-candidate
-      x-moho-action: v1.skills.delete-neo-skill-candidate
-      x-moho-permission: plugins.write
-      x-moho-risk: impact
+      summary: v1.skills.neo.candidates.delete
+      operationId: v1.skills.neo.candidates.delete
+      x-moho-action: v1.skills.neo.candidates.delete
+      x-moho-permission: skills.write
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -18969,12 +19178,12 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.skills.evaluate-neo-skill-candidate
-      operationId: v1.skills.evaluate-neo-skill-candidate
-      x-moho-action: v1.skills.evaluate-neo-skill-candidate
-      x-moho-permission: plugins.write
-      x-moho-risk: read
-      x-moho-confirmation: false
+      summary: v1.skills.neo.evaluate
+      operationId: v1.skills.neo.evaluate
+      x-moho-action: v1.skills.neo.evaluate
+      x-moho-permission: skills.write
+      x-moho-risk: impact
+      x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
       x-moho-transport: json
@@ -19013,9 +19222,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.get-neo-skill-payload
-      operationId: v1.skills.get-neo-skill-payload
-      x-moho-action: v1.skills.get-neo-skill-payload
+      summary: v1.skills.neo.payload
+      operationId: v1.skills.neo.payload
+      x-moho-action: v1.skills.neo.payload
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -19057,11 +19266,11 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.skills.promote-neo-skill-candidate
-      operationId: v1.skills.promote-neo-skill-candidate
-      x-moho-action: v1.skills.promote-neo-skill-candidate
-      x-moho-permission: plugins.write
-      x-moho-risk: dangerous
+      summary: v1.skills.neo.promote
+      operationId: v1.skills.neo.promote
+      x-moho-action: v1.skills.neo.promote
+      x-moho-permission: skills.write
+      x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -19101,9 +19310,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.skills.list-neo-skill-releases
-      operationId: v1.skills.list-neo-skill-releases
-      x-moho-action: v1.skills.list-neo-skill-releases
+      summary: v1.skills.neo.releases
+      operationId: v1.skills.neo.releases
+      x-moho-action: v1.skills.neo.releases
       x-moho-permission: skills.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -19145,11 +19354,11 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.skills.delete-neo-skill-release
-      operationId: v1.skills.delete-neo-skill-release
-      x-moho-action: v1.skills.delete-neo-skill-release
-      x-moho-permission: plugins.write
-      x-moho-risk: impact
+      summary: v1.skills.neo.releases.delete
+      operationId: v1.skills.neo.releases.delete
+      x-moho-action: v1.skills.neo.releases.delete
+      x-moho-permission: skills.write
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -19189,11 +19398,11 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.skills.rollback-neo-skill-release
-      operationId: v1.skills.rollback-neo-skill-release
-      x-moho-action: v1.skills.rollback-neo-skill-release
-      x-moho-permission: plugins.write
-      x-moho-risk: dangerous
+      summary: v1.skills.neo.rollback
+      operationId: v1.skills.neo.rollback
+      x-moho-action: v1.skills.neo.rollback
+      x-moho-permission: skills.write
+      x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -19233,11 +19442,11 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.skills.sync-neo-skill-release
-      operationId: v1.skills.sync-neo-skill-release
-      x-moho-action: v1.skills.sync-neo-skill-release
-      x-moho-permission: plugins.write
-      x-moho-risk: dangerous
+      summary: v1.skills.neo.sync
+      operationId: v1.skills.neo.sync
+      x-moho-action: v1.skills.neo.sync
+      x-moho-permission: skills.write
+      x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -20024,10 +20233,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.t2i.list-t2i-templates
-      operationId: v1.t2i.list-t2i-templates
-      x-moho-action: v1.t2i.list-t2i-templates
-      x-moho-permission: config.read
+      summary: v1.t2i.templates.list
+      operationId: v1.t2i.templates.list
+      x-moho-action: v1.t2i.templates.list
+      x-moho-permission: t2i.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -20067,10 +20276,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.t2i.create-t2i-template
-      operationId: v1.t2i.create-t2i-template
-      x-moho-action: v1.t2i.create-t2i-template
-      x-moho-permission: config.write
+      summary: v1.t2i.templates.create
+      operationId: v1.t2i.templates.create
+      x-moho-action: v1.t2i.templates.create
+      x-moho-permission: t2i.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -20111,11 +20320,11 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.t2i.delete-t2i-template
-      operationId: v1.t2i.delete-t2i-template
-      x-moho-action: v1.t2i.delete-t2i-template
-      x-moho-permission: config.write
-      x-moho-risk: impact
+      summary: v1.t2i.templates.delete
+      operationId: v1.t2i.templates.delete
+      x-moho-action: v1.t2i.templates.delete
+      x-moho-permission: t2i.write
+      x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
@@ -20160,10 +20369,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.t2i.get-t2i-template
-      operationId: v1.t2i.get-t2i-template
-      x-moho-action: v1.t2i.get-t2i-template
-      x-moho-permission: config.read
+      summary: v1.t2i.templates.get
+      operationId: v1.t2i.templates.get
+      x-moho-action: v1.t2i.templates.get
+      x-moho-permission: t2i.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -20209,10 +20418,10 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.t2i.update-t2i-template
-      operationId: v1.t2i.update-t2i-template
-      x-moho-action: v1.t2i.update-t2i-template
-      x-moho-permission: config.write
+      summary: v1.t2i.templates.update
+      operationId: v1.t2i.templates.update
+      x-moho-action: v1.t2i.templates.update
+      x-moho-permission: t2i.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -20259,10 +20468,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.t2i.get-active-t2i-template
-      operationId: v1.t2i.get-active-t2i-template
-      x-moho-action: v1.t2i.get-active-t2i-template
-      x-moho-permission: config.read
+      summary: v1.t2i.templates.active.get
+      operationId: v1.t2i.templates.active.get
+      x-moho-action: v1.t2i.templates.active.get
+      x-moho-permission: t2i.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -20302,12 +20511,12 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.t2i.set-active-t2i-template
-      operationId: v1.t2i.set-active-t2i-template
-      x-moho-action: v1.t2i.set-active-t2i-template
-      x-moho-permission: config.write
-      x-moho-risk: reversible
-      x-moho-confirmation: false
+      summary: v1.t2i.templates.active.set
+      operationId: v1.t2i.templates.active.set
+      x-moho-action: v1.t2i.templates.active.set
+      x-moho-permission: t2i.write
+      x-moho-risk: impact
+      x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
       x-moho-transport: json
@@ -20346,10 +20555,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.t2i.reset-default-t2i-template
-      operationId: v1.t2i.reset-default-t2i-template
-      x-moho-action: v1.t2i.reset-default-t2i-template
-      x-moho-permission: config.write
+      summary: v1.t2i.templates.default.reset
+      operationId: v1.t2i.templates.default.reset
+      x-moho-action: v1.t2i.templates.default.reset
+      x-moho-permission: t2i.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -20390,14 +20599,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.tools.list-tools
-      operationId: v1.tools.list-tools
-      x-moho-action: v1.tools.list-tools
+      summary: v1.tools.list
+      operationId: v1.tools.list
+      x-moho-action: v1.tools.list
       x-moho-permission: tools.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -20434,10 +20643,10 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.tools.set-tool-enabled
-      operationId: v1.tools.set-tool-enabled
-      x-moho-action: v1.tools.set-tool-enabled
-      x-moho-permission: config.write
+      summary: v1.tools.enabled
+      operationId: v1.tools.enabled
+      x-moho-action: v1.tools.enabled
+      x-moho-permission: tools.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -20484,10 +20693,10 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.tools.set-tool-permission
-      operationId: v1.tools.set-tool-permission
-      x-moho-action: v1.tools.set-tool-permission
-      x-moho-permission: config.write
+      summary: v1.tools.permission
+      operationId: v1.tools.permission
+      x-moho-action: v1.tools.permission
+      x-moho-permission: tools.write
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
@@ -20534,10 +20743,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.trace.get-trace-detail
-      operationId: v1.trace.get-trace-detail
-      x-moho-action: v1.trace.get-trace-detail
-      x-moho-permission: logs.read
+      summary: v1.trace.detail
+      operationId: v1.trace.detail
+      x-moho-action: v1.trace.detail
+      x-moho-permission: trace.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -20584,10 +20793,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.trace.list-traces
-      operationId: v1.trace.list-traces
-      x-moho-action: v1.trace.list-traces
-      x-moho-permission: logs.read
+      summary: v1.trace.history
+      operationId: v1.trace.history
+      x-moho-action: v1.trace.history
+      x-moho-permission: trace.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -20628,10 +20837,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.trace.get-trace-settings
-      operationId: v1.trace.get-trace-settings
-      x-moho-action: v1.trace.get-trace-settings
-      x-moho-permission: logs.read
+      summary: v1.trace.settings.get
+      operationId: v1.trace.settings.get
+      x-moho-action: v1.trace.settings.get
+      x-moho-permission: trace.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -20671,12 +20880,12 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.trace.update-trace-settings
-      operationId: v1.trace.update-trace-settings
-      x-moho-action: v1.trace.update-trace-settings
-      x-moho-permission: config.write
-      x-moho-risk: reversible
-      x-moho-confirmation: false
+      summary: v1.trace.settings.update
+      operationId: v1.trace.settings.update
+      x-moho-action: v1.trace.settings.update
+      x-moho-permission: trace.write
+      x-moho-risk: impact
+      x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: degraded
       x-moho-transport: json
@@ -20715,11 +20924,11 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.unified-chat.open-unified-chat-web-socket
-      operationId: v1.unified-chat.open-unified-chat-web-socket
-      x-moho-action: v1.unified-chat.open-unified-chat-web-socket
+      summary: v1.chat.unified-ws
+      operationId: v1.chat.unified-ws
+      x-moho-action: v1.chat.unified-ws
       x-moho-permission: chat.write
-      x-moho-risk: read
+      x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: session
       x-moho-status: degraded
@@ -20759,10 +20968,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.updates.check-update
-      operationId: v1.updates.check-update
-      x-moho-action: v1.updates.check-update
-      x-moho-permission: status.read
+      summary: v1.updates.check
+      operationId: v1.updates.check
+      x-moho-action: v1.updates.check
+      x-moho-permission: updates.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -20803,10 +21012,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.updates.update-core
-      operationId: v1.updates.update-core
-      x-moho-action: v1.updates.update-core
-      x-moho-permission: config.write
+      summary: v1.updates.core
+      operationId: v1.updates.core
+      x-moho-action: v1.updates.core
+      x-moho-permission: updates.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
@@ -20847,10 +21056,10 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.updates.update-dashboard
-      operationId: v1.updates.update-dashboard
-      x-moho-action: v1.updates.update-dashboard
-      x-moho-permission: config.write
+      summary: v1.updates.dashboard
+      operationId: v1.updates.dashboard
+      x-moho-action: v1.updates.dashboard
+      x-moho-permission: updates.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
@@ -20891,10 +21100,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.updates.get-update-progress
-      operationId: v1.updates.get-update-progress
-      x-moho-action: v1.updates.get-update-progress
-      x-moho-permission: status.read
+      summary: v1.updates.progress
+      operationId: v1.updates.progress
+      x-moho-action: v1.updates.progress
+      x-moho-permission: updates.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
@@ -20941,10 +21150,10 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.updates.list-releases
-      operationId: v1.updates.list-releases
-      x-moho-action: v1.updates.list-releases
-      x-moho-permission: status.read
+      summary: v1.updates.releases
+      operationId: v1.updates.releases
+      x-moho-action: v1.updates.releases
+      x-moho-permission: updates.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session

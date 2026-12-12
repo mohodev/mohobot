@@ -136,6 +136,23 @@ export function chatLogQuery(channelId: string, limit = 50, botId?: string): Cha
   return (botId ? db.prepare(QUERY_BOT_SQL).all(channelId, botId, n) : db.prepare(QUERY_SQL).all(channelId, n)) as ChatLogRow[];
 }
 
+/**
+ * Channel ids present in chat_log, most recently active first. Returns
+ * [] without opening the fallback database file when no handle is
+ * attached/owned yet (no SqliteStorage init, nothing inserted): callers
+ * such as the v1 conversations domain must not create data/mohobot.db
+ * as a side effect of listing.
+ */
+export function chatLogChannels(limit = 200): string[] {
+  const db = attached ?? owned;
+  if (db === undefined) return [];
+  const n = Number.isFinite(limit) && limit > 0 ? Math.trunc(limit) : 200;
+  const rows = db.prepare(
+    'SELECT channel_id, MAX(id) AS last_id FROM chat_log GROUP BY channel_id ORDER BY last_id DESC LIMIT ?',
+  ).all(n) as Array<{ channel_id: string }>;
+  return rows.map((row) => row.channel_id).filter((id) => typeof id === 'string' && id.length > 0);
+}
+
 /** Remove persistent chat-log rows older than the configured retention period. */
 export function chatLogPurgeExpired(retentionDays: number): number {
   const days = Number.isFinite(retentionDays) && retentionDays > 0 ? retentionDays : 30;

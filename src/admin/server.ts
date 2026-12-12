@@ -21,7 +21,7 @@ import{SemanticMemoryGovernance}from'../memory/semantic-memory-governance.js';
 import type{ExpressionStatus}from'../memory/expression-memory.js';
 import{KnowledgeBaseStore}from'../knowledge/store.js';
 import type { Storage } from '../storage/types.js';
-import { chatLogQuery } from '../storage/chatlog.js';
+import { chatLogChannels, chatLogQuery } from '../storage/chatlog.js';
 import { ModelCatalogStore, recommend } from '../ai/model-catalog.js';
 import { ModelOperationsDashboard } from '../ai/model-operations.js';
 import { ADMIN_ACTIONS, healthSnapshot, type AuditEntry } from './actions.js';
@@ -61,6 +61,7 @@ import { createDefaultFacades, type V1Facades } from './v1/facades.js';
 import { verifyApiKey } from './v1/domains/account.js';
 import { ApiKeysStore, API_KEY_PREFIX } from './v1/domains/apikeys-store.js';
 import { FilesStore } from './v1/domains/files-store.js';
+import { resolveConfigStore, type ConfigDomainStore } from './v1/domains/config-store.js';
 
 export interface ConfigPublicationAdapter {
   get(): Promise<unknown>;
@@ -105,6 +106,18 @@ export interface AdminServerOptions {
   v1DataDir?: string;
   /** API-keys store exposed as ctx.deps.apiKeysStore (default: lazy store under dataDir). */
   v1ApiKeysStore?: unknown;
+  /**
+   * Drop live SessionManager caches for one persisted session key after
+   * the v1 conversations domain deletes/replaces the stored record.
+   * Host fans out to every bot; absent in legacy/test wiring.
+   */
+  invalidateSession?: (sessionKey: string) => void | Promise<void>;
+  /** Live plugin commands across bots (v1 misc commands domain). */
+  pluginCommands?: () => Array<{ pluginId: string; name: string; description?: string }>;
+  /** Live plugin (re)load across bots (v1 plugins domain). */
+  reloadPlugin?: (pluginId: string) => Promise<boolean>;
+  /** Live plugin enable/disable across bots (v1 plugins domain). */
+  setPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<boolean>;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -384,8 +397,22 @@ export class AdminServer {
     return this.#v1ApiKeysStore;
   }
 
+  /** Shared config-domain store; undefined when storage is not a KV. */
+  #configStore(): ConfigDomainStore | undefined {
+    try {
+      return resolveConfigStore({
+        storage: this.#opts.storage,
+        rootDir: this.#opts.rootDir,
+        configPublication: this.#opts.configPublication,
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
   #v1Deps(): V1Deps {
     const dataDir = this.#v1DataDir();
+    const configStore = this.#configStore();
     return {
       facades: this.#v1Facades,
       rootDir: this.#opts.rootDir,
@@ -402,6 +429,27 @@ export class AdminServer {
       botControl: this.#opts.botControl,
       logs: this.#opts.logs,
       configPublication: this.#opts.configPublication,
+      extensions: this.#opts.extensions,
+      mcp: this.#opts.mcp,
+      taskControl: this.#opts.taskControl,
+      ops: this.#opts.ops,
+      debugChat: this.#opts.debugChat,
+      discordChatLog: this.#opts.discordChatLog,
+      futureTasks: this.#futureTasks,
+      configStore,
+      chatLogQuery,
+      chatLogChannels,
+      chatConfigs: configStore
+        ? async () => (await configStore.listProfiles()).map((profile) => ({
+            id: profile.id,
+            conf_id: profile.id,
+            name: profile.name,
+          }))
+        : undefined,
+      invalidateSession: this.#opts.invalidateSession,
+      pluginCommands: this.#opts.pluginCommands,
+      reloadPlugin: this.#opts.reloadPlugin,
+      setPluginEnabled: this.#opts.setPluginEnabled,
       config: {
         storage: this.#opts.storage,
         rootDir: this.#opts.rootDir,
@@ -422,6 +470,11 @@ export class AdminServer {
         storage: this.#opts.storage,
         auth: this.#auth,
         setup: this.#setup,
+        dataDir,
+        futureTasks: this.#futureTasks,
+        configStore,
+        chatLogQuery,
+        chatLogChannels,
       } as unknown as Record<string, unknown>,
     };
   }

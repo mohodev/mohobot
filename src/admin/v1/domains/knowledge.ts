@@ -345,7 +345,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET',
     path: '/api/v1/knowledge-bases',
-    action: 'knowledge.list',
+    action: 'v1.knowledge.list',
     ...read,
     handler: guard(async (ctx, store) => {
       const { offset, limit, page } = paging(queryOf(ctx), 50);
@@ -360,7 +360,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST',
     path: '/api/v1/knowledge-bases',
-    action: 'knowledge.create',
+    action: 'v1.knowledge.create',
     ...writeImpact,
     handler: guard(async (ctx, store) => {
       const body = bodyOf(ctx);
@@ -378,7 +378,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET',
     path: '/api/v1/knowledge-bases/tasks/{task_id}',
-    action: 'knowledge.tasks.get',
+    action: 'v1.knowledge.tasks.get',
     ...read,
     handler: guard(async (ctx) => {
       const taskId = str(paramsOf(ctx)['task_id']);
@@ -397,7 +397,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET',
     path: '/api/v1/knowledge-bases/{kb_id}',
-    action: 'knowledge.get',
+    action: 'v1.knowledge.get',
     ...read,
     handler: guard(async (ctx, store) => {
       const base = await requireBase(store, str(paramsOf(ctx)['kb_id']));
@@ -408,7 +408,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'PUT',
     path: '/api/v1/knowledge-bases/{kb_id}',
-    action: 'knowledge.update',
+    action: 'v1.knowledge.update',
     ...writeImpact,
     status: 'degraded',
     handler: guard(async (ctx, store) => {
@@ -438,7 +438,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'DELETE',
     path: '/api/v1/knowledge-bases/{kb_id}',
-    action: 'knowledge.delete',
+    action: 'v1.knowledge.delete',
     ...deleteDangerous,
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
@@ -449,7 +449,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET',
     path: '/api/v1/knowledge-bases/{kb_id}/stats',
-    action: 'knowledge.stats',
+    action: 'v1.knowledge.stats',
     ...read,
     handler: guard(async (ctx, store) => {
       const base = await requireBase(store, str(paramsOf(ctx)['kb_id']));
@@ -466,7 +466,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET',
     path: '/api/v1/knowledge-bases/{kb_id}/documents',
-    action: 'knowledge.documents.list',
+    action: 'v1.knowledge.documents.list',
     ...read,
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
@@ -496,7 +496,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST',
     path: '/api/v1/knowledge-bases/{kb_id}/documents',
-    action: 'knowledge.documents.upload',
+    action: 'v1.knowledge.documents.upload',
     ...writeImpact,
     transport: 'multipart',
     handler: guard(async (ctx, store) => {
@@ -562,7 +562,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST',
     path: '/api/v1/knowledge-bases/{kb_id}/documents/import',
-    action: 'knowledge.documents.import',
+    action: 'v1.knowledge.documents.import',
     ...writeImpact,
     status: 'degraded',
     handler: guard(async (ctx, store) => {
@@ -588,7 +588,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST',
     path: '/api/v1/knowledge-bases/{kb_id}/documents/import-url',
-    action: 'knowledge.documents.import-url',
+    action: 'v1.knowledge.documents.import-url',
     ...writeImpact,
     status: 'degraded',
     handler: guard(async (ctx, store) => {
@@ -614,7 +614,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET',
     path: '/api/v1/knowledge-bases/{kb_id}/documents/{document_id}',
-    action: 'knowledge.documents.get',
+    action: 'v1.knowledge.documents.get',
     ...read,
     handler: guard(async (ctx, store) => {
       const params = paramsOf(ctx);
@@ -626,7 +626,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'DELETE',
     path: '/api/v1/knowledge-bases/{kb_id}/documents/{document_id}',
-    action: 'knowledge.documents.delete',
+    action: 'v1.knowledge.documents.delete',
     ...deleteDangerous,
     handler: guard(async (ctx, store) => {
       const params = paramsOf(ctx);
@@ -639,7 +639,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET',
     path: '/api/v1/knowledge-bases/{kb_id}/chunks',
-    action: 'knowledge.chunks.list',
+    action: 'v1.knowledge.chunks.list',
     ...read,
     status: 'degraded',
     handler: guard(async (ctx, store) => {
@@ -669,7 +669,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'DELETE',
     path: '/api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}',
-    action: 'knowledge.chunks.delete',
+    action: 'v1.knowledge.chunks.delete',
     ...deleteDangerous,
     status: 'degraded',
     handler: guard(async (ctx, store) => {
@@ -688,7 +688,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST',
     path: '/api/v1/knowledge-bases/{kb_id}/retrieve',
-    action: 'knowledge.retrieve',
+    action: 'v1.knowledge.retrieve',
     ...read,
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
@@ -724,7 +724,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET',
     path: '/api/v1/knowledge-bases/{kb_id}/search',
-    action: 'knowledge.search',
+    action: 'v1.knowledge.search',
     ...read,
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
@@ -752,7 +752,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET',
     path: '/api/v1/knowledge-bases/{kb_id}/bindings',
-    action: 'knowledge.bindings.list',
+    action: 'v1.knowledge.bindings.list',
     ...read,
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
@@ -765,7 +765,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST',
     path: '/api/v1/knowledge-bases/{kb_id}/bindings',
-    action: 'knowledge.bindings.create',
+    action: 'v1.knowledge.bindings.create',
     ...writeImpact,
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
@@ -783,7 +783,7 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'DELETE',
     path: '/api/v1/knowledge-bases/{kb_id}/bindings/{target_type}/{target_id}',
-    action: 'knowledge.bindings.delete',
+    action: 'v1.knowledge.bindings.delete',
     ...deleteDangerous,
     handler: guard(async (ctx, store) => {
       const params = paramsOf(ctx);
