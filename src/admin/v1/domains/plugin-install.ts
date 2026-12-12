@@ -29,8 +29,11 @@
  *   place. The bundled `plugins/` tree is never written or overwritten,
  *   and an existing install is never replaced (409; no silent update).
  *   Extracted modes are forced to 0644/0755 regardless of zip metadata.
- * - The same zip pipeline (`installPluginZip`) backs the plugins domain's
- *   remote URL/GitHub-archive install and its update-by-replacement flow
+ * - The same landing core backs the plugins domain's remote URL/GitHub
+ *   archive install, its controlled git-clone install (a validated file
+ *   tree via `readPluginTree`/`installPluginTree`, same manifest/limits/
+ *   conflict rules, landed disabled-by-default by the caller), and its
+ *   update-by-replacement flow
  *   (same id, strictly newer version, staging + backup rename); the
  *   upload route additionally accepts `update=true` as a multipart field
  *   for re-upload overwrite. `inspectPluginZip` validates a package
@@ -194,6 +197,7 @@ export function bundledDirsOf(deps: PluginInstallDeps): string[] {
 function limitsOf(deps: PluginInstallDeps): PluginInstallLimits {
   return { ...PLUGIN_INSTALL_LIMITS, ...(deps.pluginInstallLimits ?? {}) };
 }
+export { limitsOf as pluginInstallLimitsOf };
 
 export class InstallError extends Error {
   readonly status: number;
@@ -240,20 +244,20 @@ interface ZipEntry {
 
 /** Validate one entry name; returns its segments (directory flag separate). */
 function validateEntryName(name: string): string[] {
-  if (!name || name.length > 512) reject(400, `invalid zip entry name: ${JSON.stringify(name.slice(0, 80))}`);
-  if (name.includes('\\')) reject(400, `zip entry uses backslash path separators: ${name}`);
-  if (/[\0-\x1f\x7f]/.test(name)) reject(400, 'zip entry name contains control characters');
-  if (name.startsWith('/') || /^[a-zA-Z]:/.test(name)) reject(400, `zip entry has an absolute path: ${name}`);
+  if (!name || name.length > 512) reject(400, `invalid plugin package entry name: ${JSON.stringify(name.slice(0, 80))}`);
+  if (name.includes('\\')) reject(400, `plugin package entry uses backslash path separators: ${name}`);
+  if (/[\0-\x1f\x7f]/.test(name)) reject(400, 'plugin package entry name contains control characters');
+  if (name.startsWith('/') || /^[a-zA-Z]:/.test(name)) reject(400, `plugin package entry has an absolute path: ${name}`);
   const isDirectory = name.endsWith('/');
   const segments = (isDirectory ? name.slice(0, -1) : name).split('/');
-  if (segments.length > 16) reject(400, `zip entry path is too deep: ${name}`);
+  if (segments.length > 16) reject(400, `plugin package entry path is too deep: ${name}`);
   for (const segment of segments) {
     if (!segment || segment === '.' || segment === '..') {
-      reject(400, `zip entry path traverses or is malformed: ${name}`);
+      reject(400, `plugin package entry path traverses or is malformed: ${name}`);
     }
-    if (segment.length > 255) reject(400, `zip entry path segment is too long: ${name}`);
+    if (segment.length > 255) reject(400, `plugin package entry path segment is too long: ${name}`);
     if (segment === '.git' || segment === '__MACOSX') {
-      reject(400, `zip entry is not allowed in a plugin package: ${name}`);
+      reject(400, `entry is not allowed in a plugin package: ${name}`);
     }
   }
   return segments;
@@ -547,7 +551,7 @@ function validateManifest(raw: Buffer, limits: PluginInstallLimits, fileNames: S
   if (!ENTRY_EXTENSIONS.has(path.posix.extname(main).toLowerCase())) {
     reject(400, `plugin.json main must be a .ts/.mts/.js/.mjs/.cjs entry file: ${main}`);
   }
-  if (!fileNames.has(main)) reject(400, `plugin entry file declared in plugin.json is missing from the zip: ${main}`);
+  if (!fileNames.has(main)) reject(400, `plugin entry file declared in plugin.json is missing from the package: ${main}`);
   if (main.endsWith('.ts') || main.endsWith('.mts')) {
     const compiledSibling = `${main.slice(0, main.lastIndexOf('.'))}.js`;
     if (!fileNames.has(compiledSibling)) {
@@ -685,9 +689,19 @@ function parsePluginPackage(zip: Buffer, limits: PluginInstallLimits): ParsedPac
 
 export interface InstallPluginZipOptions {
   sourceFilename?: string | null;
-  /** Credential-free source URL the zip was fetched from (receipt only). */
+  /** Credential-free source URL the package was fetched from (receipt only). */
   sourceUrl?: string | null;
-  installMethod?: 'upload' | 'url' | 'github';
+  installMethod?: 'upload' | 'url' | 'github' | 'git';
+  /**
+   * Caller has persisted a deny-list entry for this plugin before landing
+   * (git install): the response/receipt say so instead of implying a
+   * restart alone will load it.
+   */
+  disabledByDefault?: boolean;
+  /** Extra receipt fields (e.g. git ref/commit); never credentials. */
+  receiptExtra?: Record<string, unknown>;
+  /** Extra response-data fields mirroring `receiptExtra`. */
+  responseExtra?: Record<string, unknown>;
   /**
    * Replace an already-installed plugin (update): the manifest id must
    * match and its version must be strictly newer than `currentVersion`.
@@ -696,6 +710,51 @@ export interface InstallPluginZipOptions {
    * executes nothing.
    */
   replace?: { pluginId: string; currentVersion: string };
+}
+
+/** Shared inspect report for a validated package (zip or file tree). */
+async function inspectValidated(
+  deps: PluginInstallDeps,
+  validated: ValidatedManifest,
+  fileCount: number,
+  totalBytes: number,
+  extra: Record<string, unknown>,
+  message: string,
+): Promise<Result> {
+  const { id, version, main, manifest } = validated;
+  let bundledConflict = false;
+  for (const dir of bundledDirsOf(deps)) {
+    if ((await listSubdirs(dir)).some((name) => name.toLowerCase() === id)) bundledConflict = true;
+  }
+  const installedDir = path.join(installRootOf(deps), id);
+  const alreadyInstalled = await pathExists(installedDir);
+  let installedVersion: string | undefined;
+  if (alreadyInstalled) {
+    try {
+      const raw = await fs.readFile(path.join(installedDir, 'plugin.json'), 'utf8');
+      installedVersion = str(rec(JSON.parse(raw))['version']) || undefined;
+    } catch { /* unreadable installed manifest: version unknown */ }
+  }
+  return ok({
+    name: id,
+    plugin_id: id,
+    version,
+    main,
+    description: str(manifest['description']),
+    author: str(manifest['author']),
+    display_name: str(manifest['display_name']) || id,
+    file_count: fileCount,
+    total_bytes: totalBytes,
+    ...extra,
+    bundled_conflict: bundledConflict,
+    already_installed: alreadyInstalled,
+    ...(installedVersion ? { installed_version: installedVersion } : {}),
+    loaded: loadedPluginIds(deps).has(id),
+    update_available: Boolean(
+      alreadyInstalled && installedVersion && comparePluginVersions(version, installedVersion) > 0,
+    ),
+    warnings: validated.warnings,
+  }, message);
 }
 
 /**
@@ -710,44 +769,314 @@ export async function inspectPluginZip(deps: PluginInstallDeps, zip: Buffer): Pr
   }
   try {
     const { relative, validated } = parsePluginPackage(zip, limits);
-    const { id, version, main, manifest } = validated;
-    let bundledConflict = false;
-    for (const dir of bundledDirsOf(deps)) {
-      if ((await listSubdirs(dir)).some((name) => name.toLowerCase() === id)) bundledConflict = true;
-    }
-    const installedDir = path.join(installRootOf(deps), id);
-    const alreadyInstalled = await pathExists(installedDir);
-    let installedVersion: string | undefined;
-    if (alreadyInstalled) {
-      try {
-        const raw = await fs.readFile(path.join(installedDir, 'plugin.json'), 'utf8');
-        installedVersion = str(rec(JSON.parse(raw))['version']) || undefined;
-      } catch { /* unreadable installed manifest: version unknown */ }
-    }
-    return ok({
-      name: id,
-      plugin_id: id,
-      version,
-      main,
-      description: str(manifest['description']),
-      author: str(manifest['author']),
-      display_name: str(manifest['display_name']) || id,
-      file_count: relative.size,
-      total_bytes: [...relative.values()].reduce((sum, e) => sum + e.uncompressedSize, 0),
-      zip_sha256: crypto.createHash('sha256').update(zip).digest('hex'),
-      bundled_conflict: bundledConflict,
-      already_installed: alreadyInstalled,
-      ...(installedVersion ? { installed_version: installedVersion } : {}),
-      loaded: loadedPluginIds(deps).has(id),
-      update_available: Boolean(
-        alreadyInstalled && installedVersion && comparePluginVersions(version, installedVersion) > 0,
-      ),
-      warnings: validated.warnings,
-    }, `plugin package '${id}' ${version} is a valid MohoBot plugin zip (not installed)`);
+    return await inspectValidated(
+      deps,
+      validated,
+      relative.size,
+      [...relative.values()].reduce((sum, e) => sum + e.uncompressedSize, 0),
+      { zip_sha256: crypto.createHash('sha256').update(zip).digest('hex') },
+      `plugin package '${validated.id}' ${validated.version} is a valid MohoBot plugin zip (not installed)`,
+    );
   } catch (error) {
     if (error instanceof InstallError) return err(error.status, error.message);
     throw error;
   }
+}
+
+/**
+ * Validate an in-memory plugin file tree (git-clone checkout) under the
+ * exact zip limits: entry names (traversal/absolute/backslash/`.git`),
+ * entry-count / per-file / total caps, reserved receipt name, and the
+ * manifest contract with `plugin.json` at the tree root. Submodule
+ * declarations are refused: clone never recurses into them, so landing
+ * the tree would silently ship an incomplete plugin.
+ */
+function validateTreeFiles(files: Map<string, Buffer>, limits: PluginInstallLimits): ValidatedManifest {
+  if (files.size === 0) reject(400, 'plugin package is empty');
+  if (files.size > limits.maxEntries) {
+    reject(413, `plugin package has too many files (${files.size} > ${limits.maxEntries})`);
+  }
+  let totalBytes = 0;
+  for (const [name, data] of files) {
+    validateEntryName(name);
+    if (name === RECEIPT_NAME) reject(400, `plugin package must not contain the reserved file ${RECEIPT_NAME}`);
+    if (name === '.gitmodules') {
+      reject(400, 'plugin repository declares git submodules (.gitmodules); submodules are not cloned or installed');
+    }
+    if (data.length > limits.maxFileBytes) {
+      reject(413, `plugin file is too large: ${name} (${data.length} > ${limits.maxFileBytes} bytes)`);
+    }
+    totalBytes += data.length;
+    if (totalBytes > limits.maxTotalBytes) {
+      reject(413, `plugin package is too large uncompressed (>${limits.maxTotalBytes} bytes)`);
+    }
+  }
+  const manifestRaw = files.get('plugin.json');
+  if (!manifestRaw) {
+    reject(400, 'plugin.json must be at the repository root '
+      + '(MohoBot plugins are Node packages with a plugin.json manifest; '
+      + 'AstrBot Python plugins are not compatible)');
+  }
+  return validateManifest(manifestRaw, limits, new Set(files.keys()));
+}
+
+/** Tree counterpart of `inspectPluginZip`: validate + conflicts, no writes. */
+export async function inspectPluginTree(
+  deps: PluginInstallDeps,
+  files: Map<string, Buffer>,
+): Promise<Result> {
+  try {
+    const validated = validateTreeFiles(files, limitsOf(deps));
+    return await inspectValidated(
+      deps,
+      validated,
+      files.size,
+      [...files.values()].reduce((sum, data) => sum + data.length, 0),
+      {},
+      `plugin package '${validated.id}' ${validated.version} is a valid MohoBot plugin (not installed)`,
+    );
+  } catch (error) {
+    if (error instanceof InstallError) return err(error.status, error.message);
+    throw error;
+  }
+}
+
+/**
+ * Read a checked-out plugin tree (git clone staging) into memory under
+ * the zip limits. The top-level `.git` directory is clone metadata and
+ * is skipped; every other symlink, special file, hardlink, nested
+ * `.git`, or traversing/oversized path is rejected, never sanitized.
+ * Nothing is executed. Throws InstallError.
+ */
+export async function readPluginTree(
+  root: string,
+  limits: PluginInstallLimits = PLUGIN_INSTALL_LIMITS,
+): Promise<Map<string, Buffer>> {
+  const files = new Map<string, Buffer>();
+  let totalBytes = 0;
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const target = path.join(dir, entry.name);
+      const stat = await fs.lstat(target);
+      if (!prefix && entry.name === '.git') {
+        if (stat.isDirectory() && !stat.isSymbolicLink()) continue;
+        reject(400, 'plugin checkout .git is not a real directory; refusing to install');
+      }
+      if (stat.isSymbolicLink()) reject(400, `plugin package contains a symlink: ${rel}`);
+      if (stat.isDirectory()) {
+        validateEntryName(`${rel}/`);
+        await walk(target, rel);
+        continue;
+      }
+      if (!stat.isFile()) reject(400, `plugin package contains a non-regular file: ${rel}`);
+      if (stat.nlink > 1) reject(400, `plugin package contains a hardlink: ${rel}`);
+      validateEntryName(rel);
+      if (files.size >= limits.maxEntries) {
+        reject(413, `plugin package has too many files (>${limits.maxEntries})`);
+      }
+      if (stat.size > limits.maxFileBytes) {
+        reject(413, `plugin file is too large: ${rel} (${stat.size} > ${limits.maxFileBytes} bytes)`);
+      }
+      totalBytes += stat.size;
+      if (totalBytes > limits.maxTotalBytes) {
+        reject(413, `plugin package is too large uncompressed (>${limits.maxTotalBytes} bytes)`);
+      }
+      const data = await fs.readFile(target);
+      if (data.length !== stat.size) reject(400, `plugin file changed while reading: ${rel}`);
+      files.set(rel, data);
+    }
+  };
+  await walk(root, '');
+  return files;
+}
+
+interface LandOptions extends InstallPluginZipOptions {
+  /** Zip provenance for receipt/response; absent for tree (git) installs. */
+  archive?: { sha256: string; bytes: number };
+}
+
+/**
+ * Land a validated package into `<dataDir>/plugins-installed/<id>/`:
+ * conflict checks, staging sibling, receipt, atomic rename (backup swap
+ * for `replace`). Caller holds the install lock and has already bounded
+ * the file map by the install limits. Never executes package code.
+ */
+async function landPluginFiles(
+  deps: PluginInstallDeps,
+  extracted: Map<string, Buffer>,
+  validated: ValidatedManifest,
+  options: LandOptions,
+): Promise<Result> {
+  const { id, version } = validated;
+  const warnings = [...validated.warnings];
+  const replace = options.replace;
+
+  if (replace && replace.pluginId !== id) {
+    reject(400, `update package is for plugin '${id}', not '${replace.pluginId}'; refusing to replace a different plugin`);
+  }
+  if (replace && comparePluginVersions(version, replace.currentVersion) <= 0) {
+    reject(409, `update version ${version} is not newer than the installed version ${replace.currentVersion} of plugin '${id}'`);
+  }
+
+  // Conflicts: bundled plugins are never overwritten, in either mode.
+  for (const dir of bundledDirsOf(deps)) {
+    const bundled = await listSubdirs(dir);
+    if (bundled.some((name) => name.toLowerCase() === id)) {
+      reject(409, `plugin id '${id}' conflicts with a bundled plugin; install never overwrites bundled plugins`);
+    }
+  }
+  if (!replace && loadedPluginIds(deps).has(id)) {
+    reject(409, `plugin id '${id}' is already loaded; install never replaces a loaded plugin`);
+  }
+  const installRoot = installRootOf(deps);
+  const target = path.join(installRoot, id);
+  const targetExists = await pathExists(target);
+  if (!replace && targetExists) {
+    reject(409, `plugin '${id}' is already installed; update it with a newer-version package `
+      + '(POST /api/v1/plugins/{plugin_id}/update with a zip URL, or re-upload with update=true), '
+      + 'or remove it first');
+  }
+  if (replace && !targetExists) {
+    reject(409, `plugin '${id}' is not installed; there is nothing to update (install it first)`);
+  }
+  if (replace) {
+    const stat = await fs.lstat(target);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      reject(409, `installed path for plugin '${id}' is not a real directory; refusing to replace it`);
+    }
+  }
+
+  const packageJson = extracted.get('package.json');
+  if (packageJson) {
+    try {
+      const pkg = rec(JSON.parse(packageJson.toString('utf8')));
+      const depsField = rec(pkg['dependencies']);
+      if (Object.keys(depsField).length > 0) {
+        warnings.push('package.json declares dependencies; they are NOT installed (no npm install is run) — vendor them in the package');
+      }
+    } catch {
+      warnings.push('package.json is not valid JSON');
+    }
+  }
+
+  const totalBytes = [...extracted.values()].reduce((sum, data) => sum + data.length, 0);
+  await fs.mkdir(installRoot, { recursive: true, mode: 0o755 });
+  const rootStat = await fs.lstat(installRoot);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    reject(500, 'plugin install directory is not a real directory');
+  }
+  const staging = path.join(installRoot, `.staging-${id}-${crypto.randomBytes(6).toString('hex')}`);
+  const backup = path.join(installRoot, `.backup-${id}-${crypto.randomBytes(6).toString('hex')}`);
+  try {
+    await fs.mkdir(staging, { mode: 0o755 });
+    for (const rel of [...extracted.keys()].sort()) {
+      const destination = path.join(staging, ...rel.split('/'));
+      // rel segments were validated; assert containment anyway.
+      if (!destination.startsWith(`${staging}${path.sep}`)) {
+        reject(400, `plugin package entry escapes the install directory: ${rel}`);
+      }
+      await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o755 });
+      await fs.writeFile(destination, extracted.get(rel)!, { flag: 'wx', mode: 0o644 });
+      await fs.chmod(destination, 0o644);
+    }
+    const receipt = {
+      plugin_id: id,
+      version,
+      install_method: options.installMethod ?? 'upload',
+      source_filename: options.sourceFilename || null,
+      source_url: options.sourceUrl || null,
+      ...(replace ? { previous_version: replace.currentVersion } : {}),
+      ...(options.archive
+        ? { zip_sha256: options.archive.sha256, zip_bytes: options.archive.bytes }
+        : {}),
+      ...(options.receiptExtra ?? {}),
+      file_count: extracted.size,
+      total_bytes: totalBytes,
+      installed_at: new Date().toISOString(),
+      loaded: false,
+      ...(options.disabledByDefault ? { disabled_by_default: true } : {}),
+    };
+    await fs.writeFile(path.join(staging, RECEIPT_NAME), `${JSON.stringify(receipt, null, 2)}\n`, {
+      flag: 'wx',
+      mode: 0o644,
+    });
+    if (!replace) {
+      if (await pathExists(target)) {
+        reject(409, `plugin '${id}' is already installed; update it with a newer-version package or remove it first`);
+      }
+      await fs.rename(staging, target);
+    } else {
+      // Swap via a backup sibling so a failed rename restores the
+      // previous version instead of leaving no plugin at all.
+      await fs.rename(target, backup);
+      try {
+        await fs.rename(staging, target);
+      } catch (error) {
+        await fs.rename(backup, target).catch(() => undefined);
+        throw error;
+      }
+      // A leftover .backup-* sibling is ignored by the loader scan;
+      // failing to remove it must not fail a completed update.
+      await fs.rm(backup, { recursive: true, force: true }).catch(() => undefined);
+    }
+  } catch (error) {
+    await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+
+  const root = rootDirOf(deps);
+  const relativeTarget = path.relative(root, target);
+  const installDir = relativeTarget && !relativeTarget.startsWith('..') ? relativeTarget : target;
+  if (options.disabledByDefault) {
+    warnings.push(
+      'installed disabled by default: a deny-list entry was persisted before landing, so neither '
+      + 'a restart nor reload will load it until an operator enables it via the plugins API',
+    );
+  } else {
+    warnings.push(
+      'the plugin loader scans plugins-installed at bot start (bundled ids win conflicts, '
+      + 'the deny list applies); restart the bot/process or reload/enable the plugin to load it now',
+    );
+  }
+  if (replace) {
+    warnings.push(
+      'the new package plugin.json (including its "config") replaced the old one; '
+      + 'config files stored under the data directory are preserved',
+    );
+  }
+  return ok(
+    {
+      name: id,
+      plugin_id: id,
+      version,
+      ...(replace ? { previous_version: replace.currentVersion, updated: true } : { updated: false }),
+      repo: options.sourceUrl || '',
+      install_method: options.installMethod ?? 'upload',
+      installed: true,
+      loaded: false,
+      ...(options.disabledByDefault ? { enabled: false, disabled_by_default: true } : {}),
+      restart_required: true,
+      requires_restart: true,
+      install_dir: installDir,
+      file_count: extracted.size,
+      total_bytes: totalBytes,
+      ...(options.archive ? { zip_sha256: options.archive.sha256 } : {}),
+      ...(options.responseExtra ?? {}),
+      warnings,
+    },
+    replace
+      ? `plugin '${id}' updated ${replace.currentVersion} -> ${version} but NOT loaded; no plugin code was executed. `
+        + 'Restart the bot/process, or reload/enable it via the plugins API, to load the new version.'
+      : options.disabledByDefault
+        ? `plugin '${id}' installed disabled by default and NOT loaded; no plugin code was executed. `
+          + 'Enable it via the plugins API when ready — on load it will run in-process with full plugin privileges.'
+        : `plugin '${id}' installed but NOT loaded; no plugin code was executed. `
+          + 'Restart the bot/process, or reload/enable it via the plugins API, to load it — '
+          + 'on load it will run in-process with full plugin privileges.',
+    replace ? 200 : 201,
+  );
 }
 
 /**
@@ -766,173 +1095,44 @@ export async function installPluginZip(
   if (zip.length > limits.maxArchiveBytes) {
     return err(413, `plugin zip is too large (${zip.length} > ${limits.maxArchiveBytes} bytes)`);
   }
-  const replace = options.replace;
   try {
     return await withInstallLock(async () => {
       const { cdOffset, relative, validated } = parsePluginPackage(zip, limits);
-      const { id, version } = validated;
-      const warnings = [...validated.warnings];
-
-      if (replace && replace.pluginId !== id) {
-        reject(400, `update package is for plugin '${id}', not '${replace.pluginId}'; refusing to replace a different plugin`);
-      }
-      if (replace && comparePluginVersions(version, replace.currentVersion) <= 0) {
-        reject(409, `update version ${version} is not newer than the installed version ${replace.currentVersion} of plugin '${id}'`);
-      }
-
-      // Conflicts: bundled plugins are never overwritten, in either mode.
-      for (const dir of bundledDirsOf(deps)) {
-        const bundled = await listSubdirs(dir);
-        if (bundled.some((name) => name.toLowerCase() === id)) {
-          reject(409, `plugin id '${id}' conflicts with a bundled plugin; install never overwrites bundled plugins`);
-        }
-      }
-      if (!replace && loadedPluginIds(deps).has(id)) {
-        reject(409, `plugin id '${id}' is already loaded; install never replaces a loaded plugin`);
-      }
-      const installRoot = installRootOf(deps);
-      const target = path.join(installRoot, id);
-      const targetExists = await pathExists(target);
-      if (!replace && targetExists) {
-        reject(409, `plugin '${id}' is already installed; update it with a newer-version package `
-          + '(POST /api/v1/plugins/{plugin_id}/update with a zip URL, or re-upload with update=true), '
-          + 'or remove it first');
-      }
-      if (replace && !targetExists) {
-        reject(409, `plugin '${id}' is not installed; there is nothing to update (install it first)`);
-      }
-      if (replace) {
-        const stat = await fs.lstat(target);
-        if (stat.isSymbolicLink() || !stat.isDirectory()) {
-          reject(409, `installed path for plugin '${id}' is not a real directory; refusing to replace it`);
-        }
-      }
-
-      const packageJson = relative.get('package.json');
-      if (packageJson) {
-        try {
-          const pkg = rec(JSON.parse(extractEntry(zip, packageJson, cdOffset).toString('utf8')));
-          const depsField = rec(pkg['dependencies']);
-          if (Object.keys(depsField).length > 0) {
-            warnings.push('package.json declares dependencies; they are NOT installed (no npm install is run) — vendor them in the zip');
-          }
-        } catch (error) {
-          if (error instanceof InstallError) throw error;
-          warnings.push('package.json is not valid JSON');
-        }
-      }
-
       // Extract everything in memory first (bounded by the limits above):
       // a corrupt entry late in the archive must not leave a half-written
       // plugin on disk.
       const extracted = new Map<string, Buffer>();
-      let totalBytes = 0;
       for (const [rel, entry] of relative) {
-        const data = extractEntry(zip, entry, cdOffset);
-        extracted.set(rel, data);
-        totalBytes += data.length;
+        extracted.set(rel, extractEntry(zip, entry, cdOffset));
       }
-
-      await fs.mkdir(installRoot, { recursive: true, mode: 0o755 });
-      const rootStat = await fs.lstat(installRoot);
-      if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-        reject(500, 'plugin install directory is not a real directory');
-      }
-      const staging = path.join(installRoot, `.staging-${id}-${crypto.randomBytes(6).toString('hex')}`);
-      const backup = path.join(installRoot, `.backup-${id}-${crypto.randomBytes(6).toString('hex')}`);
-      try {
-        await fs.mkdir(staging, { mode: 0o755 });
-        for (const rel of [...extracted.keys()].sort()) {
-          const destination = path.join(staging, ...rel.split('/'));
-          // rel segments were validated; assert containment anyway.
-          if (!destination.startsWith(`${staging}${path.sep}`)) {
-            reject(400, `zip entry escapes the install directory: ${rel}`);
-          }
-          await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o755 });
-          await fs.writeFile(destination, extracted.get(rel)!, { flag: 'wx', mode: 0o644 });
-          await fs.chmod(destination, 0o644);
-        }
-        const receipt = {
-          plugin_id: id,
-          version,
-          install_method: options.installMethod ?? 'upload',
-          source_filename: options.sourceFilename || null,
-          source_url: options.sourceUrl || null,
-          ...(replace ? { previous_version: replace.currentVersion } : {}),
-          zip_sha256: crypto.createHash('sha256').update(zip).digest('hex'),
-          zip_bytes: zip.length,
-          file_count: extracted.size,
-          total_bytes: totalBytes,
-          installed_at: new Date().toISOString(),
-          loaded: false,
-        };
-        await fs.writeFile(path.join(staging, RECEIPT_NAME), `${JSON.stringify(receipt, null, 2)}\n`, {
-          flag: 'wx',
-          mode: 0o644,
-        });
-        if (!replace) {
-          if (await pathExists(target)) {
-            reject(409, `plugin '${id}' is already installed; update it with a newer-version package or remove it first`);
-          }
-          await fs.rename(staging, target);
-        } else {
-          // Swap via a backup sibling so a failed rename restores the
-          // previous version instead of leaving no plugin at all.
-          await fs.rename(target, backup);
-          try {
-            await fs.rename(staging, target);
-          } catch (error) {
-            await fs.rename(backup, target).catch(() => undefined);
-            throw error;
-          }
-          // A leftover .backup-* sibling is ignored by the loader scan;
-          // failing to remove it must not fail a completed update.
-          await fs.rm(backup, { recursive: true, force: true }).catch(() => undefined);
-        }
-      } catch (error) {
-        await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-        throw error;
-      }
-
-      const root = rootDirOf(deps);
-      const relativeTarget = path.relative(root, target);
-      const installDir = relativeTarget && !relativeTarget.startsWith('..') ? relativeTarget : target;
-      warnings.push(
-        'the plugin loader scans plugins-installed at bot start (bundled ids win conflicts, '
-        + 'the deny list applies); restart the bot/process or reload/enable the plugin to load it now',
-      );
-      if (replace) {
-        warnings.push(
-          'the new package plugin.json (including its "config") replaced the old one; '
-          + 'config files stored under the data directory are preserved',
-        );
-      }
-      return ok(
-        {
-          name: id,
-          plugin_id: id,
-          version,
-          ...(replace ? { previous_version: replace.currentVersion, updated: true } : { updated: false }),
-          repo: options.sourceUrl || '',
-          install_method: options.installMethod ?? 'upload',
-          installed: true,
-          loaded: false,
-          restart_required: true,
-          requires_restart: true,
-          install_dir: installDir,
-          file_count: extracted.size,
-          total_bytes: totalBytes,
-          zip_sha256: crypto.createHash('sha256').update(zip).digest('hex'),
-          warnings,
+      return landPluginFiles(deps, extracted, validated, {
+        ...options,
+        archive: {
+          sha256: crypto.createHash('sha256').update(zip).digest('hex'),
+          bytes: zip.length,
         },
-        replace
-          ? `plugin '${id}' updated ${replace.currentVersion} -> ${version} but NOT loaded; no plugin code was executed. `
-            + 'Restart the bot/process, or reload/enable it via the plugins API, to load the new version.'
-          : `plugin '${id}' installed but NOT loaded; no plugin code was executed. `
-            + 'Restart the bot/process, or reload/enable it via the plugins API, to load it — '
-            + 'on load it will run in-process with full plugin privileges.',
-        replace ? 200 : 201,
-      );
+      });
+    });
+  } catch (error) {
+    if (error instanceof InstallError) return err(error.status, error.message);
+    throw error;
+  }
+}
+
+/**
+ * Install a plugin from a validated file tree (controlled git clone).
+ * Same manifest/limits/conflict/landing rules as the zip pipeline;
+ * the caller owns transport safety and disabled-by-default persistence.
+ */
+export async function installPluginTree(
+  deps: PluginInstallDeps,
+  files: Map<string, Buffer>,
+  options: InstallPluginZipOptions = {},
+): Promise<Result> {
+  try {
+    return await withInstallLock(async () => {
+      const validated = validateTreeFiles(files, limitsOf(deps));
+      return landPluginFiles(deps, files, validated, options);
     });
   } catch (error) {
     if (error instanceof InstallError) return err(error.status, error.message);

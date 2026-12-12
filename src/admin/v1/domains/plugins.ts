@@ -66,9 +66,13 @@
  *   through the exact upload-install zip pipeline (`installPluginZip`):
  *   dangerous + confirmation (framework), nothing executed on install.
  *   `validate/repo` fetches + inspects the same way without installing.
- *   `install/git` stays degraded: cloning arbitrary repos would bypass
- *   the zip limits and add credential-helper/submodule SSRF surface;
- *   archive-zip install covers the legitimate cases.
+ *   `install/git` is a controlled shallow clone (see
+ *   plugin-git-install.ts): https only, no credentials, every DNS answer
+ *   public + IP-pinned via http.curloptResolve, redirects off, isolated
+ *   git config/env, hooks/submodules/LFS-smudge disabled, timeout and
+ *   clone-size caps, then the checkout lands through the exact zip
+ *   manifest/limit/conflict rules — disabled by default via a persisted
+ *   deny-list entry written before landing.
  * - There is no MohoBot plugin market/index, and AstrBot market plugins
  *   are Python (incompatible with MohoBot Node plugins), so market and
  *   market/categories return the real empty set with that reason, and
@@ -139,6 +143,10 @@ import {
 } from './plugin-install.js';
 import { FilesStoreError, validateUploadName } from './files-store.js';
 import { isPublicIp, type ImportUrlDeps, type ResolvedAddress } from '../../../knowledge/import.js';
+import {
+  installPluginFromGit,
+  type PluginGitInstallSeams,
+} from './plugin-git-install.js';
 
 export interface PluginsDeps {
   opts?: {
@@ -155,6 +163,8 @@ export interface PluginsDeps {
     unloadPlugin?: (pluginId: string) => Promise<boolean>;
     /** SSRF-guarded remote-zip fetch seams (tests); see fetchPluginZip. */
     pluginUrlFetch?: ImportUrlDeps;
+    /** Controlled git-clone seams (tests); see plugin-git-install.ts. */
+    pluginGitInstall?: PluginGitInstallSeams;
     /** Running MohoBot version override (tests); default package.json. */
     mohobotVersion?: string;
   };
@@ -190,6 +200,8 @@ export interface PluginsDeps {
   unloadPlugin?: (pluginId: string) => Promise<boolean>;
   /** SSRF-guarded remote-zip fetch seams (tests); see fetchPluginZip. */
   pluginUrlFetch?: ImportUrlDeps;
+  /** Controlled git-clone seams (tests); see plugin-git-install.ts. */
+  pluginGitInstall?: PluginGitInstallSeams;
   /** Running MohoBot version override (tests); default package.json. */
   mohobotVersion?: string;
 }
@@ -1009,11 +1021,6 @@ const SOURCES_DISABLED =
   'plugin sources are not supported: there is no MohoBot plugin market/index for a source to feed, '
   + 'so a stored source would never be fetched. Remote installs record source_url in the install '
   + 'receipt, and updates take an explicit zip URL';
-const GIT_DISABLED =
-  'git clone install is not supported: cloning arbitrary repositories would bypass the plugin zip '
-  + 'size/entry limits and add credential-helper, submodule, and SSRF surface. Use '
-  + 'POST /api/v1/plugins/install/github (GitHub archive zip) or POST /api/v1/plugins/install/url '
-  + 'with an https zip archive URL instead';
 const SOURCE_BIND_DISABLED =
   'binding a market source is not supported: no market or update checker consumes it. Remote '
   + 'installs record source_url in the install receipt, and updates take an explicit zip URL';
@@ -1324,6 +1331,96 @@ async function installRemote(ctx: V1Context, kind: 'url' | 'github'): Promise<Re
   return installPluginZip(installDepsOf(deps), fetched.zip, {
     sourceUrl: fetched.finalUrl,
     installMethod: fetched.method,
+  });
+}
+
+/**
+ * Git install is serialized so the deny-list read-modify-write below
+ * cannot clobber a concurrent git install's disabled-by-default entry.
+ */
+let gitInstallChain: Promise<unknown> = Promise.resolve();
+function withGitInstallLock<T>(work: () => Promise<T>): Promise<T> {
+  const run = gitInstallChain.then(work, work);
+  gitInstallChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/** Current persisted deny list, read strictly (errors propagate). */
+async function persistedDenyList(store: ConfigDomainStore): Promise<string[]> {
+  const system = await store.getSystemConfig();
+  const plugins = rec(rec(system['mohobot'])['plugins']);
+  return Array.isArray(plugins['deny'])
+    ? plugins['deny'].filter((x): x is string => typeof x === 'string')
+    : [];
+}
+
+/**
+ * Controlled git-clone install (plugin-git-install.ts). The deny entry
+ * is persisted before the plugin lands, so it is disabled by default
+ * across restarts and reloads; without a config store that guarantee
+ * cannot be made and the install is refused up front. The live
+ * capability, when wired, also marks it denied in running bots.
+ */
+async function installGit(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const store = configStoreOf(deps);
+  if (!store) {
+    return err(
+      409,
+      'git plugin install unavailable: config store (storage) is not wired, so the '
+      + 'disabled-by-default deny entry cannot be persisted; use upload, '
+      + 'POST /api/v1/plugins/install/url, or POST /api/v1/plugins/install/github instead',
+    );
+  }
+  const principal = (ctx as { principal?: unknown }).principal;
+  return withGitInstallLock(async () => {
+    const result = await installPluginFromGit(
+      { ...installDepsOf(deps), pluginGitInstall: deps.pluginGitInstall ?? deps.opts?.pluginGitInstall },
+      bodyOf(ctx),
+      {
+        ensureDisabled: async (pluginId) => {
+          const deny = await persistedDenyList(store);
+          if (deny.includes(pluginId)) return async () => undefined;
+          await store.updateSystemConfig(
+            { mohobot: { plugins: { deny: [...deny, pluginId] } } },
+            principal,
+          );
+          return async () => {
+            const current = await persistedDenyList(store);
+            await store.updateSystemConfig(
+              { mohobot: { plugins: { deny: current.filter((x) => x !== pluginId) } } },
+              principal,
+            );
+          };
+        },
+      },
+    );
+    if (result.status >= 400) return result;
+    const body = rec(result.body);
+    const data = rec(body['data']);
+    const pluginId = str(data['plugin_id']);
+    const setEnabledCap = setEnabledCapOf(deps);
+    let liveDisabled = false;
+    let liveError: string | undefined;
+    if (setEnabledCap && pluginId) {
+      try {
+        liveDisabled = await setEnabledCap(pluginId, false);
+        if (!liveDisabled) liveError = 'live disable returned false';
+      } catch (error) {
+        liveError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    return {
+      status: result.status,
+      body: {
+        ...body,
+        data: {
+          ...data,
+          live_disabled: liveDisabled,
+          ...(liveError ? { live_disable_error: liveError } : {}),
+        },
+      },
+    };
   });
 }
 
@@ -1978,11 +2075,11 @@ export const routes: V1Route[] = [
     method: 'POST', path: '/api/v1/plugins/install/github', action: 'v1.plugins.install.github', ...writeDangerous, status: 'real',
     handler: (ctx: V1Context) => installRemote(ctx, 'github'),
   }),
-  // Degraded by decision: git clone would bypass the zip limits and add
-  // credential-helper/submodule SSRF surface; archive-zip install covers it.
+  // Controlled shallow clone: https-only, SSRF-pinned, isolated git,
+  // zip-rule landing, disabled by default (plugin-git-install.ts).
   defineRoute({
-    method: 'POST', path: '/api/v1/plugins/install/git', action: 'v1.plugins.install.git', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, GIT_DISABLED),
+    method: 'POST', path: '/api/v1/plugins/install/git', action: 'v1.plugins.install.git', ...writeDangerous, status: 'real',
+    handler: (ctx: V1Context) => installGit(ctx),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/plugins/install/url', action: 'v1.plugins.install.url', ...writeDangerous, status: 'real',

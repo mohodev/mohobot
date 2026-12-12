@@ -290,12 +290,15 @@ describe('v1 plugins domain', () => {
       permission: 'plugins.write', risk: 'dangerous', confirmation: true, status: 'real',
     });
     expect(route('POST', '/api/v1/plugins/install/github')).toMatchObject({ status: 'real' });
+    expect(route('POST', '/api/v1/plugins/install/git')).toMatchObject({
+      permission: 'plugins.write', risk: 'dangerous', confirmation: true, status: 'real',
+    });
     expect(route('POST', '/api/v1/plugins/{plugin_id}/update')).toMatchObject({
       risk: 'dangerous', confirmation: true, status: 'real',
     });
-    // Exactly these six stay degraded, each with an explicit blocker.
-    // (log-level flipped real: persisted mohobot.plugins.logLevels +
-    // live logger-registry gate; ratchet 45 -> 44 on regen.)
+    // Exactly these five stay degraded, each with an explicit blocker.
+    // (install/git flipped real: controlled shallow clone landing
+    // disabled by default; see plugin-git-install.test.ts.)
     const degraded = (routes as unknown as Rec[])
       .filter((r) => r.status === 'degraded')
       .map((r) => `${r.method} ${r.path}`)
@@ -304,7 +307,6 @@ describe('v1 plugins domain', () => {
       'DELETE /api/v1/plugin-sources/by-id',
       'DELETE /api/v1/plugin-sources/{source_id}',
       'POST /api/v1/plugin-sources',
-      'POST /api/v1/plugins/install/git',
       'POST /api/v1/plugins/{plugin_id}/source',
       'PUT /api/v1/plugin-sources',
     ]);
@@ -711,11 +713,13 @@ describe('v1 plugins domain: market / remote install / update / version / config
       expect(res.status, `${method} ${pathName}`).toBe(409);
       expect(res.body.message).toContain('never be fetched');
     }
+    // Git install is real but https-only: ssh locators are refused
+    // before any clone (full coverage in plugin-git-install.test.ts).
     const git = await call('POST', '/api/v1/plugins/install/git', {
-      deps, body: { repository: 'https://example.com/a.git' },
+      deps, body: { repository: 'git@github.com:acme/demo.git' },
     });
-    expect(git.status).toBe(409);
-    expect(git.body.message).toContain('git clone install is not supported');
+    expect(git.status).toBe(400);
+    expect(git.body.message).toContain('https');
     const bind = await call('POST', '/api/v1/plugins/{plugin_id}/source', {
       deps, params: { plugin_id: 'ping' }, body: { source_id: 'x' },
     });
