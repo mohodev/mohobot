@@ -98,26 +98,40 @@ describe('v1 chat domain registration', () => {
     });
   });
 
-  it('run paths are real; remaining degraded paths are explicit 501, never fake ok', async () => {
+  it('run/ws/workspace paths are real; live-chat stays explicit 501, never fake ok', async () => {
     expect(route('GET', '/api/v1/chat/runs/{run_id}/stream')).toMatchObject({
       status: 'real', transport: 'sse',
     });
     expect(route('POST', '/api/v1/chat')).toMatchObject({ status: 'real', transport: 'sse' });
     expect(route('POST', '/api/v1/chat/transcriptions')).toMatchObject({ status: 'real' });
     expect(route('GET', '/api/v1/chat/configs')).toMatchObject({ status: 'real' });
-    for (const [method, routePath] of [
-      ['GET', '/api/v1/chat/ws'],
-      ['GET', '/api/v1/live-chat/ws'],
-      ['GET', '/api/v1/unified-chat/ws'],
-      ['GET', '/api/v1/chat/projects/{project_id}/workspace/files'],
-      ['GET', '/api/v1/chat/projects/{project_id}/workspace/file'],
-      ['GET', '/api/v1/chat/projects/{project_id}/workspace/file/download'],
-    ] as const) {
-      expect(route(method, routePath)).toMatchObject({ status: 'degraded' });
-      const res = await call(method, routePath, {
-        params: { session_id: 'x', message_id: '1', thread_id: 't', run_id: 'r', project_id: 'p' },
+    // live-chat/ws stays degraded (no realtime voice pipeline) and
+    // 501s explicitly; chat/unified websockets and workspace files
+    // are real now (chat-ws.test.ts / chat-workspace.test.ts cover
+    // the behaviour). A plain-HTTP hit on a ws route is a 426, and an
+    // unknown project workspace is a 404 -- never a fake ok.
+    expect(route('GET', '/api/v1/live-chat/ws')).toMatchObject({ status: 'degraded', transport: 'ws' });
+    const live = await call('GET', '/api/v1/live-chat/ws');
+    expect(live.status).toBe(501);
+    expect(live.body.status).toBe('error');
+    for (const routePath of ['/api/v1/chat/ws', '/api/v1/unified-chat/ws']) {
+      expect(route('GET', routePath)).toMatchObject({ status: 'real', transport: 'ws' });
+      expect(route('GET', routePath).wsHandler).toBeTypeOf('function');
+      const res = await call('GET', routePath);
+      expect(res.status, routePath).toBe(426);
+      expect(res.body.status).toBe('error');
+    }
+    for (const routePath of [
+      '/api/v1/chat/projects/{project_id}/workspace/files',
+      '/api/v1/chat/projects/{project_id}/workspace/file',
+      '/api/v1/chat/projects/{project_id}/workspace/file/download',
+    ]) {
+      expect(route('GET', routePath)).toMatchObject({ status: 'real' });
+      const res = await call('GET', routePath, {
+        params: { project_id: 'missing' },
+        query: { path: 'a.txt' },
       });
-      expect(res.status, `${method} ${routePath}`).toBe(501);
+      expect(res.status, routePath).toBe(404);
       expect(res.body.status).toBe('error');
     }
     // Configs are real via deps.chatConfigs; unwired is an explicit 501.

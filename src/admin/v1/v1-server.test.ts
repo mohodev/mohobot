@@ -165,31 +165,57 @@ describe('v1 framework dispatch (AdminServer)', () => {
     expect(r.status).toBe(403);
   });
 
-  it('refuses websocket upgrades without a handler (auth first)', async () => {
-    const upgrade = (token?: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+  it('chat websocket upgrade: auth first, query tokens refused, header/subprotocol accepted', async () => {
+    const upgrade = (options: {
+      token?: string; queryToken?: string; protocol?: string; pathname?: string;
+    } = {}) => new Promise<{ status: number; body: string; protocol?: string }>((resolve, reject) => {
+      const pathname = options.pathname ?? '/api/v1/chat/ws';
       const request = http.request({
         host: '127.0.0.1',
         port: server.port,
-        path: '/api/v1/chat/ws',
+        path: options.queryToken ? `${pathname}?token=${options.queryToken}` : pathname,
         headers: {
           connection: 'Upgrade',
           upgrade: 'websocket',
           'sec-websocket-key': crypto.randomBytes(16).toString('base64'),
           'sec-websocket-version': '13',
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
+          ...(options.protocol ? { 'sec-websocket-protocol': options.protocol } : {}),
         },
       }, (res) => {
         let body = '';
         res.on('data', (chunk) => { body += chunk; });
         res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
       });
+      request.on('upgrade', (res, socket) => {
+        resolve({
+          status: res.statusCode ?? 0,
+          body: '',
+          protocol: res.headers['sec-websocket-protocol'],
+        });
+        socket.destroy();
+      });
       request.on('error', reject);
       request.end();
     });
+    // No credentials: refused before any handler runs.
     expect((await upgrade()).status).toBe(401);
     const token = await adminToken();
-    const refused = await upgrade(token);
-    expect(refused.status).toBe(501);
-    expect(JSON.parse(refused.body)).toMatchObject({ status: 'error', data: {} });
+    // Query-string tokens are never accepted (they would land in logs).
+    expect((await upgrade({ queryToken: token })).status).toBe(401);
+    // Authorization header and mohobot.bearer subprotocol both upgrade;
+    // the subprotocol is echoed for browser handshake compliance.
+    expect((await upgrade({ token })).status).toBe(101);
+    const viaProtocol = await upgrade({
+      pathname: '/api/v1/unified-chat/ws',
+      protocol: `mohobot.bearer.${token}`,
+    });
+    expect(viaProtocol.status).toBe(101);
+    expect(viaProtocol.protocol).toBe(`mohobot.bearer.${token}`);
+    // live-chat has no wsHandler (no realtime voice pipeline): explicit
+    // 501 envelope after auth, never a fake upgrade.
+    const live = await upgrade({ token, pathname: '/api/v1/live-chat/ws' });
+    expect(live.status).toBe(501);
+    expect(JSON.parse(live.body)).toMatchObject({ status: 'error', data: {} });
   });
 });

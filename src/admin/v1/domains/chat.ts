@@ -19,16 +19,20 @@
  * Transcriptions are real against a configured OpenAI-compatible
  * speech_to_text provider (providers domain store); with none
  * configured they fail explicitly instead of faking a transcript.
- * Still degraded (explicit 501, never fake success): chat websockets
- * and project workspace files; see the route comments for the exact
- * blockers. debug-chat.ts bypasses the pipeline and is not used here.
+ * Chat websockets are real (chat-ws.ts): chat/ws and unified-chat/ws
+ * dispatch send/stop frames onto the same run handlers as the SSE
+ * routes, with framework header/subprotocol auth (never a query
+ * token). Project workspace files are real (chat-workspace.ts):
+ * read-only listing/preview/download from a managed directory under
+ * DATA_DIR with traversal/symlink containment. Still degraded
+ * (explicit 501, never fake success): live-chat/ws, which needs a
+ * realtime voice pipeline (streaming STT/TTS + VAD) that does not
+ * exist; no dashboard code opens it (liveWebSocketUrl has no caller).
  * Audio transcription is real: POST /chat/transcriptions resolves the
  * requested (or first enabled) speech_to_text provider from
  * <DATA_DIR>/config.json and calls {api_base}/audio/transcriptions;
  * no usable STT provider is an explicit 422, never fake text.
- * Still degraded (explicit 501, never fake success): chat websockets,
- * project workspace files, chat configs (unless deps.chatConfigs is
- * wired). debug-chat.ts bypasses the pipeline and is not used here.
+ * debug-chat.ts bypasses the pipeline and is not used here.
  *
  * Ownership: sessions/projects/threads are scoped to the authenticated
  * principal (creator). Without a principal (local/dev wiring) the creator
@@ -47,6 +51,10 @@ import {
   activeRunsForSession, regenerateChatMessage, resumeChatRun, sendChatMessage,
   sendThreadMessage, stopChatSession,
 } from './chat-runs.js';
+import { chatWebSocketHttpHandler, handleChatWebSocket } from './chat-ws.js';
+import {
+  downloadProjectWorkspaceFile, getProjectWorkspaceFile, listProjectWorkspaceFiles,
+} from './chat-workspace.js';
 import {
   ProviderSelectionError, loadConfiguredProviders, resolveCapabilityEndpoint,
 } from '../../../ai/configured-providers.js';
@@ -403,8 +411,8 @@ async function deleteThread(ctx: V1Context): Promise<Result> {
 
 /* ---------------- transcriptions / configs ---------------- */
 
-const RUNS_PENDING =
-  'chat websockets are not available yet; use the SSE chat runs (POST /api/v1/chat)';
+const LIVE_CHAT_PENDING =
+  'live voice chat is not available in the MohoBot backend (no realtime STT/TTS/VAD pipeline); use text chat over SSE or websocket';
 
 interface TranscriptionFile {
   name?: string;
@@ -517,30 +525,36 @@ export const routes: V1Route[] = [
     status: 'real', transport: 'multipart',
     handler: (ctx: V1Context) => transcribeAudio(ctx),
   }),
-  // Degraded, blockers: the v1 transport has no wsHandler wired for the
-  // AstrBot chat socket protocol (frame shapes, run resume and stop
-  // semantics over one socket), and the frontend's live path is the SSE
-  // runs above. Faking an upgrade that drops messages would be worse
-  // than the explicit 501. live-chat additionally needs a realtime
-  // audio pipeline (streaming STT/TTS + VAD) that does not exist yet;
-  // unified-chat needs the multi-platform UMO routing protocol mapped.
+  // Real websockets (chat-ws.ts): the dashboard's websocket transport
+  // mode opens unified-chat/ws and sends {ct:'chat',t:'send'} frames;
+  // chat/ws is the same channel for generated-client consumers. Both
+  // dispatch onto sendChatMessage/stopChatSession, so run events,
+  // persistence and stop semantics are identical to SSE. Auth is the
+  // framework upgrade chain (Authorization header or
+  // mohobot.bearer.<token> subprotocol, never a query token); a plain
+  // HTTP hit gets an explicit 426 from the handler.
+  // live-chat stays degraded: it needs a realtime audio pipeline
+  // (streaming STT/TTS + VAD) that does not exist, and no dashboard
+  // code opens it. The explicit 501 is the honest surface.
   defineRoute({
     method: 'GET', path: '/api/v1/chat/ws', action: 'v1.chat.ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'ws',
-    handler: async () => err(501, RUNS_PENDING),
+    status: 'real', transport: 'ws',
+    handler: (ctx: V1Context) => chatWebSocketHttpHandler(),
+    wsHandler: handleChatWebSocket,
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/live-chat/ws', action: 'v1.chat.live-ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
     status: 'degraded', transport: 'ws',
-    handler: async () => err(501, 'live voice chat is not available in the MohoBot backend'),
+    handler: async () => err(501, LIVE_CHAT_PENDING),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/unified-chat/ws', action: 'v1.chat.unified-ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'ws',
-    handler: async () => err(501, RUNS_PENDING),
+    status: 'real', transport: 'ws',
+    handler: (ctx: V1Context) => chatWebSocketHttpHandler(),
+    wsHandler: handleChatWebSocket,
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/chat/sessions', action: 'v1.chat.sessions.list', ...read,
@@ -648,32 +662,33 @@ export const routes: V1Route[] = [
     action: 'v1.chat.projects.sessions', ...read,
     handler: (ctx: V1Context) => listProjectSessions(ctx),
   }),
-  // Degraded, blockers: no workspace directory is materialised for a
-  // project (workspace_type/path are stored metadata only), and the
-  // files domain has no project association or directory-tree/path
-  // semantics to map onto safely -- listing a principal's uploads as a
-  // project workspace would fake the semantics, and reading a custom
-  // workspace_path off disk needs a sandbox/containment design first.
+  // Real workspace files (chat-workspace.ts): read-only list/preview/
+  // download from a managed directory under DATA_DIR
+  // (chat/workspaces/projects|/sessions/<id>), materialised on first
+  // access, with traversal/symlink containment and text/size caps.
+  // A custom workspace_path outside that managed tree is an explicit
+  // 422, never an arbitrary host read. No write route exists in the
+  // AstrBot surface and the panel is read-only, so none is invented.
   defineRoute({
     method: 'GET', path: '/api/v1/chat/projects/{project_id}/workspace/files',
     action: 'v1.chat.projects.workspace.files',
     permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: async () => err(501, 'project workspace files are not available yet (no workspace directory is materialised)'),
+    status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => listProjectWorkspaceFiles(ctx),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/chat/projects/{project_id}/workspace/file',
     action: 'v1.chat.projects.workspace.file',
     permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: async () => err(501, 'project workspace files are not available yet (no workspace directory is materialised)'),
+    status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => getProjectWorkspaceFile(ctx),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/chat/projects/{project_id}/workspace/file/download',
     action: 'v1.chat.projects.workspace.download',
     permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'binary',
-    handler: async () => err(501, 'project workspace files are not available yet (no workspace directory is materialised)'),
+    status: 'real', transport: 'binary',
+    handler: (ctx: V1Context) => downloadProjectWorkspaceFile(ctx),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/chat/projects/{project_id}/sessions/{session_id}',
