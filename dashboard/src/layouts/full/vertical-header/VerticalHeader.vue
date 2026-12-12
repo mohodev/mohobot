@@ -24,7 +24,7 @@ import { useLanguageSwitcher } from "@/i18n/composables";
 import type { Locale } from "@/i18n/types";
 import { authApi } from "@/api/v1";
 import { accountUpdateOutcome } from "@/utils/authFlow.mjs";
-import { mohoApi } from "@/api/moho";
+import { mohoV1 } from "@/api/moho-v1";
 
 enableKatex();
 enableMermaid();
@@ -238,10 +238,10 @@ function resetRestartFeedbackState() {
 }
 
 // MohoBot has no start-time endpoint: restart detection probes liveness
-// (GET /api/status) instead. Returns true while the backend answers.
+// (GET /api/v1/bots) instead. Returns true while the backend answers.
 async function fetchMohoBackendAlive() {
   try {
-    await mohoApi.runtimeStatus();
+    await mohoV1.runtimeStatus();
     return true;
   } catch (_error) {
     return false;

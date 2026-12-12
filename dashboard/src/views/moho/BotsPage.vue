@@ -154,6 +154,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { confirmed, mohoApi } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 import { pageErrorMessage } from '@/utils/mohoPages.mjs';
 import {
   formatEpoch,
@@ -228,7 +229,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const res = await mohoApi.botsList();
+    const res = await mohoV1.botsList();
     const d = (res.data ?? {}) as Record<string, unknown>;
     bots.value = Array.isArray(d.bots) ? (d.bots as BotRow[]) : [];
   } catch (e) {
@@ -269,9 +270,9 @@ async function reloadPlugin(plugin: Record<string, unknown>) {
     await confirmed(
       `重载插件 ${pluginId}`,
       'POST',
-      `/api/bots/${encodeURIComponent(botId)}/plugins/${encodeURIComponent(pluginId)}/reload`,
+      `/api/v1/plugins/${encodeURIComponent(pluginId)}/reload`,
       {},
-      (h) => mohoApi.pluginReload({ path: { botId, pluginId }, headers: h }),
+      (h) => mohoV1.pluginReload({ path: { pluginId }, headers: h }),
     );
     notice.value = '插件已重载。';
     await showPlugins({ id: botId } as BotRow);
@@ -286,9 +287,9 @@ async function restart(bot: BotRow) {
     await confirmed(
       `重启机器人 ${bot.id}`,
       'POST',
-      `/api/bots/${encodeURIComponent(bot.id)}/restart`,
+      `/api/v1/bots/${encodeURIComponent(bot.id)}/restart`,
       {},
-      (h) => mohoApi.runtimeRestart({ path: { botId: bot.id }, headers: h }),
+      (h) => mohoV1.botRestart({ path: { botId: bot.id }, headers: h }),
     );
     notice.value = '机器人重启请求已发送。';
     await load();

@@ -152,7 +152,7 @@ onMounted(async () => {
       fetchWithAuth(
         `/api/v1/chat/views/${encodeURIComponent(String(props.part.id))}`,
       ),
-      fetchWithAuth("/api/plugin/page/bridge-sdk.js"),
+      fetchWithAuth("/api/v1/plugins/page-bridge-sdk.js"),
     ]);
     if (!response.ok) throw new Error("View unavailable.");
     if (!bridgeResponse.ok) throw new Error("View bridge unavailable.");

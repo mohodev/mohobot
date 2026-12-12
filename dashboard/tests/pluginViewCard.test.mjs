@@ -112,7 +112,7 @@ for (const authorized of [true, false]) {
     await mount();
     assert.deepEqual(
       requests.map(({ url }) => url),
-      ["/api/v1/chat/views/test-view", "/api/plugin/page/bridge-sdk.js"],
+      ["/api/v1/chat/views/test-view", "/api/v1/plugins/page-bridge-sdk.js"],
     );
     for (const request of requests) {
       assert.equal(

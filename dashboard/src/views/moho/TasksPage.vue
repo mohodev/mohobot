@@ -73,6 +73,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { confirmed, mohoApi } from '@/api/moho';
+import { futureScheduleBody, mohoV1 } from '@/api/moho-v1';
 
 interface TaskRow {
   id: string; name?: string; kind?: string; state?: string; createdAt?: number;
@@ -135,7 +136,7 @@ async function loadAll() {
   loading.value = true;
   error.value = '';
   try {
-    const [t, f] = await Promise.all([mohoApi.tasksRead({ query: { limit: 200 } as never }), mohoApi.futureTasksList({ query: { limit: 200 } })]);
+    const [t, f] = await Promise.all([mohoV1.tasksRead(), mohoV1.futureTasksList()]);
     const td = (t.data ?? {}) as Record<string, unknown>;
     const fd = (f.data ?? {}) as Record<string, unknown>;
     const page = td.tasks;
@@ -151,13 +152,20 @@ async function loadAll() {
 
 async function control(task: TaskRow, action: 'pause' | 'resume' | 'run') {
   const label = action === 'pause' ? '暂停' : action === 'resume' ? '恢复' : '运行';
-  const fn = action === 'pause' ? mohoApi.tasksControlPause : action === 'resume' ? mohoApi.tasksControlResume : mohoApi.tasksControlRun;
+  // v1 cron/jobs：run 走 POST .../run，pause/resume 走 PATCH enabled
+  //（后端 interval 分支直达 taskControl.pause/resume）。confirmation
+  // nonce 绑定实际 method/path/body，人工输入「确认」流程不变。
+  const jobPath = `/api/v1/cron/jobs/${encodeURIComponent(`interval:${task.id}`)}`;
+  const method = action === 'run' ? 'POST' : 'PATCH';
+  const path = action === 'run' ? `${jobPath}/run` : jobPath;
+  const body = action === 'run' ? {} : { enabled: action === 'resume' };
+  const fn = action === 'pause' ? mohoV1.tasksControlPause : action === 'resume' ? mohoV1.tasksControlResume : mohoV1.tasksControlRun;
   try {
     await confirmed(
       `${label}任务 ${task.name ?? task.id}`,
-      'POST',
-      `/api/tasks/${encodeURIComponent(task.id)}/${action}`,
-      {},
+      method,
+      path,
+      body,
       (h) => fn({ path: { taskId: task.id }, headers: h }),
     );
     notice.value = `已${label}任务。`;
@@ -185,12 +193,14 @@ async function submitSchedule() {
   if (form.maxRetries !== undefined) request.maxRetries = form.maxRetries;
   submitting.value = true;
   try {
+    // 旧 future/schedule -> v1 cron/jobs run_once；nonce 绑定变换后的 body
+    const body = futureScheduleBody(request);
     await confirmed(
       `调度未来任务 ${form.type}`,
       'POST',
-      '/api/tasks/future/schedule',
-      request,
-      (h) => mohoApi.futureTasksSchedule({ body: request, headers: h }),
+      '/api/v1/cron/jobs',
+      body,
+      (h) => mohoV1.futureTasksSchedule({ body, headers: h }),
     );
     notice.value = '未来任务已调度。';
     scheduleDialog.value = false;

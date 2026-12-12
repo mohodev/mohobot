@@ -1,5 +1,6 @@
-// MohoBot 专属页的 /api/v1/moho/* 客户端（旧 /api 退场第一批，见
-// docs/OLD_API_RETIREMENT.md）。
+// MohoBot 专属页的 v1 客户端（旧 /api 退场第一、二批，见
+// docs/OLD_API_RETIREMENT.md）：第一批 /api/v1/moho/* 专属域，
+// 第二批 B 类已有 v1 等价（logs/bots/plugins/cron/conversations）。
 //
 // 形状适配只在本层做：后端返回 v1 envelope { status:'ok', data:{...} }，
 // 这里摊平成旧 generated client 的 { data: { ok:true, ...payload } }，
@@ -7,10 +8,22 @@
 // mohoApi.*（@hey-api 生成）保持一致：({ query, body, headers, path })。
 //
 // confirmation 路由仍走 moho.ts 的 confirmed() 人工输入“确认”流程，
-// 只是目标路径换成 /api/v1/moho/*（nonce 由 POST /api/confirmations
+// 只是目标路径换成 v1 路径（nonce 由 POST /api/confirmations
 // 发行、绑定 v1 路由；http.ts 的自动补 nonce 见到已有 header 会跳过，
 // 不会绕过人工确认）。
-import { httpClient } from './http';
+import { fetchWithAuth, httpClient } from './http';
+import {
+  botRows,
+  conversationRow,
+  futureTaskRow,
+  intervalTaskRow,
+  logsHistoryData,
+  normalizeLogEntry,
+  parseSseFrames,
+  runtimeStatusData,
+} from './mohoV1Adapters.mjs';
+
+export { futureScheduleBody } from './mohoV1Adapters.mjs';
 
 export interface MohoV1CallOptions {
   query?: Record<string, unknown>;
@@ -23,11 +36,11 @@ export interface MohoV1Response {
   data: Record<string, unknown> & { ok: boolean };
 }
 
-async function call(
-  method: 'GET' | 'POST' | 'DELETE',
+async function rawCall(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   url: string,
   options: MohoV1CallOptions = {},
-): Promise<MohoV1Response> {
+): Promise<{ ok: boolean; data: Record<string, unknown> }> {
   const res = await httpClient.request({
     method,
     url,
@@ -41,7 +54,27 @@ async function call(
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)
       : {};
-  return { data: { ok: envelope.status === 'ok', ...fields } };
+  return { ok: envelope.status === 'ok', data: fields };
+}
+
+async function call(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  url: string,
+  options: MohoV1CallOptions = {},
+): Promise<MohoV1Response> {
+  const { ok, data } = await rawCall(method, url, options);
+  return { data: { ok, ...data } };
+}
+
+/** 形状适配后返回：adapt 把 v1 data 翻成页面读的旧字段。 */
+async function adapted(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  url: string,
+  options: MohoV1CallOptions,
+  adapt: (data: Record<string, unknown>) => Record<string, unknown>,
+): Promise<MohoV1Response> {
+  const { ok, data } = await rawCall(method, url, options);
+  return { data: { ok, ...adapt(data) } };
 }
 
 const enc = encodeURIComponent;
@@ -84,4 +117,144 @@ export const mohoV1 = {
     call('POST', '/api/v1/moho/memory/jargon/approve', options),
   jargonReject: (options?: MohoV1CallOptions) =>
     call('POST', '/api/v1/moho/memory/jargon/reject', options),
+
+  // ---- 第二批 B 类：已有 v1 等价 ----
+  // ConsolePage：GET /api/v1/logs/history（after 为 seq，非 ts）
+  logsHistory: (options?: MohoV1CallOptions) =>
+    adapted('GET', '/api/v1/logs/history', options ?? {}, (data) =>
+      logsHistoryData(data) as unknown as Record<string, unknown>,
+    ),
+  // BotsPage / runtimeStatus 四处：GET /api/v1/bots
+  botsList: (options?: MohoV1CallOptions) =>
+    adapted('GET', '/api/v1/bots', options ?? {}, (data) => ({ bots: botRows(data) })),
+  runtimeStatus: (options?: MohoV1CallOptions) =>
+    adapted('GET', '/api/v1/bots', options ?? {}, (data) =>
+      runtimeStatusData(data) as unknown as Record<string, unknown>,
+    ),
+  // confirmation 写：页面 confirmed() 人工输入「确认」后带 nonce 调用，
+  // http.ts 自动补 nonce 见到已有 header 跳过，不绕过人工确认。
+  botRestart: (options: MohoV1CallOptions) =>
+    call('POST', `/api/v1/bots/${enc(options.path?.botId ?? '')}/restart`, {
+      ...options,
+      body: options.body ?? {},
+    }),
+  // 旧 per-bot reload -> v1 全局 reload（所有加载该插件的 bot 一并重载）
+  pluginReload: (options: MohoV1CallOptions) =>
+    call('POST', `/api/v1/plugins/${enc(options.path?.pluginId ?? '')}/reload`, {
+      ...options,
+      body: options.body ?? {},
+    }),
+  // TasksPage：interval 任务与 future 任务都走 cron/jobs
+  tasksRead: (options?: MohoV1CallOptions) =>
+    adapted('GET', '/api/v1/cron/jobs', { ...options, query: { type: 'interval' } }, (data) => ({
+      tasks: {
+        items: (Array.isArray(data.items) ? data.items : []).map((job) =>
+          intervalTaskRow(job as Record<string, unknown>),
+        ),
+      },
+    })),
+  tasksControlRun: (options: MohoV1CallOptions) =>
+    call('POST', `/api/v1/cron/jobs/${enc(`interval:${options.path?.taskId ?? ''}`)}/run`, {
+      ...options,
+      body: options.body ?? {},
+    }),
+  // interval 的 PATCH enabled 后端直达 taskControl.pause/resume，等价旧 pause/resume
+  tasksControlPause: (options: MohoV1CallOptions) =>
+    call('PATCH', `/api/v1/cron/jobs/${enc(`interval:${options.path?.taskId ?? ''}`)}`, {
+      ...options,
+      body: { enabled: false },
+    }),
+  tasksControlResume: (options: MohoV1CallOptions) =>
+    call('PATCH', `/api/v1/cron/jobs/${enc(`interval:${options.path?.taskId ?? ''}`)}`, {
+      ...options,
+      body: { enabled: true },
+    }),
+  futureTasksList: (options?: MohoV1CallOptions) =>
+    adapted('GET', '/api/v1/cron/jobs', { ...options, query: { type: 'future' } }, (data) => ({
+      tasks: (Array.isArray(data.items) ? data.items : []).map((job) =>
+        futureTaskRow(job as Record<string, unknown>),
+      ),
+    })),
+  // body 须先经 futureScheduleBody() 变换（nonce 绑定变换后的 body）
+  futureTasksSchedule: (options: MohoV1CallOptions) =>
+    call('POST', '/api/v1/cron/jobs', options),
+  // SessionsPage 会话 tab：GET/DELETE /api/v1/conversations
+  opsSessionsRead: (options?: MohoV1CallOptions) => {
+    const limit = Number(options?.query?.limit) || 50;
+    return adapted(
+      'GET',
+      '/api/v1/conversations',
+      { ...options, query: { page: 1, page_size: Math.min(limit, 100) } },
+      (data) => ({
+        sessions: {
+          items: (Array.isArray(data.conversations) ? data.conversations : []).map((conv) =>
+            conversationRow(conv as Record<string, unknown>),
+          ),
+        },
+      }),
+    );
+  },
+  // body 须为 { user_id }（后端 requireRef 读 body，nonce 同绑此 body）
+  opsSessionsDelete: (options: MohoV1CallOptions) =>
+    call('DELETE', `/api/v1/conversations/${enc(options.path?.sessionKey ?? '')}`, options),
 };
+
+export interface MohoLogEntry {
+  id?: number;
+  seq?: number;
+  ts?: number;
+  level: string;
+  component?: string;
+  msg: string;
+  message: string;
+  [key: string]: unknown;
+}
+
+/**
+ * GET /api/v1/logs/live SSE 订阅（ConsolePage 自动刷新）。
+ * EventSource 不能带 Authorization 头，走 fetchWithAuth + ReadableStream
+ * 手工解析帧；after 为 seq 游标，断开/出错经 onError 交页面降级轮询。
+ * 返回 close() 取消订阅。
+ */
+export function logsLive(
+  query: { level?: string; component?: string; after?: number },
+  onEntry: (entry: MohoLogEntry) => void,
+  onError: (error: unknown) => void,
+): () => void {
+  const controller = new AbortController();
+  const params = new URLSearchParams();
+  if (query.level) params.set('level', query.level);
+  if (query.component) params.set('component', query.component);
+  if (query.after !== undefined) params.set('after', String(query.after));
+  const url = `/api/v1/logs/live${params.size ? `?${params}` : ''}`;
+  void (async () => {
+    try {
+      const res = await fetchWithAuth(url, {
+        headers: { Accept: 'text/event-stream' },
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) throw new Error(`logs/live ${res.status}`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parsed = parseSseFrames(buffer);
+        buffer = parsed.rest;
+        for (const frame of parsed.frames) {
+          try {
+            onEntry(normalizeLogEntry(JSON.parse(frame.data)) as MohoLogEntry);
+          } catch {
+            // 单帧损坏不中断订阅
+          }
+        }
+      }
+      if (!controller.signal.aborted) onError(new Error('logs/live stream ended'));
+    } catch (error) {
+      if (!controller.signal.aborted) onError(error);
+    }
+  })();
+  return () => controller.abort();
+}
