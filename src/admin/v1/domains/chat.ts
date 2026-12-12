@@ -10,12 +10,13 @@
  * legacy bare array otherwise; detail `{session,history,threads,project,
  * active_runs,page,page_size,total,has_more}` with page 1 = newest chunk.
  *
- * Degraded (explicit 501, never fake success): sending a chat message,
- * run stream resume, regenerate, stop, thread message send, audio
+ * Streaming runs are real (chat-runs.ts): send / run-stream resume /
+ * stop / regenerate / thread send execute through the formal pipeline
+ * via the injected chat runner, and `active_runs` lists live runs.
+ * Still degraded (explicit 501, never fake success): audio
  * transcription, chat websockets, project workspace files, chat configs
- * (unless deps.chatConfigs is wired). The streaming-runs package owns
- * those; debug-chat.ts bypasses the pipeline and is not used here.
- * `active_runs` is therefore always `[]` until that package lands.
+ * (unless deps.chatConfigs is wired). debug-chat.ts bypasses the
+ * pipeline and is not used here.
  *
  * Ownership: sessions/projects/threads are scoped to the authenticated
  * principal (creator). Without a principal (local/dev wiring) the creator
@@ -24,9 +25,13 @@
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import {
   ChatStoreError, bodyOf, depsOf, err, intOf, normalizeRecordContent, ok,
-  paramsOf, principalIdOf, queryOf, storeFor, str,
+  paramsOf, principalIdOf, queryOf, storeFor, str, threadSessionKey,
   type ChatProjectRow, type ChatSessionRow, type ChatStore, type Rec, type Result,
 } from './chat-store.js';
+import {
+  activeRunsForSession, regenerateChatMessage, resumeChatRun, sendChatMessage,
+  sendThreadMessage, stopChatSession,
+} from './chat-runs.js';
 
 export type { ChatDeps } from './chat-store.js';
 
@@ -135,8 +140,7 @@ async function getSession(ctx: V1Context): Promise<Result> {
     project: project
       ? { project_id: project.project_id, title: project.title, emoji: project.emoji }
       : null,
-    // No run tracking in this package; the runs package fills this in.
-    active_runs: [],
+    active_runs: activeRunsForSession(session.session_id, creatorOf(ctx)),
     page: page.page,
     page_size: pageSize,
     total,
@@ -368,8 +372,7 @@ async function getThread(ctx: V1Context): Promise<Result> {
   const thread = store.getThread(str(paramsOf(ctx).thread_id));
   if (!thread || thread.creator !== creatorOf(ctx)) return err(404, 'thread not found');
   const { creator: _creator, ...view } = thread;
-  // Thread turns are produced by the runs package; none exist yet.
-  return ok({ ...view, history: [] });
+  return ok({ ...view, history: store.allMessages(threadSessionKey(thread.thread_id)) });
 }
 
 async function deleteThread(ctx: V1Context): Promise<Result> {
@@ -383,7 +386,7 @@ async function deleteThread(ctx: V1Context): Promise<Result> {
 /* ---------------- degraded ---------------- */
 
 const RUNS_PENDING =
-  'chat runs are not available yet (streaming-runs package pending); sessions/projects/threads CRUD is available';
+  'chat websockets are not available yet; use the SSE chat runs (POST /api/v1/chat)';
 
 async function chatConfigs(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
@@ -397,13 +400,13 @@ const writeImpact = { permission: 'chat.write', risk: 'impact', confirmation: tr
 const writeDangerous = { permission: 'chat.write', risk: 'dangerous', confirmation: true, auth: 'session', status: 'real', transport: 'json' } as const;
 
 export const routes: V1Route[] = [
-  // Streaming runs: owned by the runs package, registered degraded so the
-  // frontend surface is complete and failures are explicit.
+  // Streaming runs: handlers live in chat-runs.ts (formal pipeline via
+  // the injected chat runner; explicit error events when unwired).
   defineRoute({
     method: 'POST', path: '/api/v1/chat', action: 'v1.chat.send',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'sse',
-    handler: async () => err(501, RUNS_PENDING),
+    status: 'real', transport: 'sse',
+    handler: (ctx: V1Context) => sendChatMessage(ctx),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/chat/transcriptions', action: 'v1.chat.transcriptions',
@@ -414,19 +417,19 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET', path: '/api/v1/chat/ws', action: 'v1.chat.ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'websocket',
+    status: 'degraded', transport: 'ws',
     handler: async () => err(501, RUNS_PENDING),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/live-chat/ws', action: 'v1.chat.live-ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'websocket',
+    status: 'degraded', transport: 'ws',
     handler: async () => err(501, 'live voice chat is not available in the MohoBot backend'),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/unified-chat/ws', action: 'v1.chat.unified-ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'websocket',
+    status: 'degraded', transport: 'ws',
     handler: async () => err(501, RUNS_PENDING),
   }),
   defineRoute({
@@ -460,14 +463,14 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST', path: '/api/v1/chat/sessions/{session_id}/stop', action: 'v1.chat.sessions.stop',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: async () => err(501, RUNS_PENDING),
+    status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => stopChatSession(ctx),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/chat/runs/{run_id}/stream', action: 'v1.chat.runs.stream',
     permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'sse',
-    handler: async () => err(501, RUNS_PENDING),
+    status: 'real', transport: 'sse',
+    handler: (ctx: V1Context) => resumeChatRun(ctx),
   }),
   defineRoute({
     method: 'PATCH', path: '/api/v1/chat/sessions/{session_id}/messages/{message_id}',
@@ -478,8 +481,8 @@ export const routes: V1Route[] = [
     method: 'POST', path: '/api/v1/chat/sessions/{session_id}/messages/{message_id}/regenerate',
     action: 'v1.chat.messages.regenerate',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'sse',
-    handler: async () => err(501, RUNS_PENDING),
+    status: 'real', transport: 'sse',
+    handler: (ctx: V1Context) => regenerateChatMessage(ctx),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/chat/configs', action: 'v1.chat.configs',
@@ -503,8 +506,8 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST', path: '/api/v1/chat/threads/{thread_id}/messages', action: 'v1.chat.threads.send',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'sse',
-    handler: async () => err(501, RUNS_PENDING),
+    status: 'real', transport: 'sse',
+    handler: (ctx: V1Context) => sendThreadMessage(ctx),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/chat/projects', action: 'v1.chat.projects.list', ...read,

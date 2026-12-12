@@ -34,6 +34,7 @@ import{SqlitePublicationStateStore}from'./config/sqlite-publication-store.js';
 import{ActivationReceiptLedger}from'./config/activation-receipt.js';
 import{ConfigPublicationAdminAdapter}from'./config/publication-admin.js';
 import{DebugChatFacade}from'./admin/debug-chat.js';
+import{createPipelineChatRunner}from'./admin/v1/domains/chat-runs.js';
 import{CrossChatRunner}from'./characters/cross-chat.js';
 import{CharacterCatalog}from'./characters/catalog.js';
 import{ProviderControlFacade}from'./admin/provider-control.js';
@@ -271,6 +272,9 @@ export class Runtime {
         reloadPlugin: async (botId, pluginId) => this.#bots.get(botId)?.reloadPlugin(pluginId) ?? false,
       });
       const debugChat=new DebugChatFacade({providers:()=>[...this.#bots.entries()].map(([id,bot])=>({id,provider:bot.debugProvider()})),logger:this.#logger});
+      // Webchat streaming runs go through the formal per-bot pipeline
+      // (never debugChat): first running bot with a real provider answers.
+      const chatRunner=createPipelineChatRunner({bots:()=>[...this.#bots.entries()].map(([id,bot])=>{const snap=bot.snapshot();return{id,running:bot.running,provider:snap.provider,model:snap.model,handle:(message,options)=>bot.runChatPipeline(message,options)};})});
       const crossChatCatalog=new CharacterCatalog(ROOT_DIR);
       const crossChat=async(input:{characterIds:string[];topic:string;startWith?:string;botId?:string})=>{
         const botId=input.botId??[...this.#bots.keys()][0];
@@ -310,6 +314,7 @@ export class Runtime {
         providers:new ProviderControlFacade({bots:()=>this.#config.bots,logger:this.#logger}),
         extensions:new ExtensionsControlFacade(registries),
         debugChat,
+        chatRunner,
         crossChat,
         mcp: this.#mcp,
         guildPlanner,

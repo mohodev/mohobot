@@ -359,6 +359,16 @@ export function recordText(record: ChatRecord): string {
 }
 
 /**
+ * Pseudo-session key holding one side thread's turns in chat_messages.
+ * Thread turns must never pollute the parent session history, and the
+ * table has no thread column, so the streaming-runs package writes them
+ * under this key (appendMessage does not require a session row).
+ */
+export function threadSessionKey(threadId: string): string {
+  return `thread:${threadId}`;
+}
+
+/**
  * Normalise one incoming history entry into a stored record content.
  * Accepts the webchat record shape `{content:{type,message:[parts]}}`,
  * `{type, message:[parts]}` and the LLM-history shape
@@ -579,6 +589,21 @@ export class ChatStore {
     return this.getMessage(sessionId, messageId)!;
   }
 
+  /**
+   * Rewrite one record's content in place (regenerate replaces the bot
+   * turn without changing its id, order or turn_id). Returns undefined
+   * when the record no longer exists.
+   */
+  updateMessageContent(sessionId: string, messageId: number,
+    content: Rec & { type: string; message: unknown[] }): ChatRecord | undefined {
+    const info = this.#db.prepare(
+      'UPDATE chat_messages SET content_json = ? WHERE session_id = ? AND id = ?',
+    ).run(JSON.stringify(content), sessionId, messageId);
+    if (!info.changes) return undefined;
+    this.touchSession(sessionId);
+    return this.getMessage(sessionId, messageId);
+  }
+
   replaceMessages(sessionId: string,
     contents: Array<Rec & { type: string; message: unknown[] }>): ChatRecord[] {
     const tx = this.#db.transaction(() => {
@@ -729,8 +754,13 @@ export class ChatStore {
   }
 
   deleteThread(threadId: string): boolean {
-    return this.#db.prepare('DELETE FROM chat_threads WHERE thread_id = ?')
-      .run(threadId).changes > 0;
+    const tx = this.#db.transaction((id: string) => {
+      this.#db.prepare('DELETE FROM chat_messages WHERE session_id = ?')
+        .run(threadSessionKey(id));
+      return this.#db.prepare('DELETE FROM chat_threads WHERE thread_id = ?')
+        .run(id).changes;
+    });
+    return tx(threadId) > 0;
   }
 
   /* ---------------- conversation metadata ---------------- */

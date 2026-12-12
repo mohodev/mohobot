@@ -98,16 +98,12 @@ describe('v1 chat domain registration', () => {
     });
   });
 
-  it('runs/stream and other run paths are degraded sse 501, never fake ok', async () => {
+  it('run paths are real; remaining degraded paths are explicit 501, never fake ok', async () => {
     expect(route('GET', '/api/v1/chat/runs/{run_id}/stream')).toMatchObject({
-      status: 'degraded', transport: 'sse',
+      status: 'real', transport: 'sse',
     });
+    expect(route('POST', '/api/v1/chat')).toMatchObject({ status: 'real', transport: 'sse' });
     for (const [method, routePath] of [
-      ['POST', '/api/v1/chat'],
-      ['GET', '/api/v1/chat/runs/{run_id}/stream'],
-      ['POST', '/api/v1/chat/sessions/{session_id}/stop'],
-      ['POST', '/api/v1/chat/sessions/{session_id}/messages/{message_id}/regenerate'],
-      ['POST', '/api/v1/chat/threads/{thread_id}/messages'],
       ['POST', '/api/v1/chat/transcriptions'],
       ['GET', '/api/v1/chat/configs'],
       ['GET', '/api/v1/chat/projects/{project_id}/workspace/files'],
@@ -118,6 +114,23 @@ describe('v1 chat domain registration', () => {
       expect(res.status, `${method} ${routePath}`).toBe(501);
       expect(res.body.status).toBe('error');
     }
+    // Without a wired chat runner, sending streams an explicit error
+    // event (never a fake reply); unknown run/session ids are 404.
+    const session = await newSession();
+    const sent = await call('POST', '/api/v1/chat', {
+      body: { session_id: session.session_id, message: [{ type: 'plain', text: 'hi' }] },
+    });
+    expect(sent.status).toBe(200);
+    const events: Rec[] = [];
+    for await (const event of sent.body as AsyncIterable<Rec>) events.push(event);
+    expect(events.map((e) => e.type)).toEqual(['run_started', 'user_message_saved', 'error', 'end']);
+    expect(events[2]!.data.code).toBe('provider_unavailable');
+    expect((await call('GET', '/api/v1/chat/runs/{run_id}/stream', {
+      params: { run_id: 'missing' },
+    })).status).toBe(404);
+    expect((await call('POST', '/api/v1/chat/sessions/{session_id}/stop', {
+      params: { session_id: 'missing' },
+    })).status).toBe(404);
   });
 });
 

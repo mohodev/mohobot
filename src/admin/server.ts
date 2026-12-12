@@ -58,6 +58,7 @@ import { isV1Path, v1ErrorBody } from './v1/envelope.js';
 import { parseV1Body, writeV1Result, wsBearerToken } from './v1/transport.js';
 import { v1AuthHookFor, type V1AuthHooks } from './v1/auth.js';
 import { createDefaultFacades, type V1Facades } from './v1/facades.js';
+import type { ChatRunner } from './v1/domains/chat-runs.js';
 
 export interface ConfigPublicationAdapter {
   get(): Promise<unknown>;
@@ -100,6 +101,8 @@ export interface AdminServerOptions {
   v1FilesStore?: unknown;
   /** Mutable data directory exposed as `ctx.deps.dataDir` (default `<rootDir>/data`). */
   v1DataDir?: string;
+  /** Webchat streaming-runs executor (formal pipeline); absent = explicit error events. */
+  chatRunner?: ChatRunner;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -337,6 +340,7 @@ export class AdminServer {
       logger: this.#opts.logger,
       providers: this.#opts.providers,
       authService: this.#auth,
+      chatRunner: this.#opts.chatRunner,
       opts: this.#opts as unknown as Record<string, unknown>,
     };
   }
