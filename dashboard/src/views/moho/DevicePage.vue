@@ -57,7 +57,7 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import { mohoApi } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 
 interface DeviceState {
   battery?: number; charging?: boolean; network?: string; screen?: string;
@@ -81,7 +81,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const res = await mohoApi.deviceRead();
+    const res = await mohoV1.deviceRead();
     const d = (res.data ?? {}) as Record<string, unknown>;
     device.value = (d.device ?? null) as DeviceState | null;
   } catch (e) {
@@ -103,7 +103,7 @@ async function submit() {
   submitting.value = true;
   error.value = '';
   try {
-    const res = await mohoApi.deviceWrite({ body: patch });
+    const res = await mohoV1.deviceWrite({ body: patch });
     const d = (res.data ?? {}) as Record<string, unknown>;
     if (d.device) device.value = d.device as DeviceState;
     notice.value = `已应用 ${Object.keys(patch).length} 项变更。`;

@@ -1,0 +1,206 @@
+# 旧 /api 退场盘点与路线
+
+核对日期：2026-12-12，基线 `c717f9b`（integration）。本文是
+`docs/ASTRBOT_PARITY.md`「旧 /api（非 v1）退场标准」的执行盘点：
+逐条列出旧路由的前端使用情况与处置。数字为 grep 实测，口径见下；
+与代码不一致时以代码为准并顺手修本文。
+
+## 口径与总览
+
+- **后端旧路由 112 条** = `src/admin/route-policy.ts` 手写
+  `BASE_ROUTE_POLICIES` 107 条 + 不进 policy 的 bootstrap 5 条
+  （`POST /api/auth/login`、`/api/auth/session`、
+  `/api/auth/bootstrap/session`、`GET /api/setup/status`、
+  `POST /api/setup/init`，在 `server.ts` 直派）。
+- **前端旧调用面**（`dashboard/src`，排除 `api/generated/`）：
+  - generated moho client（`api/generated/moho`，116 个操作）被
+    `mohoApi.*` 引用的调用点：迁移前 **58** 处 / 53 个函数，
+    本包迁移后 **42** 处 / 38 个函数（其中 2 处是注释示例与
+    confirmation 发行，见保留例外）。
+  - 手写旧路径字面量（`"/api/..."` 非 v1）：迁移前 **24** 处，
+    本包后 **17** 处。
+- **本包迁移**：16 个 `mohoApi.*` 调用点 + 7 处手写字面量
+  （含 4 处无后端的 `/api/stat/*` 死 fallback）；5 个 Moho 专属页
+  （World / Device / Affinity / Memory / Jargon）零旧 `/api` 调用。
+- 旧后端路由**一条未删**：删除门槛（无前端调用 + 有 v1 等价 +
+  确认无外部调用方 + policy/OpenAPI/契约同步）尚未满足，见文末。
+
+处置代码：
+
+| 代码 | 含义 |
+|---|---|
+| A 已迁 | 前端已切 v1，旧路由只剩外部调用方确认后可删 |
+| B 可迁 | 已有 real v1 等价，前端未迁（形状适配即可） |
+| C 需补 | 无 v1 等价，需补 `/api/v1/moho/*` 专属域或扩现有域 |
+| D 保留 | 保留例外（confirmation 发行 / bootstrap） |
+| E 候选 | 前端无使用；确认无外部调用后可直接进删除候选 |
+
+## 本包新增 v1 路由（registry-only extra）
+
+`src/admin/v1/domains/moho.ts` 新增 16 条 `/api/v1/moho/*` real 路由，
+permission / risk / confirmation 与旧 policy 逐条对齐（测试
+`moho.test.ts` 有对照表）。它们不在 AstrBot SDK 内，属 registry-only
+extra：协调者重生成 barrel / degraded / openapi 时，注册表预计
+344 → 360 条，extra 清单 10 → 26 条，棘轮不变（126，全 real）。
+前端适配层 `dashboard/src/api/moho-v1.ts` 把 v1 envelope 摊平回
+旧 `{ ok, ...payload }` 形状，页面逻辑不变；confirmation 写仍走
+`confirmed()` 人工输入「确认」，目标路径换 v1。
+
+| v1 路由 | 旧路由 | permission / risk / conf |
+|---|---|---|
+| GET /api/v1/moho/world | GET /api/world | world.read / read / - |
+| GET /api/v1/moho/world/day-plan | GET /api/world/day-plan | world.read / read / - |
+| GET /api/v1/moho/world/schedule | GET /api/world/schedule | world.read / read / - |
+| POST /api/v1/moho/world/tick | POST /api/world/tick | world.write / reversible / - |
+| POST /api/v1/moho/world/events | POST /api/world/events | world.write / reversible / - |
+| POST /api/v1/moho/world/schedule/{schedule_id}/trust | POST /api/world/schedule/{id}/trust | world.confirm / impact / ✓ |
+| GET /api/v1/moho/device | GET /api/device | device.read / read / - |
+| POST /api/v1/moho/device/transition | POST /api/device/transition | device.write / reversible / - |
+| GET /api/v1/moho/affinity | GET /api/affinity | memory.read / read / - |
+| POST /api/v1/moho/affinity/adjust | POST /api/affinity/adjust | memory.write / impact / ✓ |
+| GET /api/v1/moho/memory | GET /api/memory | memory.metadata.read / read / - |
+| GET /api/v1/moho/memory/jargon | GET /api/memory/jargon | memory.read / read / - |
+| POST /api/v1/moho/memory/jargon/approve | POST /api/memory/jargon/approve | memory.write / impact / ✓ |
+| POST /api/v1/moho/memory/jargon/reject | POST /api/memory/jargon/reject | memory.write / impact / ✓ |
+| GET /api/v1/moho/memory/{memory_key} | GET /api/memory/{key} | memory.read / read / - |
+| DELETE /api/v1/moho/memory/{memory_key} | DELETE /api/memory/{key} | memory.delete / dangerous / ✓ |
+
+顺带修复的潜伏问题（只在 v1 侧，旧路由冻结不动）：
+
+- AffinityPage 一直发送 `reason` 字段，旧 `parseAffinityAdjust`
+  以 unknown field 拒绝（调整实际必失败）；v1 接受合法 reason 枚举。
+- AffinityPage 的 botId 可空，旧校验必填；v1 单 bot 时自动解析
+  （与 world/device 的 stateBotId 语义一致）。
+- 旧校验抛普通 Error 最终映射 500；v1 映射 400。
+
+另外删除了 `dashboard/src/api/v1.ts` 里 4 处 `/api/stat/*`
+（version / start-time / restart-core / versions）legacy fallback：
+后端根本没有这些路由，fallback 永不可能成功；v1 stats 路由均为
+real。`withLegacyFallback` / `firstSuccessfulResponse` /
+`isLegacyFallbackError` 一并移除（无其他使用方）。
+
+## 前端旧调用点清单（按页/文件，迁移后剩余）
+
+Moho 专属页（`dashboard/src/views/moho/`）：
+
+| 页面 | 旧调用 | 处置 |
+|---|---|---|
+| WorldPage | ~~6~~ → 0 | A 本包已迁 |
+| DevicePage | ~~2~~ → 0 | A 本包已迁 |
+| AffinityPage | ~~2+1 字面量~~ → 0 | A 本包已迁 |
+| MemoryPage | ~~3+1 字面量~~ → 0 | A 本包已迁 |
+| JargonPage | ~~3+1 字面量~~ → 0 | A 本包已迁 |
+| BotsPage | botsList / gatewayRead / pluginsList / pluginReload / runtimeRestart / guildInventory / guildPlan + 2 字面量 | B（bots/plugins/restart 有 v1 等价）+ C（gateway、guild 需补） |
+| ModelsPage | modelsRead / modelsDashboard / modelsHealth / modelsProviderHealth / modelsUsage | C 需补 moho 域（providers/stats 只覆盖一部分） |
+| SessionsPage | opsSessionsRead / opsChatLogRead / opsDiscordChatLogRead / auditRead / socialDisclosureAuditRead / opsOperatorAuditRead / opsSessionsDelete + 1 字面量 | B 部分（conversations）+ C（audit 类需补） |
+| TasksPage | tasksRead / tasksControl{Pause,Resume,Run} / futureTasks{List,Schedule,Reconcile} + 3 字面量 | B 部分（cron）+ C（future reconcile 等） |
+| UsersPage | users{List,Create,Update,PasswordRotate} / sessions{List,Revoke} / tokensList + 4 字面量 | C 需补 moho 域（account/api-keys 不是等价物） |
+
+非专属页：
+
+| 文件 | 旧调用 | 处置 |
+|---|---|---|
+| views/ConsolePage.vue | logsRead ×2（GET /api/logs） | B：GET /api/v1/logs/history real，after 语义 seq vs ts 需适配 |
+| views/WelcomePage.vue | runtimeStatus / metricsRead | B 部分：stats/bots-stats；metrics 快照 C |
+| components/overview/OverviewStatus.vue | runtimeStatus | B 部分同上 |
+| components/shared/WaitingForRestart.vue | runtimeStatus | B 部分同上 |
+| layouts/.../VerticalHeader.vue | runtimeStatus | B 部分同上 |
+| components/chat/.../PluginViewCard.vue | GET /api/plugin/page/bridge-sdk.js（无后端，必失败） | B：GET /api/v1/plugins/page-bridge-sdk.js real；chat 区域并行包在改，本包未碰 |
+| api/http.ts | POST /api/confirmations | D 保留例外 |
+| api/moho.ts | confirmationIssue + confirmed() 注释示例 | D 保留例外 |
+| utils/authFlow.mjs | /api/auth/{login,session,bootstrap/session} 字面量（401 豁免清单，非调用） | D 保留例外（bootstrap） |
+
+## 后端旧路由逐条处置（112 条）
+
+### A 已迁（16 条，前端零调用）
+
+world 读/day-plan/schedule 读/tick/events/trust、device 读/transition、
+affinity 读/adjust、memory 列表/详情/删除、jargon 列表/approve/reject
+——即上表 16 条的旧孪生。删前仍需确认无外部调用方（脚本/插件/文档）。
+
+### B 已有 v1 等价、前端未迁
+
+| 旧路由 | 前端使用 | v1 等价（real） | 备注 |
+|---|---|---|---|
+| GET /api/logs | ConsolePage | GET /api/v1/logs/history | level/component/limit 对齐；after 由 ts 改 seq |
+| GET /api/bots | BotsPage | GET /api/v1/bots | AstrBot 形状需适配 |
+| GET /api/bots/{id} | 无 | GET /api/v1/bots/{bot_id} | |
+| POST /api/bots/{id}/restart | BotsPage | POST /api/v1/bots/{bot_id}/restart | permission/risk/conf 全对齐 |
+| POST /api/bots/{id}/plugins/{pid}/reload | BotsPage | POST /api/v1/plugins/{plugin_id}/reload | permission 名 plugin.reload→plugins.write（同为 admin 档） |
+| GET /api/providers | 无 | GET /api/v1/providers | 形状不同（AstrBot provider 配置） |
+| POST /api/providers/{id}/probe | 无 | POST /api/v1/providers/{provider_id}/test | permission providers.probe 对齐 |
+| GET /api/characters[/{id}]、POST、PUT | 无 | personas CRUD | permission characters.write、conf 对齐 |
+| knowledge-bases 全套 12 条 | 无 | /api/v1/knowledge-bases/* | documents upsert→upload 形状不同；其余基本对齐 |
+| GET /api/auth/me | 无 | GET /api/v1/auth/me | |
+| POST /api/auth/logout | 无 | POST /api/v1/auth/logout | |
+| GET /api/status | 4 处 | GET /api/v1/stats + /api/v1/bots/stats | bots 快照字段需核对是否全覆盖 |
+| GET /api/admin/health | 无 | GET /api/v1/stats | healthSnapshot 字段需核对 |
+| GET /api/tasks、POST /api/tasks/{id}/run | TasksPage | GET /api/v1/cron/jobs、POST /api/v1/cron/jobs/{job_id}/run | permission tasks.*→cron.*；pause/resume 无直接等价（PATCH enabled 语义不同） |
+| GET /api/tasks/future、POST schedule | TasksPage | cron jobs（run_once 由 FutureTaskStore  backing） | 形状/校验（world.tick、discord.deliver 白名单）需核对 |
+| GET /api/ops/sessions、DELETE /api/ops/sessions/{key} | SessionsPage | GET /api/v1/conversations、DELETE /api/v1/conversations/{id} | permission sessions.chat.*→conversations.*；key 语义需核对 |
+| GET /api/ops/chat-log | SessionsPage | GET /api/v1/logs/history?source=chat 或 conversations 详情 | 权限面不同（chats.log.read），接线层决定 |
+| GET /api/mcp/tools | 无 | GET /api/v1/tools | |
+| POST /api/debug/chat | 无 | POST /api/v1/chat | capabilities 无等价，见 C |
+
+### C 需补 v1（建议进 /api/v1/moho/*，同域续批）
+
+| 旧路由组 | 前端使用 | 说明 |
+|---|---|---|
+| GET /api/models、/models/health、/models/dashboard、/models/usage/{botId}、/models/health/{providerId} | ModelsPage 全页 | 模型目录/健康/用量是 Moho 专属，stats/provider-tokens 只覆盖 token 量 |
+| GET /api/metrics | WelcomePage | runtimeMetrics 快照无 v1 等价 |
+| GET /api/bots/{id}/gateway、GET /api/bots/{id}/plugins | BotsPage | per-bot gateway/plugins 视图，v1 bots/plugins 是全局形状 |
+| GET /api/guild/inventory、POST /api/guild/plan、POST /api/guild/apply | BotsPage（前两） | Discord guild 规划，AstrBot 无概念 |
+| admin/users CRUD + password、auth/sessions 列表/吊销、auth/temporary-tokens 全套 | UsersPage | v1 account 是自助改密、api-keys 是另一套凭据，都不是用户管理等价物；permission/conf 必须原样搬 |
+| GET /api/admin/audit、/ops/operator-audit、/ops/operator-tools、/social/disclosure-audit、GET /api/admin/actions | SessionsPage（前三类） | 审计面无 v1 等价（trace 域是 degraded 且语义不同） |
+| GET /api/ops/discord-chat-log | SessionsPage | Discord 原始日志缓冲无 v1 等价 |
+| POST /api/tasks/{id}/pause、/resume；POST /api/tasks/future/{id}/reconcile | TasksPage | cron PATCH enabled 不等价于 pause/resume；reconcile 是 Moho 专属 |
+| POST /api/world/schedule、/world/schedule/dry-run、GET /api/world/trace | 无 | 与本包 world 路由同域续补即可 |
+| memory/expressions 全套 7 条、memory/semantic 治理 5 条 | 无 | 表达/语义记忆治理，无页面但有业务；补 moho 域或确认废弃 |
+| POST /api/behavior/dry-run | 无 | 行为干跑 |
+| POST /api/characters/import、/characters/cross-chat | 无 | personas 无 import/cross-chat |
+| GET /api/mcp/policy、/mcp/audit、POST /api/mcp/call | 无 | mcp servers CRUD 已 v1 化，policy/audit/call 未 |
+| config/publication、publish、ack、rollback、activation-receipt(s) 6 条 | 无 | 配置发布流水线 ≠ system-config CRUD |
+| GET /api/extensions | 无 | extensions 清单（providers/gateways/storages/memories） |
+| GET /api/debug/chat/capabilities | 无 | |
+
+### D 保留例外
+
+| 路由 | 理由 |
+|---|---|
+| POST /api/confirmations | confirmation nonce 发行口：http.ts 自动补 nonce 与 confirmed() 人工流程都依赖；apikey 通道刚接通。删除需先有 v1 发行口并同步拦截器，按 ASTRBOT_PARITY 标准保留 |
+| POST /api/auth/login、GET /api/setup/status、POST /api/setup/init | 前端已切 v1（/api/v1/auth/*），但属 bootstrap 例外：删前需确认无外部脚本/旧客户端依赖 |
+| POST /api/auth/session、/api/auth/bootstrap/session | master token 换 session 的 bootstrap 通道，无 v1 等价；authFlow 401 豁免清单引用 |
+
+### E 前端无使用、删除候选（与 B/C 重叠者以 B/C 为准）
+
+generated client 里 63 个操作前端从未引用（characters、knowledge、
+mcp、config 发布、expressions/semantic 治理、setup/auth 旧入口等，
+见上表「前端使用：无」行）。这些路由的去留不取决于前端，而取决于
+外部调用方（运维脚本、插件、文档、React 旧版备份）——删除前必须
+逐域确认，这也是本包不删任何旧路由的原因。
+
+## 删除门槛与剩余路线
+
+单条旧路由可删，当且仅当同时满足：
+
+1. 前端全仓 grep 无引用（generated client 重新生成后亦无）；
+2. 有 v1 等价且已上线验证（或业务确认废弃）；
+3. 确认无外部调用方（脚本/插件/文档/旧客户端），一次删一个域；
+4. route-policy、docs/openapi.yaml、契约测试、generated moho
+   client 同步移除/重生成。
+
+建议批次：
+
+1. **协调者收尾（本包）**：重生成 barrel/degraded/openapi，
+   注册表 344→360、extra 10→26，更新 v1-contract 硬编码；
+   合并后 5 个专属页才真正走通 v1（合并前前端会 404，
+   因为 moho 域未进 barrel）。
+2. **第二批（B 类前端迁移）**：ConsolePage logs、BotsPage
+   bots/restart/reload、runtimeStatus 4 处、PluginViewCard
+   bridge-sdk（chat 包协调）、TasksPage cron 部分。
+3. **第三批（C 类补域）**：moho 域续补 models/metrics、users/
+   sessions/tokens、audit 类、guild、gateway/per-bot plugins，
+   迁完 Models/Users/Sessions/Bots 四页；Tasks 剩余 pause/resume/
+   reconcile 同批。
+4. **删除批**：A 类 16 条先行（外部确认后），随后按域推进；
+   confirmation/bootstrap 最后，待 v1 发行口与拦截器同步切换。

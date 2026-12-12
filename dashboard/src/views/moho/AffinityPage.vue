@@ -40,7 +40,8 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import { confirmed, mohoApi } from '@/api/moho';
+import { confirmed } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 
 interface AffinityRow {
   userId?: string; botId?: string; value?: number; score?: number;
@@ -87,7 +88,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const res = await mohoApi.affinityRead({ query: botId.value ? { botId: botId.value } : undefined });
+    const res = await mohoV1.affinityRead({ query: botId.value ? { botId: botId.value } : undefined });
     const d = (res.data ?? {}) as Record<string, unknown>;
     rows.value = Array.isArray(d.affinity) ? d.affinity : [];
   } catch (e) {
@@ -114,9 +115,9 @@ async function submit() {
     await confirmed(
       `调整用户 ${userId} 的好感度`,
       'POST',
-      '/api/affinity/adjust',
+      '/api/v1/moho/affinity/adjust',
       payload,
-      (h) => mohoApi.affinityAdjust({ body: payload, headers: h }),
+      (h) => mohoV1.affinityAdjust({ body: payload, headers: h }),
     );
     dialog.value = false;
     notice.value = '好感度已调整。';

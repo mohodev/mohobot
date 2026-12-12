@@ -83,7 +83,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { confirmed, mohoApi } from '@/api/moho';
+import { confirmed } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 import { pageErrorMessage } from '@/utils/mohoPages.mjs';
 import { formatEpoch, formatSigned, normalizeDayPlan } from './displayFormat.mjs';
 
@@ -135,9 +136,9 @@ async function load() {
   loading.value = true;
   error.value = '';
   const [w, p, s] = await Promise.allSettled([
-    mohoApi.worldRead(),
-    mohoApi.worldReadDayPlan(),
-    mohoApi.worldScheduleRead(),
+    mohoV1.worldRead(),
+    mohoV1.worldReadDayPlan(),
+    mohoV1.worldScheduleRead(),
   ]);
   const failures: string[] = [];
   if (w.status === 'fulfilled') {
@@ -165,7 +166,7 @@ async function tick() {
   busy.value = 'tick';
   error.value = '';
   try {
-    await mohoApi.worldWriteTick({ body: {} });
+    await mohoV1.worldWriteTick({ body: {} });
     notice.value = '已推进世界时间。';
     await load();
   } catch (e) {
@@ -180,7 +181,7 @@ async function submitEvent() {
   error.value = '';
   const payload = { type: eventType.value, text: eventText.value.trim() };
   try {
-    await mohoApi.worldWriteEvents({ body: payload });
+    await mohoV1.worldWriteEvents({ body: payload });
     notice.value = '已写入世界事件。';
     eventText.value = '';
     await load();
@@ -199,9 +200,9 @@ async function setTrust(event: ScheduledEvent, trust: 'confirmed' | 'rejected') 
     await confirmed(
       `调整日程信任状态为“${label}”`,
       'POST',
-      `/world/schedule/${encodeURIComponent(event.id)}/trust`,
+      `/api/v1/moho/world/schedule/${encodeURIComponent(event.id)}/trust`,
       { trust },
-      (headers) => mohoApi.worldScheduleConfirm({ path: { scheduleId: event.id }, body: { trust }, headers }),
+      (headers) => mohoV1.worldScheduleConfirm({ path: { scheduleId: event.id }, body: { trust }, headers }),
     );
     notice.value = `已将日程标记为${label}。`;
     await load();
