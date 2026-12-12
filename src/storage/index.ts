@@ -9,6 +9,7 @@ import { rebaseDataPath } from '../core/data-dir.js';
 import { SqliteStorage } from './sqlite.js';
 import { nullMemoryAdapter, type QueryFilter, type ScopedStorage, type Storage, type StoredRecord } from './types.js';
 import { SemanticMemoryAdapter } from '../memory/semantic-memory.js';
+import { createConfiguredMemoryEmbedding } from '../memory/semantic-embedding.js';
 import { ExpressionMemoryAdapter } from '../memory/expression-memory.js';
 
 export * from './types.js';
@@ -53,7 +54,24 @@ const semanticMemoryFactory: MemoryFactory = (deps) => {
   const channelDomain=(channelId:string)=>typeof channelDomains[channelId]==='string'&&String(channelDomains[channelId]).trim()?String(channelDomains[channelId]).trim():`channel:${channelId}`;
   const configuredScopes=deps.options['allowedScopes'];const safeScopes=Array.isArray(configuredScopes)?configuredScopes.filter((scope):scope is 'private'|'relationship'|'shared'=>scope==='private'||scope==='relationship'||scope==='shared'):undefined;
   const allowedScopes=safeScopes?()=>safeScopes:undefined;
-  return new SemanticMemoryAdapter({ storage: deps.storage, logger: deps.logger, recallLimit, candidateLimit, embeddingBatchSize,channelDomain,allowedScopes });
+  // Opt-in twice over, mirroring knowledge embedding: selecting the
+  // semantic adapter is the first gate; a configured `embedding`
+  // provider is the second. Resolution is lazy (first remember/recall),
+  // so no provider configured simply degrades recall to keyword with an
+  // explicit report. `options.embedding: false` opts out entirely and
+  // `options.embeddingProviderId` pins a configured entry.
+  const embedding = deps.rootDir && deps.options['embedding'] !== false
+    ? createConfiguredMemoryEmbedding({
+        rootDir: deps.rootDir,
+        dataDir: deps.dataDir,
+        providerId: typeof deps.options['embeddingProviderId'] === 'string' && deps.options['embeddingProviderId'].trim()
+          ? deps.options['embeddingProviderId'].trim()
+          : undefined,
+        fetchImpl: deps.fetchImpl,
+        logger: deps.logger,
+      })
+    : undefined;
+  return new SemanticMemoryAdapter({ storage: deps.storage, logger: deps.logger, recallLimit, candidateLimit, embeddingBatchSize,channelDomain,allowedScopes,embedding });
 };
 
 const expressionMemoryFactory: MemoryFactory = (deps) => {

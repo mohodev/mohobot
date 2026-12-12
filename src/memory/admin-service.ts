@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import type { Storage } from '../storage/types.js';
 import type { MemoryScope, SemanticMemoryRecord } from './semantic-memory.js';
 const PREFIX = 'semantic-memory:';
-export interface MemoryMetadata { id:string;key:string;botId:string;channelId:string;userId:string;scope:MemoryScope;createdAt:number;textLength:number;textHash:string;hasEmbedding:boolean;embeddingModel?:string; }
+export interface MemoryMetadata { id:string;key:string;botId:string;channelId:string;userId:string;scope:MemoryScope;createdAt:number;textLength:number;textHash:string;hasEmbedding:boolean;embeddingModel?:string;embeddingProviderId?:string;embeddingDimension?:number; }
 export interface MemoryDetail extends MemoryMetadata { text:string;user:SemanticMemoryRecord['user'];assistant:SemanticMemoryRecord['assistant']; }
 function validRecord(value:unknown):value is SemanticMemoryRecord { if(!value||typeof value!=='object'||Array.isArray(value))return false;const x=value as Partial<SemanticMemoryRecord>;return typeof x.id==='string'&&typeof x.botId==='string'&&typeof x.channelId==='string'&&typeof x.userId==='string'&&['private','relationship','shared'].includes(String(x.scope))&&typeof x.text==='string'&&Number.isFinite(x.createdAt)&&Boolean(x.user&&x.assistant); }
-function metadata(key:string,value:SemanticMemoryRecord):MemoryMetadata { return{id:value.id,key,botId:value.botId,channelId:value.channelId,userId:value.userId,scope:value.scope,createdAt:value.createdAt,textLength:Buffer.byteLength(value.text,'utf8'),textHash:createHash('sha256').update(value.text).digest('hex'),hasEmbedding:Boolean(value.vector?.length),...(value.embeddingModel?{embeddingModel:value.embeddingModel}:{})}; }
+function metadata(key:string,value:SemanticMemoryRecord):MemoryMetadata { return{id:value.id,key,botId:value.botId,channelId:value.channelId,userId:value.userId,scope:value.scope,createdAt:value.createdAt,textLength:Buffer.byteLength(value.text,'utf8'),textHash:createHash('sha256').update(value.text).digest('hex'),hasEmbedding:Boolean(value.vector?.length),...(value.embeddingModel?{embeddingModel:value.embeddingModel}:{}),...(value.embeddingProviderId?{embeddingProviderId:value.embeddingProviderId}:{}),...(value.embeddingDimension?{embeddingDimension:value.embeddingDimension}:{})}; }
 export class MemoryAdminService {
   constructor(readonly storage:Storage){}
   async list(filter:{botId?:string;channelId?:string;userId?:string;scope?:MemoryScope;limit?:number}={}):Promise<MemoryMetadata[]> {
