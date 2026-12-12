@@ -53,6 +53,7 @@ import { FutureTaskStore } from './tasks/future-task.js';
 import { WorldStore } from './admin/world.js';
 import { chatLogPurgeExpired } from './storage/chatlog.js';
 import { DiscordDeliveryOutbox } from './discord/outbox.js';
+import { AUTO_BACKUP_TASK_TYPE, runAutoBackup } from './admin/v1/domains/misc.js';
 import type { DeliveryResult } from './platform/types.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -250,6 +251,19 @@ export class Runtime {
           channelId: payload.channelId,
           prompt: payload.prompt,
         });
+      });
+      this.#futureRunner.register(AUTO_BACKUP_TASK_TYPE, async (task) => {
+        const payload = task.payload;
+        if (Object.keys(payload).some((key) => !['retain_count', 'retain_max_bytes'].includes(key))) {
+          throw new Error('invalid payload for backup.auto');
+        }
+        // Auto-backup chain: a recurring cron job with payload
+        // {type:'backup.auto'} materialises occurrences; CronRescheduler
+        // advances them in both scheduler modes. No job = off (default).
+        return runAutoBackup(
+          { opts: { rootDir: ROOT_DIR, dataDir: DATA_DIR, storage: this.#storage }, futureTasks: futureStore },
+          { cronJobId: task.cronJobId, payload },
+        );
       });
       // Scheduler modes are mutually exclusive: in-process mode polls on
       // timers (local always-on primary deployment); maritime mode leaves

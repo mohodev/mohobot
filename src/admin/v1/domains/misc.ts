@@ -19,7 +19,9 @@
  *   恢复要求 route dangerous+confirmation 且 body confirmed=true，
  *   校验 manifest/路径白名单/hash/CRC 后先自动生成恢复前备份再落盘；
  *   外来（无 mohobot manifest）zip 一律 can_import=false 拒绝导入。
- *   密钥文件（.env*、*.db、*.key 等）永不进备份包。
+ *   密钥文件（.env*、*.db、*.key 等）永不进备份包。自动备份是 cron
+ *   payload `backup.auto`（默认无 job 即关，见 backups 段）；保留策略
+ *   只删 manifest source=auto 的包，手动/pre-restore/上传永不自动删。
  * - commands/tools 列表接真实注册表（operator tools、admin 命令别名、
  *   MCP tools、可注入的 plugin commands）；启停/改名/权限在运行时没有
  *   对应开关，写操作明确 409 degraded，绝不存一份假 override。
@@ -103,6 +105,8 @@ export interface MiscDeps {
     taskControl?: TaskControlFacade;
     mcp?: MiscMcpPort;
     updates?: UpdatesDeps;
+    /** 可选注入：备份目录可用空间（字节），缺省 statfs 实测。 */
+    freeSpaceBytes?: () => number;
   };
   rootDir?: string;
   dataDir?: string;
@@ -112,6 +116,7 @@ export interface MiscDeps {
   mcp?: MiscMcpPort;
   updates?: UpdatesDeps;
   futureTasks?: FutureTaskStore;
+  freeSpaceBytes?: () => number;
   filesStore?: FilesStore;
   files?: FilesStore;
   /** 可选注入：插件命令注册表（接线层若能拿到 PluginManager.commands()）。 */
@@ -671,7 +676,7 @@ interface CronJobRecord {
   updated_at: string;
 }
 
-const SUPPORTED_CRON_PAYLOADS = ['world.tick', 'discord.deliver', 'cron.prompt'] as const;
+const SUPPORTED_CRON_PAYLOADS = ['world.tick', 'discord.deliver', 'cron.prompt', 'backup.auto'] as const;
 
 /** Shared cron engine (src/tasks/cron-schedule.ts); domain errors are 400. */
 export function nextCronRun(expression: string, timezone: string, fromMs: number): number {
@@ -697,6 +702,27 @@ function validateCronPayload(ctx: V1Context, body: Rec): Record<string, unknown>
     );
   }
   payload['type'] = type;
+  if (type === 'backup.auto') {
+    // System auto-backup job: no bot/channel. Optional per-job retention
+    // overrides; absent fields fall back to env/default policy.
+    const out: Record<string, unknown> = { type };
+    const retainCount = payload['retain_count'] ?? body['retain_count'];
+    if (retainCount !== undefined) {
+      if (!Number.isInteger(retainCount) || (retainCount as number) < 1 || (retainCount as number) > 100) {
+        throw bad('payload.retain_count must be an integer between 1 and 100');
+      }
+      out['retain_count'] = retainCount;
+    }
+    const retainBytes = payload['retain_max_bytes'] ?? body['retain_max_bytes'];
+    if (retainBytes !== undefined) {
+      if (!Number.isInteger(retainBytes) || (retainBytes as number) < 0
+        || (retainBytes as number) > 64 * 1024 * 1024 * 1024) {
+        throw bad('payload.retain_max_bytes must be an integer between 0 (no cap) and 64GiB');
+      }
+      out['retain_max_bytes'] = retainBytes;
+    }
+    return out;
+  }
   let botId = str(payload['botId']) || str(payload['bot_id']);
   let channelId = str(payload['channelId']) || str(payload['channel_id']);
   if (type === 'cron.prompt' && session && (!botId || !channelId)) {
@@ -756,7 +782,7 @@ async function scheduleCronFuture(
     type: String(type),
     payload: payload as Record<string, unknown>,
     scheduledAt: scheduledAtMs,
-    ...(type === 'cron.prompt' ? { timeoutMs: 120_000 } : {}),
+    ...(type === 'cron.prompt' || type === 'backup.auto' ? { timeoutMs: 120_000 } : {}),
     owner: principalId(ctx),
   });
   return task.id;
@@ -1079,6 +1105,32 @@ const BACKUP_MAX_FILE_BYTES = 64 * 1024 * 1024;
 const BACKUP_MAX_ENTRIES = 10_000;
 const MANIFEST_NAME = 'mohobot-backup.json';
 
+/**
+ * 自动备份（backup.auto cron payload）。
+ *
+ * 默认关：没有 backup.auto cron job 就永不自动打包。理由是部署盘
+ * 常常很紧（Maritime/小盘 VPS），静默开始写 zip 比没有自动备份更
+ * 危险；开启方式是显式建一个 recurring cron job
+ * （payload {type:'backup.auto'}，间隔=cron_expression，开关=job
+ * enabled），续排走既有 CronRescheduler，in-process 与 Maritime
+ * pollOnce 两条路径同链。手动 run-now 同样可触发一次。
+ *
+ * 保留策略（每次自动备份成功后执行）：只删 manifest
+ * source='auto' 且文件名仍是 mohobot-backup-*.zip 的包（改过名 =
+ * 用户认领，自动退出保留清理）；手动 export、pre-restore、上传、
+ * 外来 zip 永不自动删。默认值：保留最近 7 份且自动包总大小
+ * <=512MiB（单包上限 256MiB，7 份小配置包可忽略、大包被总量
+ * 兜住），env MOHO_AUTO_BACKUP_RETAIN_COUNT /
+ * MOHO_AUTO_BACKUP_RETAIN_MAX_BYTES（0=不限总量）或 job payload
+ * retain_count/retain_max_bytes 可覆盖。最新一份永远保留，哪怕
+ * 它自己就超过总量上限。
+ */
+export const AUTO_BACKUP_TASK_TYPE = 'backup.auto';
+export const AUTO_BACKUP_DEFAULT_RETAIN_COUNT = 7;
+export const AUTO_BACKUP_DEFAULT_RETAIN_MAX_BYTES = 512 * 1024 * 1024;
+const AUTO_BACKUP_STATE_KEY = `${KV}backup-auto-state`;
+const AUTO_BACKUP_FILENAME = /^mohobot-backup-[A-Za-z0-9._-]*\.zip$/i;
+
 function isSecretName(name: string): boolean {
   const base = path.basename(name).toLowerCase();
   return base.startsWith('.env')
@@ -1199,6 +1251,15 @@ export function parseZip(data: Buffer): ZipEntry[] {
   }
   return entries;
 }
+function decompressZipEntry(compressed: Buffer, entry: ZipEntry): Buffer {
+  let out: Buffer;
+  if (entry.method === 0) out = Buffer.from(compressed);
+  else if (entry.method === 8) out = inflateRawSync(compressed, { maxOutputLength: BACKUP_MAX_FILE_BYTES + 1 });
+  else throw bad(`unsupported zip compression method ${entry.method}: ${entry.name}`);
+  if (out.length !== entry.size) throw bad(`zip entry size mismatch: ${entry.name}`);
+  if (crc32(out) !== entry.crc) throw bad(`zip entry CRC mismatch: ${entry.name}`);
+  return out;
+}
 function extractZipEntry(data: Buffer, entry: ZipEntry): Buffer {
   const offset = entry.localOffset;
   if (offset + 30 > data.length || data.readUInt32LE(offset) !== 0x04034b50) {
@@ -1207,14 +1268,7 @@ function extractZipEntry(data: Buffer, entry: ZipEntry): Buffer {
   const nameLen = data.readUInt16LE(offset + 26);
   const extraLen = data.readUInt16LE(offset + 28);
   const start = offset + 30 + nameLen + extraLen;
-  const compressed = data.subarray(start, start + entry.compressedSize);
-  let out: Buffer;
-  if (entry.method === 0) out = Buffer.from(compressed);
-  else if (entry.method === 8) out = inflateRawSync(compressed, { maxOutputLength: BACKUP_MAX_FILE_BYTES + 1 });
-  else throw bad(`unsupported zip compression method ${entry.method}: ${entry.name}`);
-  if (out.length !== entry.size) throw bad(`zip entry size mismatch: ${entry.name}`);
-  if (crc32(out) !== entry.crc) throw bad(`zip entry CRC mismatch: ${entry.name}`);
-  return out;
+  return decompressZipEntry(data.subarray(start, start + entry.compressedSize), entry);
 }
 
 interface BackupManifest {
@@ -1233,6 +1287,75 @@ function readManifest(data: Buffer, entries: ZipEntry[]): BackupManifest | undef
     return parsed && parsed.format === 'mohobot-backup' && Array.isArray(parsed.files) ? parsed : undefined;
   } catch {
     return undefined;
+  }
+}
+/**
+ * 只读 zip 尾部中央目录 + manifest 条目本身（有界 IO），不把整个
+ * 备份读进内存：大包（>32MiB）也要能判定归属，保留清理与列表
+ * type 都靠它。任何解析失败返回 undefined（= 不是可信的
+ * MohoBot 备份，保留清理绝不碰）。
+ */
+function readManifestFromFile(abs: string, size: number): BackupManifest | undefined {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(abs, 'r');
+    const tailLen = Math.min(size, 22 + 65_536);
+    if (tailLen < 22) return undefined;
+    const tail = Buffer.alloc(tailLen);
+    fs.readSync(fd, tail, 0, tailLen, size - tailLen);
+    let eocd = -1;
+    for (let i = tailLen - 22; i >= 0; i -= 1) {
+      if (tail.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) return undefined;
+    const count = tail.readUInt16LE(eocd + 10);
+    const cdSize = tail.readUInt32LE(eocd + 12);
+    const cdOffset = tail.readUInt32LE(eocd + 16);
+    if (count > BACKUP_MAX_ENTRIES || cdSize > 16 * 1024 * 1024 || cdOffset + cdSize > size) {
+      return undefined;
+    }
+    const cd = Buffer.alloc(cdSize);
+    fs.readSync(fd, cd, 0, cdSize, cdOffset);
+    let manifestEntry: ZipEntry | undefined;
+    let offset = 0;
+    for (let i = 0; i < count; i += 1) {
+      if (offset + 46 > cd.length || cd.readUInt32LE(offset) !== 0x02014b50) return undefined;
+      const nameLen = cd.readUInt16LE(offset + 28);
+      const extraLen = cd.readUInt16LE(offset + 30);
+      const commentLen = cd.readUInt16LE(offset + 32);
+      const name = cd.subarray(offset + 46, offset + 46 + nameLen).toString('utf8');
+      if (name === MANIFEST_NAME) {
+        manifestEntry = {
+          name,
+          method: cd.readUInt16LE(offset + 10),
+          crc: cd.readUInt32LE(offset + 16),
+          compressedSize: cd.readUInt32LE(offset + 20),
+          size: cd.readUInt32LE(offset + 24),
+          localOffset: cd.readUInt32LE(offset + 42),
+        };
+        break;
+      }
+      offset += 46 + nameLen + extraLen + commentLen;
+    }
+    if (!manifestEntry || manifestEntry.size > 1024 * 1024
+      || manifestEntry.compressedSize > 1024 * 1024) return undefined;
+    const local = Buffer.alloc(30);
+    fs.readSync(fd, local, 0, 30, manifestEntry.localOffset);
+    if (local.readUInt32LE(0) !== 0x04034b50) return undefined;
+    const dataStart = manifestEntry.localOffset + 30
+      + local.readUInt16LE(26) + local.readUInt16LE(28);
+    if (dataStart + manifestEntry.compressedSize > size) return undefined;
+    const compressed = Buffer.alloc(manifestEntry.compressedSize);
+    fs.readSync(fd, compressed, 0, compressed.length, dataStart);
+    const parsed = JSON.parse(
+      decompressZipEntry(compressed, manifestEntry).toString('utf8'),
+    ) as BackupManifest;
+    return parsed && parsed.format === 'mohobot-backup' && Array.isArray(parsed.files)
+      && typeof parsed.source === 'string' ? parsed : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 function collectBackupFiles(
@@ -1297,11 +1420,73 @@ function recordBackupTask(result: Rec): string {
   return taskId;
 }
 
+/* 磁盘护栏 + 原子落盘：打包前估算，不足明确 507 且不写半成品。 */
+function freeSpaceBytesOf(deps: MiscDeps, dir: string): number | undefined {
+  const injected = deps.opts?.freeSpaceBytes ?? deps.freeSpaceBytes;
+  if (injected) {
+    try {
+      const value = injected();
+      return Number.isFinite(value) && value >= 0 ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    const target = fs.existsSync(dir) ? dir : path.dirname(dir);
+    const stat = fs.statfsSync(target);
+    return Number(stat.bavail) * Number(stat.bsize);
+  } catch {
+    return undefined; // 平台不支持 statfs 时不编造数字，放行并靠写错误兜底
+  }
+}
+function assertDiskSpace(deps: MiscDeps, estimatedBytes: number, what: string): void {
+  const free = freeSpaceBytesOf(deps, backupDirOf(deps));
+  if (free === undefined) return;
+  // store 模式 zip 大小≈明文+条目开销；5% + 1MiB 余量覆盖 manifest
+  // 与打包期间的并发写入。宁可提前明确失败，不写到一半 ENOSPC。
+  const required = Math.ceil(estimatedBytes * 1.05) + 1024 * 1024;
+  if (free < required) {
+    throw new MiscError(507,
+      `insufficient disk space for ${what}: estimated ${estimatedBytes} bytes, `
+      + `need ~${required} bytes free, only ${free} available; no file written`);
+  }
+}
+function writeBackupAtomic(deps: MiscDeps, filename: string, data: Buffer): void {
+  const dir = backupDirOf(deps);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${filename}.${randomUUID()}.tmp`);
+  const target = path.join(dir, filename);
+  try {
+    fs.writeFileSync(tmp, data, { flag: 'wx' });
+    try {
+      fs.linkSync(tmp, target); // 原子且不覆盖已有同名包
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') throw error;
+      if (!fs.existsSync(target)) fs.renameSync(tmp, target);
+      else throw error;
+    }
+    fs.rmSync(tmp, { force: true });
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    if ((error as NodeJS.ErrnoException).code === 'ENOSPC') {
+      throw new MiscError(507,
+        `insufficient disk space writing backup ${filename}; partial file removed`);
+    }
+    throw error;
+  }
+}
+
 function createBackupFile(
   deps: MiscDeps, include: string[], exclude: string[], source: string,
 ): { filename: string; size: number; fileCount: number } {
   const dataDir = dataDirOf(deps);
   const files = collectBackupFiles(dataDir, include, exclude);
+  // 先估算再读内容：磁盘不足时在任何写入/大内存占用前明确失败。
+  const estimated = files.reduce(
+    (sum, file) => sum + file.size + 76 + 2 * (file.rel.length + 5), 22 + 512,
+  ) + files.length * 200;
+  assertDiskSpace(deps, estimated, 'backup');
   const manifest: BackupManifest = {
     format: 'mohobot-backup',
     version: 1,
@@ -1326,11 +1511,20 @@ function createBackupFile(
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   let filename = `mohobot-backup-${stamp}.zip`;
   let counter = 1;
-  while (fs.existsSync(path.join(dir, filename))) {
-    filename = `mohobot-backup-${stamp}-${counter}.zip`;
-    counter += 1;
+  for (;;) {
+    while (fs.existsSync(path.join(dir, filename))) {
+      filename = `mohobot-backup-${stamp}-${counter}.zip`;
+      counter += 1;
+    }
+    try {
+      writeBackupAtomic(deps, filename, zip);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      filename = `mohobot-backup-${stamp}-${counter}.zip`;
+      counter += 1;
+    }
   }
-  fs.writeFileSync(path.join(dir, filename), zip, { flag: 'wx' });
   return { filename, size: zip.length, fileCount: files.length };
 }
 
@@ -1347,7 +1541,7 @@ async function createBackup(ctx: V1Context): Promise<Result> {
   const created = createBackupFile(deps, include, exclude, 'export');
   const result = {
     filename: created.filename, size: created.size, file_count: created.fileCount,
-    type: 'export', astrbot_version: miscVersion(rootDirOf(deps)),
+    type: 'export', source: 'export', astrbot_version: miscVersion(rootDirOf(deps)),
   };
   const taskId = recordBackupTask(result);
   return ok({ task_id: taskId, status: 'completed', ...result });
@@ -1359,19 +1553,16 @@ function backupItem(deps: MiscDeps, filename: string): Rec | undefined {
   try { stat = fs.statSync(abs); } catch { return undefined; }
   if (!stat.isFile()) return undefined;
   let version = 'unknown';
-  let type = 'uploaded';
-  try {
-    if (stat.size > 32 * 1024 * 1024) throw new Error('skip manifest parse for large backup');
-    const data = fs.readFileSync(abs);
-    const manifest = readManifest(data, parseZip(data));
-    if (manifest) {
-      version = manifest.astrbot_version || version;
-      type = manifest.source === 'uploaded' ? 'uploaded' : 'export';
-    }
-  } catch { /* 非 zip 文件仍列出，check 时报错 */ }
+  let source = 'uploaded';
+  const manifest = readManifestFromFile(abs, stat.size);
+  if (manifest) {
+    version = manifest.astrbot_version || version;
+    source = ['export', 'pre-restore', 'auto', 'uploaded'].includes(manifest.source)
+      ? manifest.source : 'export';
+  }
   return {
     filename, size: stat.size, created_at: stat.mtime.toISOString(),
-    astrbot_version: version, type,
+    astrbot_version: version, type: source, source, auto: source === 'auto',
   };
 }
 async function listBackups(ctx: V1Context): Promise<Result> {
@@ -1390,6 +1581,8 @@ async function listBackups(ctx: V1Context): Promise<Result> {
   return ok({
     items: items.slice((page - 1) * pageSize, page * pageSize),
     total: items.length, page, page_size: pageSize,
+    total_bytes: items.reduce((sum, item) => sum + Number(item['size'] ?? 0), 0),
+    auto_backup: await autoBackupStatus(deps),
   });
 }
 async function backupProgress(ctx: V1Context): Promise<Result> {
@@ -1583,6 +1776,277 @@ async function importBackup(ctx: V1Context): Promise<Result> {
   return ok({ task_id: taskId, status: 'completed', ...result });
 }
 
+/* ------------------------------------------------- 自动备份与保留策略 */
+
+export interface AutoBackupRetention {
+  retainCount: number;
+  retainMaxBytes: number; // 0 = 不限总量
+  warnings: string[];
+}
+function envInt(name: string, fallback: number, min: number, max: number, warnings: string[]): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    warnings.push(`${name}="${raw}" is invalid (integer ${min}..${max}); using default ${fallback}`);
+    return fallback;
+  }
+  return value;
+}
+/** 保留策略解析：job payload 覆盖 > env > 默认；非法值如实进 warnings。 */
+export function resolveAutoBackupRetention(payload: Rec = {}): AutoBackupRetention {
+  const warnings: string[] = [];
+  let retainCount = envInt('MOHO_AUTO_BACKUP_RETAIN_COUNT',
+    AUTO_BACKUP_DEFAULT_RETAIN_COUNT, 1, 100, warnings);
+  let retainMaxBytes = envInt('MOHO_AUTO_BACKUP_RETAIN_MAX_BYTES',
+    AUTO_BACKUP_DEFAULT_RETAIN_MAX_BYTES, 0, 64 * 1024 * 1024 * 1024, warnings);
+  const pc = payload['retain_count'];
+  if (pc !== undefined) {
+    if (Number.isInteger(pc) && (pc as number) >= 1 && (pc as number) <= 100) retainCount = pc as number;
+    else warnings.push(`payload.retain_count=${JSON.stringify(pc)} is invalid; using ${retainCount}`);
+  }
+  const pb = payload['retain_max_bytes'];
+  if (pb !== undefined) {
+    if (Number.isInteger(pb) && (pb as number) >= 0 && (pb as number) <= 64 * 1024 * 1024 * 1024) {
+      retainMaxBytes = pb as number;
+    } else {
+      warnings.push(`payload.retain_max_bytes=${JSON.stringify(pb)} is invalid; using ${retainMaxBytes}`);
+    }
+  }
+  return { retainCount, retainMaxBytes, warnings };
+}
+
+interface AutoBackupFile { filename: string; size: number; createdMs: number }
+/**
+ * 可被保留清理的候选集：文件名仍是系统命名 + manifest 可解析且
+ * source='auto'。手动/pre-restore/上传/外来/改名包一律不在内。
+ */
+function scanAutoBackups(deps: MiscDeps): AutoBackupFile[] {
+  const dir = backupDirOf(deps);
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const out: AutoBackupFile[] = [];
+  for (const name of names) {
+    if (!AUTO_BACKUP_FILENAME.test(name)) continue;
+    const abs = path.join(dir, name);
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(abs); } catch { continue; }
+    if (!stat.isFile() || stat.isSymbolicLink()) continue;
+    const manifest = readManifestFromFile(abs, stat.size);
+    if (!manifest || manifest.source !== 'auto') continue;
+    const parsed = Date.parse(manifest.created_at);
+    out.push({
+      filename: name, size: stat.size,
+      createdMs: Number.isFinite(parsed) ? parsed : stat.mtimeMs,
+    });
+  }
+  // 同毫秒多包时文件名 counter 后缀越大越新（-2 比无后缀新）。
+  const counterOf = (name: string) => Number(/-(\d+)\.zip$/i.exec(name)?.[1] ?? 0);
+  out.sort((a, b) => b.createdMs - a.createdMs
+    || counterOf(b.filename) - counterOf(a.filename)
+    || b.filename.localeCompare(a.filename));
+  return out;
+}
+
+/**
+ * 保留清理：保留最近 retainCount 份且总量 <= retainMaxBytes，
+ * 超限删最旧；最新一份永远保留。删除前逐个复验 manifest 归属
+ * （防扫描后文件被替换/改名），复验不过只跳过并记录，绝不误删。
+ */
+export function applyAutoBackupRetention(
+  deps: MiscDeps, policy: AutoBackupRetention,
+): Rec {
+  const candidates = scanAutoBackups(deps);
+  const bytesBefore = candidates.reduce((sum, f) => sum + f.size, 0);
+  const deleted: string[] = [];
+  const skipped: Array<{ filename: string; reason: string }> = [];
+  let keptCount = 0;
+  let keptBytes = 0;
+  for (const file of candidates) {
+    const overCount = keptCount >= policy.retainCount;
+    const overBytes = policy.retainMaxBytes > 0 && keptCount > 0
+      && keptBytes + file.size > policy.retainMaxBytes;
+    if (!overCount && !overBytes) {
+      keptCount += 1;
+      keptBytes += file.size;
+      continue;
+    }
+    const abs = backupPath(deps, file.filename);
+    try {
+      const stat = fs.lstatSync(abs);
+      if (!stat.isFile() || stat.isSymbolicLink()) {
+        skipped.push({ filename: file.filename, reason: 'not a regular file' });
+        continue;
+      }
+      const manifest = readManifestFromFile(abs, stat.size);
+      if (!manifest || manifest.source !== 'auto'
+        || !AUTO_BACKUP_FILENAME.test(file.filename)) {
+        skipped.push({ filename: file.filename, reason: 'manifest no longer marks it as auto backup' });
+        continue;
+      }
+      fs.rmSync(abs);
+      deleted.push(file.filename);
+    } catch (error) {
+      skipped.push({
+        filename: file.filename,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return {
+    retain_count: policy.retainCount,
+    retain_max_bytes: policy.retainMaxBytes,
+    auto_count_before: candidates.length,
+    auto_bytes_before: bytesBefore,
+    kept_count: keptCount,
+    kept_bytes: keptBytes,
+    deleted,
+    skipped,
+    config_warnings: policy.warnings,
+  };
+}
+
+interface AutoBackupState {
+  last_run_at: string;
+  last_status: 'completed' | 'failed' | 'skipped';
+  last_filename: string | null;
+  last_error: string | null;
+  last_deleted: string[];
+  updated_at: string;
+}
+async function saveAutoBackupState(deps: MiscDeps, state: AutoBackupState): Promise<string | null> {
+  const storage = storageOf(deps);
+  if (!storage) return 'storage unavailable; auto-backup state not persisted';
+  try {
+    await storage.save(AUTO_BACKUP_STATE_KEY, state);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * backup.auto future-task handler（index.ts 注册；in-process 定时
+ * 与 Maritime pollOnce 共用同一 runner）。job 已删/停用时已物化
+ * 的 occurrence 跳过执行（开关真实生效）；手动 run-now 无
+ * cronJobId，照常执行。打包失败：状态落盘 last_status=failed 且
+ * 向上抛，runner 记 task failed/重试，绝不静默。保留清理失败不
+ * 否定已成功的备份，但如实进结果与状态。
+ */
+export async function runAutoBackup(
+  deps: MiscDeps,
+  opts: { cronJobId?: string; payload?: Rec } = {},
+): Promise<Rec> {
+  const storage = storageOf(deps);
+  let payload: Rec = { ...(opts.payload ?? {}) };
+  if (opts.cronJobId && storage) {
+    const record = await kvGet<CronJobRecord>(storage, kvKey('cron', opts.cronJobId));
+    if (!record || !record.enabled || record.payload['type'] !== AUTO_BACKUP_TASK_TYPE) {
+      const reason = !record
+        ? 'auto-backup cron job was deleted; occurrence skipped'
+        : 'auto-backup cron job is disabled; occurrence skipped';
+      const now = new Date().toISOString();
+      const prev = await kvGet<AutoBackupState>(storage, AUTO_BACKUP_STATE_KEY);
+      await saveAutoBackupState(deps, {
+        last_run_at: now, last_status: 'skipped',
+        last_filename: prev?.last_filename ?? null,
+        last_error: reason, last_deleted: prev?.last_deleted ?? [],
+        updated_at: now,
+      });
+      return { skipped: true, reason };
+    }
+    payload = { ...record.payload, ...payload };
+  }
+  const now = new Date().toISOString();
+  let created: { filename: string; size: number; fileCount: number };
+  try {
+    created = createBackupFile(deps, [], [], 'auto');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const prev = storage
+      ? await kvGet<AutoBackupState>(storage, AUTO_BACKUP_STATE_KEY).catch(() => undefined)
+      : undefined;
+    await saveAutoBackupState(deps, {
+      last_run_at: now, last_status: 'failed',
+      last_filename: prev?.last_filename ?? null,
+      last_error: message, last_deleted: prev?.last_deleted ?? [],
+      updated_at: now,
+    });
+    throw error;
+  }
+  const policy = resolveAutoBackupRetention(payload);
+  let retention: Rec;
+  let retentionError: string | null = null;
+  try {
+    retention = applyAutoBackupRetention(deps, policy);
+  } catch (error) {
+    retentionError = error instanceof Error ? error.message : String(error);
+    retention = { deleted: [], skipped: [], error: retentionError };
+  }
+  const stateError = await saveAutoBackupState(deps, {
+    last_run_at: now, last_status: 'completed',
+    last_filename: created.filename,
+    last_error: retentionError ? `retention failed: ${retentionError}` : null,
+    last_deleted: Array.isArray(retention['deleted']) ? retention['deleted'] as string[] : [],
+    updated_at: now,
+  });
+  return {
+    filename: created.filename, size: created.size, file_count: created.fileCount,
+    type: 'auto', source: 'auto', retention,
+    ...(retentionError ? { retention_error: retentionError } : {}),
+    ...(stateError ? { state_error: stateError } : {}),
+  };
+}
+
+/** backups 列表里的 auto_backup 状态块：开关/下次时间/保留/上次结果。 */
+async function autoBackupStatus(deps: MiscDeps): Promise<Rec> {
+  const storage = storageOf(deps);
+  const jobs = storage
+    ? (await kvList<CronJobRecord>(storage, 'cron'))
+      .filter((record) => record.payload?.['type'] === AUTO_BACKUP_TASK_TYPE)
+    : [];
+  const state = storage
+    ? await kvGet<AutoBackupState>(storage, AUTO_BACKUP_STATE_KEY).catch(() => undefined)
+    : undefined;
+  const policy = resolveAutoBackupRetention();
+  const autos = scanAutoBackups(deps);
+  const nextRuns = jobs
+    .filter((job) => job.enabled && job.next_run_at)
+    .map((job) => job.next_run_at as string)
+    .sort();
+  return {
+    enabled: jobs.some((job) => job.enabled),
+    task_type: AUTO_BACKUP_TASK_TYPE,
+    jobs: jobs.map((job) => ({
+      id: job.id, name: job.name, enabled: job.enabled,
+      cron_expression: job.cron_expression, timezone: job.timezone,
+      next_run_at: job.enabled ? job.next_run_at : null,
+      last_run_at: job.last_run_at,
+      ...(job.payload['retain_count'] !== undefined
+        ? { retain_count: job.payload['retain_count'] } : {}),
+      ...(job.payload['retain_max_bytes'] !== undefined
+        ? { retain_max_bytes: job.payload['retain_max_bytes'] } : {}),
+    })),
+    next_run_at: nextRuns[0] ?? null,
+    retention: {
+      retain_count: policy.retainCount,
+      retain_max_bytes: policy.retainMaxBytes,
+      auto_count: autos.length,
+      auto_bytes: autos.reduce((sum, f) => sum + f.size, 0),
+      only_auto: true,
+      note: 'retention deletes only manifest source=auto backups with system filenames; '
+        + 'manual/pre-restore/uploaded/renamed backups are never auto-deleted',
+    },
+    last_run: state ?? null,
+    config_warnings: policy.warnings,
+    note: jobs.length === 0
+      ? 'auto backup is off by default; enable it by creating a recurring cron job '
+        + 'with payload {type:"backup.auto"} (interval = cron_expression)'
+      : 'auto backup is driven by the backup.auto cron job(s) above; '
+        + 'toggle via the job enabled flag',
+  };
+}
+
 /* backup 上传：单文件直传 + FilesStore 分片会话复用 */
 
 const filesStoreCache = new Map<string, FilesStore>();
@@ -1608,6 +2072,7 @@ function multipartOf(ctx: V1Context): { fields: Record<string, string>; files: M
 function storeUploadedBackup(deps: MiscDeps, rawFilename: string, data: Buffer): Rec {
   const filename = validateBackupFilename(path.basename(rawFilename));
   parseZip(data); // 校验是真 zip；manifest 缺失允许上传，check/import 时拒绝
+  assertDiskSpace(deps, data.length, 'backup upload');
   const dir = backupDirOf(deps);
   fs.mkdirSync(dir, { recursive: true });
   let target = filename;
@@ -1616,8 +2081,8 @@ function storeUploadedBackup(deps: MiscDeps, rawFilename: string, data: Buffer):
     target = filename.replace(/\.zip$/i, `-${counter}.zip`);
     counter += 1;
   }
-  fs.writeFileSync(path.join(dir, target), data, { flag: 'wx' });
-  return { filename: target, size: data.length, type: 'uploaded' };
+  writeBackupAtomic(deps, target, data);
+  return { filename: target, size: data.length, type: 'uploaded', source: 'uploaded' };
 }
 async function uploadBackup(ctx: V1Context): Promise<Result> {
   const { files } = multipartOf(ctx);
