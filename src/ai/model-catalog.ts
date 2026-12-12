@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { resolveDataDir } from '../core/data-dir.js';
 
 export type ModelCapability = 'chat'|'reasoning'|'vision'|'video'|'embedding'|'rerank'|'ocr'|'translation'|'tts'|'safety'|'image-generation'|'world';
 export interface CatalogModel { id:string; publisher:string; description:string; capabilities:ModelCapability[]; freeEndpoint:boolean; downloadable:boolean; sourceUrl:string; observedAt:string; }
@@ -25,7 +26,9 @@ export const OBSERVED_NVIDIA_FREE_MODELS: CatalogModel[] = [
 
 export class ModelCatalogStore {
   readonly #file:string;
-  constructor(rootDir:string){this.#file=path.join(rootDir,'data','models','catalog.json');}
+  /** Cache file: <DATA_DIR>/models/catalog.json (default <rootDir>/data/models/catalog.json). */
+  constructor(rootDir:string,opts:{dataDir?:string}={}){this.#file=path.join(resolveDataDir({dataDir:opts.dataDir,rootDir}),'models','catalog.json');}
+  get file():string{return this.#file;}
   async get():Promise<ModelCatalogSnapshot>{try{return JSON.parse(await fs.readFile(this.#file,'utf8')) as ModelCatalogSnapshot;}catch{const snapshot={source:'https://build.nvidia.com/models',fetchedAt:new Date().toISOString(),totalModels:124,freeEndpointCount:57,models:OBSERVED_NVIDIA_FREE_MODELS};await this.save(snapshot);return snapshot;}}
   async save(snapshot:ModelCatalogSnapshot):Promise<void>{await fs.mkdir(path.dirname(this.#file),{recursive:true});await fs.writeFile(this.#file,JSON.stringify(snapshot,null,2)+'\n','utf8');}
   async merge(models:CatalogModel[], meta:Partial<ModelCatalogSnapshot>={}):Promise<ModelCatalogSnapshot>{const old=await this.get();const map=new Map(old.models.map(m=>[m.id,m]));for(const model of models)map.set(model.id,model);const next={...old,...meta,fetchedAt:new Date().toISOString(),models:[...map.values()].sort((a,b)=>a.id.localeCompare(b.id))};await this.save(next);return next;}

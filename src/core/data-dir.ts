@@ -69,6 +69,35 @@ export function resolveDataDir(opts: DataDirOptions = {}): string {
  * on a fresh volume. `MOHO_WEBUI_DIR` (or an explicit option) exists for
  * images that ship the bundle elsewhere.
  */
+/** True when DATA_DIR is the historical in-tree `<APP_ROOT>/data`. */
+export function isInTreeDataDir(opts: DataDirOptions = {}): boolean {
+  const rootDir = resolveAppRoot({ rootDir: opts.rootDir, env: opts.env });
+  return resolveDataDir(opts) === path.join(rootDir, 'data');
+}
+
+/**
+ * Process log directory. Historically `<APP_ROOT>/logs` (pm2 out/error
+ * files), which is NOT under the default DATA_DIR (`<APP_ROOT>/data`).
+ * To keep the default layout byte-for-byte identical, the in-tree layout
+ * keeps `<APP_ROOT>/logs`; an external DATA_DIR (e.g. Maritime `/data`)
+ * moves logs to `<DATA_DIR>/logs` so APP_ROOT can stay read-only.
+ */
+export function resolveLogsDir(opts: DataDirOptions = {}): string {
+  if (isInTreeDataDir(opts)) return path.join(resolveAppRoot({ rootDir: opts.rootDir, env: opts.env }), 'logs');
+  return path.join(resolveDataDir(opts), 'logs');
+}
+
+/**
+ * Secrets directory, same rule as resolveLogsDir: historical
+ * `<APP_ROOT>/.secrets` in the default layout, `<DATA_DIR>/.secrets`
+ * on an external volume. Callers creating it must use mode 0o700
+ * (files inside 0o600); migration must never widen permissions.
+ */
+export function resolveSecretsDir(opts: DataDirOptions = {}): string {
+  if (isInTreeDataDir(opts)) return path.join(resolveAppRoot({ rootDir: opts.rootDir, env: opts.env }), '.secrets');
+  return path.join(resolveDataDir(opts), '.secrets');
+}
+
 export function resolveWebuiDir(opts: { webuiDir?: string; rootDir?: string; env?: Record<string, string | undefined> } = {}): string {
   const env = opts.env ?? process.env;
   const rootDir = resolveAppRoot({ rootDir: opts.rootDir, env });

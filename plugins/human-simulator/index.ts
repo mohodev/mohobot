@@ -2,6 +2,7 @@ import type { Plugin } from '../../src/plugins/types.js';
 import type { MohoMessage } from '../../src/core/types.js';
 import { WorldStore } from '../../src/admin/world.js';
 import { AffinityStore } from '../../src/admin/affinity.js';
+import { resolveAppRoot } from '../../src/core/data-dir.js';
 
 let world: WorldStore | undefined;
 let affinity: AffinityStore | undefined;
@@ -19,8 +20,12 @@ function score(message: MohoMessage): number {
 const plugin: Plugin = {
   name: 'human-simulator',
   onLoad(ctx) {
-    world = new WorldStore(process.env.MOHO_ROOT || process.cwd());
-    affinity = new AffinityStore(process.env.MOHO_ROOT || process.cwd());
+    // APP_ROOT via MOHO_ROOT/cwd; the stores resolve DATA_DIR themselves
+    // (MOHO_DATA_DIR env, else <APP_ROOT>/data). PluginContext storage is
+    // namespaced per plugin, so it cannot stand in for the shared DB here.
+    const rootDir = resolveAppRoot();
+    world = new WorldStore(rootDir);
+    affinity = new AffinityStore(rootDir);
     ctx.registerCommand({
       name: 'world',
       description: '查看世界状态',

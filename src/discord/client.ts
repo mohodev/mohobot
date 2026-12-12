@@ -34,6 +34,7 @@ import { chunkContent, sanitizeOutbound, toMohoMessage } from './adapter.js';
 import type { DeliveryResult, Gateway, GatewayStatus } from '../platform/types.js';
 import { persistChat } from '../pipeline/persist.js';
 import { WorldStore } from '../admin/world.js';
+import { resolveAppRoot } from '../core/data-dir.js';
 import { presenceFromWorld } from './presence.js';
 import type { GuildInventory, GuildPlan } from '../platform/guild.js';
 
@@ -43,6 +44,8 @@ export interface DiscordGatewayOptions {
   events: EventBus;
   logger: Logger;
   rootDir?: string;
+  /** Resolved DATA_DIR for world presence state; absent = env / `<rootDir>/data`. */
+  dataDir?: string;
 }
 
 const LOGIN_TIMEOUT_MS = 30_000;
@@ -136,6 +139,7 @@ export class DiscordGateway implements Gateway {
   readonly #events: EventBus;
   readonly #logger: Logger;
   readonly #rootDir?: string;
+  readonly #dataDir?: string;
 
   #client: Client | null = null;
   #ready = false;
@@ -149,6 +153,7 @@ export class DiscordGateway implements Gateway {
     this.#config = opts.config;
     this.#events = opts.events;
     this.#rootDir = opts.rootDir;
+    this.#dataDir = opts.dataDir;
     this.#logger = opts.logger.child({ gateway: 'discord', botId: opts.botId });
     this.name = `gateway:discord:${opts.botId}`;
   }
@@ -283,8 +288,8 @@ export class DiscordGateway implements Gateway {
       const user = this.#client?.user;
       if (!user) return;
       try {
-        const rootDir = this.#rootDir ?? process.env.MOHO_ROOT ?? process.cwd();
-        const presence = presenceFromWorld(await new WorldStore(rootDir, this.botId).get());
+        const rootDir = resolveAppRoot({ rootDir: this.#rootDir });
+        const presence = presenceFromWorld(await new WorldStore(rootDir, this.botId, { dataDir: this.#dataDir }).get());
         user.setPresence({ status: presence.status, afk: presence.afk, activities: [{ name: presence.activity, type: ActivityType.Custom, state: presence.activity }] });
       } catch (error) {
         this.#logger.debug({ err: error }, 'presence projection failed');

@@ -46,6 +46,7 @@ import type { FutureTask, FutureTaskStore } from '../../../tasks/future-task.js'
 import type { TaskControlFacade } from '../../task-control.js';
 import { FilesStore, FilesStoreError } from './files-store.js';
 import { resolveConfigStore } from './config-store.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
 
 /* ------------------------------------------------------------------ types */
 
@@ -143,11 +144,8 @@ function rootDirOf(deps: MiscDeps): string {
   return deps.opts?.rootDir ?? deps.rootDir ?? process.env['MOHO_ROOT'] ?? process.cwd();
 }
 function dataDirOf(deps: MiscDeps): string {
-  return path.resolve(
-    deps.opts?.dataDir ?? deps.dataDir
-    ?? process.env['MOHO_DATA_DIR']
-    ?? path.join(rootDirOf(deps), 'data'),
-  );
+  // Explicit > MOHO_DATA_DIR (relative to APP_ROOT, not cwd) > <root>/data.
+  return resolveDataDir({ dataDir: deps.opts?.dataDir ?? deps.dataDir, rootDir: rootDirOf(deps) });
 }
 function storageOf(deps: MiscDeps): MiscKv | undefined {
   return deps.opts?.storage ?? deps.storage;

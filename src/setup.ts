@@ -5,7 +5,7 @@ import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { SqliteStorage } from './storage/sqlite.js';
 import { createNullLogger } from './core/logger.js';
-import { resolveDataDir, seedDataDir } from './core/data-dir.js';
+import { resolveDataDir, resolveLogsDir, resolveSecretsDir, seedDataDir } from './core/data-dir.js';
 
 export interface SetupOptions {
   rootDir?: string;
@@ -42,10 +42,13 @@ const DATA_DIRECTORIES = [
 ] as const;
 
 /**
- * Still APP_ROOT-relative for now (see docs/DATA_DIR.md pending list):
- * `logs/` and `.secrets/` have not migrated to DATA_DIR yet.
+ * `logs/` and `.secrets/` historically live at APP_ROOT, not under
+ * `<APP_ROOT>/data`. resolveLogsDir/resolveSecretsDir keep those exact
+ * paths in the default in-tree layout and move both under an external
+ * DATA_DIR (`<DATA_DIR>/logs`, `<DATA_DIR>/.secrets`) so APP_ROOT can
+ * be read-only. `.secrets` is created mode 0o700 (files inside 0o600);
+ * migration never widens permissions.
  */
-const ROOT_DIRECTORIES = ['logs', '.secrets'] as const;
 
 function token(): string {
   return `moho_${crypto.randomBytes(32).toString('base64url')}`;
@@ -94,11 +97,14 @@ export async function runSetup(options: SetupOptions = {}): Promise<SetupResult>
     // data directory lives on an external volume.
     if (!existed) directoriesCreated.push(inTree ? `data/${relative}` : full);
   }
-  for (const relative of ROOT_DIRECTORIES) {
-    const full = path.join(rootDir, relative);
+  for (const [relative, full] of [
+    ['logs', resolveLogsDir({ dataDir, rootDir })],
+    ['.secrets', resolveSecretsDir({ dataDir, rootDir })],
+  ] as const) {
     const existed = await exists(full);
-    await fs.mkdir(full, { recursive: true });
-    if (!existed) directoriesCreated.push(relative);
+    await fs.mkdir(full, { recursive: true, mode: relative === '.secrets' ? 0o700 : undefined });
+    if (!existed && relative === '.secrets') await fs.chmod(full, 0o700).catch(() => { /* best effort on exotic FS */ });
+    if (!existed) directoriesCreated.push(inTree ? relative : full);
   }
 
   // Migrate pre-restructuring config/env into data/ so a single volume mount

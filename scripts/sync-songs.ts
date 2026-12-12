@@ -13,15 +13,16 @@ import path from 'node:path';
 import { SqliteStorage } from '../src/storage/sqlite.js';
 import { createNullLogger } from '../src/core/logger.js';
 import { SongStore } from '../src/songs/database.js';
+import { resolveAppRoot, resolveDataDir } from '../src/core/data-dir.js';
 import { DEFAULT_VCPEDIA_CONFIG, syncVcpedia } from '../src/songs/vcpedia.js';
 
-const rootDir = process.env.MOHO_ROOT ?? process.cwd();
+const rootDir = resolveAppRoot();
 
 async function main(): Promise<void> {
   const limitArg = process.argv.find((arg) => arg.startsWith('--limit='));
   const limit = limitArg ? Number.parseInt(limitArg.split('=')[1] ?? '', 10) : 0;
 
-  const storage = new SqliteStorage({ path: path.join(rootDir, 'data', 'mohobot.db'), logger: createNullLogger() });
+  const storage = new SqliteStorage({ path: path.join(resolveDataDir({ rootDir }), 'mohobot.db'), logger: createNullLogger() });
   await storage.init();
   const store = new SongStore({ storage, logger: createNullLogger() });
 

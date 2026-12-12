@@ -16,6 +16,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Registries } from '../src/core/registries.js';
+import { rebaseDataPath } from '../src/core/data-dir.js';
 import type { Logger } from '../src/core/logger.js';
 import type { AIProvider, AIResponse } from '../src/ai/types.js';
 import type { Gateway, GatewayStatus } from '../src/discord/types.js';
@@ -204,7 +205,7 @@ export function register(registries: Registries, logger: Logger): void {
 
   registries.storages.register(
     'jsonl',
-    (cfg, deps) => new JsonlStorage(path.resolve(deps.rootDir, cfg.path.replace(/\.db$/, '.jsonl')), deps.logger),
+    (cfg, deps) => new JsonlStorage(rebaseDataPath(cfg.path.replace(/\.db$/, '.jsonl'), { rootDir: deps.rootDir, dataDir: deps.dataDir }), deps.logger),
     { source: 'extension:demo', description: 'Append-only JSONL store' },
   );
 

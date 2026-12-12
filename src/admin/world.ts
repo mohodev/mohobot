@@ -6,6 +6,7 @@ import { evolveWorld, type EvolutionPhase } from './world-evolution.js';
 import { DailyLifeSimulator } from './daily-life.js';
 import type { DailyLifeEvent } from './daily-life.js';
 import { createNullLogger } from '../core/logger.js';
+import { resolveDataDir } from '../core/data-dir.js';
 import { SqliteStorage } from '../storage/sqlite.js';
 import type { Storage } from '../storage/types.js';
 import { configureWorldIsolation, getWorldForBot, recordTrace, releaseWorldIsolation } from './world-isolation.js';
@@ -32,25 +33,41 @@ const DEFAULT_WORLD: WorldState = {
   appliedPhases: [],
 };
 
+export interface WorldStoreOptions {
+  /** Explicit DATA_DIR; default MOHO_DATA_DIR env, then `<rootDir>/data`. */
+  dataDir?: string;
+  /**
+   * Shared main Storage. When it supports compareAndSet it is used as-is
+   * (no second SQLite connection, and the DB path always matches the
+   * configured storage.path); otherwise a dedicated connection to
+   * `<DATA_DIR>/mohobot.db` is opened, as before.
+   */
+  storage?: Storage;
+}
+
 export class WorldStore {
   readonly #storage: Storage;
+  readonly #ownsStorage: boolean;
   readonly #key: string;
   readonly #botId: string;
   readonly #legacyFile: string;
   readonly #snapshots = new WeakMap<WorldState, unknown>();
   #ready?: Promise<void>;
 
-  constructor(rootDir: string, botId?: string) {
-    this.#storage = new SqliteStorage({
-      path: path.join(rootDir, 'data', 'mohobot.db'),
+  constructor(rootDir: string, botId?: string, opts: WorldStoreOptions = {}) {
+    const dataDir = resolveDataDir({ dataDir: opts.dataDir, rootDir });
+    const shared = opts.storage?.compareAndSet ? opts.storage : undefined;
+    this.#storage = shared ?? new SqliteStorage({
+      path: path.join(dataDir, 'mohobot.db'),
       logger: createNullLogger(),
     });
+    this.#ownsStorage = shared === undefined;
     this.#key = `world:${botId ?? 'default'}`;
     this.#botId = botId ?? 'default';
     configureWorldIsolation(this.#storage);
     this.#legacyFile = botId
-      ? path.join(rootDir, 'data', 'bots', botId, 'world', 'state.json')
-      : path.join(rootDir, 'data', 'world', 'state.json');
+      ? path.join(dataDir, 'bots', botId, 'world', 'state.json')
+      : path.join(dataDir, 'world', 'state.json');
   }
 
   /** Every read reaches SQLite; the returned snapshot is the CAS base for save(). */
@@ -91,6 +108,8 @@ export class WorldStore {
   }
 
   async close(): Promise<void> {
+    // A shared main Storage outlives this store; only close our own.
+    if (!this.#ownsStorage) return;
     releaseWorldIsolation(this.#storage);
     await this.#storage.close();
   }

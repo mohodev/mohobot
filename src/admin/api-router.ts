@@ -50,6 +50,8 @@ import { intParam, stringParam, requireOps } from './api-routes/helpers.js';
 
 export interface AdminApiRouterDeps {
   opts: AdminServerOptions;
+  /** Resolved DATA_DIR from AdminServer; absent = env / `<rootDir>/data`. */
+  dataDir?: string;
   auth: AdminAuthService;
   characters: CharacterCatalog;
   affinity: AffinityStore;
@@ -112,8 +114,8 @@ export class AdminApiRouter {
     if (ids.length === 0) return undefined;
     throw new HttpError(400, 'botId required when multiple bots are configured');
   }
-  #worldFor(botId: string | undefined): WorldStore { return new WorldStore(this.#deps.opts.rootDir, botId); }
-  #deviceFor(botId: string | undefined): DeviceStore { return new DeviceStore(this.#deps.opts.rootDir, botId); }
+  #worldFor(botId: string | undefined): WorldStore { return new WorldStore(this.#deps.opts.rootDir, botId, { dataDir: this.#deps.dataDir ?? this.#deps.opts.v1DataDir, storage: this.#deps.opts.storage }); }
+  #deviceFor(botId: string | undefined): DeviceStore { return new DeviceStore(this.#deps.opts.rootDir, botId, { dataDir: this.#deps.dataDir ?? this.#deps.opts.v1DataDir, storage: this.#deps.opts.storage }); }
   #providers(): ProviderControl {
     if (!this.#deps.opts.providers) throw new HttpError(409, 'provider control unavailable');
     return this.#deps.opts.providers;

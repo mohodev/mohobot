@@ -277,8 +277,8 @@ export class AdminServer {
     if (ids.length === 0) return undefined;
     throw new HttpError(400, 'botId required when multiple bots are configured');
   }
-  #worldFor(botId: string | undefined): WorldStore { return new WorldStore(this.#opts.rootDir, botId); }
-  #deviceFor(botId: string | undefined): DeviceStore { return new DeviceStore(this.#opts.rootDir, botId); }
+  #worldFor(botId: string | undefined): WorldStore { return new WorldStore(this.#opts.rootDir, botId, { dataDir: this.#dataDir, storage: this.#opts.storage }); }
+  #deviceFor(botId: string | undefined): DeviceStore { return new DeviceStore(this.#opts.rootDir, botId, { dataDir: this.#dataDir, storage: this.#opts.storage }); }
 
   constructor(opts: AdminServerOptions) {
     this.#opts = opts;
@@ -287,10 +287,10 @@ export class AdminServer {
     this.#webuiDir = resolveWebuiDir({ webuiDir: opts.webuiDir, rootDir: opts.rootDir });
     this.#auth = new AdminAuthService({ storage: opts.storage });
     this.#characters = new CharacterCatalog(opts.rootDir, { dataDir: this.#dataDir });
-    this.#world = new WorldStore(opts.rootDir);
-    this.#affinity = new AffinityStore(opts.rootDir, opts.storage);
-    this.#device = new DeviceStore(opts.rootDir);
-    this.#catalog = new ModelCatalogStore(opts.rootDir);
+    this.#world = new WorldStore(opts.rootDir, undefined, { dataDir: this.#dataDir, storage: opts.storage });
+    this.#affinity = new AffinityStore(opts.rootDir, opts.storage, { dataDir: this.#dataDir });
+    this.#device = new DeviceStore(opts.rootDir, undefined, { dataDir: this.#dataDir, storage: opts.storage });
+    this.#catalog = new ModelCatalogStore(opts.rootDir, { dataDir: this.#dataDir });
     this.#memories=new MemoryAdminService(opts.storage);
     this.#expressionGov=new ExpressionMemoryGovernance({storage:opts.storage,logger:opts.logger});
     this.#semanticGov=new SemanticMemoryGovernance(opts.storage,opts.logger);
@@ -302,6 +302,7 @@ export class AdminServer {
     this.#setup = new SetupControl({ rootDir: opts.rootDir, dataDir: this.#dataDir, auth: this.#auth, token: () => this.#token });
     this.#apiRouter = new AdminApiRouter({
       opts: this.#opts,
+      dataDir: this.#dataDir,
       auth: this.#auth,
       characters: this.#characters,
       affinity: this.#affinity,

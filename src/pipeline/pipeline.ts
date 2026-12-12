@@ -44,6 +44,7 @@ import { preprocessAttachments } from '../media/attachments.js';
 import type { MediaRuntime } from '../media/runtime.js';
 import { runtimeMetrics } from '../core/runtime-metrics.js';
 import { discordChatLog } from '../core/discord-chat-log.js';
+import { resolveAppRoot } from '../core/data-dir.js';
 import { effectiveSessionChannelId } from '../session/context-policy.js';
 import { ContextArchiver, type ContextEntry } from '../context-archiver/index.js';
 import { BanError, BanStore, formatDuration, looksLikeDuration, parseDuration } from './ban-store.js';
@@ -78,8 +79,14 @@ export interface PipelineDeps {
   /** Omitted unless media is explicitly enabled and has a usable provider. */
   media?: Pick<MediaRuntime, 'process'>;
   traces?: ChatTraceStore;
-  /** Root for World/Device state. Defaults to MOHO_ROOT/process cwd for compatibility. */
+  /** APP_ROOT for World/Device state. Defaults to MOHO_ROOT/process cwd for compatibility. */
   stateRoot?: string;
+  /**
+   * Explicit DATA_DIR for World/Device state (legacy JSON + fallback DB).
+   * Default: MOHO_DATA_DIR env, then `<stateRoot>/data`. When `storage`
+   * supports compareAndSet the stores share it and no second DB opens.
+   */
+  dataDir?: string;
   storage?: Storage;
   jargonMemory?: JargonMemory;
   /**
@@ -175,9 +182,10 @@ export class MessagePipeline {
     this.#topics = deps.topicBuffer ?? new TopicBuffer();
     this.#logger = deps.logger.child({ component: 'pipeline' });
     this.#traces = deps.traces ?? new ChatTraceStore();
-    const root = deps.stateRoot ?? (process.env.MOHO_ROOT || process.cwd());
-    this.#device = new DeviceStore(root, deps.config.id);
-    this.#world = new WorldStore(root, deps.config.id);
+    const root = resolveAppRoot({ rootDir: deps.stateRoot });
+    const stateOpts = { dataDir: deps.dataDir, storage: deps.storage };
+    this.#device = new DeviceStore(root, deps.config.id, stateOpts);
+    this.#world = new WorldStore(root, deps.config.id, stateOpts);
     this.#archiver = deps.contextArchiver;
     this.#repeats = new RepeatGuard({ maxRepeats: deps.config.repeatGuard.maxRepeats, windowMs: deps.config.repeatGuard.windowMs });
     this.#limiter = new RateLimiter(deps.config.rateLimit.windowMs, deps.config.rateLimit.max);
