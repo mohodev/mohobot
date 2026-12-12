@@ -429,6 +429,22 @@ export class Runtime {
         extensions:new ExtensionsControlFacade(registries),
         debugChat,
         chatRunner,
+        // Inbound platform webhooks enter the bound bot's formal pipeline
+        // (same chain as a gateway DM); reply segments are captured for the
+        // synchronous webhook response instead of going to a gateway.
+        webhookRunner: async (botId, message) => {
+          const bot = this.#bots.get(botId);
+          if (!bot || !bot.running) throw new Error(`bot ${botId} is not running`);
+          const parts: string[] = [];
+          const outcome = await bot.runChatPipeline(message, {
+            send: async (out) => {
+              const text = out.content ?? [out.embed?.title, out.embed?.description].filter(Boolean).join('\n');
+              if (text) parts.push(text);
+              return { status: 'delivered' as const };
+            },
+          });
+          return { outcome: outcome.outcome, reason: outcome.reason, reply: parts.join('\n') || undefined };
+        },
         crossChat,
         mcp: this.#mcp,
         applyMcpServers: (servers) => this.#applyMcpServers(servers),
