@@ -13963,7 +13963,7 @@ paths:
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -14420,7 +14420,7 @@ paths:
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -14996,7 +14996,7 @@ paths:
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -15388,7 +15388,7 @@ paths:
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -15722,7 +15722,7 @@ paths:
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -15772,7 +15772,7 @@ paths:
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
