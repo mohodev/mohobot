@@ -937,7 +937,7 @@ async function crawlRoute(route) {
         wsVerified: problems.length === 0, wsDetail: problems.join('; '),
       };
     } else if (route.transport === 'ws') {
-      // Degraded ws (live-chat): authenticated upgrade must be refused
+      // Degraded ws: authenticated upgrade must be refused
       // with the explicit 501 envelope, never a fake 101.
       const upgrade = await wsUpgrade(pathname, { token });
       let data;
