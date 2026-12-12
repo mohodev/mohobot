@@ -635,6 +635,9 @@ export class AdminServer {
       modelDashboard: this.#modelDashboard,
       ops: this.#opts.ops,
       debugChat: this.#opts.debugChat,
+      // Moho 专属域（memory 治理）：与旧 /api/memory/* 同一批实例。
+      expressionGov: this.#expressionGov,
+      semanticGov: this.#semanticGov,
       discordChatLog: this.#opts.discordChatLog,
       guildPlanner: this.#opts.guildPlanner,
       futureTasks: this.#futureTasks,

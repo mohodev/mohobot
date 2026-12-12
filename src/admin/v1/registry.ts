@@ -106,6 +106,10 @@ export interface V1Deps {
   guildPlanner?: unknown;
   /** DiscordChatLogBuffer when configured (moho discord-chat-log). */
   discordChatLog?: unknown;
+  /** ExpressionMemoryGovernance shared with legacy /api/memory/expressions (moho domain). */
+  expressionGov?: unknown;
+  /** SemanticMemoryGovernance shared with legacy /api/memory/semantic/* (moho domain). */
+  semanticGov?: unknown;
   /** FutureTaskStore owned by AdminServer (misc cron run_once jobs). */
   futureTasks?: unknown;
   /** Shared ConfigDomainStore (config/plugins/mcp/misc domains). */

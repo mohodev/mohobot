@@ -14,6 +14,9 @@ import { TaskControlFacade } from '../../task-control.js';
 import { TaskManager } from '../../../core/task-manager.js';
 import { DiscordChatLogBuffer } from '../../../core/discord-chat-log.js';
 import { FutureTaskStore } from '../../../tasks/future-task.js';
+import { CharacterCatalog } from '../../../characters/catalog.js';
+import { ExtensionsControlFacade } from '../../extensions-control.js';
+import { DebugChatFacade } from '../../debug-chat.js';
 
 type Rec = Record<string, any>;
 
@@ -134,9 +137,39 @@ describe('v1 moho domain metadata parity with legacy /api policies', () => {
     ['POST', '/api/v1/moho/tasks/{task_id}/pause', 'tasks.control', 'impact', true],
     ['POST', '/api/v1/moho/tasks/{task_id}/resume', 'tasks.control', 'impact', true],
     ['POST', '/api/v1/moho/tasks/future/{task_id}/reconcile', 'tasks.control', 'impact', true],
+    // 第四批剩余 C 类（旧 policy 逐条对照）
+    ['POST', '/api/v1/moho/world/schedule', 'world.write', 'reversible', false],
+    ['POST', '/api/v1/moho/world/schedule/dry-run', 'world.read', 'read', false],
+    ['GET', '/api/v1/moho/world/trace', 'world.read', 'read', false],
+    ['GET', '/api/v1/moho/memory/expressions', 'memory.read', 'read', false],
+    ['POST', '/api/v1/moho/memory/expressions/approve', 'memory.write', 'impact', true],
+    ['POST', '/api/v1/moho/memory/expressions/reject', 'memory.write', 'impact', true],
+    ['POST', '/api/v1/moho/memory/expressions/bulk-delete', 'memory.delete', 'dangerous', true],
+    ['GET', '/api/v1/moho/memory/expressions/recycle-bin', 'memory.read', 'read', false],
+    ['POST', '/api/v1/moho/memory/expressions/restore', 'memory.write', 'impact', true],
+    ['GET', '/api/v1/moho/memory/expressions/export', 'memory.read', 'read', false],
+    ['POST', '/api/v1/moho/memory/semantic/bulk-delete', 'memory.delete', 'dangerous', true],
+    ['GET', '/api/v1/moho/memory/semantic/recycle-bin', 'memory.read', 'read', false],
+    ['POST', '/api/v1/moho/memory/semantic/restore', 'memory.write', 'impact', true],
+    ['GET', '/api/v1/moho/memory/semantic/export', 'memory.read', 'read', false],
+    ['POST', '/api/v1/moho/memory/semantic/import-dry-run', 'memory.read', 'read', false],
+    ['POST', '/api/v1/moho/behavior/dry-run', 'behavior.dry-run', 'read', false],
+    ['POST', '/api/v1/moho/characters/import', 'characters.import', 'impact', true],
+    ['POST', '/api/v1/moho/characters/cross-chat', 'characters.crosschat', 'reversible', false],
+    ['GET', '/api/v1/moho/mcp/policy', 'mcp.read', 'read', false],
+    ['GET', '/api/v1/moho/mcp/audit', 'mcp.read', 'read', false],
+    ['POST', '/api/v1/moho/mcp/call', 'mcp.call', 'impact', true],
+    ['GET', '/api/v1/moho/config/publication', 'config.publish', 'read', false],
+    ['POST', '/api/v1/moho/config/publish', 'config.publish', 'dangerous', true],
+    ['POST', '/api/v1/moho/config/ack', 'config.publish', 'impact', true],
+    ['POST', '/api/v1/moho/config/rollback', 'config.publish', 'dangerous', true],
+    ['GET', '/api/v1/moho/config/activation-receipts', 'config.publish', 'read', false],
+    ['POST', '/api/v1/moho/config/activation-receipt', 'config.publish', 'impact', true],
+    ['GET', '/api/v1/moho/extensions', 'extensions.read', 'read', false],
+    ['GET', '/api/v1/moho/debug/chat/capabilities', 'debug.chat', 'read', false],
   ];
 
-  it('registers exactly the 45 first+third-batch routes with legacy-aligned metadata', () => {
+  it('registers exactly the 74 first+third+fourth-batch routes with legacy-aligned metadata', () => {
     expect(routes).toHaveLength(expected.length);
     for (const [method, routePath, permission, risk, confirmation] of expected) {
       const route = routes.find((r) => r.method === method && r.path === routePath);
@@ -153,6 +186,12 @@ describe('v1 moho domain metadata parity with legacy /api policies', () => {
     const registry = createV1Registry(routes);
     expect(registry.match('GET', '/api/v1/moho/memory/jargon')?.route.action)
       .toBe('v1.moho.jargon.list');
+    expect(registry.match('GET', '/api/v1/moho/memory/expressions')?.route.action)
+      .toBe('v1.moho.expressions.list');
+    expect(registry.match('GET', '/api/v1/moho/memory/expressions/export')?.route.action)
+      .toBe('v1.moho.expressions.export');
+    expect(registry.match('GET', '/api/v1/moho/memory/semantic/export')?.route.action)
+      .toBe('v1.moho.semantic-memory.export');
     expect(registry.match('GET', '/api/v1/moho/models/health')?.route.action)
       .toBe('v1.moho.models.health');
     expect(registry.match('GET', '/api/v1/moho/models/health/prov1')?.params.provider_id)
@@ -584,5 +623,317 @@ describe('v1 moho domain third batch (C-class) handlers', () => {
     });
     expect(reconciled.body.data.task.status).toBe('completed');
     expect(reconciled.body.data.record.status).toBe('delivered');
+  });
+});
+
+describe('v1 moho domain fourth batch (remaining C-class) handlers', () => {
+  const scheduleBody = {
+    kind: 'rest', title: '午休', location: '家里',
+    startsAt: '2026-12-13T12:00:00.000Z', endsAt: '2026-12-13T13:00:00.000Z',
+  };
+
+  it('world schedule write forces candidate, dry-run does not persist, trace reads', async () => {
+    const created = await call('POST', '/api/v1/moho/world/schedule', {
+      body: { ...scheduleBody, trust: 'confirmed' },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.world.schedule).toHaveLength(1);
+    expect(created.body.data.world.schedule[0]).toMatchObject({ title: '午休', trust: 'candidate' });
+
+    const dry = await call('POST', '/api/v1/moho/world/schedule/dry-run', {
+      body: { ...scheduleBody, title: '演算', startsAt: '2026-12-13T14:00:00.000Z', endsAt: '2026-12-13T15:00:00.000Z' },
+    });
+    expect(dry.body.data.world.schedule.map((e: Rec) => e.title)).toContain('演算');
+    const after = await call('GET', '/api/v1/moho/world/schedule');
+    expect(after.body.data.schedule.map((e: Rec) => e.title)).toEqual(['午休']);
+
+    const trace = await call('GET', '/api/v1/moho/world/trace', {
+      query: new URLSearchParams({ botId: 'main', limit: '5' }),
+    });
+    expect(Array.isArray(trace.body.data.traces)).toBe(true);
+
+    await expect(call('POST', '/api/v1/moho/world/schedule', {
+      body: { ...scheduleBody, kind: 'bogus' },
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(call('POST', '/api/v1/moho/world/schedule/dry-run', {
+      body: { ...scheduleBody, endsAt: scheduleBody.startsAt },
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(call('GET', '/api/v1/moho/world/trace', {
+      query: new URLSearchParams({ limit: 'x' }),
+    })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('expressions governance list/approve/reject/export/bulk-delete/recycle/restore', async () => {
+    const seed = (id: string, status: string) => storage.save(`expression-memory:main:u1:${id}`, {
+      kind: 'expression-memory', recordVersion: 2, id, botId: 'main', userId: 'u1',
+      channelId: 'c1', category: 'preference', text: `喜欢${id}`, normalized: `用户偏好${id}`,
+      status, confidence: 0.9, createdAt: 1700000000000, updatedAt: 1700000000000,
+    });
+    await seed('e1', 'pending');
+    await seed('e2', 'pending');
+
+    const listed = await call('GET', '/api/v1/moho/memory/expressions', {
+      query: new URLSearchParams({ botId: 'main', status: 'pending' }),
+    });
+    expect(listed.body.data.records.map((r: Rec) => r.id).sort()).toEqual(['e1', 'e2']);
+    await expect(call('GET', '/api/v1/moho/memory/expressions'))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(call('GET', '/api/v1/moho/memory/expressions', {
+      query: new URLSearchParams({ botId: 'main', status: 'bogus' }),
+    })).rejects.toMatchObject({ status: 400 });
+
+    const approved = await call('POST', '/api/v1/moho/memory/expressions/approve', {
+      body: { botId: 'main', userId: 'u1', id: 'e1' },
+    });
+    expect(approved.body.data.outcome).toBe('applied');
+    const rejected = await call('POST', '/api/v1/moho/memory/expressions/reject', {
+      body: { botId: 'main', userId: 'u1', id: 'e2' },
+    });
+    expect(rejected.body.data.outcome).toBe('applied');
+    await expect(call('POST', '/api/v1/moho/memory/expressions/approve', { body: { botId: 'main' } }))
+      .rejects.toMatchObject({ status: 400 });
+
+    const exported = await call('GET', '/api/v1/moho/memory/expressions/export', {
+      query: new URLSearchParams({ botId: 'main', status: 'approved' }),
+    });
+    expect(exported.body.data.data).toContain('喜欢e1');
+    expect(exported.body.data.data).not.toContain('u1');
+
+    const deleted = await call('POST', '/api/v1/moho/memory/expressions/bulk-delete', {
+      body: { botId: 'main', userId: 'u1', reason: 'cleanup' },
+    });
+    expect(deleted.body.data.deleted).toBe(2);
+    const bin = await call('GET', '/api/v1/moho/memory/expressions/recycle-bin', {
+      query: new URLSearchParams({ botId: 'main' }),
+    });
+    expect(bin.body.data.records).toHaveLength(2);
+    await expect(call('GET', '/api/v1/moho/memory/expressions/recycle-bin', {
+      query: new URLSearchParams({ botId: 'main', limit: '1001' }),
+    })).rejects.toMatchObject({ status: 400 });
+
+    const restored = await call('POST', '/api/v1/moho/memory/expressions/restore', {
+      body: { botId: 'main', userId: 'u1', id: 'e1' },
+    });
+    expect(restored.body.data.outcome).toBe('applied');
+    const missing = await call('POST', '/api/v1/moho/memory/expressions/restore', {
+      body: { botId: 'main', userId: 'u1', id: 'ghost' },
+    });
+    expect(missing.body.data.outcome).toBe('not-found');
+  });
+
+  it('semantic governance bulk-delete needs a filter, recycle/restore/export/import-dry-run', async () => {
+    await storage.save('semantic-memory:main:1', {
+      id: '1', botId: 'main', channelId: 'c1', userId: 'u1', scope: 'private',
+      text: 'secret note', createdAt: 1700000000000,
+      user: { id: 'u1', sourceMessageId: 'm1' }, assistant: { id: 'main' },
+    });
+
+    await expect(call('POST', '/api/v1/moho/memory/semantic/bulk-delete', {
+      body: { botId: 'main' },
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(call('POST', '/api/v1/moho/memory/semantic/bulk-delete', {
+      body: { botId: 'main', userId: '' },
+    })).rejects.toMatchObject({ status: 400 });
+
+    const deleted = await call('POST', '/api/v1/moho/memory/semantic/bulk-delete', {
+      body: { botId: 'main', sourceMessageId: 'm1', reason: 'gdpr' },
+    });
+    expect(deleted.body.data.deleted).toBe(1);
+    const bin = await call('GET', '/api/v1/moho/memory/semantic/recycle-bin', {
+      query: new URLSearchParams({ botId: 'main' }),
+    });
+    expect(bin.body.data.records).toHaveLength(1);
+
+    const restored = await call('POST', '/api/v1/moho/memory/semantic/restore', {
+      body: { botId: 'main', userId: 'u1', id: '1' },
+    });
+    expect(restored.body.data.outcome).toBe('applied');
+    await expect(call('POST', '/api/v1/moho/memory/semantic/restore', { body: { botId: 'main' } }))
+      .rejects.toMatchObject({ status: 400 });
+
+    const exported = await call('GET', '/api/v1/moho/memory/semantic/export', {
+      query: new URLSearchParams({ botId: 'main' }),
+    });
+    expect(exported.body.data.data).toContain('secret note');
+    expect(exported.body.data.data).not.toContain('u1');
+    await expect(call('GET', '/api/v1/moho/memory/semantic/export'))
+      .rejects.toMatchObject({ status: 400 });
+
+    const dry = await call('POST', '/api/v1/moho/memory/semantic/import-dry-run', {
+      body: {
+        data: [
+          JSON.stringify({ id: 'x', scope: 'private', text: 'hi', createdAt: 1 }),
+          'not-json',
+        ].join('\n'),
+      },
+    });
+    expect(dry.body.data.result).toMatchObject({ lines: 2, valid: 1, invalid: 1 });
+    await expect(call('POST', '/api/v1/moho/memory/semantic/import-dry-run', { body: { data: 42 } }))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
+  it('behavior dry-run decides without sending and validates input', async () => {
+    const result = await call('POST', '/api/v1/moho/behavior/dry-run', {
+      body: {
+        botId: 'main', channelId: 'c1', dm: true, userId: 'u1',
+        content: '你好', mentionsBot: true, recentReplies: 0,
+      },
+    });
+    expect(result.body.data.result.decision).toBeTypeOf('object');
+    expect(result.body.data.result.inputs).toMatchObject({ dm: true, mentionsBot: true });
+    await expect(call('POST', '/api/v1/moho/behavior/dry-run', {
+      body: { botId: 'main', channelId: 'c1', dm: true, userId: 'u1', content: 'x', mentionsBot: true, nope: 1 },
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(call('POST', '/api/v1/moho/behavior/dry-run', {
+      body: { botId: 'ghost', channelId: 'c1', dm: true, userId: 'u1', content: 'x', mentionsBot: true },
+    })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('characters import writes the real catalog, cross-chat reuses host runner', async () => {
+    const characters = new CharacterCatalog(root, { dataDir: root });
+    const imported = await call('POST', '/api/v1/moho/characters/import', {
+      deps: { characters },
+      body: {
+        items: [{ id: 'alice', name: 'Alice', prompt: 'You are Alice, a helpful test character.' }],
+      },
+    });
+    expect(imported.body.data.report.imported.map((r: Rec) => r.id)).toEqual(['alice']);
+    expect(imported.body.data.report).toMatchObject({ total: 1, skipped: [], failed: [] });
+    expect((await characters.get('alice'))?.name).toBe('Alice');
+
+    const dry = await call('POST', '/api/v1/moho/characters/import', {
+      deps: { characters },
+      body: {
+        dryRun: true,
+        items: [{ id: 'bob', name: 'Bob', prompt: 'You are Bob, another test character here.' }],
+      },
+    });
+    expect(dry.body.data.report.imported.map((r: Rec) => r.id)).toEqual(['bob']);
+    expect(await characters.get('bob')).toBeUndefined();
+    await expect(call('POST', '/api/v1/moho/characters/import', {
+      deps: { characters }, body: { items: 'nope' },
+    })).rejects.toMatchObject({ status: 400 });
+
+    await expect(call('POST', '/api/v1/moho/characters/cross-chat', {
+      body: { characterIds: ['alice', 'bob'], topic: '天气' },
+    })).rejects.toMatchObject({ status: 409 });
+    const crossDeps = {
+      crossChat: async (input: Rec) => ({ turns: [{ characterId: input.characterIds[0], text: input.topic }] }),
+    };
+    const crossed = await call('POST', '/api/v1/moho/characters/cross-chat', {
+      deps: crossDeps, body: { characterIds: ['alice', 'bob'], topic: '天气' },
+    });
+    expect(crossed.body.data.result.turns[0]).toMatchObject({ characterId: 'alice', text: '天气' });
+    await expect(call('POST', '/api/v1/moho/characters/cross-chat', {
+      deps: crossDeps, body: { characterIds: ['alice'], topic: '天气' },
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(call('POST', '/api/v1/moho/characters/cross-chat', {
+      deps: crossDeps, body: { characterIds: ['alice', 'bob'], topic: ' ' },
+    })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('mcp policy is the real default policy, audit/call reuse the manager', async () => {
+    const policy = await call('GET', '/api/v1/moho/mcp/policy');
+    expect(Array.isArray(policy.body.data.rules)).toBe(true);
+    expect(policy.body.data.rules.length).toBeGreaterThan(0);
+
+    await expect(call('GET', '/api/v1/moho/mcp/audit')).rejects.toMatchObject({ status: 409 });
+    await expect(call('POST', '/api/v1/moho/mcp/call', { body: { server: 's', tool: 't' } }))
+      .rejects.toMatchObject({ status: 409 });
+
+    const calls: Rec[] = [];
+    const mcp = {
+      audit: () => [{ server: 's', tool: 't', outcome: 'ok' }],
+      callTool: async (server: string, tool: string, args: Rec, caller: Rec) => {
+        calls.push({ server, tool, args, caller });
+        return { content: [{ type: 'text', text: 'done' }] };
+      },
+    };
+    const audit = await call('GET', '/api/v1/moho/mcp/audit', { deps: { mcp } });
+    expect(audit.body.data.entries).toHaveLength(1);
+    const called = await call('POST', '/api/v1/moho/mcp/call', {
+      deps: { mcp }, body: { server: 's', tool: ' t ', arguments: { q: 1 } },
+    });
+    expect(called.body.data.result.content[0].text).toBe('done');
+    expect(calls[0]).toMatchObject({
+      server: 's', tool: 't', args: { q: 1 }, caller: { id: 'admin-1', role: 'admin' },
+    });
+    await expect(call('POST', '/api/v1/moho/mcp/call', {
+      deps: { mcp }, body: { server: 's', tool: 't', arguments: [1] },
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(call('POST', '/api/v1/moho/mcp/call', {
+      deps: { mcp }, body: { server: 's' },
+    })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('config publication pipeline mirrors legacy availability semantics', async () => {
+    const empty = await call('GET', '/api/v1/moho/config/publication');
+    expect(empty.body.data.publication).toBeNull();
+    await expect(call('POST', '/api/v1/moho/config/publish', { body: {} }))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(call('POST', '/api/v1/moho/config/ack', { body: {} }))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(call('POST', '/api/v1/moho/config/rollback', { body: {} }))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(call('GET', '/api/v1/moho/config/activation-receipts'))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(call('POST', '/api/v1/moho/config/activation-receipt', { body: {} }))
+      .rejects.toMatchObject({ status: 409 });
+
+    const seen: Rec[] = [];
+    const configPublication = {
+      get: async () => ({ version: 3 }),
+      publish: async (input: Rec, principal: Rec) => { seen.push({ op: 'publish', input, principal }); return { version: 4 }; },
+      acknowledge: async (input: Rec, principal: Rec) => { seen.push({ op: 'ack', input, principal }); return { version: 4, acked: true }; },
+      rollback: async (input: Rec, principal: Rec) => { seen.push({ op: 'rollback', input, principal }); return { version: 3 }; },
+      activationReceipts: async (scope: string | undefined) => [{ scope: scope ?? 'all' }],
+      recordActivation: async (input: Rec, principal: Rec) => { seen.push({ op: 'receipt', input, principal }); return { id: 'r1' }; },
+    };
+    const deps = { configPublication };
+    expect((await call('GET', '/api/v1/moho/config/publication', { deps })).body.data.publication)
+      .toEqual({ version: 3 });
+    expect((await call('POST', '/api/v1/moho/config/publish', { deps, body: { note: 'go' } }))
+      .body.data.publication).toEqual({ version: 4 });
+    expect((await call('POST', '/api/v1/moho/config/ack', { deps, body: { version: 4 } }))
+      .body.data.publication.acked).toBe(true);
+    expect((await call('POST', '/api/v1/moho/config/rollback', { deps, body: { to: 3 } }))
+      .body.data.publication).toEqual({ version: 3 });
+    expect((await call('GET', '/api/v1/moho/config/activation-receipts', {
+      deps, query: new URLSearchParams({ scope: 'bot:main' }),
+    })).body.data.receipts).toEqual([{ scope: 'bot:main' }]);
+    expect((await call('GET', '/api/v1/moho/config/activation-receipts', { deps }))
+      .body.data.receipts).toEqual([{ scope: 'all' }]);
+    expect((await call('POST', '/api/v1/moho/config/activation-receipt', { deps, body: { version: 4 } }))
+      .body.data.receipt).toEqual({ id: 'r1' });
+    expect(seen.map((x) => x.op)).toEqual(['publish', 'ack', 'rollback', 'receipt']);
+    expect(seen.every((x) => x.principal.id === 'admin-1')).toBe(true);
+  });
+
+  it('extensions list and debug capabilities keep legacy gates', async () => {
+    const empty = await call('GET', '/api/v1/moho/extensions');
+    expect(empty.body.data.extensions).toEqual({
+      providers: [], gateways: [], storages: [], memories: [],
+    });
+    const extensions = new ExtensionsControlFacade({
+      providers: { list: () => [{ name: 'openai', source: 'builtin', needsKey: true }] },
+      gateways: { list: () => [] },
+      storages: { list: () => [] },
+      memories: { list: () => [{ name: 'semantic', source: 'builtin' }] },
+    } as never);
+    const listed = await call('GET', '/api/v1/moho/extensions', { deps: { extensions } });
+    expect(listed.body.data.extensions.providers[0]).toMatchObject({ name: 'openai', needsKey: true });
+    expect(listed.body.data.extensions.memories[0]).toMatchObject({ name: 'semantic' });
+
+    await expect(call('GET', '/api/v1/moho/debug/chat/capabilities'))
+      .rejects.toMatchObject({ status: 409 });
+    const debugChat = new DebugChatFacade({
+      providers: () => [{ id: 'main' }],
+      logger: createNullLogger(),
+    });
+    const caps = await call('GET', '/api/v1/moho/debug/chat/capabilities', { deps: { debugChat } });
+    expect(caps.body.data.capabilities.bots).toEqual([
+      { id: 'main', model: 'unavailable', available: false },
+    ]);
+    expect(caps.body.data.capabilities.limits.maxInputChars).toBeGreaterThan(0);
   });
 });
