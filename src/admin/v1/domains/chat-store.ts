@@ -24,6 +24,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { resolveDataDir } from '../../../core/data-dir.js';
+import { logicalWorkspacePath } from '../../../core/chat-workspace.js';
 import type { FilesStore } from './files-store.js';
 import type { ChatLogRow } from '../../../storage/chatlog.js';
 import type { Storage } from '../../../storage/types.js';
@@ -311,7 +312,7 @@ function sessionOut(row: SessionDbRow): ChatSessionRow {
     updated_at: iso(row.updated_at),
   };
 }
-function projectOut(row: ProjectDbRow): ChatProjectRow {
+function projectOut(row: ProjectDbRow, dataDir: string): ChatProjectRow {
   return {
     project_id: row.project_id,
     title: row.title,
@@ -320,9 +321,15 @@ function projectOut(row: ProjectDbRow): ChatProjectRow {
     workspace_type: (['session', 'project', 'custom'].includes(row.workspace_type)
       ? row.workspace_type : 'project') as ChatProjectRow['workspace_type'],
     workspace_path: row.workspace_path,
-    // No workspace directory is materialised by this package (workspace
-    // file routes are degraded), so there is no resolved path to report.
-    resolved_workspace_path: null,
+    // DATA_DIR-relative logical path of the managed root (never the
+    // absolute host path; the dashboard only renders it as a label).
+    // Null for session workspaces (root is per-session) and for
+    // custom paths outside the managed tree (refused, not served).
+    resolved_workspace_path: logicalWorkspacePath(dataDir, {
+      project_id: row.project_id,
+      workspace_type: row.workspace_type,
+      workspace_path: row.workspace_path,
+    }),
     created_at: iso(row.created_at),
     updated_at: iso(row.updated_at),
   };
@@ -653,13 +660,13 @@ export class ChatStore {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(row.project_id, row.title, row.emoji, row.description, row.workspace_type,
       row.workspace_path, row.creator, row.created_at, row.updated_at);
-    return projectOut(row);
+    return projectOut(row, this.dataDir);
   }
 
   getProject(projectId: string): (ChatProjectRow & { creator: string }) | undefined {
     const row = this.#db.prepare('SELECT * FROM chat_projects WHERE project_id = ?')
       .get(projectId) as ProjectDbRow | undefined;
-    return row ? { ...projectOut(row), creator: row.creator } : undefined;
+    return row ? { ...projectOut(row, this.dataDir), creator: row.creator } : undefined;
   }
 
   listProjects(creator?: string): ChatProjectRow[] {
@@ -667,7 +674,7 @@ export class ChatStore {
       ? this.#db.prepare('SELECT * FROM chat_projects WHERE creator = ? ORDER BY updated_at DESC, project_id').all(creator)
       : this.#db.prepare('SELECT * FROM chat_projects ORDER BY updated_at DESC, project_id').all()
     ) as ProjectDbRow[];
-    return rows.map(projectOut);
+    return rows.map((row) => projectOut(row, this.dataDir));
   }
 
   updateProject(projectId: string, patch: {
@@ -691,7 +698,7 @@ export class ChatStore {
        workspace_type = ?, workspace_path = ?, updated_at = ? WHERE project_id = ?`,
     ).run(next.title, next.emoji, next.description, next.workspace_type,
       next.workspace_path, next.updated_at, projectId);
-    return projectOut(next);
+    return projectOut(next, this.dataDir);
   }
 
   /** Deleting a project unassigns its sessions; it never deletes them. */

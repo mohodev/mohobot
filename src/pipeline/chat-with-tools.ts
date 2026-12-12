@@ -3,6 +3,7 @@ import type { ChatMessage, MohoMessage } from '../core/types.js';
 import type { Logger } from '../core/logger.js';
 import type { AIProvider, AIResponse } from '../ai/types.js';
 import { executeToolCall, type ChatToolRegistry } from '../ai/tools.js';
+import type { ResolvedChatWorkspace } from '../core/chat-workspace.js';
 import type { ChatTrace, ChatTraceStore } from './chat-trace.js';
 
 export interface ChatWithToolsInput {
@@ -10,6 +11,8 @@ export interface ChatWithToolsInput {
   config: ResolvedBotConfig;
   provider: AIProvider;
   tools?: ChatToolRegistry;
+  /** Managed workspace for this run (webchat project session), if any. */
+  workspace?: ResolvedChatWorkspace;
   signal: AbortSignal;
   message: MohoMessage;
   trace: ChatTrace;
@@ -22,10 +25,15 @@ export interface ChatWithToolsInput {
   onDelta?: (delta: string) => void;
 }
 
-function toolDefinitions(config: ResolvedBotConfig, registry: ChatToolRegistry | undefined, isAdmin: boolean) {
+function toolDefinitions(
+  config: ResolvedBotConfig,
+  registry: ChatToolRegistry | undefined,
+  isAdmin: boolean,
+  hasWorkspace: boolean,
+) {
   if (!config.ai.tools.enabled || !registry || registry.size === 0) return [];
   const allow = config.ai.tools.allow;
-  const definitions = registry.definitions(isAdmin);
+  const definitions = registry.definitions(isAdmin, { workspace: hasWorkspace });
   return allow.length === 0
     ? definitions
     : definitions.filter((definition) => allow.includes(definition.function.name));
@@ -38,9 +46,11 @@ function toolDefinitions(config: ResolvedBotConfig, registry: ChatToolRegistry |
  */
 export async function chatWithTools(input: ChatWithToolsInput): Promise<AIResponse> {
   const {
-    messages, config, provider, tools, signal, message, trace, logger, onTrace, onDelta,
+    messages, config, provider, tools, workspace, signal, message, trace, logger, onTrace, onDelta,
   } = input;
-  const definitions = toolDefinitions(config, tools, message.author.isBotManager === true);
+  const definitions = toolDefinitions(
+    config, tools, message.author.isBotManager === true, workspace !== undefined,
+  );
 
   if (definitions.length === 0) {
     return provider.chat(messages, {
@@ -59,7 +69,10 @@ export async function chatWithTools(input: ChatWithToolsInput): Promise<AIRespon
   }
 
   const registry = tools!;
-  const context = { botId: config.id, channelId: message.channel.id, userId: message.author.id, isAdmin: message.author.isBotManager === true };
+  const context = {
+    botId: config.id, channelId: message.channel.id, userId: message.author.id,
+    isAdmin: message.author.isBotManager === true, workspace,
+  };
   const thread: ChatMessage[] = [...messages];
   let last: AIResponse | undefined;
 

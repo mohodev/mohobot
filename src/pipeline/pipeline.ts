@@ -24,6 +24,7 @@ import type { ChatMessage, EmbedCard, MohoMessage, OutboundMessage } from '../co
 import type { AIProvider } from '../ai/types.js';
 import { AIError } from '../ai/types.js';
 import type { ChatToolRegistry } from '../ai/tools.js';
+import type { ResolvedChatWorkspace } from '../core/chat-workspace.js';
 import type { SessionManagerLike } from '../session/types.js';
 import type { PluginManager } from '../plugins/manager.js';
 import { decodeReplyPlan, planText, type ReplyPlan } from './reply-plan.js';
@@ -183,6 +184,14 @@ export interface PipelineRunOptions {
    * planner keeps the bot provider (webchat DMs bypass it anyway).
    */
   providerOverride?: AIProvider;
+  /**
+   * Managed chat workspace for this run (webchat session attached to
+   * an owned project), already owner-checked and containment-
+   * resolved by the caller. Only scopes the built-in workspace file
+   * tools; reply semantics are unchanged. Absent = no workspace
+   * tools are offered.
+   */
+  workspace?: ResolvedChatWorkspace;
 }
 
 export interface PipelineRunOutcome {
@@ -733,6 +742,7 @@ export class MessagePipeline {
         config: cfg,
         provider: this.#runProvider(),
         tools: this.#deps.chatTools,
+        workspace: this.#runContext.getStore()?.workspace,
         signal: controller.signal,
         message,
         trace,
