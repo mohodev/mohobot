@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // registry.ts 由框架包提供，尚未落地；defineRoute 在测试里是恒等函数。
@@ -118,6 +119,103 @@ function fixture(
   return { deps, kv, reloadPlugin };
 }
 
+// --- zip fixture + SSRF fetch seam for remote install tests ---------------
+
+const ZIP_CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+function zipCrc32(data: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = ZIP_CRC_TABLE[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function buildZip(entries: Array<{ name: string; data?: string }>): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const raw = Buffer.from(entry.data ?? '');
+    const compressed = deflateRawSync(raw);
+    const crc = zipCrc32(raw);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    locals.push(local, name, compressed);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE((3 << 8) | 20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE((0o100644 << 16) >>> 0, 38);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+    offset += local.length + name.length + compressed.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+function remotePluginZip(id: string, version: string, wrapper = ''): Buffer {
+  const prefix = wrapper ? `${wrapper}/` : '';
+  return buildZip([
+    { name: `${prefix}plugin.json`, data: JSON.stringify({ name: id, version, main: 'index.ts', description: 'remote' }) },
+    { name: `${prefix}index.ts`, data: `export default { name: '${id}', version: '${version}' };\n` },
+  ]);
+}
+
+interface FetchSeam {
+  calls: string[];
+  pluginUrlFetch: Rec;
+}
+/** Mock https fetcher: public DNS by default, handler decides responses. */
+function fetchSeam(
+  handler: (url: URL) => { status: number; headers?: Rec; body?: Buffer | string },
+  lookupImpl?: (hostname: string) => Promise<Array<{ address: string; family: number }>>,
+): FetchSeam {
+  const calls: string[] = [];
+  return {
+    calls,
+    pluginUrlFetch: {
+      lookup: lookupImpl ?? (async () => [{ address: '93.184.216.34', family: 4 }]),
+      request: async (url: URL) => {
+        calls.push(url.href);
+        const res = handler(url);
+        const body = Buffer.isBuffer(res.body) ? res.body : Buffer.from(res.body ?? '');
+        return {
+          status: res.status,
+          headers: res.headers ?? {},
+          body: (async function* () { yield body; })(),
+        };
+      },
+    },
+  };
+}
+const zipSeam = (zip: Buffer) => fetchSeam(() => ({ status: 200, body: zip }));
+
+
 beforeEach(async () => {
   rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'moho-plugins-'));
   await writePlugin('ping', {
@@ -186,7 +284,28 @@ describe('v1 plugins domain', () => {
     expect(route('PATCH', '/api/v1/plugins/enabled')).toMatchObject({
       permission: 'plugins.write', confirmation: true,
     });
-    expect(route('GET', '/api/v1/plugins/market')).toMatchObject({ status: 'degraded' });
+    expect(route('GET', '/api/v1/plugins/market')).toMatchObject({ status: 'real' });
+    expect(route('POST', '/api/v1/plugins/install/url')).toMatchObject({
+      permission: 'plugins.write', risk: 'dangerous', confirmation: true, status: 'real',
+    });
+    expect(route('POST', '/api/v1/plugins/install/github')).toMatchObject({ status: 'real' });
+    expect(route('POST', '/api/v1/plugins/{plugin_id}/update')).toMatchObject({
+      risk: 'dangerous', confirmation: true, status: 'real',
+    });
+    // Exactly these seven stay degraded, each with an explicit blocker.
+    const degraded = (routes as unknown as Rec[])
+      .filter((r) => r.status === 'degraded')
+      .map((r) => `${r.method} ${r.path}`)
+      .sort();
+    expect(degraded).toEqual([
+      'DELETE /api/v1/plugin-sources/by-id',
+      'DELETE /api/v1/plugin-sources/{source_id}',
+      'POST /api/v1/plugin-sources',
+      'POST /api/v1/plugins/install/git',
+      'POST /api/v1/plugins/{plugin_id}/source',
+      'PUT /api/v1/plugin-sources',
+      'PUT /api/v1/plugins/{plugin_id}/log-level',
+    ]);
   });
 
   it('lists installed plugins from disk merged with live snapshot and registry state', async () => {
@@ -356,46 +475,12 @@ describe('v1 plugins domain', () => {
     expect((await call('GET', '/api/v1/plugins/readme', { deps, query: { plugin_id: 'nope' } })).status).toBe(404);
   });
 
-  it('market/sources are degraded empty states; install/update/uninstall never fake success', async () => {
+  it('bundled uninstall still 409s; market/remote/update live in their own describe', async () => {
     const { deps } = fixture();
-    const market = await call('GET', '/api/v1/plugins/market', { deps });
-    expect(market.status).toBe(200);
-    expect(market.body.data).toEqual([]);
-    expect((await call('GET', '/api/v1/plugins/market/categories', { deps })).body.data).toEqual([]);
-    expect((await call('GET', '/api/v1/plugin-sources', { deps })).body.data).toEqual({ sources: [] });
-
-    for (const [method, pathName, ctx] of [
-      ['POST', '/api/v1/plugins/install/github', { body: { repository: 'a/b' } }],
-      ['POST', '/api/v1/plugins/install/git', { body: { repository: 'https://example.com/a.git' } }],
-      ['POST', '/api/v1/plugins/install/url', { body: { url: 'https://example.com/a.zip' } }],
-      ['POST', '/api/v1/plugins/validate/repo', { body: { url: 'https://example.com/a' } }],
-      ['POST', '/api/v1/plugins/update', { body: { plugin_id: 'ping' } }],
-      ['POST', '/api/v1/plugin-sources', { body: { url: 'https://example.com' } }],
-      ['PUT', '/api/v1/plugin-sources', { body: { sources: [] } }],
-    ] as const) {
-      const res = await call(method, pathName, { deps, ...ctx });
-      expect(res.status, `${method} ${pathName}`).toBe(409);
-      expect(res.body.status).toBe('error');
-    }
-
     const uninstall = await call('DELETE', '/api/v1/plugins/by-id', { deps, query: { plugin_id: 'ping' } });
     expect(uninstall.status).toBe(409);
     expect(uninstall.body.message).toContain('bundled');
     expect((await call('DELETE', '/api/v1/plugins/{plugin_id}', { deps, params: { plugin_id: 'nope' } })).status).toBe(404);
-    const update = await call('POST', '/api/v1/plugins/{plugin_id}/update', { deps, params: { plugin_id: 'ping' } });
-    expect(update.status).toBe(409);
-    const logLevel = await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
-      deps, params: { plugin_id: 'ping' }, body: { level: 'DEBUG' },
-    });
-    expect(logLevel.status).toBe(409);
-  });
-
-  it('config-files list is a real empty list; upload/delete degraded', async () => {
-    const { deps } = fixture();
-    const list = await call('GET', '/api/v1/plugins/config-files', { deps, query: { plugin_id: 'ping', config_key: 'x' } });
-    expect(list.body.data).toEqual([]);
-    expect((await call('POST', '/api/v1/plugins/config-files', { deps, query: { plugin_id: 'ping', config_key: 'x' } })).status).toBe(409);
-    expect((await call('DELETE', '/api/v1/plugins/{plugin_id}/config-files', { deps, params: { plugin_id: 'ping' }, body: { path: 'x' } })).status).toBe(409);
   });
 
   it('works with no bots and no config store: disk list, writes 409', async () => {
@@ -431,7 +516,7 @@ describe('v1 plugins domain: installed (uploaded) plugins', () => {
     const demo = list.find((p) => p.name === 'demo-up')!;
     expect(demo).toMatchObject({
       version: '2.0.0', author: 'someone', activated: true, enabled: true,
-      reserved: false, state: 'loaded', updates_enabled: false,
+      reserved: false, state: 'loaded', updates_enabled: true,
       pages: ['demo', 'extra'],
     });
     expect(demo.views).toEqual([
@@ -597,5 +682,469 @@ describe('v1 plugins domain: installed (uploaded) plugins', () => {
     });
     expect(res.status).toBe(200);
     await expect(fs.stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+});
+
+describe('v1 plugins domain: market / remote install / update / version / config-files', () => {
+  it('market, categories and plugin-sources list are the real empty set; source writes stay degraded', async () => {
+    const { deps } = fixture();
+    const market = await call('GET', '/api/v1/plugins/market', { deps });
+    expect(market.status).toBe(200);
+    expect(market.body.data).toEqual([]);
+    expect(market.body.message).toContain('no compatible plugin market');
+    expect(market.body.message).toContain('Python');
+    const categories = await call('GET', '/api/v1/plugins/market/categories', { deps });
+    expect(categories.body.data).toEqual([]);
+    expect(categories.body.message).toContain('no compatible plugin market');
+    const sources = await call('GET', '/api/v1/plugin-sources', { deps });
+    expect(sources.body.data).toEqual({ sources: [] });
+    expect(sources.body.message).toContain('never be fetched');
+    for (const [method, pathName, ctx] of [
+      ['POST', '/api/v1/plugin-sources', { body: { url: 'https://example.com' } }],
+      ['PUT', '/api/v1/plugin-sources', { body: { sources: [] } }],
+      ['DELETE', '/api/v1/plugin-sources/by-id', { query: { source_id: 'x' } }],
+      ['DELETE', '/api/v1/plugin-sources/{source_id}', { params: { source_id: 'x' } }],
+    ] as const) {
+      const res = await call(method, pathName, { deps, ...ctx });
+      expect(res.status, `${method} ${pathName}`).toBe(409);
+      expect(res.body.message).toContain('never be fetched');
+    }
+    const git = await call('POST', '/api/v1/plugins/install/git', {
+      deps, body: { repository: 'https://example.com/a.git' },
+    });
+    expect(git.status).toBe(409);
+    expect(git.body.message).toContain('git clone install is not supported');
+    const bind = await call('POST', '/api/v1/plugins/{plugin_id}/source', {
+      deps, params: { plugin_id: 'ping' }, body: { source_id: 'x' },
+    });
+    expect(bind.status).toBe(409);
+    expect(bind.body.message).toContain('no market or update checker');
+    expect((await call('POST', '/api/v1/plugins/{plugin_id}/source', {
+      deps, params: { plugin_id: 'nope' }, body: {},
+    })).status).toBe(404);
+  });
+
+  it('install/url fetches an https zip through the SSRF guard and installs without loading', async () => {
+    const seam = zipSeam(remotePluginZip('demo-remote', '1.0.0'));
+    const { deps } = fixture([], { pluginUrlFetch: seam.pluginUrlFetch });
+    const res = await call('POST', '/api/v1/plugins/install/url', {
+      deps, body: { url: 'https://plugins.example.com/demo-remote.zip' },
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({
+      plugin_id: 'demo-remote', version: '1.0.0', installed: true, loaded: false,
+      install_method: 'url', updated: false,
+    });
+    expect(seam.calls).toEqual(['https://plugins.example.com/demo-remote.zip']);
+    const installed = path.join(rootDir, 'data', 'plugins-installed', 'demo-remote');
+    await expect(fs.readFile(path.join(installed, 'index.ts'), 'utf8')).resolves.toContain('demo-remote');
+    const receipt = JSON.parse(await fs.readFile(path.join(installed, '.mohobot-install.json'), 'utf8'));
+    expect(receipt).toMatchObject({
+      install_method: 'url', source_url: 'https://plugins.example.com/demo-remote.zip',
+    });
+    const list = await call('GET', '/api/v1/plugins', { deps });
+    const demo = (list.body.data as Rec[]).find((p) => p.name === 'demo-remote')!;
+    expect(demo).toMatchObject({ reserved: false, updates_enabled: true, has_update: false });
+    expect(demo.install_source).toEqual({
+      install_method: 'url', source_url: 'https://plugins.example.com/demo-remote.zip',
+    });
+    // Second install of the same id is a 409 pointing at update, not a replace.
+    const again = await call('POST', '/api/v1/plugins/install/url', {
+      deps, body: { url: 'https://plugins.example.com/demo-remote.zip' },
+    });
+    expect(again.status).toBe(409);
+    expect(again.body.message).toContain('already installed');
+  });
+
+  it('install/url refuses http, credentials, non-default ports, proxy, and non-public addresses', async () => {
+    const seam = zipSeam(remotePluginZip('demo-remote', '1.0.0'));
+    const { deps } = fixture([], { pluginUrlFetch: seam.pluginUrlFetch });
+    for (const body of [
+      { url: 'http://plugins.example.com/a.zip' },
+      { url: 'https://user:pass@plugins.example.com/a.zip' },
+      { url: 'https://plugins.example.com:8443/a.zip' },
+      { url: 'https://127.0.0.1/a.zip' },
+      { url: 'https://[::1]/a.zip' },
+      { url: 'https://plugins.example.com/a.zip', proxy: 'https://proxy.example.com' },
+      { url: 'not a url' },
+      {},
+    ]) {
+      const res = await call('POST', '/api/v1/plugins/install/url', { deps, body });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(seam.calls).toEqual([]);
+
+    // DNS answer that is private: refused before any request is made.
+    const privateSeam = fetchSeam(
+      () => ({ status: 200, body: remotePluginZip('demo-remote', '1.0.0') }),
+      async () => [{ address: '93.184.216.34', family: 4 }, { address: '10.0.0.5', family: 4 }],
+    );
+    const priv = fixture([], { pluginUrlFetch: privateSeam.pluginUrlFetch });
+    const res = await call('POST', '/api/v1/plugins/install/url', {
+      deps: priv.deps, body: { url: 'https://plugins.example.com/a.zip' },
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain('non-public address');
+    expect(privateSeam.calls).toEqual([]);
+  });
+
+  it('install/url re-validates redirects and caps the archive size', async () => {
+    const zip = remotePluginZip('demo-remote', '1.0.0');
+    const redirectSeam = fetchSeam((url) => (url.hostname === 'plugins.example.com'
+      ? { status: 302, headers: { location: 'https://cdn.example.com/demo.zip' } }
+      : { status: 200, body: zip }));
+    const okDeps = fixture([], { pluginUrlFetch: redirectSeam.pluginUrlFetch }).deps;
+    const okRes = await call('POST', '/api/v1/plugins/install/url', {
+      deps: okDeps, body: { url: 'https://plugins.example.com/demo.zip' },
+    });
+    expect(okRes.status).toBe(201);
+    expect(redirectSeam.calls).toEqual([
+      'https://plugins.example.com/demo.zip', 'https://cdn.example.com/demo.zip',
+    ]);
+
+    const downgradeSeam = fetchSeam(() => ({
+      status: 302, headers: { location: 'http://cdn.example.com/demo.zip' },
+    }));
+    const downDeps = fixture([], { pluginUrlFetch: downgradeSeam.pluginUrlFetch }).deps;
+    const down = await call('POST', '/api/v1/plugins/install/url', {
+      deps: downDeps, body: { url: 'https://plugins.example.com/demo.zip' },
+    });
+    expect(down.status).toBe(400);
+    expect(down.body.message).toContain('must use https');
+
+    const bigSeam = fetchSeam(() => ({
+      status: 200, headers: { 'content-length': String(64 * 1024 * 1024) }, body: zip,
+    }));
+    const bigDeps = fixture([], { pluginUrlFetch: bigSeam.pluginUrlFetch }).deps;
+    const big = await call('POST', '/api/v1/plugins/install/url', {
+      deps: bigDeps, body: { url: 'https://plugins.example.com/big.zip' },
+    });
+    expect(big.status).toBe(413);
+
+    const missingSeam = fetchSeam(() => ({ status: 404, body: 'nope' }));
+    const missDeps = fixture([], { pluginUrlFetch: missingSeam.pluginUrlFetch }).deps;
+    const miss = await call('POST', '/api/v1/plugins/install/url', {
+      deps: missDeps, body: { url: 'https://plugins.example.com/missing.zip' },
+    });
+    expect(miss.status).toBe(502);
+    expect(miss.body.message).toContain('HTTP 404');
+  });
+
+  it('install/github installs the archive zip for owner/repo and refuses non-GitHub locators', async () => {
+    const seam = zipSeam(remotePluginZip('demo-gh', '2.0.0', 'demo-gh-main'));
+    const { deps } = fixture([], { pluginUrlFetch: seam.pluginUrlFetch });
+    const res = await call('POST', '/api/v1/plugins/install/github', {
+      deps, body: { repository: 'acme/demo-gh' },
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ plugin_id: 'demo-gh', install_method: 'github' });
+    expect(seam.calls).toEqual(['https://github.com/acme/demo-gh/archive/HEAD.zip']);
+
+    const refSeam = zipSeam(remotePluginZip('demo-ref', '1.0.0', 'demo-ref-dev'));
+    const refDeps = fixture([], { pluginUrlFetch: refSeam.pluginUrlFetch }).deps;
+    const refRes = await call('POST', '/api/v1/plugins/install/github', {
+      deps: refDeps, body: { repository: 'https://github.com/acme/demo-ref', ref: 'dev' },
+    });
+    expect(refRes.status).toBe(201);
+    expect(refSeam.calls).toEqual(['https://codeload.github.com/acme/demo-ref/zip/refs/heads/dev']);
+
+    for (const body of [
+      { repository: 'https://gitlab.com/acme/demo' },
+      { repository: 'acme/demo', ref: '../evil' },
+      { repository: 'just-a-name' },
+    ]) {
+      const bad = await call('POST', '/api/v1/plugins/install/github', { deps, body });
+      expect(bad.status, JSON.stringify(body)).toBe(400);
+    }
+
+    // An AstrBot Python plugin archive has no plugin.json: explicit 400.
+    const pySeam = zipSeam(buildZip([
+      { name: 'astrbot-plugin-main/main.py', data: 'print(1)\n' },
+      { name: 'astrbot-plugin-main/metadata.yaml', data: 'name: x\n' },
+    ]));
+    const pyDeps = fixture([], { pluginUrlFetch: pySeam.pluginUrlFetch }).deps;
+    const py = await call('POST', '/api/v1/plugins/install/github', {
+      deps: pyDeps, body: { repository: 'acme/astrbot-plugin' },
+    });
+    expect(py.status).toBe(400);
+    expect(py.body.message).toContain('AstrBot Python plugins are not compatible');
+  });
+
+  it('validate/repo inspects a remote zip without installing it', async () => {
+    await writeInstalled('demo-up', { name: 'demo-up', version: '1.0.0', main: 'index.ts' });
+    const seam = zipSeam(remotePluginZip('demo-up', '1.1.0'));
+    const { deps } = fixture([], { pluginUrlFetch: seam.pluginUrlFetch });
+    const res = await call('POST', '/api/v1/plugins/validate/repo', {
+      deps, body: { url: 'https://plugins.example.com/demo-up.zip' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      plugin_id: 'demo-up', version: '1.1.0', already_installed: true,
+      installed_version: '1.0.0', update_available: true, bundled_conflict: false,
+      source_url: 'https://plugins.example.com/demo-up.zip',
+    });
+    const manifest = JSON.parse(await fs.readFile(
+      path.join(rootDir, 'data', 'plugins-installed', 'demo-up', 'plugin.json'), 'utf8',
+    ));
+    expect(manifest.version).toBe('1.0.0'); // untouched
+
+    const freshSeam = zipSeam(remotePluginZip('demo-fresh', '0.1.0'));
+    const freshDeps = fixture([], { pluginUrlFetch: freshSeam.pluginUrlFetch }).deps;
+    const fresh = await call('POST', '/api/v1/plugins/validate/repo', {
+      deps: freshDeps, body: { repository: 'acme/demo-fresh' },
+    });
+    expect(fresh.body.data).toMatchObject({ plugin_id: 'demo-fresh', already_installed: false });
+    await expect(fs.stat(path.join(rootDir, 'data', 'plugins-installed', 'demo-fresh')))
+      .rejects.toThrow();
+  });
+
+  it('update replaces an installed plugin only with the same id and a newer version', async () => {
+    await writeInstalled('demo-up', { name: 'demo-up', version: '1.0.0', main: 'index.ts' },
+      { 'index.ts': 'old\n' });
+    const seam = zipSeam(remotePluginZip('demo-up', '1.1.0'));
+    const { deps } = fixture([], { pluginUrlFetch: seam.pluginUrlFetch });
+
+    const noSource = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps, params: { plugin_id: 'demo-up' }, body: {},
+    });
+    expect(noSource.status).toBe(409);
+    expect(noSource.body.message).toContain('no plugin market to fetch updates from');
+    expect(noSource.body.message).toContain('update=true');
+
+    const res = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps, params: { plugin_id: 'demo-up' },
+      body: { url: 'https://plugins.example.com/demo-up-1.1.0.zip' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      plugin_id: 'demo-up', version: '1.1.0', previous_version: '1.0.0',
+      updated: true, loaded: false, restart_required: true,
+    });
+    const dir = path.join(rootDir, 'data', 'plugins-installed', 'demo-up');
+    await expect(fs.readFile(path.join(dir, 'index.ts'), 'utf8')).resolves.toContain('1.1.0');
+    const receipt = JSON.parse(await fs.readFile(path.join(dir, '.mohobot-install.json'), 'utf8'));
+    expect(receipt).toMatchObject({ version: '1.1.0', previous_version: '1.0.0' });
+    // No staging/backup leftovers.
+    const siblings = await fs.readdir(path.join(rootDir, 'data', 'plugins-installed'));
+    expect(siblings).toEqual(['demo-up']);
+
+    // Same version again: not newer.
+    const same = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps, params: { plugin_id: 'demo-up' },
+      body: { url: 'https://plugins.example.com/demo-up-1.1.0.zip' },
+    });
+    expect(same.status).toBe(409);
+    expect(same.body.message).toContain('not newer');
+
+    // Different plugin id in the package: refused, nothing replaced.
+    const otherSeam = zipSeam(remotePluginZip('other-plugin', '9.9.9'));
+    const otherDeps = fixture([], { pluginUrlFetch: otherSeam.pluginUrlFetch }).deps;
+    const other = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps: otherDeps, params: { plugin_id: 'demo-up' },
+      body: { url: 'https://plugins.example.com/other.zip' },
+    });
+    expect(other.status).toBe(400);
+    expect(other.body.message).toContain('not \'demo-up\'');
+
+    // Bundled and unknown plugins.
+    const bundled = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps, params: { plugin_id: 'ping' }, body: { url: 'https://plugins.example.com/ping.zip' },
+    });
+    expect(bundled.status).toBe(409);
+    expect(bundled.body.message).toContain('bundled');
+    expect((await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps, params: { plugin_id: 'nope' }, body: { url: 'https://plugins.example.com/x.zip' },
+    })).status).toBe(404);
+  });
+
+  it('batch update handles one plugin with a source and refuses multi-plugin batches', async () => {
+    await writeInstalled('demo-up', { name: 'demo-up', version: '1.0.0', main: 'index.ts' });
+    const seam = zipSeam(remotePluginZip('demo-up', '1.2.0'));
+    const { deps } = fixture([], { pluginUrlFetch: seam.pluginUrlFetch });
+    const res = await call('POST', '/api/v1/plugins/update', {
+      deps, body: { plugin_id: 'demo-up', url: 'https://plugins.example.com/demo-up.zip' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ version: '1.2.0', updated: true });
+    const multi = await call('POST', '/api/v1/plugins/update', {
+      deps, body: { plugin_ids: ['demo-up', 'ping'] },
+    });
+    expect(multi.status).toBe(409);
+    expect(multi.body.message).toContain('one plugin at a time');
+    expect((await call('POST', '/api/v1/plugins/update', { deps, body: {} })).status).toBe(400);
+  });
+
+  it('update of a loaded plugin needs live unload, then reloads when wired', async () => {
+    await writeInstalled('demo-up', { name: 'demo-up', version: '1.0.0', main: 'index.ts' });
+    const seam = zipSeam(remotePluginZip('demo-up', '1.1.0'));
+    const bots = [snapshot([{ id: 'demo-up', state: 'loaded', errors: 0 }])];
+    const noCap = fixture(bots, { pluginUrlFetch: seam.pluginUrlFetch });
+    const refused = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps: noCap.deps, params: { plugin_id: 'demo-up' },
+      body: { url: 'https://plugins.example.com/demo-up.zip' },
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toContain('no live unload capability');
+
+    const unloadPlugin = vi.fn(async () => true);
+    const reloadPlugin = vi.fn(async () => true);
+    const wired = fixture(bots, { pluginUrlFetch: seam.pluginUrlFetch, unloadPlugin, reloadPlugin });
+    const res = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps: wired.deps, params: { plugin_id: 'demo-up' },
+      body: { url: 'https://plugins.example.com/demo-up.zip' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ version: '1.1.0', loaded: true, restart_required: false });
+    expect(unloadPlugin).toHaveBeenCalledWith('demo-up');
+    expect(reloadPlugin).toHaveBeenCalledWith('demo-up');
+  });
+
+  it('version-support judges request and manifest constraints against the running version', async () => {
+    await writePlugin('engined', {
+      name: 'engined', version: '1.0.0', main: 'index.ts',
+      engines: { mohobot: '>=1.0,<2', node: '>=18' },
+    });
+    const { deps } = fixture([], { mohobotVersion: '1.2.0' });
+    const okRes = await call('POST', '/api/v1/plugins/version-support/check', {
+      deps, body: { astrbot_version: '>=1.0,<2' },
+    });
+    expect(okRes.body.data).toMatchObject({
+      supported: true, checked: true, current_version: '1.2.0', constraint_source: 'request',
+    });
+    const no = await call('POST', '/api/v1/plugins/version-support/check', {
+      deps, body: { mohobot_version: '>=2.0' },
+    });
+    expect(no.body.data).toMatchObject({ supported: false, checked: true });
+    const invalid = await call('POST', '/api/v1/plugins/version-support/check', {
+      deps, body: { astrbot_version: 'banana' },
+    });
+    expect(invalid.body.data).toMatchObject({ supported: false, invalid_constraint: true });
+    const fromManifest = await call('POST', '/api/v1/plugins/version-support/check', {
+      deps, body: { plugin_id: 'engined' },
+    });
+    expect(fromManifest.body.data).toMatchObject({
+      supported: true, checked: true, constraint: '>=1.0,<2', constraint_source: 'manifest',
+    });
+    expect(fromManifest.body.data.node).toMatchObject({ constraint: '>=18', supported: true });
+    const unconstrained = await call('POST', '/api/v1/plugins/version-support/check', {
+      deps, body: { plugin_id: 'ping' },
+    });
+    expect(unconstrained.body.data).toMatchObject({ supported: true, checked: false, constraint: null });
+    expect((await call('POST', '/api/v1/plugins/version-support/check', { deps, body: {} })).status).toBe(400);
+    expect((await call('POST', '/api/v1/plugins/version-support/check', {
+      deps, body: { plugin_id: 'nope' },
+    })).status).toBe(404);
+  });
+
+  it('config-files upload/list/delete are real, validated, and cleaned up on uninstall', async () => {
+    const { deps } = fixture();
+    const upload = await call('POST', '/api/v1/plugins/{plugin_id}/config-files/{config_key}', {
+      deps, params: { plugin_id: 'ping', config_key: 'assets' },
+      body: {
+        fields: {},
+        files: [
+          { name: 'file0', filename: 'notes.txt', contentType: 'text/plain', data: Buffer.from('hello') },
+          { name: 'file1', filename: 'config.yaml', contentType: 'application/yaml', data: Buffer.from('a: 1\n') },
+        ],
+      },
+    });
+    expect(upload.status).toBe(200);
+    expect(upload.body.data).toMatchObject({
+      uploaded: ['assets/notes.txt', 'assets/config.yaml'], errors: [],
+    });
+    const stored = path.join(rootDir, 'data', 'plugin-config-files', 'ping', 'assets', 'notes.txt');
+    await expect(fs.readFile(stored, 'utf8')).resolves.toBe('hello');
+
+    const byPath = await call('GET', '/api/v1/plugins/{plugin_id}/config-files/{config_key}', {
+      deps, params: { plugin_id: 'ping', config_key: 'assets' },
+    });
+    expect(byPath.body.data.files).toEqual(['assets/config.yaml', 'assets/notes.txt']);
+    const byQuery = await call('GET', '/api/v1/plugins/config-files', {
+      deps, query: { plugin_id: 'ping', config_key: 'assets' },
+    });
+    expect(byQuery.body.data.files).toEqual(['assets/config.yaml', 'assets/notes.txt']);
+    const allKeys = await call('GET', '/api/v1/plugins/config-files', {
+      deps, query: { plugin_id: 'ping' },
+    });
+    expect(allKeys.body.data.files).toEqual(['assets/config.yaml', 'assets/notes.txt']);
+
+    // Traversal and executable names are refused per-file, nothing written.
+    const evil = await call('POST', '/api/v1/plugins/config-files', {
+      deps, query: { plugin_id: 'ping', config_key: 'assets' },
+      body: {
+        fields: {},
+        files: [
+          { name: 'file0', filename: '../evil.txt', contentType: 'text/plain', data: Buffer.from('x') },
+          { name: 'file1', filename: 'run.sh', contentType: 'text/x-shellscript', data: Buffer.from('x') },
+        ],
+      },
+    });
+    expect(evil.status).toBe(400);
+    expect(evil.body.data.uploaded).toEqual([]);
+    expect(evil.body.data.errors).toHaveLength(2);
+    await expect(fs.stat(path.join(rootDir, 'data', 'plugin-config-files', 'ping', 'evil.txt')))
+      .rejects.toThrow();
+
+    expect((await call('GET', '/api/v1/plugins/{plugin_id}/config-files/{config_key}', {
+      deps, params: { plugin_id: 'nope', config_key: 'assets' },
+    })).status).toBe(404);
+    expect((await call('POST', '/api/v1/plugins/{plugin_id}/config-files/{config_key}', {
+      deps, params: { plugin_id: 'ping', config_key: '../escape' },
+      body: { fields: {}, files: [{ name: 'f', filename: 'a.txt', contentType: 'text/plain', data: Buffer.from('x') }] },
+    })).status).toBe(400);
+
+    const del = await call('DELETE', '/api/v1/plugins/{plugin_id}/config-files', {
+      deps, params: { plugin_id: 'ping' }, body: { path: 'assets/notes.txt' },
+    });
+    expect(del.status).toBe(200);
+    expect(del.body.data).toMatchObject({ deleted: true, path: 'assets/notes.txt' });
+    expect((await call('DELETE', '/api/v1/plugins/{plugin_id}/config-files', {
+      deps, params: { plugin_id: 'ping' }, body: { path: 'assets/notes.txt' },
+    })).status).toBe(404);
+    const delQuery = await call('DELETE', '/api/v1/plugins/config-files', {
+      deps, query: { plugin_id: 'ping' }, body: { path: 'assets/config.yaml' },
+    });
+    expect(delQuery.status).toBe(200);
+
+    // Symlinked key directory is refused.
+    const outside = path.join(rootDir, 'outside');
+    await fs.mkdir(outside, { recursive: true });
+    await fs.symlink(outside, path.join(rootDir, 'data', 'plugin-config-files', 'ping', 'link'));
+    const linked = await call('GET', '/api/v1/plugins/{plugin_id}/config-files/{config_key}', {
+      deps, params: { plugin_id: 'ping', config_key: 'link' },
+    });
+    expect(linked.status).toBe(409);
+
+    // Uninstall removes the plugin's stored config files.
+    await writeInstalled('demo-up', { name: 'demo-up', version: '1.0.0', main: 'index.ts' });
+    await call('POST', '/api/v1/plugins/{plugin_id}/config-files/{config_key}', {
+      deps, params: { plugin_id: 'demo-up', config_key: 'assets' },
+      body: { fields: {}, files: [{ name: 'f', filename: 'a.txt', contentType: 'text/plain', data: Buffer.from('x') }] },
+    });
+    const uninstall = await call('DELETE', '/api/v1/plugins/by-id', {
+      deps, query: { plugin_id: 'demo-up' },
+    });
+    expect(uninstall.status).toBe(200);
+    expect(uninstall.body.data.config_files_removed).toBe(true);
+    await expect(fs.stat(path.join(rootDir, 'data', 'plugin-config-files', 'demo-up')))
+      .rejects.toThrow();
+  });
+
+  it('log-level validates plugin and level, then 409s with the real blocker', async () => {
+    const { deps } = fixture();
+    const res = await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
+      deps, params: { plugin_id: 'ping' }, body: { level: 'DEBUG' },
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.message).toContain('single global logger');
+    expect((await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
+      deps, params: { plugin_id: 'ping' }, body: { level: null },
+    })).status).toBe(409);
+    expect((await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
+      deps, params: { plugin_id: 'ping' }, body: { level: 'LOUD' },
+    })).status).toBe(400);
+    expect((await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
+      deps, params: { plugin_id: 'nope' }, body: { level: 'DEBUG' },
+    })).status).toBe(404);
   });
 });
