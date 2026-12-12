@@ -28,6 +28,20 @@ import {
   type OperatorTool,
 } from '../../src/operator/registry.js';
 import { operatorTools } from '../../src/operator/tools.js';
+import { liveToolCommandPolicy } from '../../src/pipeline/tool-command-policy.js';
+
+/** Commands/tools governance for one operator tool (admin misc domain). */
+function toolGate(name: string): { disabled: boolean; permission: 'admin' | 'member' } {
+  const policy = liveToolCommandPolicy();
+  const toolEntry = policy.tools[`operator:${name}`];
+  const commandEntry = policy.commands[`operator.${name}`];
+  return {
+    disabled: toolEntry?.enabled === false || commandEntry?.enabled === false,
+    permission: toolEntry?.permission
+      ?? (commandEntry?.permission === 'member' || commandEntry?.permission === 'everyone'
+        ? 'member' : 'admin'),
+  };
+}
 
 interface OperatorSettings {
   rootDir: string;
@@ -74,7 +88,7 @@ const operator: Plugin = {
 
     const toolHelp = (): string => [
       '运维工具（仅管理员）',
-      ...operatorTools.map(describeTool),
+      ...operatorTools.filter((tool) => !toolGate(tool.name).disabled).map(describeTool),
       '用法：?op <工具> [参数]｜?op confirm <确认码>｜?op audit [条数]',
     ].join('\n');
 
@@ -105,6 +119,9 @@ const operator: Plugin = {
             if (!claimed.request) return claimed.error ?? '确认失败。';
             const tool = lookupTool(operatorTools, claimed.request.tool);
             if (!tool) return '该操作对应的工具已不存在，请重新发起。';
+            const gate = toolGate(tool.name);
+            if (gate.disabled) return `运维工具 ${tool.name} 已在管理面板禁用。`;
+            if (gate.permission !== 'member' && !env.isAdmin) return '仅管理员可调用运维工具';
             const outcome = await runTool(tool, claimed.request.args, env);
             return outcome;
           }
@@ -112,16 +129,25 @@ const operator: Plugin = {
           if (args[0] === 'agent') {
             const goal = args.slice(1).join(' ').trim();
             if (!goal) return '用法：?op agent <目标>';
-            return runAgent(goal, env, getProvider, operatorTools, storage, logger, config);
+            return runAgent(goal, env, getProvider, operatorTools.filter((tool) => !toolGate(tool.name).disabled), storage, logger, config);
           }
 
-          const tool = lookupTool(operatorTools, args[0]!);
+          const policy = liveToolCommandPolicy();
+          const tool = operatorTools.find((entry) => {
+              const commandEntry = policy.commands[`operator.${entry.name}`];
+              const triggers = commandEntry?.alias
+                ? [commandEntry.alias, ...(commandEntry.aliases ?? [])]
+                : [entry.name, ...(commandEntry?.aliases ?? [])];
+              return triggers.includes(args[0]!.toLowerCase());
+            });
           if (!tool) {
             return `未知工具：${args[0]}\n可用工具：${operatorTools.map((entry) => entry.name).join(' / ')}`;
           }
           const rest = args.slice(1);
 
-          const decision = authorize(tool, env);
+          const gate = toolGate(tool.name);
+          if (gate.disabled) return `运维工具 ${tool.name} 已在管理面板禁用。`;
+          const decision = authorize(tool, env, gate.permission);
           await writeAudit(env, {
             ts: Date.now(),
             tool: tool.name,

@@ -112,6 +112,8 @@ export interface V1Deps {
   invalidateSession?: (sessionKey: string) => void | Promise<void>;
   /** Live plugin commands across bots (misc commands domain). */
   pluginCommands?: unknown;
+  /** Live commands/tools policy fan-out (misc tools domain). */
+  applyToolCommandPolicy?: unknown;
   /** Live plugin (re)load across bots (plugins domain). */
   reloadPlugin?: (pluginId: string) => Promise<boolean>;
   /** Live plugin enable/disable across bots (plugins domain). */

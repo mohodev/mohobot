@@ -66,7 +66,7 @@ export function syncMcpTools(
   const names: string[] = [];
   for (const ref of mcp.tools()) {
     const name = mcpToolName(ref.server, ref.name);
-    if (registry.has(name)) {
+    if (registry.known(name)) {
       options.logger?.warn({ tool: name, server: ref.server, mcpTool: ref.name }, 'mcp bridge: skipping colliding tool name');
       continue;
     }
@@ -80,6 +80,7 @@ export function syncMcpTools(
         },
       },
       contextAware: true,
+      policyKey: `mcp:${ref.server}:${ref.name}`,
       handler: async (args, context) => {
         const caller = { id: `llm:${context.botId}:${context.userId}`, role };
         const result = await mcp.callTool(ref.server, ref.name, args, caller);

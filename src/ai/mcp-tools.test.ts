@@ -110,4 +110,24 @@ describe('MCP -> ChatToolRegistry bridge', () => {
       'mcp_demo_config_set', 'mcp_demo_search_web', 'search_song',
     ]);
   });
+
+  it('policy-disabled MCP tools stay removed across live syncs until re-enabled', async () => {
+    const { manager } = await makeManager();
+    const registry = new ChatToolRegistry();
+    const first = syncMcpTools(registry, manager, []);
+    expect(registry.has('mcp_demo_search_web')).toBe(true);
+
+    registry.applyPolicy({ 'mcp:demo:search.web': { enabled: false } });
+    expect(registry.has('mcp_demo_search_web')).toBe(false);
+    expect(registry.has('mcp_demo_config_set')).toBe(true);
+
+    // Live MCP refresh must not resurrect the disabled tool.
+    const second = syncMcpTools(registry, manager, first.names);
+    expect(registry.has('mcp_demo_search_web')).toBe(false);
+    expect(registry.known('mcp_demo_search_web')).toBe(true);
+    expect(second.names).toContain('mcp_demo_search_web');
+
+    registry.applyPolicy({ 'mcp:demo:search.web': { enabled: true } });
+    expect(registry.has('mcp_demo_search_web')).toBe(true);
+  });
 });

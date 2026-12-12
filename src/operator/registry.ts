@@ -125,9 +125,13 @@ export interface PendingRequest {
 }
 
 /** Pure policy: what may this caller do with this tool? */
-export function authorize(tool: OperatorTool, env: Pick<OperatorEnv, 'callerId' | 'isAdmin'>): Decision {
+export function authorize(
+  tool: OperatorTool,
+  env: Pick<OperatorEnv, 'callerId' | 'isAdmin'>,
+  permission: 'admin' | 'member' = 'admin',
+): Decision {
   if (!env.callerId) return { kind: 'deny', reason: '缺少调用者身份' };
-  if (!env.isAdmin) return { kind: 'deny', reason: '仅管理员可调用运维工具' };
+  if (permission !== 'member' && !env.isAdmin) return { kind: 'deny', reason: '仅管理员可调用运维工具' };
   if (tool.risk === 'danger') return { kind: 'deny', reason: '破坏性操作不在机器人内执行，请人工处理' };
   return { kind: 'allow', stagingRequired: tool.confirm === true };
 }

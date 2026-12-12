@@ -20,7 +20,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ResolvedBotConfig } from '../config/schema.js';
 import type { EventBus } from '../core/event.js';
 import type { Logger } from '../core/logger.js';
-import type { ChatMessage, EmbedCard, EmbedField, MohoMessage, OutboundMessage } from '../core/types.js';
+import type { ChatMessage, EmbedCard, MohoMessage, OutboundMessage } from '../core/types.js';
 import type { AIProvider } from '../ai/types.js';
 import { AIError } from '../ai/types.js';
 import type { ChatToolRegistry } from '../ai/tools.js';
@@ -56,6 +56,14 @@ import { StreamingDelivery } from './streaming-delivery.js';
 import { ADMIN_COMMAND_ALIASES, normalizeAbVote } from './command-tokens.js';
 import { buildConversationContext } from './conversation-context.js';
 import { chatWithTools } from './chat-with-tools.js';
+import {
+  callerAllowed,
+  commandTriggers,
+  emptyToolCommandPolicy,
+  ToolCommandPolicyResolver,
+  type ToolCommandPolicy,
+} from './tool-command-policy.js';
+import { listOperatorToolDescriptors } from '../operator/tools.js';
 import { deliverReply, deliverReplyPlan } from './reply-delivery.js';
 import type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAbBridge } from './bridges.js';
 import type { KnowledgeReranker, KnowledgeSearchStore } from '../knowledge/retrieve.js';
@@ -139,6 +147,11 @@ export interface PipelineDeps {
    * or undefined result = no per-session overrides. Fail-open by design.
    */
   sessionPolicy?: (message: MohoMessage) => Promise<SessionPolicy | undefined>;
+  /**
+   * Commands/tools governance policy loader (admin misc domain). Defaults
+   * to a KV resolver over `storage`; omitted storage = empty policy.
+   */
+  toolCommandPolicy?: () => Promise<ToolCommandPolicy>;
 }
 
 export interface PipelineStats {
@@ -516,13 +529,12 @@ export class MessagePipeline {
         this.#stats.replied += 1;
         return;
       }
-      if (cfg.admin.enabled && message.author.isBotManager === true) {
-        const handled = await this.#dispatchAdminCommand(adminCommand.name, adminCommand.args, message);
-        if (handled) { this.#stats.replied += 1; return; }
-      } else {
-        this.#stats.skipped += 1;
-        return;
-      }
+      const outcome = await this.#dispatchQuestionCommand(
+        adminCommand.name, adminCommand.args, message, content, disabledPlugins,
+      );
+      if (outcome === 'replied') this.#stats.replied += 1;
+      else this.#stats.skipped += 1;
+      return;
     }
 
     // Persona bots intentionally have no text command prefix. `!foo` is an
@@ -1013,74 +1025,119 @@ export class MessagePipeline {
     ].join('\n'));
   }
 
-  /* Text command dispatch is deliberately removed for persona bots. Plugin
-   * commands remain registered for future authenticated Discord interactions
-   * and local admin UI controls, not public `!` messages. */
-  async #dispatchCommand(name: string, args: string[], message: MohoMessage, raw: string): Promise<boolean> {
-    const cfg = this.#deps.config;
-    const reply = async (text: string | EmbedCard): Promise<void> => { await this.#reply(message, text); };
-
-    if (name === 'reset' || name === 'clear') {
-      await this.#deps.sessions
-        .clear({ botId: cfg.id, channelId: effectiveSessionChannelId(cfg.session, message), userId: message.author.id })
-        .catch(() => {});
-      await reply({ description: 'Context cleared.', color: EMBED_THEME_COLOR, footer: cfg.name });
-      return true;
-    }
-    if (name === 'help') {
-      const pluginCommands = this.#deps.plugins ? [...this.#deps.plugins.commands().keys()] : [];
-      const fields: EmbedField[] = [
-        { name: '管理入口', value: '请使用已鉴权的 Discord Interaction 或本地 WebUI；角色 Bot 不执行文本命令。', inline: false },
-      ];
-      if (pluginCommands.length > 0) {
-        // one field per command group, 25 fields max
-        const cmds = pluginCommands.map((c) => '`!' + c + '`');
-        for (let i = 0; i < cmds.length; i += 6) {
-          fields.push({
-            name: i === 0 ? '插件命令' : '\u200b',
-            value: cmds.slice(i, i + 6).join('  '),
-            inline: false,
-          });
-        }
+  async #loadToolCommandPolicy(): Promise<ToolCommandPolicy> {
+    try {
+      if (this.#deps.toolCommandPolicy) return await this.#deps.toolCommandPolicy();
+      if (this.#deps.storage) {
+        return await new ToolCommandPolicyResolver(this.#deps.storage).load();
       }
-      await reply({
-        title: '墨染荷韵 · 指令帮助',
-        description: '发送 `!` 开头的指令与我交互。',
-        color: EMBED_THEME_COLOR,
-        fields,
-      });
-      return true;
-    }
-    if (name === 'status') {
-      const s = this.stats();
-      await reply({
-        title: 'Status',
-        color: EMBED_THEME_COLOR,
-        fields: [
-          { name: 'Bot', value: cfg.name, inline: true },
-          { name: 'Model', value: this.#deps.provider.model, inline: true },
-          { name: 'Sessions', value: String(this.#deps.sessions.size()), inline: true },
-          { name: 'Handled', value: String(s.handled), inline: true },
-          { name: 'Replied', value: String(s.replied), inline: true },
-          { name: 'AI failures', value: String(s.aiFailures), inline: true },
-          { name: 'Rate limited', value: String(s.rateLimited), inline: true },
-        ],
-        footer: cfg.name,
-      });
-      return true;
+    } catch { /* fail-open: empty policy = pre-governance behaviour */ }
+    return emptyToolCommandPolicy();
+  }
+
+  /**
+   * `?` command dispatch under the persisted commands/tools policy:
+   * built-in admin commands, plugin commands and `?op <tool>` operator
+   * sub-tools all resolve triggers (rename/aliases), enabled state and
+   * permission level through the policy record. Unknown or
+   * permission-denied commands stay silent (no privilege probing);
+   * a disabled command tells a bot manager why nothing ran.
+   */
+  async #dispatchQuestionCommand(
+    name: string,
+    args: string[],
+    message: MohoMessage,
+    raw: string,
+    disabledPlugins: string[],
+  ): Promise<'replied' | 'skipped'> {
+    const cfg = this.#deps.config;
+    const isAdmin = cfg.admin.enabled && message.author.isBotManager === true;
+    const policy = await this.#loadToolCommandPolicy();
+
+    // Built-in admin commands (the ones the admin domain lists, plus the
+    // unlisted legacy handlers which keep their admin-only default).
+    const adminCanonicals = new Set([
+      ...Object.values(ADMIN_COMMAND_ALIASES),
+      'admin-help', 'status', 'ban', 'unban', 'banlist',
+    ]);
+    for (const canonical of adminCanonicals) {
+      const entry = policy.commands[`admin.${canonical}`];
+      const chinese = Object.entries(ADMIN_COMMAND_ALIASES)
+        .filter(([, target]) => target === canonical)
+        .map(([alias]) => alias);
+      if (!commandTriggers(canonical, entry, chinese).includes(name)) continue;
+      if (!cfg.admin.enabled) return 'skipped';
+      if (entry?.enabled === false) {
+        if (isAdmin) await this.#reply(message, `指令 ?${name} 已在管理面板禁用。`);
+        return isAdmin ? 'replied' : 'skipped';
+      }
+      if (!callerAllowed(entry?.permission ?? 'admin', isAdmin)) return 'skipped';
+      await this.#dispatchAdminCommand(canonical, args, message);
+      return 'replied';
     }
 
-    if (!this.#deps.plugins) return false;
-    const known = this.#deps.plugins.commands();
-    if (!known.has(name)) return false;
-
-    const result = await this.#deps.plugins.executeCommand(name, { message, args, raw, reply }, cfg.disabledPlugins);
-    if (typeof result === 'string') {
-      if (result.length > 0) await reply(result);
-    } else if (result !== undefined && result !== null) {
-      await reply(result);
+    // Operator sub-tools: `?op <tool>` is governed by both the
+    // operator.<tool> command entry and the operator:<tool> tool entry.
+    const operatorTool = name === 'op' && args[0]
+      ? listOperatorToolDescriptors().find((t) => commandTriggers(
+        t.name, policy.commands[`operator.${t.name}`],
+      ).includes(args[0]!.toLowerCase()))?.name
+      : undefined;
+    // A renamed-away operator tool name must not fall through to the
+    // plugin's bare-`op` path, where exact-name lookup would resurrect it.
+    if (name === 'op' && args[0] && !operatorTool
+      && listOperatorToolDescriptors().some((t) => t.name === args[0]!.toLowerCase())) {
+      if (isAdmin) await this.#reply(message, `运维工具 ${args[0]} 已改名，请使用新触发词。`);
+      return isAdmin ? 'replied' : 'skipped';
     }
-    return true;
+    if (operatorTool) {
+      const tool = operatorTool;
+      const commandEntry = policy.commands[`operator.${tool}`];
+      const toolEntry = policy.tools[`operator:${tool}`];
+      if (commandEntry?.enabled === false || toolEntry?.enabled === false) {
+        if (isAdmin) await this.#reply(message, `运维工具 ${tool} 已在管理面板禁用。`);
+        return isAdmin ? 'replied' : 'skipped';
+      }
+      const permission = toolEntry?.permission ?? commandEntry?.permission ?? 'admin';
+      if (!callerAllowed(permission, isAdmin)) return 'skipped';
+      // fall through to plugin dispatch of the `op` command itself
+    }
+
+    // Plugin commands (including `op`): trigger/rename/alias resolution,
+    // enabled + permission checks, session disabled_plugins honoured.
+    if (this.#deps.plugins) {
+      for (const [commandName, registered] of this.#deps.plugins.commands()) {
+        if (disabledPlugins.includes(registered.pluginId)) continue;
+        const entry = policy.commands[`${registered.pluginId}.${commandName}`];
+        if (!commandTriggers(commandName, entry).includes(name)) continue;
+        const isOperator = registered.pluginId === 'operator' && commandName === 'op';
+        // `?op <tool>` already passed its sub-tool gate above; bare
+        // `?op` / audit / confirm / agent stay bot-manager-only unless
+        // the op command entry itself was relaxed.
+        const subToolGated = isOperator && operatorTool !== undefined;
+        if (entry?.enabled === false) {
+          if (isAdmin) await this.#reply(message, `指令 ?${name} 已在管理面板禁用。`);
+          return isAdmin ? 'replied' : 'skipped';
+        }
+        const permission = entry?.permission ?? (isOperator ? 'admin' : 'member');
+        if (!subToolGated && !callerAllowed(permission, isAdmin)) return 'skipped';
+        const reply = async (text: string | EmbedCard): Promise<void> => {
+          await this.#reply(message, text);
+        };
+        const result = await this.#deps.plugins.executeCommand(
+          commandName, { message, args, raw, reply }, disabledPlugins,
+        );
+        if (typeof result === 'string') {
+          if (result.length > 0) await reply(result);
+        } else if (result !== undefined && result !== null) {
+          await reply(result);
+        }
+        return 'replied';
+      }
+    }
+
+    // Unknown `?` commands are intentionally silent for everyone.
+    return isAdmin ? 'replied' : 'skipped';
   }
 
   #startThinkingTyping(channelId: string): () => void {

@@ -16,6 +16,8 @@ export interface ChatToolContext {
   botId: string;
   channelId: string;
   userId: string;
+  /** Gateway-verified bot-manager identity of the message author. */
+  isAdmin?: boolean;
 }
 
 export interface ChatTool {
@@ -24,35 +26,105 @@ export interface ChatTool {
   handler: (args: Record<string, unknown>, context: ChatToolContext) => unknown | Promise<unknown>;
   /** When false, handler receives no context (pure/read-only tools). */
   contextAware?: boolean;
+  /**
+   * Source-qualified governance key (`builtin:<name>`, `mcp:<server>:<name>`)
+   * matched against the persisted commands/tools policy. Defaults to the
+   * tool name when unset.
+   */
+  policyKey?: string;
+  /** Caller level required to see/call this tool; default `member`. */
+  permission?: 'admin' | 'member';
 }
 
 const TOOL_NAME = /^[a-zA-Z0-9_]+$/;
 
 export class ChatToolRegistry {
   readonly #tools = new Map<string, ChatTool>();
+  /** Disabled-by-policy tools, physically removed but restorable. */
+  readonly #stashed = new Map<string, ChatTool>();
+  /** Last applied governance policy (tools section), for late registrations. */
+  #policy: Record<string, { enabled?: boolean; permission?: 'admin' | 'member' }> = {};
 
   register(tool: ChatTool): void {
     const name = tool.definition.function.name;
     if (!TOOL_NAME.test(name)) throw new Error(`invalid tool name: ${name}`);
     if (this.#tools.has(name)) throw new Error(`tool already registered: ${name}`);
+    const entry = this.#policy[tool.policyKey ?? name];
+    tool.permission = entry?.permission;
+    if (entry?.enabled === false) {
+      // Disabled by policy: stash (replacing any stale stash on refresh)
+      // instead of entering the callable registry.
+      this.#stashed.set(name, tool);
+      return;
+    }
+    this.#stashed.delete(name);
     this.#tools.set(name, tool);
   }
 
   /** Remove a tool (live MCP refresh); returns whether it was present. */
   unregister(name: string): boolean {
-    return this.#tools.delete(name);
+    const active = this.#tools.delete(name);
+    const stashed = this.#stashed.delete(name);
+    return active || stashed;
   }
 
+  /** True only when the tool is currently callable (not policy-disabled). */
   has(name: string): boolean {
     return this.#tools.has(name);
+  }
+
+  /** True when registered at all, including policy-disabled stash. */
+  known(name: string): boolean {
+    return this.#tools.has(name) || this.#stashed.has(name);
   }
 
   get(name: string): ChatTool | undefined {
     return this.#tools.get(name);
   }
 
-  definitions(): ChatToolDefinition[] {
-    return [...this.#tools.values()].map((tool) => tool.definition);
+  /**
+   * Apply the persisted tools policy: disabled tools are physically
+   * removed from the callable registry (stashed for re-enable), enabled
+   * tools are restored, permission levels are stamped onto each tool.
+   * Returns counts for the admin saved/applied report.
+   */
+  applyPolicy(
+    tools: Record<string, { enabled?: boolean; permission?: 'admin' | 'member' }>,
+  ): { disabled: string[]; restored: string[] } {
+    this.#policy = tools;
+    const disabled: string[] = [];
+    const restored: string[] = [];
+    for (const [name, tool] of [...this.#tools]) {
+      const entry = tools[tool.policyKey ?? name];
+      tool.permission = entry?.permission;
+      if (entry?.enabled === false) {
+        this.#tools.delete(name);
+        this.#stashed.set(name, tool);
+        disabled.push(name);
+      }
+    }
+    for (const [name, tool] of [...this.#stashed]) {
+      const entry = tools[tool.policyKey ?? name];
+      tool.permission = entry?.permission;
+      if (entry?.enabled !== false) {
+        this.#stashed.delete(name);
+        if (!this.#tools.has(name)) {
+          this.#tools.set(name, tool);
+          restored.push(name);
+        }
+      }
+    }
+    return { disabled, restored };
+  }
+
+  /**
+   * Definitions offered to the model. Admin-permission tools are only
+   * offered to bot-manager authors; disabled tools are absent entirely.
+   */
+  definitions(isAdmin = false): ChatToolDefinition[] {
+    return [...this.#tools.values()]
+      .filter((tool) => tool.permission !== 'admin' || isAdmin)
+      .map((tool) => tool.definition);
   }
 
   get size(): number {
@@ -76,6 +148,9 @@ export async function executeToolCall(
 ): Promise<string> {
   const tool = registry.get(call.name);
   if (!tool) return JSON.stringify({ error: `未知工具: ${call.name}` });
+  if (tool.permission === 'admin' && context.isAdmin !== true) {
+    return JSON.stringify({ error: `工具 ${call.name} 需要管理员权限` });
+  }
 
   let args: unknown;
   try {
