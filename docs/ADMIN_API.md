@@ -47,10 +47,16 @@
 
 ## /api/v1 注册表架构（AstrBot 适配层）
 
-核对日期：2026-12-12（第二轮刷新，基线 `5855954`）。parity 域清单见
-[`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md)。wire2 全域接线已落地：注册表
-344 条（real 220 / degraded 123 / unsupported 1），SDK 334 操作差集零，
-棘轮 124（均为该基线实测）。
+核对日期：2026-12-12（终刷，基线 `8bfaeb9`）。parity 域清单与剩余
+degraded 归类见 [`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md)。全域接线已
+落地：注册表 363 条（real 319 / degraded 43 / unsupported 1），SDK 334
+操作差集零、extra 29，OpenAPI v1 段 363 操作，棘轮 44（均为该基线
+实测：gen 脚本静态提取 + 三个 `--check` + acceptance 爬虫）。
+新能力一句话：skills 本地包真实现（Neo 面 degraded）、trace 摘要
+历史、webhooks HMAC 回调、commands/tools PATCH 真生效、plugins
+市场空集 + github/url/上传安装 real、files 字节配额、knowledge
+embedding 混合检索与 tts/stt/rerank 均已 runtime 消费（provider
+stored-only 只剩 decision）。
 
 ### 单一事实源：defineRoute 注册表
 
@@ -92,9 +98,10 @@ binary/sse/ws 不包信封。
 - `domains/degraded-all.ts` 是生成文件：前端生成 client
   （`dashboard/src/api/generated/openapi-v1/sdk.gen.ts`，334 操作/249 路径）
   里未被域文件实现的每条路由都在此以 degraded 注册，保证前端调用不 404/403。
-  基线 `5855954` 时该文件只剩 20 条（其余 degraded 为域文件内显式标注）。
-- `src/admin/v1/degraded-ratchet.json` 是棘轮清单（基线 `5855954`
-  count=124 = degraded 123 + unsupported 1，expires 2027-01-31）：
+  基线 `8bfaeb9` 时该文件已清零（`degraded=0`，只剩空清单）：
+  剩余 degraded 全部是域文件内显式标注。
+- `src/admin/v1/degraded-ratchet.json` 是棘轮清单（基线 `8bfaeb9`
+  count=44 = degraded 43 + unsupported 1，expires 2027-01-31）：
   degraded/unsupported 数量**只许缩小**；域实现一条、重跑生成脚本，
   清单就少一条。
 

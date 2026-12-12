@@ -6,24 +6,23 @@
 payload fixture，再爬全部 v1 路由）；本文是它的人工对照表，状态变化时
 两边一起更新。覆盖 12 个入口、122 行可点动作（同状态的批量动作合并一行）。
 
-## 基线（2026-12-12，integration `4488ca5`，acceptance3 后）
+## 基线（2026-12-12 终刷，`8bfaeb9`）
 
 - 侧边栏 9 入口（`dashboard/src/layouts/full/vertical-sidebar/sidebarItem.ts`）：
   `/welcome`、`/platforms`、`/providers`、`/extension`、`/config`、`/data`、
   `/persona`、`/knowledge-base`、`/tasks`；另加 `/chat`、`/settings`、
   `/auth/login`、`/auth/setup`。旧 moho `/bots` 页仍有路由、无侧边栏入口。
 - 已分发的 v1 注册表（`src/admin/v1/domains/index.ts` barrel）：
-  **344 条路由 = real 218 / degraded 125 / unsupported 1**
-  （json 312、binary 12、multipart 12、sse 5、ws 3；
-  read 151、impact 100、dangerous 56、reversible 37）。
-  degraded 棘轮 `degraded-ratchet.json` 126 条，只许缩小。
-- 全部 domain 文件均已接线进 barrel（`account`、`auth`、`bots`、
-  `chat`/`chat-runs`、`config`、`conversations`、`files`、`knowledge`、
-  `logs`、`mcp`、`misc`、`personas`、`plugin-install`、`plugins`、
-  `providers`、`stats`），外加 `degraded-all` 兜底（未实现的 SDK 路由
-  仍登记为 degraded）与 `legacy` 2 条别名（`GET
-  providers/embedding-dimension` degraded、`POST providers/enabled`
-  unsupported）。下表逐行期望仍有部分行停留在接线前的 degraded 标注，
+  **363 条路由 = real 319 / degraded 43 / unsupported 1**
+  （json 331、binary 12、multipart 12、sse 5、ws 3；
+  read 159、impact 105、dangerous 57、reversible 42）。
+  degraded 棘轮 `degraded-ratchet.json` 44 条，只许缩小；
+  `degraded-all` 兜底已清零（0 条），剩余 degraded 全为域内显式标注，
+  按卡点归类见 `docs/ASTRBOT_PARITY.md`。
+- 全部 domain 文件均已接线进 barrel（含 `skills`、`webhooks`、`moho`
+  专属域 16 条等后加域）；注册表比 SDK 多 29 条 extra（MohoBot 自有/
+  别名），唯一 unsupported 为 `POST providers/enabled` 旧别名。
+  下表逐行期望仍有部分行停留在接线前的 degraded 标注，
   以注册表 status 与附录 A/B 为准；逐行翻转随各页验收推进。
 - 前端生成 SDK（`dashboard/src/api/generated/openapi-v1/sdk.gen.ts`）
   334 个操作**全部已登记**（334/334），不存在未登记 404；未实现功能走
@@ -251,70 +250,68 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 
 | 域前缀 | 路由数 | real | degraded | unsupported |
 | --- | ---: | ---: | ---: | ---: |
-| agent-configs / agent-runtimes | 6 | 0 | 6 | 0 |
+| agent-configs / agent-runtimes | 6 | 6 | 0 | 0 |
 | api-keys | 4 | 4 | 0 | 0 |
 | auth | 10 | 8 | 2 | 0 |
 | backups | 14 | 14 | 0 | 0 |
 | bot-types / bots | 16 | 15 | 1 | 0 |
-| changelogs | 2 | 0 | 2 | 0 |
-| chat / live-chat / unified-chat / im | 38 | 23 | 15 | 0 |
-| commands / tools | 6 | 3 | 3 | 0 |
-| config-profiles / config-routes / system-config | 15 | 11 | 4 | 0 |
-| conversations / session-groups / sessions | 18 | 10 | 8 | 0 |
+| changelogs | 2 | 2 | 0 | 0 |
+| chat / live-chat / unified-chat / im | 39 | 29 | 10 | 0 |
+| commands / tools | 6 | 6 | 0 | 0 |
+| config-profiles / config-routes / system-config | 15 | 15 | 0 | 0 |
+| conversations / session-groups / sessions | 18 | 18 | 0 | 0 |
 | cron | 5 | 5 | 0 | 0 |
 | file / files | 13 | 13 | 0 | 0 |
-| knowledge-bases | 20 | 15 | 5 | 0 |
-| logs / trace | 7 | 3 | 4 | 0 |
-| mcp | 11 | 8 | 3 | 0 |
+| knowledge-bases | 20 | 20 | 0 | 0 |
+| logs / trace | 7 | 7 | 0 | 0 |
+| mcp | 11 | 10 | 1 | 0 |
+| moho | 16 | 16 | 0 | 0 |
 | persona-folders / personas | 15 | 15 | 0 | 0 |
-| pip / updates / stats / system | 19 | 7 | 12 | 0 |
-| plugin-sources / plugins / skills | 84 | 35 | 49 | 0 |
-| provider-sources / providers | 31 | 29 | 1 | 1 |
-| t2i | 8 | 0 | 8 | 0 |
-| webhooks | 2 | 0 | 2 | 0 |
-| **合计** | **344** | **218** | **125** | **1** |
+| pip / updates / stats / system | 19 | 11 | 8 | 0 |
+| plugin-sources / plugins / skills | 84 | 63 | 21 | 0 |
+| provider-sources / providers | 32 | 31 | 0 | 1 |
+| t2i | 9 | 9 | 0 | 0 |
+| webhooks | 2 | 2 | 0 | 0 |
+| **合计** | **363** | **319** | **43** | **1** |
 
-real 的 218 条分布：plugins 35、providers/provider-sources 29、
-chat 23、knowledge-bases 15、personas/persona-folders 15、
-bots/bot-types 15、backups 14、files/file 13、config（profiles+system）
-11、conversations/sessions 10、auth 8、mcp 8、stats 7、cron 5、
-api-keys 4、logs 3、commands/tools 3。逐条清单以
+real 的 319 条分布：plugins/skills/plugin-sources 63、
+providers/provider-sources 31、chat 组 29、knowledge-bases 20、
+conversations 组 18、moho 16、bots/bot-types 15、personas 组 15、
+config 组 15、backups 14、files/file 13、stats/updates 组 11、mcp 10、
+t2i 9、auth 8、logs/trace 7、agent 组 6、commands/tools 6、cron 5、
+api-keys 4、changelogs 2、webhooks 2。逐条清单以
 `node scripts/acceptance-check.mjs --json --verbose` 为准，不在此手抄。
 
-## 附录 B：验收脚本当前运行结果（2026-12-12，基线同上）
+## 附录 B：验收脚本当前运行结果（2026-12-12，基线 `8bfaeb9`）
 
 `node scripts/acceptance-check.mjs`（临时 rootDir + MemoryStorage +
 真实首启 setup + bootstrap admin + 无网络 provider 投影/env 占位密钥，
-退出码 0）：
+退出码 1——有下列 6 项失败，非全绿）：
 
-- registry 344（real 218 / degraded 125 / unsupported 1）；
+- registry 363（real 319 / degraded 43 / unsupported 1）；
   SDK 覆盖 334/334；侧边栏 9 入口齐全；
   probe：未知 v1 路由 envelope 404 ✓、匿名 session 路由 envelope 401 ✓、
   爬取登出真撤销 bootstrap session ✓。无 warning。
-- fixture **20/20 通过**：auth setup+bootstrap、auth 登录+登出撤销、
-  personas 建/改、persona-folders 建、provider-sources 建（env 占位密钥
-  不外泄）、providers 建、config-profiles 建、files 单传、files 分片
-  round-trip、bots enabled、bots restart（facade）、stats cleanup 真删、
-  api-keys 建+撤销后不可认证、knowledge-base 真建（201）、
-  chat session 真建（200）、logs history/export、cron job 建
-  （future task 背书 + prompt payload 409 + 删除）、plugins 列表、
-  mcp server 建（持久化 + duplicate 409 + 不可达 probe 502 + 删除）、
-  config-routes/t2i 明示 not-applied 持久化。
-- 爬取 344 条：**通过 208，可接受 136，真失败 0**；real 路由
-  119/218 成功、99 条可接受拒绝。HTTP 分布 200×148、201×13、400×24、
-  403×1、404×87、409×60、422×2、501×9。无未登记 404、无 401、
-  无 envelope 形状错误、无 5xx；唯一 403 是伪造 public HMAC asset
-  token（设计内拒绝，计可接受）。
-- 可接受 136 条按类别（逐条见脚本输出，不静默）：
+- fixture **19/20 通过**；失败 1 项：config-routes/t2i fixture 仍断言
+  not-applied，而现行为已 applied（`applied:true`），fixture 待随
+  runtime 消费行为更新（非后端假成功）。
+- 爬取 363 条：**通过 190，可接受 168，真失败 5**；real 路由
+  161/319 成功、153 条可接受拒绝、5 条真失败。HTTP 分布 200×149、
+  201×14、400×62、403×1、404×92、409×33、422×4、501×8。
+  真失败 5 条：`GET providers/embedding-dimension`、
+  `GET skills/archive`、`GET skills/files`、`GET skills/file`
+  （集合读需 query 参数，爬虫未带）与 `POST skills/batch` 空写 400。
+  无未登记 404、无 401、无 envelope 形状错误、无 5xx；唯一 403 是
+  伪造 public HMAC asset token（设计内拒绝，计可接受）。
+- 可接受 168 条按类别（逐条见脚本输出，不静默）：
 
   | 类别 | 条数 | 行为 |
   | --- | ---: | --- |
-  | entity-404 | 64 | 合成 id 的实体 404（含需 `plugin_id` query 的 plugins by-id 读 10 条） |
-  | validation-rejected | 26 | real 写对空/合成请求的明确 400/422（如 account 空 body、投影 provider embedding 422） |
-  | degraded-read-explicit-error | 16 | degraded 读明确错误：skills 无子系统 404×7、chat workspace 501×3、knowledge chunks 409、trace/changelog/t2i/updates 404、plugins extensions 409 |
-  | degraded-write-validation-rejected | 12 | degraded 写先被参数/实体校验拒绝（session-group/command/tool/plugin/mcp/t2i 合成 id 404 等） |
-  | degraded-persisted-not-applied | 9 | config-routes/sessions rules/session-groups/t2i 持久化真、明示 `degraded:true`/`applied:false` |
+  | entity-404 | 89 | 合成 id 的实体 404（含需 `plugin_id` query 的 plugins by-id 读） |
+  | validation-rejected | 55 | real 写/读对空/合成请求的明确 400/422（如 account 空 body、投影 provider embedding 422） |
+  | degraded-read-explicit-error | 11 | degraded 读明确错误：chat views/workspace、plugins extensions、skills/neo payload、stats 测速等 |
   | conflict-explicit | 8 | 如重复 setup 409、bots 停用/无配置文件 409 |
+  | degraded-write-validation-rejected | 4 | degraded 写先被参数/实体校验拒绝 |
   | public-token-rejected | 1 | 伪造 `/_t/{token}/` asset token 403（public + HMAC 设计） |
 
 - `GET /api/v1/logs/live`（real SSE）以 `?after=0` 回放 backlog，
@@ -322,11 +319,12 @@ api-keys 4、logs 3、commands/tools 3。逐条清单以
 
 ## 附录 C：degraded 面与后续翻转
 
-全部 domain 文件已接线（见基线）；剩余 degraded 125 + unsupported 1
-由两部分组成：`degraded-all` 兜底的未实现 SDK 路由，以及已接线
-domain 内自报 degraded 的路由（如 config-routes/t2i 持久化未消费、
-skills 无子系统、mcp enabled、plugins log-level/source/update）。
-棘轮 `degraded-ratchet.json` 126 条只许缩小。
+全部 domain 文件已接线（见基线），`degraded-all` 兜底已清零；
+剩余 degraded 43 + unsupported 1 全为 domain 内显式标注，按卡点归类
+见 `docs/ASTRBOT_PARITY.md`（skills/neo 9、plugins/plugin-sources 12、
+chat 7、非 Discord 平台 3、stats 测速 4、updates/pip/system 4、
+totp 2、bot 注册/modelscope 2、providers/enabled 别名 1）。
+棘轮 `degraded-ratchet.json` 44 条只许缩小。
 
 翻转一条 degraded 路由为 real 时至少要处理：① 实现后重跑
 `gen-degraded-all.mjs`（条目自动掉出、棘轮缩小）与

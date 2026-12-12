@@ -1,6 +1,6 @@
 # MohoBot 功能现状矩阵
 
-最后核对：2026-12-12（第二轮刷新，基线 `5855954`）
+最后核对：2026-12-12（终刷，基线 `8bfaeb9`）
 核对对象：当前重建分支代码、API 路由策略、WebUI 导航与自动化测试。
 用途：这是当前功能状态的事实来源；历史审计文档保留历史上下文，不再代表当前代码状态。
 
@@ -50,7 +50,7 @@
 | Operator Agent | 已实现 | 受控诊断/写操作暂存/确认，独立权限平面 | 增加工具执行 trace UI 和更细能力范围 |
 | 本地插件 | 已实现 | `plugins/<id>/plugin.json`、热加载、生命周期回收 | SDK 文档、manifest schema、兼容性契约 |
 | 扩展注册表 | 已实现 | Provider/Gateway/Storage/Memory 四类 registry | 更多适配器契约测试 |
-| 插件市场/远程安装升级 | 未实现 | 当前没有完整市场和分发服务 | 需要签名/来源/版本/权限/依赖/回滚设计，不能直接执行任意下载代码 |
+| 插件市场/远程安装升级 | 基础已实现 | `/api/v1/plugins/market` 为 real 空集（无市场、AstrBot 市场插件为 Python 与 Node 插件不兼容）；github/url/zip 上传安装真落地并加载，install/git 与 plugin-sources 写 degraded | 完整市场/分发服务仍无；签名/来源/版本/权限/依赖/回滚设计未做，不能直接执行任意下载代码 |
 
 ## 平台与消息能力
 
@@ -61,7 +61,7 @@
 | Console | 已实现 | 纯文本终端入口 | 保留自动化验收用途 |
 | OneBot v11 / QQ | 未实现 | 参考仓库中有 Python 实现，不属于当前项目 | 先做 Platform Adapter contract，再单独评估实现 |
 | WebChat 平台 Adapter | 未实现 | 管理 API 的 Debug Chat 不等同于聊天 Gateway | 以统一消息 envelope 设计正式 WebChat |
-| TTS / 语音通道 | 未实现 | 当前媒体能力以附件/视觉/OCR/VLM 为主 | 明确平台、后端和资源开销后再实施 |
+| TTS / 语音通道 | 基础已实现 | `POST /api/v1/chat/tts` 与 transcriptions 真调 text_to_speech/speech_to_text provider（runtime 消费）；Discord 语音通道未做，媒体仍以附件/视觉/OCR/VLM 为主 | 语音通道需明确平台、后端和资源开销后再实施 |
 
 ## 自动化与沉浸状态
 
@@ -80,13 +80,17 @@
 |---|---|---|---|
 | Admin Auth / Setup | 已实现 | 首次部署、账号/口令、会话、临时令牌 | 增加登录限流与 E2E |
 | RBAC / Route Policy | 已实现 | `src/admin/rbac.ts`、`route-policy.ts`、审计、确认 nonce | 建立从路由到前端权限的自动契约校验 |
-| Admin API | 已实现 | `server.ts` 统一处理 HTTP/auth/RBAC/Route Policy/nonce/audit；`api-router.ts` 协调；`api-routes/` 按 Models/Ops/Config-Users/Characters-MCP/Memory/Knowledge/World 拆分；OpenAPI 规范见 `docs/openapi.yaml`（含 `/api/v1` 段 344 操作，由 `scripts/gen-openapi.mjs` 从注册表生成、CI `--check` 阻塞；旧 `/api` 段逐字节保留），运行时经 `GET /api/openapi.json`（需登录）输出；v1 注册表 344 条（real 220/degraded 123/unsupported 1）、SDK 334 差集零、棘轮 124（基线 `5855954` 实测） | 后续生成 TypeScript client、补逐个 response schema contract |
+| Admin API | 已实现 | `server.ts` 统一处理 HTTP/auth/RBAC/Route Policy/nonce/audit；`api-router.ts` 协调；`api-routes/` 按 Models/Ops/Config-Users/Characters-MCP/Memory/Knowledge/World 拆分；OpenAPI 规范见 `docs/openapi.yaml`（含 `/api/v1` 段 363 操作，由 `scripts/gen-openapi.mjs` 从注册表生成、CI `--check` 阻塞；旧 `/api` 段逐字节保留），运行时经 `GET /api/openapi.json`（需登录）输出；v1 注册表 363 条（real 319/degraded 43/unsupported 1）、SDK 334 差集零、extra 29、棘轮 44、degraded-all 兜底清零（基线 `8bfaeb9` 实测） | 后续生成 TypeScript client、补逐个 response schema contract |
 | 经典管理 WebUI | 已退场（历史） | 原生经典控制台与旧 React 控制台均已退场，`/` 由 Vue Dashboard 托管（见 CONSOLE.md） | 无回退入口；MohoBot 专属页仍走旧 `/api/*`，退场标准见 ASTRBOT_PARITY.md |
 | Debug Chat | 已实现 | 单次模型调试、权限门控 | 不能当作面向用户的本地聊天产品 |
 | Model Operations UI | 已实现 | 模型健康、用量、fallback/circuit 事件等 | 增加筛选、时间区间和路由解释 |
-| 插件管理 UI | 已实现 | Vue Dashboard 显示本地插件状态，`/api/v1/plugins*` 35/55 real（上传安装+加载真）；重载由 `plugin.reload` + nonce + 审计保护 | 缺远程市场、签名、远程 git/url 安装、升级和回滚（对应路由 degraded） |
+| 插件管理 UI | 已实现 | Vue Dashboard 显示本地插件状态，`/api/v1/plugins*` 47/55 real（上传/github/url 安装+加载真、市场空集明示）；重载由 `plugin.reload` + nonce + 审计保护 | 缺完整市场、签名、git 安装、log-level/source 与回滚（对应路由 degraded，见 ASTRBOT_PARITY 归类） |
 | WebUI 新前端 | 已实现 | `dashboard/`：Vue 3 + Vuetify（AstrBot 移植版，2026-11-22 起取代旧 React 控制台——历史语境，React 版仅存于备份分支）；复用现有 Session Token（sessionStorage）、Admin API 与 RBAC；12 个 MohoBot 专属页面（世界、设备、记忆、表达/黑话、好感度、Bot、模型、会话、任务、用户、服务健康、调试聊天）+ AstrBot 基础页面；API client 由 OpenAPI 生成（`dashboard/src/api/generated/moho`）；确认流程经 `api/moho.ts` 的 `confirmed()`（输入“确认”→ 发 nonce → 带 `X-Admin-Confirmation` 头重放）；含首次部署向导 | 补浏览器 E2E 与逐页 response schema；专属页迁 v1 后旧 `/api/*` 退场 |
 | 生成式 API Client | 已实现 | `dashboard/src/api/generated/moho` 由 `docs/openapi.yaml` 经 `@hey-api/openapi-ts` 生成并提交入库；`npm run generate:api` 可重生成 | 后续补逐个 response schema 与契约测试 |
+| Skills（本地包） | 基础已实现 | `/api/v1/skills*` 15/24 real：SKILL.md/zip 包落 `<DATA_DIR>/skills/`、文件读写、启停、opt-in prompt 注入（默认关、按不可信数据包裹，脚本不执行） | Shipyard Neo candidates/releases 9 条 degraded（无对应子系统） |
+| Trace / Webhooks / Commands-Tools | 已实现 | trace 摘要历史（独立 SQLite、保留期设置、正文不落盘）；webhooks HMAC 签名回调；commands/tools 列表与 PATCH 真生效 | trace 仅摘要非 span 树；discord/admin 来源待接线 |
+| Files 配额 | 已实现 | per-owner/全局字节配额（默认 2GiB/8GiB，`MOHO_FILES_QUOTA_*_BYTES` 可调，0=不限），超限 413 `quota_exceeded` | 配额按 finished+reserved 计，无 per-file 类型策略 |
+| Provider runtime 消费 | 已实现 | chat/embedding/tts/stt/rerank 均已 runtime 消费（embedding 为 knowledge chunk 向量索引+混合检索）；stored-only 只剩 decision（无调用点与协议，视图明示） | decision 待有协议/调用点再接 |
 | 浏览器 E2E | 未实现 | 主要是 API/contract/单元测试 + Dashboard jsdom 组件测试 | Playwright 覆盖登录、配置、聊天、角色、插件和危险确认 |
 
 ## 非功能要求（重建期间不得退化）
@@ -100,15 +104,17 @@
 
 ## 当前质量基线
 
-2026-12-12 基线 `5855954` 实测（第二轮刷新）：
+2026-12-12 基线 `8bfaeb9` 实测（终刷）：
 
-- `dashboard:test` 165/165 过（Vue Dashboard node 测试）；
-- 三个生成脚本 `--check` 全绿（barrel/degraded/openapi），CI contracts
-  job 中阻塞；
-- acceptance 爬虫（`scripts/acceptance-check.mjs`）爬 344 路由：
-  passed=203 / acceptable=92 / failed=49，payload fixtures 16/16；
+- `dashboard:test` 180/180 过（Vue Dashboard node 测试）；
+- 三个生成脚本 `--check` 全绿（barrel/degraded/openapi，注册表 363、
+  棘轮 44、degraded-all 0），CI contracts job 中阻塞；
+- acceptance 爬虫（`scripts/acceptance-check.mjs`）爬 363 路由：
+  passed=190 / acceptable=168 / failedRoutes=5，payload fixtures 19/20；
   CI 中暂非阻塞（收口中）；
-- 后端 vitest 在 CI 暂非阻塞（待全量复核后转阻塞并加入 `verify`）；
+- 后端 vitest 全量 217 文件 / 1844 用例：1840 过、4 红（openapi-contract
+  ×2、server、v1-server 硬编码计数停留在旧基线）；CI 中暂非阻塞
+  （收口后转阻塞并加入 `verify`）；
   `npm run verify` 阻塞集 = typecheck + scan-secrets +
   dashboard:typecheck + dashboard:test。
 

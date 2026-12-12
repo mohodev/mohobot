@@ -38,10 +38,15 @@ API 客户端有两份生成代码：
   在本目录跑 `npm run generate:api` 重新生成（后端路由/OpenAPI 变化后）。
 - `src/api/generated/openapi-v1/`：AstrBot `/api/v1` 形状的生成 client，
   是 parity 的参考面（334 操作 / 249 路径），不要手改；
-  来源 AstrBot 版本未记录，见 `../docs/ASTRBOT_PARITY.md`。
+  来源 AstrBot 版本未记录（未 pin），见 `../docs/ASTRBOT_PARITY.md`。
+  后端注册表 363 条（real 319 / degraded 43 / unsupported 1，SDK 差集
+  零、棘轮 44，2026-12-12 基线 `8bfaeb9` 实测）；`dashboard:test`
+  180/180。
 
 ## 发布更新入口
 
 WebUI 顶部的更新入口会打开更新对话框，通过后端 API 获取版本信息。
 `VITE_ASTRBOT_RELEASE_BASE_URL` 当前没有被前端代码读取，设置此变量不会改变更新入口。
-MohoBot 不实现 AstrBot 的联网更新流，相关 `/api/v1/updates/*` 为 degraded。
+MohoBot 不实现 AstrBot 的联网自更新流：`/api/v1/updates/check`、
+`releases`、`progress` 为 real（本地版本/git 检查），`core`/`dashboard`
+自更新为 degraded，走宿主机更新流（见根 README「生产更新」）。

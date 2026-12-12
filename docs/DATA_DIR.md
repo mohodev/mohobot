@@ -162,14 +162,18 @@ tracked 35 个文件全部是种子/模板；可变状态全部被 `.gitignore` 
 10. 不设 env 时上述全部路径与历史逐字一致（`data-dir-runtime.test.ts` 默认布局组断言）；所有 store 新增可选 `dataDir` 显式注入，赢过 env。
 11. 未新增任何 JSON 持久化：已有 JSON 状态文件只改路径解析，格式不变。
 
-**现在能否「APP_ROOT 只读 + 只挂 /data」运行？不能。** 还差：第二刀（config loader/hot-reload/providers/config-store/update/preflight/characters catalog）落地——在此之前外部 DATA_DIR 里的 seed config 不会被读、characters 仍写 APP_ROOT、preflight/update 仍探针/备份旧路径；其后还要种子模板化（§6.2）与只读冒烟（§6.3）。第三刀范围内已无未迁写入点。
+**现在能否「APP_ROOT 只读 + 只挂 /data」运行？尚未实测，不能宣称。**
+第二刀（config）、第三刀（运行时状态）与种子模板化（§7，单份种子
+`MOHO_SEED_DIR`、main.yaml 模板+`main.local.yaml` overlay 迁移、
+admin 默认关）均已落地，§6 剩余 operator 工具语义、storage.path
+分叉与只读冒烟（`--read-only` + 只挂 /data）未做。
 
 ## 6. 待迁顺序建议
 
 1. ~~config loader + hot-reload + providers/config-store + update/preflight~~ ✅ 第二刀（`pkg/datadir2`，含 characters catalog）。
-2. model-catalog + emotion + persona-ab + context-archiver + public-relationships（构造参数 rootDir→dataDir 的机械替换，调用方在 bot runtime/admin server）。
-3. world/device/affinity/world-storage 的主库第二连接改走 storage 解析路径（避免与主库分叉），连带 pipeline `stateRoot`、discord client、human-simulator。
-4. `logs/`、`.secrets/`、devtools prompts cwd、demo-extension、sync-songs/database-monitor、ecosystem 示例；operator config 工具的 `data/config/` 前缀语义（安全边界单独评审）。
+2. ~~model-catalog + emotion + persona-ab + context-archiver + public-relationships~~ ✅ 第三刀。
+3. ~~world/device/affinity/world-storage 主库第二连接~~ ✅ 第三刀（共享 Storage；独立构造的 storage.path 分叉见第 6 项）。
+4. ~~`logs/`、`.secrets/`、devtools prompts cwd、sync-songs/database-monitor、ecosystem 示例~~ ✅ 第三刀；operator config 工具的 `data/config/` 前缀语义仍待单独评审（第 6 项）。
 5. ~~种子模板化~~ ✅ pkg/seed-templates：`MOHO_SEED_DIR`（Docker 单份种子）、`main.yaml` 去部署 ID、人格库 14 个 + `admin/prompt-source*.json` 进 manifest（`SEED_VERSION` 1→2），见 §7。
 6. operator config 工具前缀改 DATA_DIR 语义——**本包只评估、未改**：`src/operator/tools.ts` 的 config 工具把 `data/config/` 前缀解析到 `<APP_ROOT>/data/config/`，外部 DATA_DIR 时 loader 读的是卷上 `config/`，operator 写入会落进代码树影子目录（热重载也监听卷上路径），等于写了不生效；单份种子镜像里 `/app/data` 甚至不存在，写入会新建该目录。改法是让 config 工具的允许根随 `resolveDataDir` 走、路径语义仍以 `data/config/...` 呈现（`data/` 段重基到 DATA_DIR，与 `rebaseDataPath` 一致），但这会把 operator 写面从代码树扩大到持久卷（含 `main.local.yaml` 等 overlay），属安全边界变更，需单独评审（确认流程、审计、禁止 `.env*`/DB 的现有校验在新根下复核）后再排期。独立构造 World/Device 的共享 Storage 透传（gateway/plugin ctx）同属后续，消除自定义 `storage.path` 分叉。
 7. 全部落地后：APP_ROOT 只读冒烟（`--read-only` + 只挂 `/data`）+ 旧 `/data` 升级启动集成测试（阶段 1.5 验收）；空卷冷启动进程级冒烟已由 `seed-templates.test.ts` 覆盖（seed→loader→AdminServer setup-status，§8），docker build/空卷实跑仍待有余量的机器。
