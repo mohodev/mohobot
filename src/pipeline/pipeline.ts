@@ -15,6 +15,8 @@
  * line. Nothing here may throw to the caller.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import type { ResolvedBotConfig } from '../config/schema.js';
 import type { EventBus } from '../core/event.js';
 import type { Logger } from '../core/logger.js';
@@ -125,6 +127,30 @@ export interface PipelineStats {
   rateLimited: number;
 }
 
+/**
+ * Per-run overrides for non-gateway entry points (webchat). The message
+ * still travels the full formal pipeline (plugins, memory, privacy and
+ * social decisions, ReplyPlan delivery); only the outbound sink and an
+ * external cancellation signal are injected. `send` receives exactly
+ * what the gateway would have received, segment by segment.
+ */
+export interface PipelineRunOptions {
+  signal?: AbortSignal;
+  send?: PipelineDeps['send'];
+}
+
+export interface PipelineRunOutcome {
+  outcome: 'replied' | 'merged' | 'skipped' | 'ai_failed' | 'aborted';
+  reason?: string;
+  /** Message id of the newer turn this one merged into, when merged. */
+  mergedInto?: string;
+}
+
+interface PipelineRunContext extends PipelineRunOptions {
+  outcome?: PipelineRunOutcome;
+  replied?: boolean;
+}
+
 export class MessagePipeline {
   readonly #deps: PipelineDeps;
   readonly #logger: Logger;
@@ -142,6 +168,7 @@ export class MessagePipeline {
   readonly #talkGovernor: TalkGovernor;
   readonly #planner: MessagePlanner | undefined;
   readonly #stats: PipelineStats = { handled: 0, replied: 0, skipped: 0, aiFailures: 0, rateLimited: 0 };
+  readonly #runContext = new AsyncLocalStorage<PipelineRunContext>();
 
   constructor(deps: PipelineDeps) {
     this.#deps = deps;
@@ -187,20 +214,50 @@ export class MessagePipeline {
 
   stop(): void { this.#topics.clear(); }
 
-  /** Entry point. Messages sharing one session run in arrival order. Never rejects. */
-  async handle(message: MohoMessage): Promise<void> {
+  /**
+   * Entry point. Messages sharing one session run in arrival order.
+   * Never rejects. The outcome is informational for non-gateway callers
+   * (webchat runs); gateway callers ignore it.
+   */
+  async handle(message: MohoMessage, options: PipelineRunOptions = {}): Promise<PipelineRunOutcome> {
+    const context: PipelineRunContext = { ...options };
+    return this.#runContext.run(context, async () => {
+      await this.#handleInContext(message, context);
+      return context.outcome
+        ?? (context.replied
+          ? { outcome: 'replied' as const }
+          : { outcome: 'skipped' as const });
+    });
+  }
+
+  /** Outbound sink for this run: injected override, else the gateway. */
+  async #send(out: OutboundMessage): Promise<void | { status: 'delivered' | 'rejected' | 'unknown'; messageId?: string; error?: string }> {
+    const context = this.#runContext.getStore();
+    const result = context?.send ? await context.send(out) : await this.#deps.send(out);
+    const status = result && typeof result === 'object' ? result.status : 'delivered';
+    if (context && status === 'delivered') context.replied = true;
+    return result;
+  }
+
+  #setOutcome(outcome: PipelineRunOutcome): void {
+    const context = this.#runContext.getStore();
+    if (context && !context.outcome) context.outcome = outcome;
+  }
+
+  async #handleInContext(message: MohoMessage, context: PipelineRunContext): Promise<void> {
     const trace = this.#traces.start({ botId: message.botId, messageId: message.id, channelId: message.channel.id, userId: message.author.id });
     this.#chatLog('in', message, message.content, 'received', trace.id);
     this.#trace(trace, 'observed', { mentionsBot: message.mentionsBot, dm: message.channel.dm, length: message.content.length });
     // Banned users never reach the topic buffer, so their text cannot leak into
     // a merged turn that also carries someone else's message.
-    if (await this.#isBanned(message, trace)) return;
-    if (this.#isNoise(message, trace)) return;
+    if (await this.#isBanned(message, trace)) { this.#setOutcome({ outcome: 'skipped', reason: 'banned' }); return; }
+    if (this.#isNoise(message, trace)) { this.#setOutcome({ outcome: 'skipped', reason: 'noise' }); return; }
     const key = this.#queueKey(message);
     const merged = await this.#topics.push(key, message);
     // Earlier callers share the same merged turn; only the newest invocation
     // owns processing it, so a burst produces one model call and one reply.
-    if (merged.id !== message.id) { this.#trace(trace, 'merged', { into: merged.id }); return; }
+    if (merged.id !== message.id) { this.#trace(trace, 'merged', { into: merged.id }); this.#setOutcome({ outcome: 'merged', mergedInto: merged.id }); return; }
+    if (context.signal?.aborted) { this.#setOutcome({ outcome: 'aborted', reason: 'cancelled' }); return; }
     message = merged;
     const queueKey = this.#queueKey(message);
     // Interrupt & merge (Hermes-style): a direct DM/@/reply while the bot is
@@ -408,7 +465,7 @@ export class MessagePipeline {
     const publicRelation=this.#deps.publicRelationships?.describe(message.content);
     if(publicRelation){
       this.#stats.handled+=1;this.#stats.replied+=1;
-      await this.#deps.send({channelId:message.channel.id,content:publicRelation,replyToId:message.id});
+      await this.#send({channelId:message.channel.id,content:publicRelation,replyToId:message.id});
       this.#trace(trace,'delivered',{localPublicRelation:true});
       this.#chatLog('out',message,publicRelation,'delivered',trace.id);
       return;
@@ -416,7 +473,7 @@ export class MessagePipeline {
     const gate=privacyGate(message);
     if(gate.action==='refuse'){
       this.#stats.handled+=1;this.#stats.replied+=1;
-      await this.#deps.send({channelId:message.channel.id,content:gate.reply,replyToId:message.id});
+      await this.#send({channelId:message.channel.id,content:gate.reply,replyToId:message.id});
       this.#trace(trace,'delivered',{localGate:gate.reason});
       this.#chatLog('out',message,gate.reply,'delivered',trace.id);
       return;
@@ -510,6 +567,14 @@ export class MessagePipeline {
     // Register the live generation so a newer direct summon can abort it.
     // The normal call and the A/B evaluation below share this controller.
     const controller = new AbortController();
+    const externalSignal = this.#runContext.getStore()?.signal;
+    if (externalSignal?.aborted) {
+      this.#stats.skipped += 1;
+      this.#setOutcome({ outcome: 'aborted', reason: 'cancelled' });
+      return;
+    }
+    const abortFromExternal = (): void => controller.abort();
+    externalSignal?.addEventListener('abort', abortFromExternal, { once: true });
     this.#active.set(this.#queueKey(message), controller);
     const releaseController = (): void => {
       if (this.#active.get(this.#queueKey(message)) === controller) this.#active.delete(this.#queueKey(message));
@@ -528,7 +593,7 @@ export class MessagePipeline {
       releaseController();
       if (abOutcome.aborted || controller.signal.aborted) {
         this.#stats.skipped += 1;
-        this.#trace(trace, 'aborted', { reason: 'superseded', latencyMs: Date.now() - aiStarted });
+        this.#trace(trace, 'aborted', { reason: 'superseded', latencyMs: Date.now() - aiStarted }); this.#setOutcome({ outcome: 'aborted', reason: 'superseded' });
         log.info({ traceId: trace.id }, 'persona-ab evaluation superseded; answer dropped');
         return;
       }
@@ -566,7 +631,7 @@ export class MessagePipeline {
         // Superseded by a newer user message: drop silently, deliver nothing,
         // write no memory. The queued follow-up owns the conversation now.
         this.#stats.skipped += 1;
-        this.#trace(trace, 'aborted', { reason: 'superseded', latencyMs: Date.now() - aiStarted });
+        this.#trace(trace, 'aborted', { reason: 'superseded', latencyMs: Date.now() - aiStarted }); this.#setOutcome({ outcome: 'aborted', reason: 'superseded' });
         log.info({ traceId: trace.id }, 'generation superseded; answer dropped');
         return;
       }
@@ -576,6 +641,7 @@ export class MessagePipeline {
       const detail = error instanceof Error ? error.message : String(error);
       this.#trace(trace, 'model_failed', { kind, latencyMs: Date.now() - aiStarted });
       log.error({ kind, err: detail, traceId: trace.id }, 'AI request failed; replying with fallback');
+      this.#setOutcome({ outcome: 'ai_failed', reason: kind });
       const fallbackDelivered = await this.#reply(message, this.#friendlyError(kind, cfg.ai.fallbackReply), true, false, trace.id);
       this.#trace(trace, fallbackDelivered ? 'delivered' : 'delivery_failed', { fallback: true });
       return;
@@ -588,7 +654,7 @@ export class MessagePipeline {
     // superseded answer race the fresh turn.
     if (controller.signal.aborted) {
       this.#stats.skipped += 1;
-      this.#trace(trace, 'aborted', { reason: 'superseded_pre_delivery' });
+      this.#trace(trace, 'aborted', { reason: 'superseded_pre_delivery' }); this.#setOutcome({ outcome: 'aborted', reason: 'superseded' });
       log.info({ traceId: trace.id }, 'answer discarded pre-delivery (superseded)');
       return;
     }
@@ -619,6 +685,7 @@ export class MessagePipeline {
     if (!delivered) {
       this.#stats.skipped += 1;
       this.#trace(trace, 'delivery_failed', { protocol: 'reply-plan', segments: plan.segments.length });
+      this.#setOutcome({ outcome: 'skipped', reason: 'delivery_failed' });
       return;
     }
     this.#trace(trace, 'delivered', { protocol: 'reply-plan', segments: plan.segments.length });
@@ -911,6 +978,7 @@ export class MessagePipeline {
 
   #startThinkingTyping(channelId: string): () => void {
     if (!this.#deps.config.discord.typingIndicator || !this.#deps.typing) return () => {};
+    if (this.#runContext.getStore()?.send) return () => {};
     const send = () => void this.#deps.typing!(channelId).catch(() => {});
     send();
     // Discord typing expires after about ten seconds; renew while the model thinks.
@@ -982,7 +1050,7 @@ export class MessagePipeline {
     // The card bypasses reply-plan parsing: it is status UI, not chat text.
     const send = async (content: string): Promise<boolean> => {
       try {
-        await this.#deps.send({ channelId: message.channel.id, content, suppressMentions: true });
+        await this.#send({ channelId: message.channel.id, content, suppressMentions: true });
         return true;
       } catch {
         return false;
@@ -1107,7 +1175,7 @@ export class MessagePipeline {
       message,
       plan,
       (target, text, quote, mentionAuthor, id) => this.#reply(target, text, quote, mentionAuthor, id),
-      { config: this.#deps.config, typing: this.#deps.typing },
+      { config: this.#deps.config, typing: this.#runContext.getStore()?.send ? undefined : this.#deps.typing },
       traceId,
     );
   }
@@ -1119,7 +1187,7 @@ export class MessagePipeline {
       {
         config: this.#deps.config,
         logger: this.#logger,
-        send: this.#deps.send,
+        send: (out) => this.#send(out),
         chatLog: (direction, target, text, outcome, id) => this.#chatLog(direction, target, text, outcome, id),
         trace: (id, stage, detail) => this.#traceById(id, stage, detail),
       },

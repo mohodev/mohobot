@@ -62,6 +62,7 @@ import { verifyApiKey } from './v1/domains/account.js';
 import { ApiKeysStore, API_KEY_PREFIX } from './v1/domains/apikeys-store.js';
 import { FilesStore } from './v1/domains/files-store.js';
 import { resolveDataDir, resolveWebuiDir } from '../core/data-dir.js';
+import type { ChatRunner } from './v1/domains/chat-runs.js';
 
 export interface ConfigPublicationAdapter {
   get(): Promise<unknown>;
@@ -114,6 +115,8 @@ export interface AdminServerOptions {
   webuiDir?: string;
   /** API-keys store exposed as ctx.deps.apiKeysStore (default: lazy store under dataDir). */
   v1ApiKeysStore?: unknown;
+  /** Webchat streaming-runs executor (formal pipeline); absent = explicit error events. */
+  chatRunner?: ChatRunner;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -445,6 +448,7 @@ export class AdminServer {
       authService: this.#auth,
       setup: this.#setup,
       onSetupInitialized: (masterToken: string) => { this.#token = masterToken; },
+      chatRunner: this.#opts.chatRunner,
       opts: {
         ...this.#opts,
         storage: this.#opts.storage,

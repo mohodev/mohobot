@@ -24,7 +24,7 @@ import { SessionManager } from '../session/manager.js';
 import { createProviderSummarizer } from '../session/summarizer.js';
 import { ProfileReflectionWorker } from '../memory/profile-reflection.js';
 import { PluginManager } from '../plugins/manager.js';
-import { MessagePipeline, type PipelineStats } from '../pipeline/pipeline.js';
+import { MessagePipeline, type PipelineRunOptions, type PipelineRunOutcome, type PipelineStats } from '../pipeline/pipeline.js';
 import { PersonaAbService } from '../pipeline/persona-ab.js';
 import { BroadcastManager } from '../admin/broadcast.js';
 import { UsageRecorder, UsageRecordingProvider } from '../ai/usage.js';
@@ -202,7 +202,7 @@ export class BotRuntime implements Managed {
         botConfig: cfg,
         registries: this.#deps.registries,
         pipelineHandle: {
-          handle: (message) => this.#pipeline?.handle(message) ?? Promise.resolve(),
+          handle: async (message) => { await this.#pipeline?.handle(message); },
           traces: () => this.#pipeline?.traces() ?? [],
         },
         sessions: this.#sessions,
@@ -734,6 +734,20 @@ export class BotRuntime implements Managed {
 
   /** Debug-only provider access. It deliberately excludes pipeline, gateway and state stores. */
   debugProvider(): AIProvider | undefined { return this.#provider; }
+
+  /**
+   * Formal-pipeline entry for webchat runs: the message travels the same
+   * pipeline as a gateway DM (memory/plugins/social decisions intact),
+   * with the caller's send override capturing ReplyPlan segments instead
+   * of delivering them to the gateway. Throws when the bot is not
+   * running so the caller can surface provider_unavailable.
+   */
+  async runChatPipeline(message: MohoMessage, options: PipelineRunOptions): Promise<PipelineRunOutcome> {
+    if (!this.#running || !this.#pipeline || !this.#provider) {
+      throw new Error(`bot ${this.#config.id} is not running`);
+    }
+    return this.#pipeline.handle(message, options);
+  }
 
   snapshot(): BotSnapshot {
     return {
