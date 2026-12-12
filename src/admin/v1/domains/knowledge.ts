@@ -7,17 +7,17 @@
  *   POST   /api/v1/knowledge-bases                          create
  *   GET    /api/v1/knowledge-bases/tasks/{task_id}          upload task progress
  *   GET    /api/v1/knowledge-bases/{kb_id}                  get
- *   PUT    /api/v1/knowledge-bases/{kb_id}                  update (degraded, 见下)
+ *   PUT    /api/v1/knowledge-bases/{kb_id}                  update
  *   DELETE /api/v1/knowledge-bases/{kb_id}                  delete (dangerous+confirm)
  *   GET    /api/v1/knowledge-bases/{kb_id}/stats            doc/chunk counts
  *   GET    /api/v1/knowledge-bases/{kb_id}/documents        list (page/page_size/search)
  *   POST   /api/v1/knowledge-bases/{kb_id}/documents        upload (multipart 文件或文本)
- *   POST   /api/v1/knowledge-bases/{kb_id}/documents/import       (degraded)
- *   POST   /api/v1/knowledge-bases/{kb_id}/documents/import-url   (degraded)
+ *   POST   /api/v1/knowledge-bases/{kb_id}/documents/import       allowlisted-root import
+ *   POST   /api/v1/knowledge-bases/{kb_id}/documents/import-url   SSRF-guarded URL import
  *   GET    /api/v1/knowledge-bases/{kb_id}/documents/{document_id}
  *   DELETE /api/v1/knowledge-bases/{kb_id}/documents/{document_id} (dangerous+confirm)
- *   GET    /api/v1/knowledge-bases/{kb_id}/chunks           (degraded, 见下)
- *   DELETE /api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}      (degraded)
+ *   GET    /api/v1/knowledge-bases/{kb_id}/chunks           chunk list
+ *   DELETE /api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}      chunk delete
  *   POST   /api/v1/knowledge-bases/{kb_id}/retrieve         search, frontend shape
  *   GET    /api/v1/knowledge-bases/{kb_id}/search           search, old-API mirror
  *   GET    /api/v1/knowledge-bases/{kb_id}/bindings         old-API mirror
@@ -25,12 +25,18 @@
  *   DELETE /api/v1/knowledge-bases/{kb_id}/bindings/{target_type}/{target_id}
  *
  * 业务全部复用 src/knowledge/store.ts 的 KnowledgeBaseStore，不复制逻辑。
- * store 当前没有的能力（改名/改描述、chunk 枚举/删除、服务端路径导入、
- * URL 导入）不假成功：走 {@link KnowledgeStoreExt} 可选扩展接口，未注入时
- * 返回明确 409 且路由标 `status: 'degraded'`，与 bots 域先例一致。
- * 同理 kb 的 emoji / embedding_provider_id / rerank_provider_id /
- * chunk_size 等 AstrBot 元数据 store 无处持久化：create 接受但不落盘，
- * 响应里如实回 null / store 的真实分块常量，等 store 扩展元数据后再接。
+ * update / chunk 枚举/删除由 store 本体实现；kb 的 emoji /
+ * embedding_provider_id / rerank_provider_id / top_k_* 元数据随 base
+ * 记录持久化（检索仍是词频口径，provider 只是设置存储）。chunk_size /
+ * chunk_overlap 是 store 的真实分块常量 1200/160，改成别的值明确 409，
+ * 不假装生效。
+ *
+ * documents/import 只读导入根（默认 `<dataDir>/knowledge-import`，可用
+ * deps.knowledgeImport.rootDir 或 MOHO_KNOWLEDGE_IMPORT_DIR 显式配置）
+ * 内的文本文件：realpath 包含校验先行，任一路径逃逸整请求 403 且不导入
+ * 任何文件；其余逐文件失败计入 task failures。import-url 走
+ * src/knowledge/import.ts 的 SSRF 防护（公网地址校验 + IP pinning +
+ * 重定向逐跳复检 + 大小/超时/content-type 上限），失败如实报错。
  *
  * 上传是同步落盘（store.upsertDocument），但前端按异步 task 轮询：
  * 响应带 task_id + file_count，任务结果记在本模块内存表里，
@@ -58,6 +64,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import {
@@ -67,55 +74,41 @@ import {
   type KnowledgeDocument,
   type KnowledgePage,
 } from '../../../knowledge/store.js';
+import {
+  fetchImportUrl,
+  KnowledgeImportError,
+  MAX_IMPORT_FILES,
+  readImportFile,
+  resolveImportPath,
+  TEXT_EXTENSIONS,
+  type ImportUrlDeps,
+} from '../../../knowledge/import.js';
 import type { Storage } from '../../../storage/types.js';
 
-/** store 尚缺、可由接线层补齐的可选能力；缺失时对应路由明确 409。 */
-export interface KnowledgeStoreExt {
-  update?(
-    id: string,
-    patch: {
-      name?: string;
-      description?: string;
-      emoji?: string;
-      embeddingProviderId?: string | null;
-      rerankProviderId?: string | null;
-      chunkSize?: number;
-      chunkOverlap?: number;
-      topKDense?: number;
-      topKSparse?: number;
-      topMFinal?: number;
-    },
-  ): Promise<KnowledgeBase | undefined>;
-  listChunks?(
-    baseId: string,
-    opts: { documentId?: string; offset: number; limit: number },
-  ): Promise<KnowledgePage<{
-    chunkId: string;
-    documentId: string;
-    index: number;
-    text: string;
-  }>>;
-  deleteChunk?(baseId: string, documentId: string, chunkId: string): Promise<boolean>;
-  importDocuments?(
-    baseId: string,
-    paths: string[],
-    parser?: string,
-  ): Promise<{ successCount: number; failedCount: number }>;
-  importFromUrl?(
-    baseId: string,
-    url: string,
-    parser?: string,
-  ): Promise<{ successCount: number; failedCount: number }>;
-}
+/** 兼容旧接线代码的类型别名；这些能力现由 KnowledgeBaseStore 本体实现。 */
+export type KnowledgeStoreExt = Partial<
+  Pick<KnowledgeBaseStore, 'update' | 'listChunks' | 'deleteChunk'>
+>;
 
-export type KnowledgeStore = KnowledgeBaseStore & KnowledgeStoreExt;
+export type KnowledgeStore = KnowledgeBaseStore;
+
+export interface KnowledgeImportDeps {
+  /** Explicit import root; default `<dataDir>/knowledge-import`. */
+  rootDir?: string;
+  /** Resolver/fetcher seams for import-url (tests); defaults are real. */
+  urlDeps?: ImportUrlDeps;
+}
 
 export interface KnowledgeDeps {
   knowledge?: KnowledgeStore;
   storage?: Storage;
+  dataDir?: string;
+  knowledgeImport?: KnowledgeImportDeps;
   opts?: {
     knowledge?: KnowledgeStore;
     storage?: Storage;
+    dataDir?: string;
+    knowledgeImport?: KnowledgeImportDeps;
   };
 }
 
@@ -216,15 +209,15 @@ function kbData(base: KnowledgeBase, chunkCount?: number): Rec {
     kb_name: base.name,
     name: base.name,
     description: base.description,
-    emoji: '📚',
-    embedding_provider_id: null,
-    rerank_provider_id: null,
-    // store.ts 的 CHUNK/OVERLAP 常量，仅供设置页展示真实分块口径。
+    emoji: base.emoji ?? '📚',
+    embedding_provider_id: base.embeddingProviderId ?? null,
+    rerank_provider_id: base.rerankProviderId ?? null,
+    // store.ts 的 CHUNK/OVERLAP 常量，真实分块口径（不可改，见 PUT）。
     chunk_size: 1200,
     chunk_overlap: 160,
-    top_k_dense: null,
-    top_k_sparse: null,
-    top_m_final: null,
+    top_k_dense: base.topKDense ?? null,
+    top_k_sparse: base.topKSparse ?? null,
+    top_m_final: base.topMFinal ?? null,
     doc_count: base.documentCount,
     document_count: base.documentCount,
     chunk_count: chunkCount ?? null,
@@ -319,11 +312,6 @@ function recordTask(kbId: string, result: UploadTask['result']): UploadTask {
   return task;
 }
 
-const TEXT_EXTENSIONS = new Set([
-  'txt', 'md', 'markdown', 'rst', 'adoc', 'text', 'log', 'csv', 'tsv',
-  'json', 'yaml', 'yml', 'toml', 'ini', 'xml', 'html', 'htm',
-]);
-
 interface MultipartFile {
   name: string;
   filename: string;
@@ -335,6 +323,84 @@ function isTextUpload(file: MultipartFile): boolean {
   if (TEXT_EXTENSIONS.has(fileTypeOf(file.filename))) return true;
   const type = (file.contentType ?? '').toLowerCase();
   return type.startsWith('text/') || type === 'application/json' || type === '';
+}
+
+function depsOf(ctx: V1Context): KnowledgeDeps {
+  return rec((ctx as { deps?: unknown }).deps) as KnowledgeDeps;
+}
+
+function importRootOf(ctx: V1Context): string | undefined {
+  const deps = depsOf(ctx);
+  const explicit = deps.knowledgeImport?.rootDir ?? deps.opts?.knowledgeImport?.rootDir
+    ?? process.env['MOHO_KNOWLEDGE_IMPORT_DIR'];
+  if (explicit) return explicit;
+  const dataDir = deps.dataDir ?? deps.opts?.dataDir;
+  return dataDir ? path.join(dataDir, 'knowledge-import') : undefined;
+}
+
+function urlDepsOf(ctx: V1Context): ImportUrlDeps | undefined {
+  const deps = depsOf(ctx);
+  return deps.knowledgeImport?.urlDeps ?? deps.opts?.knowledgeImport?.urlDeps;
+}
+
+/** Only the built-in text parser exists; anything else is an explicit 400. */
+function parserError(body: Rec): Result | undefined {
+  const parser = str(body['parser']);
+  if (parser && parser !== 'text' && parser !== 'plain') {
+    return err(400, `unsupported parser: ${parser} (text documents only)`);
+  }
+  return undefined;
+}
+
+interface KbMetaPatch {
+  emoji?: string;
+  embeddingProviderId?: string | null;
+  rerankProviderId?: string | null;
+  topKDense?: number | null;
+  topKSparse?: number | null;
+  topMFinal?: number | null;
+}
+
+/** AstrBot metadata fields shared by create/update; undefined = untouched. */
+function metaOf(body: Rec): KbMetaPatch | Result {
+  const provider = (key: string): string | null | undefined | Result => {
+    const value = body[key];
+    if (value === undefined) return undefined;
+    if (value === null || typeof value === 'string') return value;
+    return err(400, `${key} must be a string or null`);
+  };
+  const topK = (key: string): number | null | undefined | Result => {
+    const value = body[key];
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    const n = num(value);
+    if (n === undefined || !Number.isSafeInteger(n) || n < 1 || n > 1000) {
+      return err(400, `${key} must be an integer between 1 and 1000, or null`);
+    }
+    return n;
+  };
+  const embedding = provider('embedding_provider_id');
+  if (embedding !== null && typeof embedding === 'object') return embedding;
+  const rerank = provider('rerank_provider_id');
+  if (rerank !== null && typeof rerank === 'object') return rerank;
+  const dense = topK('top_k_dense');
+  if (dense !== null && typeof dense === 'object') return dense;
+  const sparse = topK('top_k_sparse');
+  if (sparse !== null && typeof sparse === 'object') return sparse;
+  const final = topK('top_m_final');
+  if (final !== null && typeof final === 'object') return final;
+  return {
+    emoji: str(body['emoji']) || undefined,
+    embeddingProviderId: embedding,
+    rerankProviderId: rerank,
+    topKDense: dense,
+    topKSparse: sparse,
+    topMFinal: final,
+  };
+}
+
+function isErrResult(value: KbMetaPatch | Result): value is Result {
+  return 'status' in value && 'body' in value;
 }
 
 const read = { permission: 'knowledge.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json' } as const;
@@ -366,10 +432,13 @@ export const routes: V1Route[] = [
       const body = bodyOf(ctx);
       const name = str(body['kb_name']) || str(body['name']);
       if (!name) return err(400, 'kb_name is required');
+      const meta = metaOf(body);
+      if (isErrResult(meta)) return meta;
       const base = await store.create({
         id: str(body['kb_id']) || str(body['id']) || undefined,
         name,
         description: str(body['description']) || undefined,
+        ...meta,
       });
       return ok(kbData(base, 0), 201);
     }),
@@ -410,26 +479,24 @@ export const routes: V1Route[] = [
     path: '/api/v1/knowledge-bases/{kb_id}',
     action: 'v1.knowledge.update',
     ...writeImpact,
-    status: 'degraded',
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
       const base = await requireBase(store, kbId);
       if (isResult(base)) return base;
-      if (!store.update) {
-        return err(409, 'knowledge base update is not supported by the store yet (KnowledgeStoreExt.update not wired)');
-      }
       const body = bodyOf(ctx);
+      // 分块口径是 store 常量；请求改成别的值明确拒绝，不假装生效。
+      const chunkSize = num(body['chunk_size']);
+      const chunkOverlap = num(body['chunk_overlap']);
+      if ((chunkSize !== undefined && chunkSize !== 1200)
+        || (chunkOverlap !== undefined && chunkOverlap !== 160)) {
+        return err(409, 'chunk_size/chunk_overlap are fixed at 1200/160 by the store and cannot be changed');
+      }
+      const meta = metaOf(body);
+      if (isErrResult(meta)) return meta;
       const updated = await store.update(kbId, {
         name: str(body['kb_name']) || str(body['name']) || undefined,
         description: typeof body['description'] === 'string' ? body['description'] : undefined,
-        emoji: str(body['emoji']) || undefined,
-        embeddingProviderId: (body['embedding_provider_id'] as string | null | undefined) ?? undefined,
-        rerankProviderId: (body['rerank_provider_id'] as string | null | undefined) ?? undefined,
-        chunkSize: num(body['chunk_size']),
-        chunkOverlap: num(body['chunk_overlap']),
-        topKDense: num(body['top_k_dense']),
-        topKSparse: num(body['top_k_sparse']),
-        topMFinal: num(body['top_m_final']),
+        ...meta,
       });
       if (!updated) return err(404, 'knowledge base not found');
       return ok(kbData(updated, await chunkCountOf(store, updated)));
@@ -564,25 +631,70 @@ export const routes: V1Route[] = [
     path: '/api/v1/knowledge-bases/{kb_id}/documents/import',
     action: 'v1.knowledge.documents.import',
     ...writeImpact,
-    status: 'degraded',
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
       const base = await requireBase(store, kbId);
       if (isResult(base)) return base;
-      if (!store.importDocuments) {
-        return err(409, 'server-path document import is not supported (use document upload)');
-      }
       const body = bodyOf(ctx);
-      const paths = Array.isArray(body['paths']) ? body['paths'].filter((p): p is string => typeof p === 'string') : [];
+      const badParser = parserError(body);
+      if (badParser) return badParser;
+      const paths = Array.isArray(body['paths'])
+        ? body['paths'].filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+        : [];
       if (paths.length === 0) return err(400, 'paths is required');
-      const result = await store.importDocuments(kbId, paths, str(body['parser']) || undefined);
+      if (paths.length > MAX_IMPORT_FILES) {
+        return err(400, `too many import paths: ${paths.length} (max ${MAX_IMPORT_FILES})`);
+      }
+      const root = importRootOf(ctx);
+      if (!root) {
+        return err(503, 'knowledge import directory is not configured (deps.dataDir required); use document upload');
+      }
+      // 先全量做包含校验：任一路径逃逸导入根，整请求 403 且不导入任何文件。
+      const failures: Rec[] = [];
+      const readable: string[] = [];
+      for (const requested of paths) {
+        try {
+          await resolveImportPath(root, requested);
+          readable.push(requested);
+        } catch (error) {
+          if (error instanceof KnowledgeImportError && error.status === 403) {
+            return err(403, error.message);
+          }
+          failures.push({
+            doc_name: requested,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      const documents: Rec[] = [];
+      for (const requested of readable) {
+        try {
+          const file = await readImportFile(root, requested);
+          const doc = await store.upsertDocument({ baseId: kbId, name: file.name, text: file.text });
+          documents.push(docData(doc, file.text));
+        } catch (error) {
+          failures.push({
+            doc_name: requested,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
       const task = recordTask(kbId, {
-        success_count: result.successCount,
-        failed_count: result.failedCount,
-        documents: [],
-        failures: [],
+        success_count: documents.length,
+        failed_count: failures.length,
+        documents,
+        failures,
       });
-      return ok({ task_id: task.taskId, kb_id: kbId, file_count: paths.length, ...task.result });
+      return ok({
+        task_id: task.taskId,
+        kb_id: kbId,
+        file_count: paths.length,
+        success_count: documents.length,
+        failed_count: failures.length,
+        documents,
+        document: documents[0] ?? null,
+        failures,
+      });
     }),
   }),
   defineRoute({
@@ -590,25 +702,40 @@ export const routes: V1Route[] = [
     path: '/api/v1/knowledge-bases/{kb_id}/documents/import-url',
     action: 'v1.knowledge.documents.import-url',
     ...writeImpact,
-    status: 'degraded',
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
       const base = await requireBase(store, kbId);
       if (isResult(base)) return base;
-      if (!store.importFromUrl) {
-        return err(409, 'URL document import is not supported (use document upload)');
-      }
       const body = bodyOf(ctx);
+      const badParser = parserError(body);
+      if (badParser) return badParser;
       const url = str(body['url']);
       if (!url) return err(400, 'url is required');
-      const result = await store.importFromUrl(kbId, url, str(body['parser']) || undefined);
+      let file;
+      try {
+        file = await fetchImportUrl(url, urlDepsOf(ctx));
+      } catch (error) {
+        if (error instanceof KnowledgeImportError) return err(error.status, error.message);
+        throw error;
+      }
+      const doc = await store.upsertDocument({ baseId: kbId, name: file.name, text: file.text });
+      const documents = [docData(doc, file.text)];
       const task = recordTask(kbId, {
-        success_count: result.successCount,
-        failed_count: result.failedCount,
-        documents: [],
+        success_count: 1,
+        failed_count: 0,
+        documents,
         failures: [],
       });
-      return ok({ task_id: task.taskId, kb_id: kbId, file_count: 1, ...task.result });
+      return ok({
+        task_id: task.taskId,
+        kb_id: kbId,
+        file_count: 1,
+        success_count: 1,
+        failed_count: 0,
+        documents,
+        document: documents[0],
+        failures: [],
+      });
     }),
   }),
   defineRoute({
@@ -641,14 +768,10 @@ export const routes: V1Route[] = [
     path: '/api/v1/knowledge-bases/{kb_id}/chunks',
     action: 'v1.knowledge.chunks.list',
     ...read,
-    status: 'degraded',
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
       const base = await requireBase(store, kbId);
       if (isResult(base)) return base;
-      if (!store.listChunks) {
-        return err(409, 'chunk listing is not supported by the store yet (KnowledgeStoreExt.listChunks not wired)');
-      }
       const query = queryOf(ctx);
       const { offset, limit, page } = paging(query, 50);
       const result = await store.listChunks(kbId, {
@@ -658,6 +781,7 @@ export const routes: V1Route[] = [
       });
       const items = result.items.map((chunk) => ({
         chunk_id: chunk.chunkId,
+        kb_id: kbId,
         doc_id: chunk.documentId,
         chunk_index: chunk.index,
         content: chunk.text,
@@ -671,17 +795,17 @@ export const routes: V1Route[] = [
     path: '/api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}',
     action: 'v1.knowledge.chunks.delete',
     ...deleteDangerous,
-    status: 'degraded',
     handler: guard(async (ctx, store) => {
       const params = paramsOf(ctx);
       const kbId = str(params['kb_id']);
       const chunkId = str(params['chunk_id']);
       const documentId = str(queryOf(ctx)['document_id']);
       if (!documentId) return err(400, 'document_id query is required');
-      if (!store.deleteChunk) {
-        return err(409, 'chunk deletion is not supported by the store yet (KnowledgeStoreExt.deleteChunk not wired)');
+      const base = await requireBase(store, kbId);
+      if (isResult(base)) return base;
+      if (!(await store.deleteChunk(kbId, documentId, chunkId))) {
+        return err(404, 'chunk not found');
       }
-      if (!(await store.deleteChunk(kbId, documentId, chunkId))) return err(404, 'chunk not found');
       return ok({ kb_id: kbId, doc_id: documentId, chunk_id: chunkId, deleted: true });
     }),
   }),
@@ -697,7 +821,7 @@ export const routes: V1Route[] = [
       const body = bodyOf(ctx);
       const query = str(body['query']);
       if (!query) return err(400, 'query is required');
-      const topK = Math.min(200, Math.max(1, Math.floor(num(body['top_k']) ?? 5)));
+      const topK = Math.min(200, Math.max(1, Math.floor(num(body['top_k']) ?? base.topMFinal ?? 5)));
       const threshold = num(body['score_threshold']);
       const result = await store.search({ baseId: kbId, query, offset: 0, limit: topK });
       const names = new Map<string, string>();
