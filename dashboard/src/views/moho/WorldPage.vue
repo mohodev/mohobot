@@ -27,9 +27,27 @@
           </v-card-text>
         </v-card>
         <v-card>
-          <v-card-title>今日计划</v-card-title>
+          <v-card-title class="d-flex align-center">
+            今日计划
+            <v-spacer />
+            <v-chip v-if="plan?.sourceLabel" size="small" variant="tonal">{{ plan.sourceLabel }}</v-chip>
+          </v-card-title>
+          <v-card-subtitle v-if="plan?.date">{{ plan.date }}</v-card-subtitle>
           <v-card-text>
-            <pre v-if="plan" class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(plan, null, 2) }}</pre>
+            <v-table v-if="plan?.items.length" density="compact">
+              <thead>
+                <tr><th>时间</th><th>活动</th><th>地点</th><th>原因</th><th>能量</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="(item, index) in plan.items" :key="index">
+                  <td>{{ item.at }}</td>
+                  <td>{{ item.activity }}</td>
+                  <td>{{ item.location || '—' }}</td>
+                  <td>{{ item.reason || '—' }}</td>
+                  <td>{{ formatSigned(item.energyCost) }}</td>
+                </tr>
+              </tbody>
+            </v-table>
             <p v-else class="text-medium-emphasis">暂无今日计划。</p>
           </v-card-text>
         </v-card>
@@ -46,7 +64,7 @@
         <v-card>
           <v-card-title>日程</v-card-title>
           <v-data-table :headers="scheduleHeaders" :items="schedule" density="compact" :items-per-page="10">
-            <template #item.at="{ item }">{{ formatTime(item.at) }}</template>
+            <template #item.at="{ item }">{{ formatEpoch(item.at) }}</template>
             <template #item.trust="{ item }">
               <v-chip size="small" :color="item.trust === 'confirmed' ? 'success' : item.trust === 'rejected' ? 'error' : 'warning'">
                 {{ trustLabel(item.trust) }}
@@ -66,6 +84,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { confirmed, mohoApi } from '@/api/moho';
+import { pageErrorMessage } from '@/utils/mohoPages.mjs';
+import { formatEpoch, formatSigned, normalizeDayPlan } from './displayFormat.mjs';
 
 interface WorldState {
   clock?: string; weather?: string; location?: string; activity?: string;
@@ -76,12 +96,14 @@ interface ScheduledEvent {
   trust?: 'candidate' | 'confirmed' | 'rejected';
 }
 
+type DayPlan = ReturnType<typeof normalizeDayPlan>;
+
 const loading = ref(false);
 const busy = ref('');
 const error = ref('');
 const notice = ref('');
 const world = ref<WorldState | null>(null);
-const plan = ref<unknown>(null);
+const plan = ref<DayPlan | null>(null);
 const schedule = ref<ScheduledEvent[]>([]);
 const eventType = ref('note');
 const eventText = ref('');
@@ -100,40 +122,43 @@ const moodText = computed(() => {
   return Object.entries(mood).map(([k, v]) => `${k} ${v}`).join('、');
 });
 
-function formatTime(value: unknown): string {
-  const n = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(n)) return String(value ?? '—');
-  return new Date(n < 1e12 ? n * 1000 : n).toLocaleString();
-}
 function trustLabel(trust?: string): string {
   if (trust === 'confirmed') return '已确认';
   if (trust === 'rejected') return '已拒绝';
   return '候选';
 }
 function fail(e: unknown, fallback: string) {
-  error.value = e instanceof Error ? e.message : fallback;
+  error.value = pageErrorMessage(e, fallback);
 }
 
 async function load() {
   loading.value = true;
   error.value = '';
-  try {
-    const [w, p, s] = await Promise.all([
-      mohoApi.worldRead(),
-      mohoApi.worldReadDayPlan(),
-      mohoApi.worldScheduleRead(),
-    ]);
-    const wd = (w.data ?? {}) as Record<string, unknown>;
-    const pd = (p.data ?? {}) as Record<string, unknown>;
-    const sd = (s.data ?? {}) as Record<string, unknown>;
+  const [w, p, s] = await Promise.allSettled([
+    mohoApi.worldRead(),
+    mohoApi.worldReadDayPlan(),
+    mohoApi.worldScheduleRead(),
+  ]);
+  const failures: string[] = [];
+  if (w.status === 'fulfilled') {
+    const wd = (w.value.data ?? {}) as Record<string, unknown>;
     world.value = (wd.world ?? null) as WorldState | null;
-    plan.value = pd.plan ?? null;
-    schedule.value = Array.isArray(sd.schedule) ? sd.schedule : [];
-  } catch (e) {
-    fail(e, '读取世界状态失败');
-  } finally {
-    loading.value = false;
+  } else {
+    failures.push(`世界状态：${pageErrorMessage(w.reason, '读取失败')}`);
   }
+  if (p.status === 'fulfilled') {
+    plan.value = normalizeDayPlan(p.value.data ?? {});
+  } else {
+    failures.push(`今日计划：${pageErrorMessage(p.reason, '读取失败')}`);
+  }
+  if (s.status === 'fulfilled') {
+    const sd = (s.value.data ?? {}) as Record<string, unknown>;
+    schedule.value = Array.isArray(sd.schedule) ? (sd.schedule as ScheduledEvent[]) : [];
+  } else {
+    failures.push(`日程：${pageErrorMessage(s.reason, '读取失败')}`);
+  }
+  error.value = failures.join('；');
+  loading.value = false;
 }
 
 async function tick() {
