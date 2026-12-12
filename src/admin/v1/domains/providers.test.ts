@@ -572,7 +572,7 @@ describe('providers domain hot-apply selection', () => {
     expect(runtime.model).toBe('deepseek-reasoner');
   });
 
-  it('non-chat types report runtime support truthfully; stt probes, tts/decision degraded', async () => {
+  it('non-chat types report runtime support truthfully; stt/tts probe, decision degraded', async () => {
     const seed = twoProviderSeed();
     (seed['provider'] as Row[]).push(
       { id: 'tts/voice', enable: true, provider_source_id: 'openai', model: 'tts-1', provider_type: 'text_to_speech' },
@@ -587,14 +587,16 @@ describe('providers domain hot-apply selection', () => {
     expect(byId.get('whisper/whisper-1')).toMatchObject({ runtime_support: 'runtime' });
     expect(String(byId.get('whisper/whisper-1')?.['runtime_support_detail'])).toContain('transcriptions');
     expect(byId.get('rerank/bge')).toMatchObject({ runtime_support: 'runtime' });
-    expect(byId.get('tts/voice')).toMatchObject({ runtime_support: 'stored-only' });
-    expect(String(byId.get('tts/voice')?.['runtime_support_detail'])).toContain('Stored-only');
+    expect(byId.get('tts/voice')).toMatchObject({ runtime_support: 'runtime' });
+    expect(String(byId.get('tts/voice')?.['runtime_support_detail'])).toContain('/api/v1/chat/tts');
     expect(byId.get('decide/one')).toMatchObject({ runtime_support: 'stored-only' });
 
     const sttProbe = await call(deps, 'POST', '/api/v1/providers/test', { body: { provider_id: 'whisper/whisper-1' } });
     expect(sttProbe).toMatchObject({ status: 'ok' });
     const ttsProbe = await call(deps, 'POST', '/api/v1/providers/test', { body: { provider_id: 'tts/voice' } });
-    expect(ttsProbe).toMatchObject({ status: 'error', runtime_support: 'stored-only' });
-    expect(String(ttsProbe['error'])).toContain('stored-only');
+    expect(ttsProbe).toMatchObject({ status: 'ok' });
+    const decisionProbe = await call(deps, 'POST', '/api/v1/providers/test', { body: { provider_id: 'decide/one' } });
+    expect(decisionProbe).toMatchObject({ status: 'error', runtime_support: 'stored-only' });
+    expect(String(decisionProbe['error'])).toContain('stored-only');
   });
 });

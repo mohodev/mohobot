@@ -50,7 +50,7 @@ describe('v1 chat domain registration', () => {
   it('registers the full generated-client chat surface', () => {
     const keys = (routes as unknown as Rec[]).map((r) => `${r.method} ${r.path}`);
     for (const expected of [
-      'POST /api/v1/chat', 'POST /api/v1/chat/transcriptions',
+      'POST /api/v1/chat', 'POST /api/v1/chat/transcriptions', 'POST /api/v1/chat/tts',
       'GET /api/v1/chat/ws', 'GET /api/v1/live-chat/ws', 'GET /api/v1/unified-chat/ws',
       'GET /api/v1/chat/sessions', 'GET /api/v1/chat/sessions/new',
       'POST /api/v1/chat/sessions/batch-delete',
@@ -518,5 +518,109 @@ describe('chat transcriptions (STT provider)', () => {
       body: { fields: {}, files: [] },
     });
     expect(noFile.status).toBe(400);
+  });
+});
+
+describe('chat tts (text_to_speech provider, files delivery)', () => {
+  function seedTts(): void {
+    fs.mkdirSync(path.join(rootDir, 'data'), { recursive: true });
+    fs.writeFileSync(
+      path.join(rootDir, 'data', 'config.json'),
+      JSON.stringify({
+        provider: [
+          { id: 'tts/tts-1', enable: true, provider_source_id: 'openai', model: 'tts-1', provider_type: 'text_to_speech', voice: 'nova' },
+          { id: 'chat-1', enable: true, provider_source_id: 'openai', model: 'gpt-x', provider_type: 'chat_completion' },
+        ],
+        provider_sources: [
+          { id: 'openai', enable: true, api_base: 'https://api.example.test/v1', key: ['${TEST_TTS_KEY}'], provider_type: 'text_to_speech' },
+        ],
+        provider_settings: {},
+      }),
+      'utf8',
+    );
+  }
+  const audioFetch = (calls: Rec[]) => (async (url: string, init: Rec) => {
+    calls.push({ url: String(url), init });
+    return {
+      status: 200,
+      headers: new Headers({ 'content-type': 'audio/mpeg' }),
+      arrayBuffer: async () => new TextEncoder().encode('fake-mp3-bytes').buffer,
+    };
+  }) as unknown as typeof fetch;
+
+  it('synthesizes via the configured TTS provider and stores audio in files', async () => {
+    seedTts();
+    const calls: Rec[] = [];
+    const res = await call('POST', '/api/v1/chat/tts', {
+      deps: { chatStore: store, rootDir, env: { TEST_TTS_KEY: 'tts-secret' }, fetchImpl: audioFetch(calls) },
+      body: { text: '你好世界' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      type: 'record', content_type: 'audio/mpeg', size: 14,
+      provider_id: 'tts/tts-1', model: 'tts-1', voice: 'nova', format: 'mp3',
+    });
+    expect(res.body.data.attachment_id).toBeTruthy();
+    expect(res.body.data.url).toBe(`/api/v1/files/${res.body.data.attachment_id}/content`);
+    expect(res.body.data.filename).toMatch(/\.mp3$/);
+    expect(JSON.stringify(res.body)).not.toContain('tts-secret');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe('https://api.example.test/v1/audio/speech');
+    expect(calls[0]!.init.headers.authorization).toBe('Bearer tts-secret');
+    expect(JSON.parse(calls[0]!.init.body)).toEqual({
+      model: 'tts-1', input: '你好世界', voice: 'nova', response_format: 'mp3',
+    });
+    // Bytes really landed under the data dir files store.
+    const objects = fs.readdirSync(path.join(rootDir, 'data', 'files', 'objects'));
+    expect(objects).toEqual([res.body.data.filename]);
+    expect(fs.readFileSync(path.join(rootDir, 'data', 'files', 'objects', objects[0]!), 'utf8'))
+      .toBe('fake-mp3-bytes');
+  });
+
+  it('no usable TTS provider is an explicit degraded 422, never fake audio', async () => {
+    const fetchImpl = vi.fn(async () => { throw new Error('must not be called'); });
+    const none = await call('POST', '/api/v1/chat/tts', {
+      deps: { chatStore: store, rootDir, env: {}, fetchImpl },
+      body: { text: 'hi' },
+    });
+    expect(none.status).toBe(422);
+    expect(none.body.message).toContain('degraded');
+    expect(none.body.message).toContain('text_to_speech');
+    seedTts();
+    const unsetEnv = await call('POST', '/api/v1/chat/tts', {
+      deps: { chatStore: store, rootDir, env: {}, fetchImpl },
+      body: { text: 'hi' },
+    });
+    expect(unsetEnv.status).toBe(422);
+    expect(unsetEnv.body.message).toContain('TEST_TTS_KEY is not set');
+    const wrongType = await call('POST', '/api/v1/chat/tts', {
+      deps: { chatStore: store, rootDir, env: { TEST_TTS_KEY: 'x' }, fetchImpl },
+      body: { text: 'hi', provider_id: 'chat-1' },
+    });
+    expect(wrongType.status).toBe(422);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('validates text/format and reports upstream failure truthfully', async () => {
+    seedTts();
+    const deps = { chatStore: store, rootDir, env: { TEST_TTS_KEY: 'x' } };
+    expect((await call('POST', '/api/v1/chat/tts', { deps, body: { text: ' ' } })).status).toBe(400);
+    expect((await call('POST', '/api/v1/chat/tts', {
+      deps, body: { text: 'x'.repeat(4097) },
+    })).status).toBe(413);
+    expect((await call('POST', '/api/v1/chat/tts', {
+      deps, body: { text: 'hi', response_format: 'pcm' },
+    })).status).toBe(400);
+    const failing = (async () => ({
+      status: 503,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      arrayBuffer: async () => new ArrayBuffer(0),
+    })) as unknown as typeof fetch;
+    const res = await call('POST', '/api/v1/chat/tts', {
+      deps: { ...deps, fetchImpl: failing },
+      body: { text: 'hi' },
+    });
+    expect(res.status).toBe(502);
+    expect(res.body.message).toContain('HTTP 503');
   });
 });

@@ -26,6 +26,13 @@
  * requested (or first enabled) speech_to_text provider from
  * <DATA_DIR>/config.json and calls {api_base}/audio/transcriptions;
  * no usable STT provider is an explicit 422, never fake text.
+ * Speech synthesis is real: POST /chat/tts (registry-only; the generated
+ * frontend client has no TTS call surface yet, only STT) resolves the
+ * requested (or first enabled) text_to_speech provider, calls
+ * {api_base}/audio/speech via src/ai/tts.ts and stores the audio through
+ * the files domain, returning the attachment reference + download url.
+ * No usable TTS provider is an explicit degraded 422, never fake audio.
+ * Discord voice-channel playback is not wired.
  * Still degraded (explicit 501, never fake success): chat websockets,
  * project workspace files, chat configs (unless deps.chatConfigs is
  * wired). debug-chat.ts bypasses the pipeline and is not used here.
@@ -50,6 +57,12 @@ import {
 import {
   ProviderSelectionError, loadConfiguredProviders, resolveCapabilityEndpoint,
 } from '../../../ai/configured-providers.js';
+import {
+  OpenAICompatibleTtsClient, TTS_MAX_INPUT_CHARS, TTS_RESPONSE_FORMATS,
+  TtsError, isTtsResponseFormat,
+} from '../../../ai/tts.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
+import { FilesStore, FilesStoreError, fileKind } from './files-store.js';
 
 export type { ChatDeps } from './chat-store.js';
 
@@ -491,6 +504,120 @@ async function transcribeAudio(ctx: V1Context): Promise<Result> {
   }
 }
 
+const ttsFilesStoreCache = new Map<string, FilesStore>();
+
+function filesStoreFor(ctx: V1Context): FilesStore {
+  const deps = depsOf(ctx);
+  const injected = deps.filesStore ?? deps.files;
+  if (injected) return injected;
+  const dataDir = deps.dataDir ?? deps.opts?.dataDir;
+  const rootDir = deps.rootDir ?? deps.opts?.rootDir;
+  const key = resolveDataDir({ dataDir, rootDir });
+  let store = ttsFilesStoreCache.get(key);
+  if (!store) {
+    store = new FilesStore({ dataDir, rootDir });
+    ttsFilesStoreCache.set(key, store);
+  }
+  return store;
+}
+
+/**
+ * POST /api/v1/chat/tts (json: text|input, provider_id?, voice?,
+ * response_format?, speed?, instructions?).
+ * Real upstream synthesis against the configured text_to_speech provider;
+ * the audio is stored via the files domain and the response carries the
+ * attachment reference (attachment_id/filename/type/url, the shape the
+ * chat UI stages attachments from) plus provider/model/voice/format.
+ * Errors are explicit: 400 empty text / bad format / bad speed, 413 text
+ * over the input cap, 422 degraded when no usable TTS provider is
+ * configured (incl. unset key env), 502/504 upstream failure/timeout.
+ * The API key never leaves this handler; no audio is ever fabricated.
+ */
+async function synthesizeSpeech(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const body = bodyOf(ctx);
+  const text = typeof body['text'] === 'string' ? body['text']
+    : typeof body['input'] === 'string' ? body['input'] : '';
+  if (!text.trim()) return err(400, 'tts text is required (json field "text")');
+  if (text.length > TTS_MAX_INPUT_CHARS) {
+    return err(413, `tts text exceeds ${TTS_MAX_INPUT_CHARS} characters (got ${text.length}); split it into shorter segments`);
+  }
+  const formatRaw = body['response_format'] ?? body['format'] ?? 'mp3';
+  if (!isTtsResponseFormat(formatRaw)) {
+    return err(400, `unsupported tts response_format "${String(formatRaw)}" (supported: ${TTS_RESPONSE_FORMATS.join(', ')})`);
+  }
+  const speed = body['speed'];
+  if (speed !== undefined && (typeof speed !== 'number' || !Number.isFinite(speed) || speed < 0.25 || speed > 4)) {
+    return err(400, 'tts speed must be a number between 0.25 and 4');
+  }
+  const providerId = str(body['provider_id']) || undefined;
+  const rootDir = deps.rootDir ?? deps.opts?.rootDir ?? process.cwd();
+  const dataDir = deps.dataDir ?? deps.opts?.dataDir;
+  let endpoint;
+  try {
+    const store = await loadConfiguredProviders({
+      rootDir,
+      dataDir,
+      env: deps.env ?? deps.opts?.env,
+    });
+    endpoint = resolveCapabilityEndpoint(store, 'text_to_speech', providerId);
+  } catch (error) {
+    if (error instanceof ProviderSelectionError) return err(422, `degraded: ${error.message}`);
+    throw error;
+  }
+  const client = new OpenAICompatibleTtsClient({
+    baseUrl: endpoint.apiBase,
+    apiKey: endpoint.apiKey,
+    model: endpoint.model,
+    voice: endpoint.voice,
+    timeoutMs: endpoint.timeoutMs ?? 60_000,
+    fetchImpl: deps.fetchImpl ?? deps.opts?.fetchImpl ?? fetch,
+  });
+  let result;
+  try {
+    result = await client.synthesize({
+      text,
+      voice: str(body['voice']) || undefined,
+      responseFormat: formatRaw,
+      speed: typeof speed === 'number' ? speed : undefined,
+      instructions: str(body['instructions']) || undefined,
+      signal: ctx.signal,
+    });
+  } catch (error) {
+    if (error instanceof TtsError) return err(error.status, error.message);
+    throw error;
+  }
+  let meta;
+  try {
+    meta = filesStoreFor(ctx).put({
+      filename: `tts-speech.${result.format}`,
+      contentType: result.contentType,
+      data: result.audio,
+      owner: principalIdOf(ctx) ?? null,
+    });
+  } catch (error) {
+    if (error instanceof FilesStoreError) return err(error.status, error.message);
+    throw error;
+  }
+  return ok({
+    attachment_id: meta.id,
+    id: meta.id,
+    filename: meta.storedFilename,
+    stored_filename: meta.storedFilename,
+    original_name: meta.originalName,
+    type: fileKind(meta.contentType),
+    content_type: meta.contentType,
+    mime_type: meta.contentType,
+    size: meta.size,
+    sha256: meta.sha256,
+    url: `/api/v1/files/${encodeURIComponent(meta.id)}/content`,
+    provider_id: endpoint.providerId,
+    model: result.model,
+    voice: result.voice,
+    format: result.format,
+  });
+}
+
 async function chatConfigs(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
   if (deps.chatConfigs) return ok(await deps.chatConfigs());
@@ -516,6 +643,15 @@ export const routes: V1Route[] = [
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
     status: 'real', transport: 'multipart',
     handler: (ctx: V1Context) => transcribeAudio(ctx),
+  }),
+  // Registry-only (no generated-client call surface yet): real synthesis
+  // via the configured text_to_speech provider, delivered as a files
+  // attachment. Static segment, registered before any {param} chat route.
+  defineRoute({
+    method: 'POST', path: '/api/v1/chat/tts', action: 'v1.chat.tts',
+    permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
+    status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => synthesizeSpeech(ctx),
   }),
   // Degraded, blockers: the v1 transport has no wsHandler wired for the
   // AstrBot chat socket protocol (frame shapes, run resume and stop

@@ -24,6 +24,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { resolveDataDir } from '../../../core/data-dir.js';
+import type { FilesStore } from './files-store.js';
 import type { ChatLogRow } from '../../../storage/chatlog.js';
 import type { Storage } from '../../../storage/types.js';
 import type { OpsControlFacade } from '../../ops-control.js';
@@ -121,6 +122,9 @@ export interface ChatDeps {
   fetchImpl?: typeof fetch;
   /** Env overlay for provider key resolution (tests); default process env. */
   env?: Record<string, string | undefined>;
+  /** Files-domain store for TTS audio delivery; built from dataDir if absent. */
+  filesStore?: FilesStore;
+  files?: FilesStore;
 }
 
 export function depsOf(ctx: unknown): ChatDeps {
