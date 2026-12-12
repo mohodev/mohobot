@@ -15,6 +15,8 @@ import path from 'node:path';
 
 import Database from 'better-sqlite3';
 
+import { resolveDataDir } from '../core/data-dir.js';
+
 type DatabaseHandle = InstanceType<typeof Database>;
 
 /** One inbound message as handed to chatLogInsert(). */
@@ -79,8 +81,7 @@ export function ensureChatLogSchema(db: DatabaseHandle): void {
 
 /** Default database file - identical to the sqlite storage driver default. */
 export function defaultChatLogPath(): string {
-  const root = process.env.MOHO_ROOT ?? process.cwd();
-  return path.resolve(root, 'data', 'mohobot.db');
+  return path.join(resolveDataDir({ rootDir: process.env.MOHO_ROOT }), 'mohobot.db');
 }
 
 /** Handle donated by SqliteStorage; preferred over the fallback below. */

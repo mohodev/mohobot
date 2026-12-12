@@ -23,6 +23,8 @@ import path from 'node:path';
 
 import Database from 'better-sqlite3';
 
+import { resolveDataDir } from '../../../core/data-dir.js';
+
 /** Scope vocabulary from the frontend generated client (CreateApiKeyRequest). */
 export const API_KEY_SCOPES = [
   'bot', 'provider', 'persona', 'im', 'config', 'config:edit_admin',
@@ -112,12 +114,8 @@ export class ApiKeysStore {
   readonly #now: () => number;
 
   constructor(opts: ApiKeysStoreOptions = {}) {
-    this.dataDir = path.resolve(
-      opts.dataDir
-      ?? (opts.rootDir ? path.join(opts.rootDir, 'data') : undefined)
-      ?? process.env['MOHO_DATA_DIR']
-      ?? path.join(process.env['MOHO_ROOT'] ?? process.cwd(), 'data'),
-    );
+    // Explicit dataDir > MOHO_DATA_DIR > <rootDir>/data (core/data-dir.ts).
+    this.dataDir = resolveDataDir({ dataDir: opts.dataDir, rootDir: opts.rootDir });
     this.#now = opts.now ?? Date.now;
     this.dbPath = opts.dbPath ?? path.join(this.dataDir, 'api-keys.db');
     if (this.dbPath !== ':memory:') {

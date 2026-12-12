@@ -27,6 +27,7 @@ import { Supervisor } from './core/supervisor.js';
 import { TaskManager } from './core/task-manager.js';
 import { BotRuntime } from './bot/runtime.js';
 import { createStorage } from './storage/index.js';
+import { resolveAppRoot, resolveDataDir, seedDataDir } from './core/data-dir.js';
 import type { Storage } from './storage/types.js';
 import { AdminServer } from './admin/server.js';
 import{ConfigPublicationStateMachine,InMemoryPublicationStateStore,type PublicationStateStore}from'./config/publication-state.js';
@@ -51,8 +52,10 @@ import { DiscordDeliveryOutbox } from './discord/outbox.js';
 import type { DeliveryResult } from './platform/types.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-/** src/ -> project root */
-const ROOT_DIR = process.env.MOHO_ROOT ?? process.cwd();
+/** APP_ROOT: code tree (MOHO_ROOT, else cwd). See docs/DATA_DIR.md. */
+const ROOT_DIR = resolveAppRoot();
+/** DATA_DIR: mutable state (MOHO_DATA_DIR, else <APP_ROOT>/data). */
+const DATA_DIR = resolveDataDir({ rootDir: ROOT_DIR });
 
 export interface RuntimeOptions {
   exit?: (code: number) => never | void;
@@ -87,13 +90,31 @@ export class Runtime {
   }
 
   async boot(): Promise<void> {
+    // Seed-on-first-boot: fill an external DATA_DIR with tracked templates
+    // (never overwrites user files; no-op in the default in-tree layout).
+    // A seed failure must not add a new boot failure mode: storage init
+    // below still fails closed if the volume is genuinely unwritable.
+    try {
+      const seed = await seedDataDir({ rootDir: ROOT_DIR, dataDir: DATA_DIR });
+      if (!seed.inTree) {
+        this.#logger.info(
+          { dataDir: DATA_DIR, seeded: seed.seeded.length, kept: seed.kept.length, seedVersion: seed.seedVersion },
+          'DATA_DIR seeded',
+        );
+      }
+    } catch (error) {
+      this.#logger.warn(
+        { dataDir: DATA_DIR, err: error instanceof Error ? error.message : String(error) },
+        'DATA_DIR seeding failed (continuing)',
+      );
+    }
     this.#loader = new ConfigLoader({ rootDir: ROOT_DIR, logger: this.#logger, events: this.#events });
     this.#config = await this.#loader.load();
 
     this.#logger = createLogger({ name: 'mohobot', level: this.#config.global.logLevel, sink: this.#logs });
     discordChatLog.configure(this.#config.global.chatLog);
     this.#logger.info(
-      { root: ROOT_DIR, bots: this.#config.bots.length, storage: this.#config.global.storage.driver },
+      { root: ROOT_DIR, dataDir: DATA_DIR, bots: this.#config.bots.length, storage: this.#config.global.storage.driver },
       'MohoBot booting',
     );
 
@@ -111,7 +132,7 @@ export class Runtime {
 
     // Storage is optional: if it fails, the runtime degrades to memory-only.
     try {
-      this.#storage = createStorage(this.#config.global.storage, { rootDir: ROOT_DIR, logger: this.#logger });
+      this.#storage = createStorage(this.#config.global.storage, { rootDir: ROOT_DIR, dataDir: DATA_DIR, logger: this.#logger });
       await this.#storage.init();
       this.#logger.info({ driver: this.#config.global.storage.driver }, 'storage ready');
        this.#tasks.spawn(async () => {
@@ -294,6 +315,7 @@ export class Runtime {
       const guildPlanner=new GuildPlanner(guildPlanAdapter);
       this.#admin = new AdminServer({
         rootDir: ROOT_DIR,
+        v1DataDir: DATA_DIR,
         host: this.#config.global.admin.host,
         port: this.#config.global.admin.port,
         token: adminToken,

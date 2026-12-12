@@ -58,6 +58,7 @@ import { isV1Path, v1ErrorBody } from './v1/envelope.js';
 import { parseV1Body, writeV1Result, wsBearerToken } from './v1/transport.js';
 import { v1AuthHookFor, type V1AuthHooks } from './v1/auth.js';
 import { createDefaultFacades, type V1Facades } from './v1/facades.js';
+import { resolveDataDir, resolveWebuiDir } from '../core/data-dir.js';
 
 export interface ConfigPublicationAdapter {
   get(): Promise<unknown>;
@@ -98,8 +99,16 @@ export interface AdminServerOptions {
   v1Facades?: Partial<V1Facades>;
   /** Files-domain store exposed as `ctx.deps.filesStore`. */
   v1FilesStore?: unknown;
-  /** Mutable data directory exposed as `ctx.deps.dataDir` (default `<rootDir>/data`). */
+  /**
+   * Mutable data directory exposed as `ctx.deps.dataDir`. Explicit value
+   * wins, then `MOHO_DATA_DIR`, then `<rootDir>/data` (core/data-dir.ts).
+   */
   v1DataDir?: string;
+  /**
+   * Built dashboard bundle directory. Code, not state: defaults to
+   * `<rootDir>/webui` (or `MOHO_WEBUI_DIR`) and never follows DATA_DIR.
+   */
+  webuiDir?: string;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -181,6 +190,8 @@ export class AdminServer {
   readonly #futureTasks:FutureTaskStore;
   readonly #setup: SetupControl;
   readonly #apiRouter: AdminApiRouter;
+  readonly #dataDir: string;
+  readonly #webuiDir: string;
   readonly #v1Facades: V1Facades;
   #server?: http.Server;
   /** Deployment master token; swapped in-place when setup initializes the deployment. */
@@ -202,6 +213,9 @@ export class AdminServer {
 
   constructor(opts: AdminServerOptions) {
     this.#opts = opts;
+    // Resolve once: a mid-process env change must not split state.
+    this.#dataDir = resolveDataDir({ dataDir: opts.v1DataDir, rootDir: opts.rootDir });
+    this.#webuiDir = resolveWebuiDir({ webuiDir: opts.webuiDir, rootDir: opts.rootDir });
     this.#auth = new AdminAuthService({ storage: opts.storage });
     this.#characters = new CharacterCatalog(opts.rootDir);
     this.#world = new WorldStore(opts.rootDir);
@@ -234,6 +248,16 @@ export class AdminServer {
       issueConfirmation: (auth, input) => this.#issueConfirmation(auth, input),
     });
     this.#v1Facades = createDefaultFacades(opts.v1Facades);
+  }
+
+  /** Resolved DATA_DIR handed to v1 domains as `ctx.deps.dataDir`. */
+  get dataDir(): string {
+    return this.#dataDir;
+  }
+
+  /** Resolved static bundle directory (APP_ROOT, never DATA_DIR). */
+  get webuiDir(): string {
+    return this.#webuiDir;
   }
 
   get port(): number | undefined {
@@ -328,7 +352,7 @@ export class AdminServer {
     return {
       facades: this.#v1Facades,
       rootDir: this.#opts.rootDir,
-      dataDir: this.#opts.v1DataDir ?? path.join(this.#opts.rootDir, 'data'),
+      dataDir: this.dataDir,
       filesStore: this.#opts.v1FilesStore,
       snapshots: () => this.#opts.snapshots(),
       characters: this.#characters,
@@ -614,7 +638,9 @@ export class AdminServer {
     const relative = pathname === '/' || pathname === '/dashboard' || pathname === '/dashboard/'
       ? 'index.html'
       : pathname.replace(/^\/+/, '');
-    const root = path.resolve(this.#opts.rootDir, 'webui');
+    // Static bundle is APP_ROOT code; DATA_DIR must not move it (a fresh
+    // volume has no webui/ and the console would 404). See docs/DATA_DIR.md.
+    const root = this.webuiDir;
     const file = path.resolve(root, relative);
     if (!file.startsWith(`${root}${path.sep}`) && file !== path.join(root, 'index.html')) return json(res, 403, { error: 'forbidden' });
     try {
