@@ -514,6 +514,40 @@ export class SkillsStore {
     });
   }
 
+  /**
+   * Install an already-extracted pack (path -> bytes). Public entry for the
+   * Neo candidate pipeline; same validation/atomic swap/enabled-preservation
+   * as zip/markdown installs.
+   */
+  async installFiles(
+    files: Map<string, Buffer>,
+    opts: { filename?: string; overwrite?: boolean } = {},
+  ): Promise<{ skill: SkillView; replaced: boolean; warnings: string[] }> {
+    return this.#installFiles(new Map(files), opts);
+  }
+
+  /**
+   * Full byte snapshot of an installed skill (sidecar excluded), or null
+   * when the skill is not installed. Used for Neo diff/baseline/rollback.
+   */
+  async snapshotFiles(name: string): Promise<Map<string, Buffer> | null> {
+    const valid = validateSkillName(name);
+    let dir: string;
+    try {
+      dir = await this.#requireSkillDir(valid);
+    } catch (error) {
+      if (error instanceof SkillError && error.status === 404) return null;
+      throw error;
+    }
+    const entries = (await this.#walk(dir)).filter((f) => f.type === 'file');
+    const out = new Map<string, Buffer>();
+    for (const entry of entries) {
+      const { abs } = await this.#resolveFile(valid, entry.path);
+      out.set(entry.path, await fs.readFile(abs));
+    }
+    return out;
+  }
+
   async update(
     name: string,
     patch: { enabled?: boolean; display_name?: string; description?: string },

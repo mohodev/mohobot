@@ -14,8 +14,12 @@
  * skillApi + openapi-v1 types): list returns a bare array (persona pages
  * filter `active !== false`), by-name variants take the name from
  * query/body, batch upload reports per-file results. The Shipyard Neo
- * candidate/release surface has no MohoBot counterpart and stays explicitly
- * degraded (empty lists with marker, writes 409).
+ * candidate/release pipeline is a minimal real local implementation
+ * (`src/skills/neo.ts`): candidates are manually submitted (inline payload
+ * on evaluate) or imported from a local inbox via sync rescan — never
+ * auto-generated, and there is no remote Neo source; evaluate validates
+ * structure/safety/diff, promote/rollback/sync operate on real stored
+ * payloads through the skills store.
  */
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import {
@@ -24,6 +28,7 @@ import {
   type SkillView,
   type SkillsStore,
 } from '../../../skills/store.js';
+import { neoStoreFor, type NeoSkillsStore } from '../../../skills/neo.js';
 
 type Result = { status: number; body: unknown; headers?: Record<string, string> };
 type Rec = Record<string, unknown>;
@@ -270,20 +275,89 @@ async function downloadSkillArchive(ctx: V1Context, name: string): Promise<Resul
   };
 }
 
-/* ------------------------------------------------- Shipyard Neo (degraded) */
+/* ------------------------------------------------------- Shipyard Neo */
 
-const NEO_NOTE =
-  'Shipyard Neo skill candidates/releases have no MohoBot counterpart; '
-  + 'local skill packs are managed via /api/v1/skills';
+function neoOf(ctx: V1Context): NeoSkillsStore {
+  return neoStoreFor(storeOf(ctx));
+}
 
-async function neoEmptyList(): Promise<Result> {
-  return ok({ items: [], total: 0, degraded: true, note: NEO_NOTE });
+async function neoCandidates(ctx: V1Context): Promise<Result> {
+  const query = queryOf(ctx);
+  const items = await neoOf(ctx).listCandidates({
+    skill_key: str(query['skill_key']) || undefined,
+    status: str(query['status']) || undefined,
+  });
+  return ok({ items, total: items.length });
 }
-async function neoPayloadNotFound(): Promise<Result> {
-  throw new SkillError(404, `neo skill payload not found: ${NEO_NOTE}`);
+
+async function neoReleases(ctx: V1Context): Promise<Result> {
+  const query = queryOf(ctx);
+  const items = await neoOf(ctx).listReleases({
+    skill_key: str(query['skill_key']) || undefined,
+    stage: str(query['stage']) || undefined,
+  });
+  return ok({ items, total: items.length });
 }
-async function neoDegraded(): Promise<Result> {
-  throw new SkillError(409, `degraded: ${NEO_NOTE}`);
+
+async function neoPayload(ctx: V1Context): Promise<Result> {
+  const ref = str(queryOf(ctx)['payload_ref']);
+  if (!ref) throw new SkillError(400, 'payload_ref is required');
+  return ok(await neoOf(ctx).payload(ref));
+}
+
+function candidateIdOf(body: Rec): string {
+  return str(body['candidate_id']) || str(body['id']);
+}
+function releaseIdOf(body: Rec): string {
+  return str(body['release_id']) || str(body['id']);
+}
+
+async function neoEvaluate(ctx: V1Context): Promise<Result> {
+  const body = bodyOf(ctx);
+  const files = body['files'];
+  const { candidate, evaluation, created } = await neoOf(ctx).submitAndEvaluate({
+    candidate_id: candidateIdOf(body) || undefined,
+    skill_key: str(body['skill_key']) || str(body['skill_name']) || str(body['name']) || undefined,
+    skill_md: typeof body['skill_md'] === 'string'
+      ? body['skill_md']
+      : typeof body['content'] === 'string' ? body['content'] : undefined,
+    files: (Array.isArray(files) || (files && typeof files === 'object'))
+      ? files as never
+      : undefined,
+    source: body['source'] === 'import' ? 'import' : 'manual',
+    note: str(body['note']) || undefined,
+  });
+  return ok({ candidate, evaluation, created }, created ? 201 : 200);
+}
+
+async function neoPromote(ctx: V1Context): Promise<Result> {
+  const candidateId = candidateIdOf(bodyOf(ctx));
+  if (!candidateId) throw new SkillError(400, 'candidate_id is required');
+  return ok(await neoOf(ctx).promote(candidateId));
+}
+
+async function neoRollback(ctx: V1Context): Promise<Result> {
+  const releaseId = releaseIdOf(bodyOf(ctx));
+  if (!releaseId) throw new SkillError(400, 'release_id is required');
+  return ok(await neoOf(ctx).rollback(releaseId));
+}
+
+async function neoSync(ctx: V1Context): Promise<Result> {
+  // With release_id: sync installed pack to that release. Without: local
+  // inbox rescan (no remote Neo source exists; result states this).
+  return ok(await neoOf(ctx).sync(releaseIdOf(bodyOf(ctx)) || undefined));
+}
+
+async function neoDeleteCandidate(ctx: V1Context): Promise<Result> {
+  const candidateId = candidateIdOf(bodyOf(ctx));
+  if (!candidateId) throw new SkillError(400, 'candidate_id is required');
+  return ok(await neoOf(ctx).deleteCandidate(candidateId));
+}
+
+async function neoDeleteRelease(ctx: V1Context): Promise<Result> {
+  const releaseId = releaseIdOf(bodyOf(ctx));
+  if (!releaseId) throw new SkillError(400, 'release_id is required');
+  return ok(await neoOf(ctx).deleteRelease(releaseId));
 }
 
 /* ----------------------------------------------------------------- routes */
@@ -346,56 +420,56 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET', path: '/api/v1/skills/neo/candidates', action: 'v1.skills.neo.candidates',
     permission: 'skills.read', risk: 'read', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: guard(neoEmptyList),
+    status: 'real', transport: 'json',
+    handler: guard(neoCandidates),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/skills/neo/releases', action: 'v1.skills.neo.releases',
     permission: 'skills.read', risk: 'read', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: guard(neoEmptyList),
+    status: 'real', transport: 'json',
+    handler: guard(neoReleases),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/skills/neo/payload', action: 'v1.skills.neo.payload',
     permission: 'skills.read', risk: 'read', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: guard(neoPayloadNotFound),
+    status: 'real', transport: 'json',
+    handler: guard(neoPayload),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/skills/neo/evaluate', action: 'v1.skills.neo.evaluate',
     permission: 'skills.write', risk: 'impact', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: guard(neoDegraded),
+    status: 'real', transport: 'json',
+    handler: guard(neoEvaluate),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/skills/neo/promote', action: 'v1.skills.neo.promote',
     permission: 'skills.write', risk: 'impact', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: guard(neoDegraded),
+    status: 'real', transport: 'json',
+    handler: guard(neoPromote),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/skills/neo/rollback', action: 'v1.skills.neo.rollback',
     permission: 'skills.write', risk: 'impact', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: guard(neoDegraded),
+    status: 'real', transport: 'json',
+    handler: guard(neoRollback),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/skills/neo/sync', action: 'v1.skills.neo.sync',
     permission: 'skills.write', risk: 'impact', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: guard(neoDegraded),
+    status: 'real', transport: 'json',
+    handler: guard(neoSync),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/skills/neo/candidates/delete', action: 'v1.skills.neo.candidates.delete',
     permission: 'skills.write', risk: 'dangerous', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: guard(neoDegraded),
+    status: 'real', transport: 'json',
+    handler: guard(neoDeleteCandidate),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/skills/neo/releases/delete', action: 'v1.skills.neo.releases.delete',
     permission: 'skills.write', risk: 'dangerous', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
-    handler: guard(neoDegraded),
+    status: 'real', transport: 'json',
+    handler: guard(neoDeleteRelease),
   }),
   defineRoute({
     method: 'PATCH', path: '/api/v1/skills/{skill_name}', action: 'v1.skills.update',

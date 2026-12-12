@@ -48,15 +48,14 @@ function uploadBody(data: Buffer, filename = 'demo.zip', fields: Rec = {}): Rec 
 }
 
 describe('v1 skills route table', () => {
-  it('registers all 24 frontend paths; 15 real, 9 neo degraded', () => {
+  it('registers all 24 frontend paths; all real (neo pipeline included)', () => {
     const keys = (routes as unknown as Rec[]).map((r) => `${r.method} ${r.path}`);
     expect(keys).toHaveLength(24);
     expect(new Set(keys).size).toBe(24);
     const real = (routes as unknown as Rec[]).filter((r) => r.status === 'real');
     const degraded = (routes as unknown as Rec[]).filter((r) => r.status === 'degraded');
-    expect(real).toHaveLength(15);
-    expect(degraded).toHaveLength(9);
-    expect(degraded.every((r) => r.path.includes('/neo/'))).toBe(true);
+    expect(real).toHaveLength(24);
+    expect(degraded).toHaveLength(0);
     for (const r of routes as unknown as Rec[]) {
       expect(r.permission).toMatch(/^skills\.(read|write)$/);
       if (r.risk === 'impact' || r.risk === 'dangerous') expect(r.confirmation).toBe(true);
@@ -201,16 +200,70 @@ describe('v1 skills CRUD flow', () => {
     expect(badPatch.status).toBe(400);
   });
 
-  it('neo surface stays explicitly degraded', async () => {
+  it('neo pipeline: evaluate -> candidates -> promote -> releases -> rollback -> sync -> delete', async () => {
     const deps = makeDeps();
-    const candidates = await call('GET', '/api/v1/skills/neo/candidates', { deps });
-    expect(candidates.body.data).toMatchObject({ items: [], total: 0, degraded: true });
-    const payload = await call('GET', '/api/v1/skills/neo/payload', {
-      deps, query: { payload_ref: 'x' },
+    const empty = await call('GET', '/api/v1/skills/neo/candidates', { deps });
+    expect(empty.body.data).toMatchObject({ items: [], total: 0 });
+
+    const evaluated = await call('POST', '/api/v1/skills/neo/evaluate', {
+      deps,
+      body: { skill_md: '---\nname: neo-demo\ndescription: neo v1\n---\n# Neo\nbody text here\n' },
     });
-    expect(payload.status).toBe(404);
-    const promote = await call('POST', '/api/v1/skills/neo/promote', { deps, body: {} });
-    expect(promote.status).toBe(409);
-    expect(promote.body.message).toContain('degraded');
+    expect(evaluated.status).toBe(201);
+    expect(evaluated.body.data.evaluation.valid).toBe(true);
+    expect(evaluated.body.data.candidate.source).toBe('manual');
+    const candidateId = evaluated.body.data.candidate.candidate_id;
+
+    const bad = await call('POST', '/api/v1/skills/neo/evaluate', {
+      deps, body: { skill_md: '# no frontmatter\nbody\n' },
+    });
+    expect(bad.body.data.evaluation.valid).toBe(false);
+    expect(bad.body.data.candidate.status).toBe('rejected');
+    const badPromote = await call('POST', '/api/v1/skills/neo/promote', {
+      deps, body: { candidate_id: bad.body.data.candidate.candidate_id },
+    });
+    expect(badPromote.status).toBe(409);
+
+    const payload = await call('GET', '/api/v1/skills/neo/payload', {
+      deps, query: { payload_ref: `candidate:${candidateId}` },
+    });
+    expect(payload.body.data.skill_md).toContain('neo v1');
+    const noRef = await call('GET', '/api/v1/skills/neo/payload', { deps });
+    expect(noRef.status).toBe(400);
+
+    const promoted = await call('POST', '/api/v1/skills/neo/promote', {
+      deps, body: { candidate_id: candidateId },
+    });
+    expect(promoted.status).toBe(200);
+    expect(promoted.body.data.release.stage).toBe('active');
+    expect(promoted.body.data.skill.name).toBe('neo-demo');
+    const releaseId = promoted.body.data.release.release_id;
+
+    const releases = await call('GET', '/api/v1/skills/neo/releases', {
+      deps, query: { skill_key: 'neo-demo', stage: 'active' },
+    });
+    expect(releases.body.data.total).toBe(1);
+
+    const synced = await call('POST', '/api/v1/skills/neo/sync', { deps, body: { release_id: releaseId } });
+    expect(synced.body.data).toMatchObject({ synced: true, drifted: false });
+    const rescan = await call('POST', '/api/v1/skills/neo/sync', { deps, body: {} });
+    expect(rescan.body.data).toMatchObject({ mode: 'rescan', remote_source: null });
+
+    const rolled = await call('POST', '/api/v1/skills/neo/rollback', {
+      deps, body: { release_id: releaseId },
+    });
+    expect(rolled.body.data.removed).toBe(true);
+    expect((await call('GET', '/api/v1/skills', { deps })).body.data).toEqual([]);
+
+    const deletedRelease = await call('POST', '/api/v1/skills/neo/releases/delete', {
+      deps, body: { release_id: releaseId },
+    });
+    expect(deletedRelease.body.data.deleted).toBe(true);
+    const deletedCandidate = await call('POST', '/api/v1/skills/neo/candidates/delete', {
+      deps, body: { candidate_id: candidateId },
+    });
+    expect(deletedCandidate.body.data.deleted).toBe(true);
+    const missing = await call('POST', '/api/v1/skills/neo/promote', { deps, body: {} });
+    expect(missing.status).toBe(400);
   });
 });
