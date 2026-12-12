@@ -4,12 +4,30 @@
  *   node scripts/gen-domain-barrel.mjs
  */
 import { createV1Registry, type V1Route } from '../registry.js';
+import { routes as accountRoutes } from './account.js';
+import { routes as authRoutes } from './auth.js';
+import { routes as botsRoutes } from './bots.js';
+import { routes as configRoutes } from './config.js';
 import { routes as degradedAllRoutes } from './degraded-all.js';
+import { routes as filesRoutes } from './files.js';
 import { routes as legacyRoutes } from './legacy.js';
+import { routes as logsRoutes } from './logs.js';
+import { routes as personasRoutes } from './personas.js';
+import { routes as providersRoutes } from './providers.js';
+import { routes as statsRoutes } from './stats.js';
 
 export const routes: V1Route[] = [
+  ...accountRoutes,
+  ...authRoutes,
+  ...botsRoutes,
+  ...configRoutes,
   ...degradedAllRoutes,
+  ...filesRoutes,
   ...legacyRoutes,
+  ...logsRoutes,
+  ...personasRoutes,
+  ...providersRoutes,
+  ...statsRoutes,
 ];
 
 /** All registered v1 routes (alias of `routes`). */

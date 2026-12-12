@@ -58,6 +58,9 @@ import { isV1Path, v1ErrorBody } from './v1/envelope.js';
 import { parseV1Body, writeV1Result, wsBearerToken } from './v1/transport.js';
 import { v1AuthHookFor, type V1AuthHooks } from './v1/auth.js';
 import { createDefaultFacades, type V1Facades } from './v1/facades.js';
+import { verifyApiKey } from './v1/domains/account.js';
+import { ApiKeysStore, API_KEY_PREFIX } from './v1/domains/apikeys-store.js';
+import { FilesStore } from './v1/domains/files-store.js';
 
 export interface ConfigPublicationAdapter {
   get(): Promise<unknown>;
@@ -98,8 +101,10 @@ export interface AdminServerOptions {
   v1Facades?: Partial<V1Facades>;
   /** Files-domain store exposed as `ctx.deps.filesStore`. */
   v1FilesStore?: unknown;
-  /** Mutable data directory exposed as `ctx.deps.dataDir` (default `<rootDir>/data`). */
+  /** Mutable data directory exposed as ctx.deps.dataDir (default <rootDir>/data). */
   v1DataDir?: string;
+  /** API-keys store exposed as ctx.deps.apiKeysStore (default: lazy store under dataDir). */
+  v1ApiKeysStore?: unknown;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -163,6 +168,35 @@ function timingSafeStringEqual(left: string, right: string): boolean {
   return crypto.timingSafeEqual(a, b) && left.length === right.length;
 }
 
+/**
+ * Minimal API-key scope mapping for session v1 routes. Returns the
+ * scopes that may call the route, or undefined when API keys must not
+ * call it at all (account/api-key management, system control, and any
+ * segment without a mapping). Config writes need the AstrBot
+ * config:edit_admin scope; config reads accept config or edit_admin.
+ */
+function apiKeyScopesFor(route: { path: string; permission?: string }): string[] | undefined {
+  const segment = route.path.split('/')[3] ?? '';
+  switch (segment) {
+    case 'bots': case 'bot-types': return ['bot'];
+    case 'providers': case 'provider-sources': return ['provider'];
+    case 'personas': case 'persona-folders': return ['persona'];
+    case 'config-profiles': case 'system-config': case 'config-routes': case 'agent-configs':
+      return route.permission === 'config.write' ? ['config:edit_admin'] : ['config', 'config:edit_admin'];
+    case 'files': case 'file': return ['file'];
+    case 'chat': case 'live-chat': case 'unified-chat': return ['chat', 'chat:admin'];
+    case 'im': return ['im'];
+    case 'plugins': case 'plugin-sources': return ['plugin'];
+    case 'mcp': return ['mcp'];
+    case 'skills': return ['skill'];
+    case 'stats': case 'logs': case 'trace': case 'backups': case 'conversations':
+    case 'sessions': case 'session-groups': case 'knowledge-bases': case 'cron':
+    case 'commands': case 'tools': case 't2i': case 'updates': case 'changelogs':
+    case 'agent-runtimes': return ['data'];
+    default: return undefined;
+  }
+}
+
 export class AdminServer {
   readonly #opts: AdminServerOptions;
   readonly #auth: AdminAuthService;
@@ -182,6 +216,8 @@ export class AdminServer {
   readonly #setup: SetupControl;
   readonly #apiRouter: AdminApiRouter;
   readonly #v1Facades: V1Facades;
+  #v1FilesStore?: FilesStore;
+  #v1ApiKeysStore?: ApiKeysStore;
   #server?: http.Server;
   /** Deployment master token; swapped in-place when setup initializes the deployment. */
   #token: string;
@@ -324,21 +360,107 @@ export class AdminServer {
   }
 
 
+  #v1DataDir(): string {
+    return this.#opts.v1DataDir ?? path.join(this.#opts.rootDir, 'data');
+  }
+
+  /** Shared files store (host override wins); lazy so plain legacy use creates nothing. */
+  #filesStore(): FilesStore | undefined {
+    if (this.#opts.v1FilesStore) return this.#opts.v1FilesStore as FilesStore;
+    if (!this.#v1FilesStore) {
+      try { this.#v1FilesStore = new FilesStore({ dataDir: this.#v1DataDir() }); }
+      catch (error) { this.#opts.logger.warn({ error: String(error) }, 'v1 files store unavailable'); return undefined; }
+    }
+    return this.#v1FilesStore;
+  }
+
+  /** Shared API-keys store: account routes and Bearer moho_sk_ auth use one instance. */
+  #apiKeysStore(): ApiKeysStore | undefined {
+    if (this.#opts.v1ApiKeysStore) return this.#opts.v1ApiKeysStore as ApiKeysStore;
+    if (!this.#v1ApiKeysStore) {
+      try { this.#v1ApiKeysStore = new ApiKeysStore({ dataDir: this.#v1DataDir() }); }
+      catch (error) { this.#opts.logger.warn({ error: String(error) }, 'v1 api-keys store unavailable'); return undefined; }
+    }
+    return this.#v1ApiKeysStore;
+  }
+
   #v1Deps(): V1Deps {
+    const dataDir = this.#v1DataDir();
     return {
       facades: this.#v1Facades,
       rootDir: this.#opts.rootDir,
-      dataDir: this.#opts.v1DataDir ?? path.join(this.#opts.rootDir, 'data'),
-      filesStore: this.#opts.v1FilesStore,
+      dataDir,
+      filesStore: this.#filesStore(),
+      apiKeysStore: this.#apiKeysStore(),
       snapshots: () => this.#opts.snapshots(),
       characters: this.#characters,
       knowledge: this.#knowledge,
       storage: this.#opts.storage,
       logger: this.#opts.logger,
       providers: this.#opts.providers,
+      providerControl: this.#opts.providers,
+      botControl: this.#opts.botControl,
+      logs: this.#opts.logs,
+      configPublication: this.#opts.configPublication,
+      config: {
+        storage: this.#opts.storage,
+        rootDir: this.#opts.rootDir,
+        configPublication: this.#opts.configPublication,
+      },
+      providersDomain: {
+        rootDir: this.#opts.rootDir,
+        providerControl: this.#opts.providers,
+        configPublication: this.#opts.configPublication,
+        logger: this.#opts.logger,
+      },
+      auth: this.#auth,
       authService: this.#auth,
-      opts: this.#opts as unknown as Record<string, unknown>,
+      setup: this.#setup,
+      onSetupInitialized: (masterToken: string) => { this.#token = masterToken; },
+      opts: {
+        ...this.#opts,
+        storage: this.#opts.storage,
+        auth: this.#auth,
+        setup: this.#setup,
+      } as unknown as Record<string, unknown>,
     };
+  }
+
+  /**
+   * Authenticate a v1 Bearer token: session token, or API key when it
+   * carries the moho_sk_ prefix. API keys become an apikey:{id}
+   * principal (viewer role; authorization is by scope, see
+   * apiKeyScopesFor) and never satisfy legacy /api/* routes.
+   */
+  async #authenticateV1(token: string): Promise<{ auth: AuthenticatedAdmin; apiKeyScopes?: string[] } | undefined> {
+    if (!token) return undefined;
+    if (token.startsWith(API_KEY_PREFIX)) {
+      const verified = verifyApiKey(
+        { apiKeysStore: this.#apiKeysStore(), dataDir: this.#v1DataDir() },
+        token,
+      );
+      if (!verified) return undefined;
+      const principal = {
+        id: 'apikey:' + verified.keyId,
+        role: 'viewer' as AdminRole,
+        enabled: true,
+        scopes: verified.scopes,
+      };
+      const auth = {
+        principal,
+        user: {
+          id: principal.id,
+          username: 'api-key:' + verified.name,
+          normalizedUsername: principal.id,
+          role: 'viewer',
+          enabled: true,
+        },
+        session: { id: principal.id },
+      } as unknown as AuthenticatedAdmin;
+      return { auth, apiKeyScopes: [...verified.scopes] };
+    }
+    const auth = await this.#auth.authenticate(token);
+    return auth ? { auth } : undefined;
   }
 
   async #v1Fail(res: ServerResponse, auth: AuthenticatedAdmin | undefined, method: string, pathname: string, status: number, message: string): Promise<void> {
@@ -362,12 +484,20 @@ export class AdminServer {
       const { route, params } = match;
       const parsed = await parseV1Body(req, method);
       const token = bearer(req);
-      const authenticated = token ? await this.#auth.authenticate(token) : undefined;
+      const authResult = await this.#authenticateV1(token);
+      const authenticated = authResult?.auth;
       auditAuth = authenticated;
 
       if (route.auth === 'session') {
         if (!authenticated) return await this.#v1Fail(res, undefined, method, pathname, 401, 'unauthorized');
-        if (route.permission && !can(authenticated.principal, route.permission)) {
+        if (authResult?.apiKeyScopes) {
+          // API keys authorize by scope, not role; management routes
+          // (no scope mapping) reject them outright.
+          const allowed = apiKeyScopesFor(route);
+          if (!allowed || !allowed.some((scope) => authResult.apiKeyScopes!.includes(scope))) {
+            return await this.#v1Fail(res, authenticated, method, pathname, 403, 'forbidden: api key scope');
+          }
+        } else if (route.permission && !can(authenticated.principal, route.permission)) {
           return await this.#v1Fail(res, authenticated, method, pathname, 403, 'forbidden');
         }
         if (route.confirmation) {
@@ -428,12 +558,19 @@ export class AdminServer {
       if (!match || match.route.transport !== 'ws') return refuse(404, 'route not found');
       const { route, params } = match;
       const token = wsBearerToken(req);
-      const authenticated = token ? await this.#auth.authenticate(token) : undefined;
+      const authResult = await this.#authenticateV1(token);
+      const authenticated = authResult?.auth;
       if (route.auth === 'session' && !authenticated) {
         await this.#audit(undefined, 'GET', pathname, 401, 'denied', 'unauthorized').catch(() => {});
         return refuse(401, 'unauthorized');
       }
-      if (route.permission && (!authenticated || !can(authenticated.principal, route.permission))) {
+      if (authResult?.apiKeyScopes) {
+        const allowed = apiKeyScopesFor(route);
+        if (!allowed || !allowed.some((scope) => authResult.apiKeyScopes!.includes(scope))) {
+          await this.#audit(authenticated, 'GET', pathname, 403, 'denied', 'forbidden: api key scope').catch(() => {});
+          return refuse(403, 'forbidden');
+        }
+      } else if (route.permission && (!authenticated || !can(authenticated.principal, route.permission))) {
         await this.#audit(authenticated, 'GET', pathname, 403, 'denied', 'forbidden').catch(() => {});
         return refuse(403, 'forbidden');
       }

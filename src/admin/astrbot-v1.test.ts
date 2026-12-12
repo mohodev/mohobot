@@ -123,10 +123,11 @@ describe('AstrBot /api/v1 compatibility layer', () => {
     expect(logs.data.data.logs).toEqual([]);
   });
 
-  it('rejects unknown v1 routes with route-policy 403 (no silent fallback)', async () => {
+  it('rejects unknown v1 routes with a 404 envelope (no silent fallback)', async () => {
     const token = await adminToken();
     const r = await req('GET', '/api/v1/definitely-unknown-route', token);
-    expect(r.status).toBe(403);
+    expect(r.status).toBe(404);
+    expect(r.data).toMatchObject({ status: 'error', data: {} });
     // personas is a registered v1 route now, not an unknown-route probe.
     const personas = await req('GET', '/api/v1/personas', token);
     expect(personas.status).toBe(200);
