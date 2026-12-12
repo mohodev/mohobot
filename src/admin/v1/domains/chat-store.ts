@@ -95,6 +95,8 @@ export interface ChatDeps {
     storage?: Storage;
     ops?: OpsControlFacade;
     snapshots?: () => Array<{ id: string; adapter?: string }>;
+    fetchImpl?: typeof fetch;
+    env?: Record<string, string | undefined>;
   };
   rootDir?: string;
   dataDir?: string;
@@ -115,6 +117,10 @@ export interface ChatDeps {
    * wiring layer can drop SessionManager caches that would resurrect it.
    */
   invalidateSession?: (sessionKey: string) => void | Promise<void>;
+  /** Injectable fetch for STT transcription upstream calls (tests). */
+  fetchImpl?: typeof fetch;
+  /** Env overlay for provider key resolution (tests); default process env. */
+  env?: Record<string, string | undefined>;
 }
 
 export function depsOf(ctx: unknown): ChatDeps {

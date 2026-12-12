@@ -31,6 +31,7 @@ function makeDeps(rootDir: string, extra: Partial<ProvidersDomainDeps> = {}): { 
   return {
     providersDomain: {
       rootDir,
+      applyVerifyTimeoutMs: 0,
       env: { TEST_AI_KEY: 'env-secret-value' },
       providerControl: {
         list: () => [
@@ -119,6 +120,7 @@ describe('providers domain routes registration', () => {
       'PUT /api/v1/providers/by-id',
       'DELETE /api/v1/providers/by-id',
       'PATCH /api/v1/providers/enabled',
+      'PUT /api/v1/providers/default',
       'POST /api/v1/providers/test',
       'POST /api/v1/providers/embedding-dimension',
       'GET /api/v1/providers/{provider_id}',
@@ -301,7 +303,11 @@ describe('providers domain writes', () => {
       body: { provider_id: 'openai/gpt-4o-mini', config: { id: 'openai/gpt-4o-mini', model: 'gpt-4o', provider_source_id: 'openai', enable: true } },
     });
     expect(updated['provider']).toMatchObject({ model: 'gpt-4o' });
-    expect(updated['effective']).toMatchObject({ applies: 'hot-reload' });
+    // No publication/runtime switch is simulated here, so applied must
+    // stay false (pending) instead of claiming hot-reload success.
+    expect(updated['effective']).toMatchObject({
+      saved: true, applied: false, restart_required: false, applies: 'hot-reload-pending',
+    });
 
     const toggled = await call(deps, 'PATCH', '/api/v1/providers/enabled', {
       body: { provider_id: 'openai/text-embedding-3-small', enabled: false },
@@ -439,5 +445,156 @@ describe('providers domain probe / models / embedding', () => {
         body: { provider_id: 'openai/text-embedding-3-small' },
       }),
     ).rejects.toMatchObject({ status: 422, message: expect.stringContaining('degraded') });
+  });
+});
+
+describe('providers domain hot-apply selection', () => {
+  const twoProviderSeed = (): Row => ({
+    provider: [
+      { id: 'openai/gpt-4o-mini', enable: true, provider_source_id: 'openai', model: 'gpt-4o-mini' },
+      { id: 'deepseek/deepseek-chat', enable: true, provider_source_id: 'deepseek', model: 'deepseek-chat' },
+      { id: 'broken/model', enable: true, provider_source_id: 'broken', model: 'broken-model' },
+      { id: 'whisper/whisper-1', enable: true, provider_source_id: 'openai', model: 'whisper-1', provider_type: 'speech_to_text' },
+    ],
+    provider_sources: [
+      { id: 'openai', enable: true, api_base: 'https://api.openai.com/v1', key: ['${TEST_AI_KEY}'], provider_type: 'chat_completion' },
+      { id: 'deepseek', enable: true, api_base: 'https://api.deepseek.com/v1', key: ['${TEST_AI_KEY}'], provider_type: 'chat_completion' },
+      { id: 'broken', enable: true, api_base: 'https://broken.example.com/v1', key: ['${MISSING_KEY}'], provider_type: 'chat_completion' },
+    ],
+    provider_settings: { default_provider_id: 'openai/gpt-4o-mini' },
+  });
+
+  function runtimeDeps(rootDir: string, opts: { publishSwitches?: boolean } = {}) {
+    // Simulated runtime: providerControl reflects the live bot config;
+    // publication activation (loader reload + bot restart) is what moves it.
+    const runtime = { model: 'gpt-4o-mini' };
+    let revision = 0;
+    const deps = makeDeps(rootDir, {
+      providerControl: {
+        list: () => [{
+          botId: 'main', provider: 'openai-compatible', model: runtime.model,
+          baseUrlConfigured: true, apiKeyConfigured: true, taskRoutes: {},
+        }],
+        probe: async (botId: string) => ({ botId, ok: true, checkedAt: Date.now() }),
+      },
+      configPublication: {
+        get: async () => ({ snapshot: { state: { desiredRevision: revision } } }),
+        publish: async (input: Row) => {
+          revision += 1;
+          if (opts.publishSwitches) {
+            const payload = input['payload'] as Row;
+            const settings = payload['provider_settings'] as Row;
+            const providers = payload['provider'] as Row[];
+            const selected = providers.find((entry) => entry['id'] === settings['default_provider_id']);
+            if (selected) runtime.model = String(selected['model']);
+          }
+          return { ok: true, snapshot: { state: { desiredRevision: revision } } };
+        },
+      },
+    });
+    return { deps, runtime };
+  }
+
+  it('set-default hot-applies: saved + verified applied, no restart required', async () => {
+    const rootDir = await makeRoot(twoProviderSeed());
+    const { deps, runtime } = runtimeDeps(rootDir, { publishSwitches: true });
+    const data = await call(deps, 'PUT', '/api/v1/providers/default', {
+      body: { provider_id: 'deepseek/deepseek-chat' },
+    });
+    expect(data['provider']).toMatchObject({ id: 'deepseek/deepseek-chat', is_default: true });
+    expect(data['effective']).toMatchObject({
+      saved: true, applied: true, restart_required: false, applies: 'hot-reload',
+      default_provider_id: 'deepseek/deepseek-chat', model: 'deepseek-chat',
+    });
+    expect(runtime.model).toBe('deepseek-chat');
+    const onDisk = await readConfig(rootDir);
+    expect((onDisk['provider_settings'] as Row)['default_provider_id']).toBe('deepseek/deepseek-chat');
+    expect(JSON.stringify(data)).not.toContain('env-secret-value');
+  });
+
+  it('set-default with unset key env is rejected before saving; old provider keeps running', async () => {
+    const rootDir = await makeRoot(twoProviderSeed());
+    const { deps, runtime } = runtimeDeps(rootDir, { publishSwitches: true });
+    await expect(
+      call(deps, 'PUT', '/api/v1/providers/default', { body: { provider_id: 'broken/model' } }),
+    ).rejects.toMatchObject({ status: 422, message: expect.stringContaining('MISSING_KEY is not set') });
+    const onDisk = await readConfig(rootDir);
+    expect((onDisk['provider_settings'] as Row)['default_provider_id']).toBe('openai/gpt-4o-mini');
+    expect(runtime.model).toBe('gpt-4o-mini');
+  });
+
+  it('set-default rejects non-chat and unknown providers without saving', async () => {
+    const rootDir = await makeRoot(twoProviderSeed());
+    const { deps } = runtimeDeps(rootDir, { publishSwitches: true });
+    await expect(
+      call(deps, 'PUT', '/api/v1/providers/default', { body: { provider_id: 'whisper/whisper-1' } }),
+    ).rejects.toMatchObject({ status: 422, message: expect.stringContaining('not chat_completion') });
+    await expect(
+      call(deps, 'PUT', '/api/v1/providers/default', { body: { provider_id: 'ghost/model' } }),
+    ).rejects.toMatchObject({ status: 404 });
+    const onDisk = await readConfig(rootDir);
+    expect((onDisk['provider_settings'] as Row)['default_provider_id']).toBe('openai/gpt-4o-mini');
+  });
+
+  it('published but runtime did not switch: applied false + restart_required true', async () => {
+    const rootDir = await makeRoot(twoProviderSeed());
+    const { deps, runtime } = runtimeDeps(rootDir, { publishSwitches: false });
+    const data = await call(deps, 'PUT', '/api/v1/providers/default', {
+      body: { provider_id: 'deepseek/deepseek-chat' },
+    });
+    expect(data['effective']).toMatchObject({
+      saved: true, applied: false, restart_required: true, applies: 'hot-reload-pending',
+    });
+    expect(runtime.model).toBe('gpt-4o-mini');
+  });
+
+  it('is_default on create selects and validates; broken default source update is blocked', async () => {
+    const rootDir = await makeRoot(twoProviderSeed());
+    const { deps, runtime } = runtimeDeps(rootDir, { publishSwitches: true });
+    const created = await call(deps, 'POST', '/api/v1/providers', {
+      body: {
+        config: { id: 'deepseek/deepseek-reasoner', model: 'deepseek-reasoner', provider_source_id: 'deepseek', enable: true },
+        is_default: true,
+      },
+    });
+    expect(created['provider']).toMatchObject({ is_default: true });
+    expect(created['effective']).toMatchObject({ applied: true, model: 'deepseek-reasoner' });
+    expect(runtime.model).toBe('deepseek-reasoner');
+    // Rewriting the default source key to an unset env must not reach disk.
+    await expect(
+      call(deps, 'PUT', '/api/v1/provider-sources/by-id', {
+        body: { source_id: 'deepseek', config: { id: 'deepseek', api_base: 'https://api.deepseek.com/v1', key: ['${MISSING_KEY}'], enable: true } },
+      }),
+    ).rejects.toMatchObject({ status: 422, message: expect.stringContaining('nothing saved') });
+    const onDisk = await readConfig(rootDir);
+    const source = (onDisk['provider_sources'] as Row[]).find((entry) => entry['id'] === 'deepseek');
+    expect(source?.['key']).toEqual(['${TEST_AI_KEY}']);
+    expect(runtime.model).toBe('deepseek-reasoner');
+  });
+
+  it('non-chat types report runtime support truthfully; stt probes, tts/decision degraded', async () => {
+    const seed = twoProviderSeed();
+    (seed['provider'] as Row[]).push(
+      { id: 'tts/voice', enable: true, provider_source_id: 'openai', model: 'tts-1', provider_type: 'text_to_speech' },
+      { id: 'decide/one', enable: true, provider_source_id: 'openai', model: 'decide-1', provider_type: 'decision' },
+      { id: 'rerank/bge', enable: true, provider_source_id: 'deepseek', model: 'bge', provider_type: 'rerank' },
+    );
+    const rootDir = await makeRoot(seed);
+    const { fetchImpl } = fakeFetch(() => ({ status: 200, json: { data: [] } }));
+    const deps = makeDeps(rootDir, { fetchImpl });
+    const list = await call(deps, 'GET', '/api/v1/providers');
+    const byId = new Map((list['providers'] as Row[]).map((entry) => [entry['id'], entry]));
+    expect(byId.get('whisper/whisper-1')).toMatchObject({ runtime_support: 'runtime' });
+    expect(String(byId.get('whisper/whisper-1')?.['runtime_support_detail'])).toContain('transcriptions');
+    expect(byId.get('rerank/bge')).toMatchObject({ runtime_support: 'runtime' });
+    expect(byId.get('tts/voice')).toMatchObject({ runtime_support: 'stored-only' });
+    expect(String(byId.get('tts/voice')?.['runtime_support_detail'])).toContain('Stored-only');
+    expect(byId.get('decide/one')).toMatchObject({ runtime_support: 'stored-only' });
+
+    const sttProbe = await call(deps, 'POST', '/api/v1/providers/test', { body: { provider_id: 'whisper/whisper-1' } });
+    expect(sttProbe).toMatchObject({ status: 'ok' });
+    const ttsProbe = await call(deps, 'POST', '/api/v1/providers/test', { body: { provider_id: 'tts/voice' } });
+    expect(ttsProbe).toMatchObject({ status: 'error', runtime_support: 'stored-only' });
+    expect(String(ttsProbe['error'])).toContain('stored-only');
   });
 });

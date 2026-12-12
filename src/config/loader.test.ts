@@ -652,4 +652,19 @@ describe('data/config.json projection', () => {
     expect(warning?.msg).toContain('${ENV_NAME}');
     expect(await readFile(path.join(rootDir, 'data', 'config.json'), 'utf8')).toBe(original);
   });
+
+  it('ignores a non-chat provider selected as default instead of projecting it as chat', async () => {
+    await writeGlobal('ai:\n  model: global-model\n');
+    await writeBot('main.yaml', 'name: Main\n');
+    await writeDataConfig({
+      provider_sources: [{ id: 'vendor', enable: true, api_base: 'https://vendor.example/v1', key: ['historical-plaintext-key'] }],
+      provider: [{ id: 'vendor/whisper', enable: true, provider_source_id: 'vendor', model: 'whisper-1', provider_type: 'speech_to_text' }],
+      provider_settings: { default_provider_id: 'vendor/whisper' },
+    });
+    const { logger, entries } = capturingLogger();
+    const bot = (await new ConfigLoader({ rootDir, logger }).load()).bots[0]!;
+    expect(bot.ai.model).toBe('global-model');
+    const warning = entries.find((entry) => entry.level === 'warn' && entry.msg?.includes('not a chat_completion'));
+    expect(warning).toBeDefined();
+  });
 });

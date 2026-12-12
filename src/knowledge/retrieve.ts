@@ -50,6 +50,15 @@ export interface KnowledgeSearchStore {
   }): Promise<KnowledgePage<KnowledgeHit>>;
 }
 
+/** Optional reranker (configured rerank provider); see ai/rerank.ts. */
+export interface KnowledgeReranker {
+  rerank(input: {
+    query: string;
+    documents: string[];
+    topK: number;
+  }): Promise<Array<{ index: number; score: number }>>;
+}
+
 export interface KnowledgeRetrieveOptions {
   /** Current bot id; `bot` bindings must match it exactly. */
   botId: string;
@@ -66,12 +75,22 @@ export interface KnowledgeRetrieveOptions {
   maxChars: number;
   /** Overall wall-clock budget; exceeding it rejects (caller degrades). */
   timeoutMs: number;
+  /**
+   * Optional reranker: when set and more than one candidate chunk was
+   * retrieved, candidates are reordered by rerank score before the topK
+   * cut. A rerank failure keeps the keyword order and reports through
+   * onRerankError — retrieval itself never fails because of reranking.
+   */
+  reranker?: KnowledgeReranker;
+  onRerankError?: (error: unknown) => void;
 }
 
 /** Store `list` pagination caps a page at 200; bases past that are ignored. */
 export const MAX_BASES_SCANNED = 200;
 /** Bound bases searched per message, in `list` order (most recently updated first). */
 export const MAX_BOUND_BASES = 10;
+/** Candidate pool cap when a reranker reorders hits before the topK cut. */
+const MAX_RERANK_CANDIDATES = 30;
 
 const HEADER =
   '[知识库检索结果]\n' +
@@ -181,8 +200,13 @@ async function retrieve(
     .slice(0, MAX_BOUND_BASES);
   if (bound.length === 0) return undefined;
 
+  // With a reranker, fetch a wider candidate pool per base so reranking
+  // has something to reorder before the topK cut.
+  const searchLimit = options.reranker
+    ? Math.max(topK, Math.min(MAX_RERANK_CANDIDATES, topK * 3))
+    : topK;
   const searchResults = await Promise.allSettled(
-    bound.map((base) => store.search({ baseId: base.id, query: searchQuery, offset: 0, limit: topK })),
+    bound.map((base) => store.search({ baseId: base.id, query: searchQuery, offset: 0, limit: searchLimit })),
   );
   const hits: RankedHit[] = [];
   const seenText = new Set<string>();
@@ -206,7 +230,42 @@ async function retrieve(
       a.documentId.localeCompare(b.documentId) ||
       a.index - b.index,
   );
-  return renderBlock(hits.slice(0, topK), maxChars);
+  const ranked = await rerankHits(hits, options, topK);
+  return renderBlock(ranked.slice(0, topK), maxChars);
+}
+
+async function rerankHits(
+  hits: RankedHit[],
+  options: KnowledgeRetrieveOptions,
+  topK: number,
+): Promise<RankedHit[]> {
+  const reranker = options.reranker;
+  if (!reranker || hits.length < 2) return hits;
+  const candidates = hits.slice(0, Math.max(topK, Math.min(MAX_RERANK_CANDIDATES, topK * 3)));
+  try {
+    const order = await reranker.rerank({
+      query: options.query,
+      documents: candidates.map((hit) => hit.text),
+      topK: candidates.length,
+    });
+    const seen = new Set<number>();
+    const reordered: RankedHit[] = [];
+    for (const item of [...order].sort((a, b) => b.score - a.score)) {
+      if (!Number.isInteger(item.index) || item.index < 0 || item.index >= candidates.length) continue;
+      if (seen.has(item.index)) continue;
+      seen.add(item.index);
+      reordered.push(candidates[item.index]!);
+    }
+    if (reordered.length === 0) return hits;
+    // Candidates the reranker did not rank keep their keyword order after.
+    candidates.forEach((hit, index) => {
+      if (!seen.has(index)) reordered.push(hit);
+    });
+    return [...reordered, ...hits.slice(candidates.length)];
+  } catch (error) {
+    options.onRerankError?.(error);
+    return hits;
+  }
 }
 
 /**

@@ -5,11 +5,16 @@
  * - Canonical store 是 `<DATA_DIR>/config.json` 的 AstrBot 形状
  *   （`provider[]` / `provider_sources[]` / `provider_settings.default_provider_id`），
  *   因为现有 ConfigLoader 真读它：`#loadDataConfigOverrides` 把 default provider
- *   投影进每个 bot 的 `ai` 配置，hot-reload 也监听该文件
- *   （src/core/hot-reload.ts），变更后 reload 并重启配置变化的 bot。
- *   因此写操作落盘即走「文件 → hot-reload → loader 投影 → bot 重启」生效；
- *   非 default 的 provider/source 是存储态，选中为 default 后才影响运行时，
- *   响应里的 `effective` 字段会明确区分这两种情况。
+ *   投影进每个 bot 的 `ai` 配置。选中入口：`PUT /api/v1/providers/default`
+ *   （或 create/update provider 时带 `is_default: true`）。热生效链：
+ *   落盘 → config publication 激活（同步 loader.reload + 重启配置变化的 bot）
+ *   或文件 hot-reload（默认 watch 路径含 data/config.json，debounce 后同路）。
+ *   切换前先按 loader 口径校验新 default（chat 类型/启用/source/api_base/
+ *   key env 已解析，env 层与 loader 一致含 DATA_DIR/.env*）：校验不过 422
+ *   且不落盘，旧 provider 继续工作，绝不半切换。响应 `effective` 区分
+ *   saved / applied / restart_required：applied 只在运行时 bot 配置的
+ *   model 已实测切到新 default 时为 true，验证窗口内没切到就如实报
+ *   hot-reload-pending，禁止假 applied。
  * - 同时（若 deps 提供）向 config publication 发布一版快照（scope `providers`），
  *   做 CAS/审计/activation receipt；publication 的 onActivated 也会触发 reload。
  *   publication payload 本身不被 loader 消费，所以它不是生效的唯一路径，
@@ -23,8 +28,10 @@
  * 落盘统一成 `${ENV_NAME}`），明文 key 一律 400 拒绝，绝不写入配置/日志/响应。
  * 历史文件里已有的明文 key 读时脱敏为哨兵值，回写时哨兵/空表示保留原值；
  * probe/models/embedding 内部解析 env 占位后真调用，密钥不离开本模块。
- * 注意：loader 目前把 config.json 的 key 当字面值用，尚未解析 `${ENV}`；
- * 占位 key 的运行时投影需要 config 域在 loader 补 env 解析（见交付报告）。
+ * 非 chat 类型处置（runtime_support / runtime_support_detail 明示）：
+ * stt 真接 POST /api/v1/chat/transcriptions，rerank 真接 knowledge
+ * retrieve 可选重排；tts（无交付面）/ decision（无调用点与协议）/
+ * embedding（只有 dimension probe）为 stored-only 并写明卡点。
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -36,6 +43,14 @@ import { registries } from '../../../core/registries.js';
 import { registerBuiltinProviders } from '../../../ai/index.js';
 import { AIConfigSchema } from '../../../config/schema.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
+import {
+  PROVIDER_RUNTIME_SUPPORT,
+  ProviderSelectionError,
+  loadProviderEnv,
+  storeFromRoot,
+  validateDefaultProjection,
+  type ConfiguredProvidersStore,
+} from '../../../ai/configured-providers.js';
 
 /** 响应中代替历史明文密钥的哨兵；回写时表示「保留原值」。 */
 export const REDACTED_KEY = '__MOHO_KEY_REDACTED__';
@@ -73,8 +88,14 @@ const LEGACY_TYPE_TO_PROVIDER_TYPE: Record<string, string> = {
   openai_decision: 'decision',
   system_one_decision: 'decision',
 };
-/** 运行时真正消费的 provider_type；其余只存储、probe 给明确 degraded。 */
-const RUNTIME_PROVIDER_TYPES = new Set(['chat_completion', 'embedding']);
+/** 有真运行时消费方的 provider_type（见 PROVIDER_RUNTIME_SUPPORT 明细）。 */
+const RUNTIME_PROVIDER_TYPES = new Set(
+  Object.entries(PROVIDER_RUNTIME_SUPPORT)
+    .filter(([, info]) => info.support === 'runtime')
+    .map(([type]) => type),
+);
+/** probe 能真调用 /models 的类型；tts/decision/embedding 走各自处置。 */
+const PROBEABLE_PROVIDER_TYPES = new Set(['chat_completion', 'speech_to_text', 'rerank', 'embedding']);
 
 type JsonRecord = Record<string, unknown>;
 
@@ -105,6 +126,12 @@ export interface ProvidersDomainDeps {
   logger?: { info?: (...args: unknown[]) => void; warn?: (...args: unknown[]) => void };
   probeTimeoutMs?: number;
   embeddingTimeoutMs?: number;
+  /**
+   * How long a default-touching write waits to verify the runtime actually
+   * switched (bot config model == new default model) before reporting
+   * applied:false / hot-reload-pending. Default 1200ms; 0 = check once.
+   */
+  applyVerifyTimeoutMs?: number;
 }
 
 interface ResolvedDeps extends ProvidersDomainDeps {
@@ -153,6 +180,8 @@ function resolveDeps(rawDeps: unknown): ResolvedDeps {
     logger: (domain['logger'] ?? opts['logger']) as ProvidersDomainDeps['logger'],
     probeTimeoutMs: typeof domain['probeTimeoutMs'] === 'number' ? domain['probeTimeoutMs'] : undefined,
     embeddingTimeoutMs: typeof domain['embeddingTimeoutMs'] === 'number' ? domain['embeddingTimeoutMs'] : undefined,
+    applyVerifyTimeoutMs:
+      typeof domain['applyVerifyTimeoutMs'] === 'number' ? domain['applyVerifyTimeoutMs'] : undefined,
   };
 }
 
@@ -352,13 +381,23 @@ function restoreRedactedSecrets(next: unknown, previous: unknown): unknown {
   return out;
 }
 
-function resolveSecret(value: unknown, deps: ResolvedDeps): string {
+function resolveSecret(
+  value: unknown,
+  deps: ResolvedDeps,
+  env: Record<string, string | undefined> = deps.env,
+): string {
   const first = Array.isArray(value) ? value.find((v) => typeof v === 'string' && v.trim() !== '') : value;
   if (typeof first !== 'string' || first.trim() === '' || first.trim() === REDACTED_KEY) return '';
   const trimmed = first.trim();
   const placeholder = ENV_PLACEHOLDER_RE.exec(trimmed) ?? ENV_REF_RE.exec(trimmed);
-  if (placeholder) return deps.env[placeholder[1]!] ?? '';
+  if (placeholder) return env[placeholder[1]!] ?? '';
   return trimmed; // 历史明文 key：仅内部使用，永不回显
+}
+
+/** Env layers merged like ConfigLoader, so probe/selection match reload. */
+async function layeredEnv(deps: ResolvedDeps): Promise<Record<string, string | undefined>> {
+  const dataDir = deps.dataDir ?? resolveDataDir({ rootDir: deps.rootDir });
+  return loadProviderEnv(deps.rootDir, dataDir, deps.env);
 }
 
 function keyEnvName(value: unknown): string | undefined {
@@ -435,6 +474,7 @@ function sourceView(entry: JsonRecord): JsonRecord {
   if (envName) view['key_env'] = envName;
   view['capability'] = PROVIDER_TYPE_TO_CAPABILITY[providerType] ?? 'chat';
   view['runtime_support'] = RUNTIME_PROVIDER_TYPES.has(providerType) ? 'runtime' : 'stored-only';
+  view['runtime_support_detail'] = PROVIDER_RUNTIME_SUPPORT[providerType]?.detail ?? 'unknown provider_type';
   return view;
 }
 function resolveSecretPresence(value: unknown): boolean {
@@ -459,6 +499,7 @@ function providerView(entry: JsonRecord, store: ProviderStore): JsonRecord {
   view['capability'] = PROVIDER_TYPE_TO_CAPABILITY[providerType] ?? 'chat';
   view['is_default'] = defaultProviderId(store) === entry['id'];
   view['runtime_support'] = RUNTIME_PROVIDER_TYPES.has(providerType) ? 'runtime' : 'stored-only';
+  view['runtime_support_detail'] = PROVIDER_RUNTIME_SUPPORT[providerType]?.detail ?? 'unknown provider_type';
   return view;
 }
 
@@ -627,25 +668,101 @@ interface MutationResult {
   effective: JsonRecord;
 }
 
-function effectiveInfo(store: ProviderStore, touchedProviderId?: string, touchedSourceId?: string): JsonRecord {
+/**
+ * Build the shared configured-providers view over the in-memory store,
+ * with env layers merged exactly like ConfigLoader (DATA_DIR/.env* under
+ * the process-env overlay) so pre-save validation matches what the
+ * loader will actually resolve at reload time.
+ */
+async function configuredStore(deps: ResolvedDeps, store: ProviderStore): Promise<ConfiguredProvidersStore> {
+  const dataDir = deps.dataDir ?? resolveDataDir({ rootDir: deps.rootDir });
+  const env = await loadProviderEnv(deps.rootDir, dataDir, deps.env);
+  return storeFromRoot(
+    { ...store.root, provider: store.providers, provider_sources: store.sources, provider_settings: store.settings },
+    store.existed,
+    env,
+    deps.rootDir,
+    dataDir,
+  );
+}
+
+interface EffectiveOptions {
+  touchesDefault: boolean;
+  /** Model the runtime must show once the new default projection lands. */
+  expectedModel?: string;
+  /** Default was cleared/disabled: runtime falls back to bot/env config. */
+  defaultClearedOrDisabled: boolean;
+  publication: JsonRecord;
+}
+
+/**
+ * Truthful saved/applied/restart_required reporting. `applied` is only
+ * true when the live bot config (providerControl projection of the
+ * runtime config) actually shows the new default model within the
+ * verification window; publication activation is synchronous, file
+ * hot-reload is debounced, so we poll briefly instead of guessing.
+ */
+async function effectiveInfo(
+  deps: ResolvedDeps,
+  store: ProviderStore,
+  opts: EffectiveOptions,
+): Promise<JsonRecord> {
   const defaultId = defaultProviderId(store);
-  const defaultProvider = defaultId ? store.providers.find((p) => p['id'] === defaultId) : undefined;
-  const touchesDefault =
-    (touchedProviderId !== undefined && touchedProviderId === defaultId) ||
-    (touchedSourceId !== undefined && defaultProvider?.['provider_source_id'] === touchedSourceId);
-  if (touchesDefault) {
+  if (!opts.touchesDefault) {
     return {
-      applies: 'hot-reload',
+      saved: true,
+      applied: false,
+      restart_required: false,
+      applies: 'on-selection',
       detail:
-        '<DATA_DIR>/config.json is watched by hot-reload; the loader re-projects the default provider into every bot and restarts bots whose ai config changed (also triggered by config publication activation).',
+        'Stored in <DATA_DIR>/config.json. Chat entries take effect when selected as default (PUT /api/v1/providers/default or is_default on create/update) via publication activation / hot-reload projection, or per webchat run via selected_provider; speech_to_text entries are used by POST /api/v1/chat/transcriptions and rerank entries by knowledge retrieval (resolved fresh, no restart); stored-only types are never called (see runtime_support_detail).',
       default_provider_id: defaultId ?? null,
     };
   }
+  if (opts.defaultClearedOrDisabled || !opts.expectedModel) {
+    return {
+      saved: true,
+      applied: false,
+      restart_required: false,
+      applies: 'hot-reload-pending',
+      detail:
+        'Default provider cleared or disabled; the loader drops the config.json projection on the next publication activation / hot-reload and bots fall back to their bot/env ai config. Not verified as applied yet.',
+      default_provider_id: defaultId ?? null,
+    };
+  }
+  const timeoutMs = deps.applyVerifyTimeoutMs ?? 1200;
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  for (;;) {
+    const rows = botRows(deps);
+    if (rows.length > 0 && rows.every((row) => row.model === opts.expectedModel)) {
+      return {
+        saved: true,
+        applied: true,
+        restart_required: false,
+        applies: 'hot-reload',
+        detail: `Verified: runtime bot config now uses model "${opts.expectedModel}" from default provider "${defaultId}"; the next AI call uses it without a process restart (changed bots were restarted in-process).`,
+        default_provider_id: defaultId ?? null,
+        model: opts.expectedModel,
+      };
+    }
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const publicationOk = opts.publication['ok'] === true;
   return {
-    applies: 'on-selection',
-    detail:
-      'Stored in <DATA_DIR>/config.json. The runtime currently uses provider_settings.default_provider_id; this entry takes effect when selected as default (or referenced by a bot/task route), then via the same hot-reload projection.',
+    saved: true,
+    applied: false,
+    // Publication activation runs synchronously inside publish; if the
+    // runtime still shows the old model afterwards, the reload failed or
+    // no bot picked it up and a restart is the honest next step. Without
+    // publication the file watcher may simply not have fired yet.
+    restart_required: publicationOk,
+    applies: 'hot-reload-pending',
+    detail: publicationOk
+      ? `Saved and published, but the runtime bot config did not switch to model "${opts.expectedModel}" within ${timeoutMs}ms; the previous provider keeps serving. Check reload logs, or restart to apply.`
+      : `Saved to <DATA_DIR>/config.json; config publication is unavailable, so application depends on the file hot-reload watcher (default paths include data/config.json). The runtime had not switched to model "${opts.expectedModel}" within ${timeoutMs}ms; if hot reload is disabled, a restart is required.`,
     default_provider_id: defaultId ?? null,
+    model: opts.expectedModel,
   };
 }
 
@@ -702,7 +819,7 @@ async function publishSnapshot(
   return { ok: false, scope: 'providers', reason: 'publication conflict; file write stands' };
 }
 
-/** 串行化：load → mutate → save → publish。mutate 返回响应 data（不含 publication/effective）。 */
+/** 串行化：load → mutate → 校验新 default → save → publish → 实测 applied。 */
 async function mutate(
   ctx: V1Context,
   touched: (store: ProviderStore) => { providerId?: string; sourceId?: string },
@@ -711,12 +828,55 @@ async function mutate(
   const deps = resolveDeps(ctx.deps);
   return serializeWrite(configFile(deps), async () => {
     const store = await loadStore(deps);
+    const beforeDefaultId = defaultProviderId(store);
+    const beforeDefault = beforeDefaultId
+      ? store.providers.find((p) => p['id'] === beforeDefaultId)
+      : undefined;
     const data = fn(store, deps);
+    const afterDefaultId = defaultProviderId(store);
+    const afterDefault = afterDefaultId
+      ? store.providers.find((p) => p['id'] === afterDefaultId)
+      : undefined;
+    const t = touched(store);
+    const touchesDefault =
+      afterDefaultId !== beforeDefaultId ||
+      (t.providerId !== undefined && (t.providerId === afterDefaultId || t.providerId === beforeDefaultId)) ||
+      (t.sourceId !== undefined &&
+        (afterDefault?.['provider_source_id'] === t.sourceId ||
+          beforeDefault?.['provider_source_id'] === t.sourceId));
+    const defaultClearedOrDisabled =
+      touchesDefault && (!afterDefaultId || !afterDefault || afterDefault['enable'] === false);
+    let expectedModel: string | undefined;
+    if (touchesDefault && afterDefaultId && afterDefault && afterDefault['enable'] !== false) {
+      // No half-switch: validate the exact projection the loader would
+      // apply BEFORE anything reaches disk. On failure the file is
+      // untouched and the previously running provider keeps serving.
+      try {
+        const endpoint = validateDefaultProjection(await configuredStore(deps, store));
+        expectedModel = endpoint.model;
+      } catch (error) {
+        if (error instanceof ProviderSelectionError) {
+          throw new HttpError(
+            422,
+            `default provider switch rejected, nothing saved (previous provider keeps running): ${error.message}`,
+          );
+        }
+        throw error;
+      }
+    }
     await saveStore(deps, store);
     const publication = await publishSnapshot(deps, store, principalId(ctx));
-    const t = touched(store);
-    const result: MutationResult = { publication, effective: effectiveInfo(store, t.providerId, t.sourceId) };
-    deps.logger?.info?.({ publication_ok: publication['ok'] }, 'providers domain mutation persisted to config.json');
+    const effective = await effectiveInfo(deps, store, {
+      touchesDefault,
+      expectedModel,
+      defaultClearedOrDisabled,
+      publication,
+    });
+    const result: MutationResult = { publication, effective };
+    deps.logger?.info?.(
+      { publication_ok: publication['ok'], applied: effective['applied'] },
+      'providers domain mutation persisted to config.json',
+    );
     return { ...data, ...result };
   });
 }
@@ -837,7 +997,13 @@ interface ResolvedEndpoint {
   providerType: string;
 }
 
-function endpointForProvider(deps: ResolvedDeps, store: ProviderStore, providerId: string, override?: JsonRecord): ResolvedEndpoint {
+function endpointForProvider(
+  deps: ResolvedDeps,
+  store: ProviderStore,
+  providerId: string,
+  override?: JsonRecord,
+  env: Record<string, string | undefined> = deps.env,
+): ResolvedEndpoint {
   const entry = store.providers.find((p) => p['id'] === providerId);
   const merged: JsonRecord = { ...(entry ?? {}), ...(override ? (sanitizeSecrets(override, 'provider_config') as JsonRecord) : {}) };
   if (!entry && !override) throw new HttpError(404, `provider not found: ${providerId}`);
@@ -851,7 +1017,7 @@ function endpointForProvider(deps: ResolvedDeps, store: ProviderStore, providerI
   const keyValue = merged['key'] ?? merged['api_key'] ?? merged['apiKey'] ?? source?.['key'];
   return {
     apiBase,
-    apiKey: resolveSecret(keyValue, deps),
+    apiKey: resolveSecret(keyValue, deps, env),
     keyEnv: keyEnvName(keyValue),
     model: asString(merged['model']) ?? asString(merged['embedding_model']) ?? '',
     providerType: providerTypeOf(merged['provider_type'] || merged['type'] ? merged : (source ?? merged)),
@@ -985,7 +1151,7 @@ async function handleSourceModels(ctx: V1Context, sourceId: string | undefined):
     throw new HttpError(404, `provider source not found: ${sourceId}`);
   }
   const apiBase = validateApiBase(entry['api_base']);
-  const apiKey = resolveSecret(entry['key'], deps);
+  const apiKey = resolveSecret(entry['key'], deps, await layeredEnv(deps));
   const { status, json } = await fetchWithTimeout(
     deps,
     `${apiBase}/models`,
@@ -1057,12 +1223,17 @@ async function handleTestProvider(ctx: V1Context, providerId: string | undefined
   const model = asString(view['model']) ?? null;
   const type = asString(view['type']) ?? null;
   const providerType = asString(view['provider_type']) ?? '';
-  if (!RUNTIME_PROVIDER_TYPES.has(providerType)) {
-    return result('error', `degraded: MohoBot has no runtime probe for provider_type "${providerType}" (stored-only)`, model, type);
+  if (!PROBEABLE_PROVIDER_TYPES.has(providerType)) {
+    const detail = PROVIDER_RUNTIME_SUPPORT[providerType]?.detail ?? 'stored-only';
+    return {
+      ...result('error', `degraded: provider_type "${providerType}" is stored-only and has no runtime probe. ${detail}`, model, type),
+      runtime_support: 'stored-only',
+      runtime_support_detail: detail,
+    };
   }
   let endpoint: ResolvedEndpoint;
   try {
-    endpoint = endpointForProvider(deps, store, providerId);
+    endpoint = endpointForProvider(deps, store, providerId, undefined, await layeredEnv(deps));
   } catch (error) {
     if (error instanceof HttpError) return result('error', error.message, model, type);
     throw error;
@@ -1103,7 +1274,7 @@ async function handleEmbeddingDimension(ctx: V1Context, providerId: string | und
     }
     throw new HttpError(404, `provider not found: ${id}`);
   }
-  const endpoint = endpointForProvider(deps, store, id, override);
+  const endpoint = endpointForProvider(deps, store, id, override, await layeredEnv(deps));
   if (endpoint.providerType === 'speech_to_text' || endpoint.providerType === 'text_to_speech' || endpoint.providerType === 'rerank') {
     throw new HttpError(422, `degraded: provider_type "${endpoint.providerType}" has no embedding dimension`);
   }
@@ -1132,9 +1303,25 @@ async function handleEmbeddingDimension(ctx: V1Context, providerId: string | und
 
 /* ------------------------------------------------------------- write ops */
 
+/** Extract is_default/default selection flag; never persisted on the entry. */
+function takeDefaultFlag(body: JsonRecord, config: JsonRecord): boolean | undefined {
+  const raw = body['is_default'] ?? body['default'] ?? config['is_default'] ?? config['default'];
+  delete config['is_default'];
+  delete config['default'];
+  return typeof raw === 'boolean' ? raw : undefined;
+}
+
+function applyDefaultFlag(store: ProviderStore, entryId: string, flag: boolean | undefined): void {
+  if (flag === true) store.settings['default_provider_id'] = entryId;
+  else if (flag === false && defaultProviderId(store) === entryId) {
+    delete store.settings['default_provider_id'];
+  }
+}
+
 function createProvider(ctx: V1Context, fallbackSourceId?: string): Promise<JsonRecord> {
   const body = bodyRecord(ctx);
   const config = providerConfigFromBody(body);
+  const defaultFlag = takeDefaultFlag(body, config);
   const sourceId = fallbackSourceId ?? asString(body['source_id']);
   let createdId: string | undefined;
   return mutate(
@@ -1147,6 +1334,7 @@ function createProvider(ctx: V1Context, fallbackSourceId?: string): Promise<Json
       }
       store.providers.push(entry);
       createdId = entry['id'] as string;
+      applyDefaultFlag(store, createdId, defaultFlag);
       return { provider: providerView(entry, store) };
     },
   );
@@ -1157,6 +1345,7 @@ function updateProvider(ctx: V1Context, providerId: string | undefined): Promise
   const id = providerId ?? asString(body['provider_id']) ?? asString(body['id']);
   if (!id) throw new HttpError(400, 'provider_id required');
   const config = providerConfigFromBody(body);
+  const defaultFlag = takeDefaultFlag(body, config);
   let finalId = id;
   return mutate(
     ctx,
@@ -1170,6 +1359,7 @@ function updateProvider(ctx: V1Context, providerId: string | undefined): Promise
         const entry = normalizeProviderEntry({ model: row.model, ...config, id }, store);
         store.providers.push(entry);
         finalId = entry['id'] as string;
+        applyDefaultFlag(store, finalId, defaultFlag);
         return { provider: providerView(entry, store), materialized_from: 'bot-config' };
       }
       const previous = store.providers[index]!;
@@ -1183,6 +1373,7 @@ function updateProvider(ctx: V1Context, providerId: string | undefined): Promise
       if (entry['id'] !== id && defaultProviderId(store) === id) {
         store.settings['default_provider_id'] = entry['id'];
       }
+      applyDefaultFlag(store, finalId, defaultFlag);
       return { provider: providerView(entry, store) };
     },
   );
@@ -1241,6 +1432,42 @@ function setProviderEnabled(ctx: V1Context, providerId: string | undefined): Pro
       }
       entry['enable'] = enabled;
       return { provider: providerView(entry, store) };
+    },
+  );
+}
+
+/**
+ * Select (or clear, with provider_id: null) the default chat provider.
+ * Validation + applied verification happen in mutate(): a broken switch
+ * is rejected before saving and the previous provider keeps serving.
+ */
+function setDefaultProvider(ctx: V1Context): Promise<JsonRecord> {
+  const body = bodyRecord(ctx);
+  const raw = body['provider_id'] ?? body['id'] ?? body['default_provider_id'];
+  const id = asString(raw);
+  if (raw !== null && raw !== '' && !id) {
+    throw new HttpError(400, 'provider_id (string, or null to clear the default) required');
+  }
+  return mutate(
+    ctx,
+    () => ({ providerId: id }),
+    (store, deps) => {
+      if (!id) {
+        delete store.settings['default_provider_id'];
+        return { provider: null, default_provider_id: null };
+      }
+      const entry = store.providers.find((p) => p['id'] === id);
+      if (!entry) {
+        if (botRows(deps).some((r) => r.botId === id)) {
+          throw new HttpError(
+            422,
+            `provider ${id} is projected from bot config and cannot be selected as default here; create a managed provider (source + model + env-placeholder key) first, then select it`,
+          );
+        }
+        throw new HttpError(404, `provider not found: ${id}`);
+      }
+      store.settings['default_provider_id'] = id;
+      return { provider: providerView(entry, store), default_provider_id: id };
     },
   );
 }
@@ -1377,6 +1604,10 @@ export const routes: V1Route[] = [
   defineRoute({
     ...base, ...write, method: 'PATCH', path: '/api/v1/providers/enabled', action: 'v1.providers.set-enabled',
     handler: (ctx) => setProviderEnabled(ctx, undefined),
+  }),
+  defineRoute({
+    ...base, ...write, method: 'PUT', path: '/api/v1/providers/default', action: 'v1.providers.set-default',
+    handler: (ctx) => setDefaultProvider(ctx),
   }),
   defineRoute({
     ...base, ...probe, method: 'POST', path: '/api/v1/providers/test', action: 'v1.providers.test',

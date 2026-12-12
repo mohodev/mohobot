@@ -11,7 +11,7 @@ import type { EmotionBridge, PersonaAbBridge, SongBridge } from './bridges.js';
 import type { WorldStore } from '../admin/world.js';
 import { markUntrusted, formatUntrustedData } from '../security/untrusted-data.js';
 import { buildContextAnchor, buildHistorySummaryBlock } from './context-prompts.js';
-import { retrieveKnowledgeContext, type KnowledgeSearchStore } from '../knowledge/retrieve.js';
+import { retrieveKnowledgeContext, type KnowledgeReranker, type KnowledgeSearchStore } from '../knowledge/retrieve.js';
 
 export interface ConversationContextDeps {
   config: ResolvedBotConfig;
@@ -28,6 +28,8 @@ export interface ConversationContextDeps {
    * `config.knowledge.enabled`; omitted or disabled = no retrieval at all.
    */
   knowledge?: KnowledgeSearchStore;
+  /** Optional configured rerank provider for knowledge retrieval. */
+  knowledgeReranker?: KnowledgeReranker;
   plugins?: Pick<PluginManager, 'runBeforeAI'>;
 }
 
@@ -176,6 +178,12 @@ export async function buildConversationContext(
         topK: cfg.knowledge.topK,
         maxChars: cfg.knowledge.maxChars,
         timeoutMs: cfg.knowledge.timeoutMs,
+        reranker: deps.knowledgeReranker,
+        onRerankError: (error) =>
+          log.warn(
+            { err: error instanceof Error ? error.message : String(error) },
+            'knowledge rerank failed; keeping keyword order',
+          ),
       });
     } catch (error) {
       log.warn({ err: error instanceof Error ? error.message : String(error) }, 'knowledge retrieval failed; continuing without it');

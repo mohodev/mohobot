@@ -22,6 +22,13 @@
  * Still degraded (explicit 501, never fake success): chat websockets
  * and project workspace files; see the route comments for the exact
  * blockers. debug-chat.ts bypasses the pipeline and is not used here.
+ * Audio transcription is real: POST /chat/transcriptions resolves the
+ * requested (or first enabled) speech_to_text provider from
+ * <DATA_DIR>/config.json and calls {api_base}/audio/transcriptions;
+ * no usable STT provider is an explicit 422, never fake text.
+ * Still degraded (explicit 501, never fake success): chat websockets,
+ * project workspace files, chat configs (unless deps.chatConfigs is
+ * wired). debug-chat.ts bypasses the pipeline and is not used here.
  *
  * Ownership: sessions/projects/threads are scoped to the authenticated
  * principal (creator). Without a principal (local/dev wiring) the creator
@@ -40,6 +47,9 @@ import {
   activeRunsForSession, regenerateChatMessage, resumeChatRun, sendChatMessage,
   sendThreadMessage, stopChatSession,
 } from './chat-runs.js';
+import {
+  ProviderSelectionError, loadConfiguredProviders, resolveCapabilityEndpoint,
+} from '../../../ai/configured-providers.js';
 
 export type { ChatDeps } from './chat-store.js';
 
@@ -396,171 +406,95 @@ async function deleteThread(ctx: V1Context): Promise<Result> {
 const RUNS_PENDING =
   'chat websockets are not available yet; use the SSE chat runs (POST /api/v1/chat)';
 
+interface TranscriptionFile {
+  name?: string;
+  field?: string;
+  filename?: string;
+  contentType?: string;
+  data?: Buffer;
+}
+
+const MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024;
+
+/**
+ * POST /api/v1/chat/transcriptions (multipart: file + provider_id).
+ * Real upstream call to the configured speech_to_text provider; the
+ * frontend consumer reads data.text. Errors are explicit: 400 no file,
+ * 413 too large, 422 no usable STT provider (incl. unset key env),
+ * 502 upstream failure. The API key never leaves this handler.
+ */
+async function transcribeAudio(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const body = bodyOf(ctx);
+  const fields = (body['fields'] && typeof body['fields'] === 'object'
+    ? body['fields']
+    : {}) as Rec;
+  const files = (Array.isArray(body['files']) ? body['files'] : []) as TranscriptionFile[];
+  const file = files.find((f) => (f.field ?? f.name) === 'file') ?? files[0];
+  if (!file || !file.data || file.data.length === 0) {
+    return err(400, 'audio file is required (multipart field "file")');
+  }
+  if (file.data.length > MAX_TRANSCRIPTION_BYTES) {
+    return err(413, `audio file exceeds ${MAX_TRANSCRIPTION_BYTES} bytes`);
+  }
+  const providerId = str(fields['provider_id']) || str(body['provider_id']) || undefined;
+  const rootDir = deps.rootDir ?? deps.opts?.rootDir ?? process.cwd();
+  const dataDir = deps.dataDir ?? deps.opts?.dataDir;
+  let endpoint;
+  try {
+    const store = await loadConfiguredProviders({
+      rootDir,
+      dataDir,
+      env: deps.env ?? deps.opts?.env,
+    });
+    endpoint = resolveCapabilityEndpoint(store, 'speech_to_text', providerId);
+  } catch (error) {
+    if (error instanceof ProviderSelectionError) return err(422, error.message);
+    throw error;
+  }
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([new Uint8Array(file.data)], { type: file.contentType || 'application/octet-stream' }),
+    file.filename || 'audio.webm',
+  );
+  form.append('model', endpoint.model);
+  const fetchImpl = deps.fetchImpl ?? deps.opts?.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), endpoint.timeoutMs ?? 60_000);
+  try {
+    const response = await fetchImpl(`${endpoint.apiBase}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${endpoint.apiKey}` },
+      body: form,
+      signal: controller.signal,
+    });
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      json = undefined;
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return err(502, `transcription upstream failed: HTTP ${response.status} from ${endpoint.apiBase}/audio/transcriptions`);
+    }
+    const text = (json as Rec | undefined)?.['text'];
+    if (typeof text !== 'string') {
+      return err(502, 'transcription upstream response did not contain text');
+    }
+    return ok({ text, provider_id: endpoint.providerId, model: endpoint.model });
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') return err(504, 'transcription upstream timed out');
+    return err(502, `transcription upstream failed: ${error instanceof Error ? error.message : 'network error'}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function chatConfigs(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
   if (deps.chatConfigs) return ok(await deps.chatConfigs());
   return err(501, 'chat config profiles are not wired into the v1 chat domain (deps.chatConfigs)');
-}
-
-/**
- * Audio transcription via a configured OpenAI-compatible STT provider.
- *
- * The providers domain stores speech_to_text entries (legacy type
- * `openai_whisper_api`) in `<rootDir>/data/config.json`
- * (`provider[]` + `provider_sources[]`); they are stored-only for the
- * bot runtime, but the endpoint config (source `api_base`, env-placeholder
- * key, model) is exactly what `POST {api_base}/audio/transcriptions`
- * needs, so this handler consumes that store read-only. No provider
- * configured / disabled / missing key env is an explicit error, never a
- * fake transcript. Keys are resolved from env placeholders (legacy
- * plaintext in the file is used internally only, never echoed), mirroring
- * the providers domain secret rules.
- */
-const MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024;
-const TRANSCRIPTION_TIMEOUT_MS = 120_000;
-const ENV_PLACEHOLDER_RE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/;
-const ENV_REF_RE = /^env:([A-Z_][A-Z0-9_]*)$/;
-
-interface TranscriptionDeps {
-  rootDir?: string;
-  env?: Record<string, string | undefined>;
-  fetchImpl?: typeof fetch;
-  providersDomain?: { rootDir?: string; env?: Record<string, string | undefined>; fetchImpl?: typeof fetch };
-  opts?: { rootDir?: string; env?: Record<string, string | undefined>; fetchImpl?: typeof fetch };
-}
-
-function isRec(value: unknown): value is Rec {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function providerTypeOf(entry: Rec): string {
-  const explicit = str(entry.provider_type);
-  if (explicit) return explicit;
-  const type = str(entry.type);
-  if (type === 'openai_whisper_api') return 'speech_to_text';
-  return type || 'chat_completion';
-}
-
-function resolveSecret(value: unknown, env: Record<string, string | undefined>):
-  { key: string; keyEnv?: string } {
-  const first = Array.isArray(value)
-    ? value.find((v) => typeof v === 'string' && v.trim() !== '')
-    : value;
-  if (typeof first !== 'string' || first.trim() === '') return { key: '' };
-  const trimmed = first.trim();
-  const placeholder = ENV_PLACEHOLDER_RE.exec(trimmed) ?? ENV_REF_RE.exec(trimmed);
-  if (placeholder) return { key: env[placeholder[1]!] ?? '', keyEnv: placeholder[1] };
-  return { key: trimmed };
-}
-
-async function transcribeAudio(ctx: V1Context): Promise<Result> {
-  const body = rec(bodyOf(ctx));
-  const files = Array.isArray(body.files) ? body.files.filter(isRec) : [];
-  const fields = isRec(body.fields) ? body.fields : {};
-  const file = files.find((f) => f.name === 'file') ?? files[0];
-  if (!file || !Buffer.isBuffer(file.data)) {
-    return err(400, 'multipart audio file field is required');
-  }
-  if (file.data.length === 0) return err(400, 'audio file is empty');
-  if (file.data.length > MAX_TRANSCRIPTION_BYTES) {
-    return err(413, `audio file exceeds the ${MAX_TRANSCRIPTION_BYTES} byte transcription limit`);
-  }
-  const deps = depsOf(ctx) as TranscriptionDeps;
-  const rootDir = deps.providersDomain?.rootDir ?? deps.rootDir
-    ?? deps.opts?.rootDir ?? process.cwd();
-  const env = deps.providersDomain?.env ?? deps.env ?? deps.opts?.env ?? process.env;
-  const fetchImpl = deps.providersDomain?.fetchImpl ?? deps.fetchImpl
-    ?? deps.opts?.fetchImpl ?? fetch;
-
-  let root: Rec = {};
-  try {
-    const parsed: unknown = JSON.parse(
-      await readFile(path.join(rootDir, 'data', 'config.json'), 'utf8'),
-    );
-    if (isRec(parsed)) root = parsed;
-  } catch {
-    root = {};
-  }
-  const providers = Array.isArray(root.provider) ? root.provider.filter(isRec) : [];
-  const sources = Array.isArray(root.provider_sources)
-    ? root.provider_sources.filter(isRec) : [];
-  const sttProviders = providers.filter(
-    (entry) => providerTypeOf(entry) === 'speech_to_text',
-  );
-  const requestedId = str(fields.provider_id);
-  const entry = requestedId
-    ? sttProviders.find((candidate) => str(candidate.id) === requestedId)
-    : sttProviders.find((candidate) => candidate.enable !== false);
-  if (!entry) {
-    if (requestedId && providers.some((candidate) => str(candidate.id) === requestedId)) {
-      return err(422, `provider "${requestedId}" is not a speech_to_text provider`);
-    }
-    return err(422, requestedId
-      ? `speech_to_text provider "${requestedId}" is not configured`
-      : 'no speech_to_text provider is configured; add one in provider settings first');
-  }
-  if (entry.enable === false) {
-    return err(422, `speech_to_text provider "${str(entry.id)}" is disabled`);
-  }
-  const sourceId = str(entry.provider_source_id);
-  const source = sourceId
-    ? sources.find((candidate) => str(candidate.id) === sourceId)
-    : undefined;
-  const apiBaseRaw = str(entry.api_base) || str(entry.baseUrl)
-    || (source ? str(source.api_base) : '');
-  let apiBase = '';
-  try {
-    const url = new URL(apiBaseRaw);
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:')
-      || url.username || url.password) throw new Error('invalid');
-    apiBase = apiBaseRaw.replace(/\/+$/, '');
-  } catch {
-    return err(422, `speech_to_text provider "${str(entry.id)}" has no valid api_base configured`);
-  }
-  const model = str(entry.model);
-  if (!model) {
-    return err(422, `speech_to_text provider "${str(entry.id)}" has no model configured`);
-  }
-  const { key, keyEnv } = resolveSecret(
-    entry.key ?? entry.api_key ?? entry.apiKey ?? source?.key, env,
-  );
-  if (!key && keyEnv) {
-    return err(422, `API key env ${keyEnv} is not set in the runtime environment`);
-  }
-
-  const form = new FormData();
-  form.append('file', new Blob([file.data], {
-    type: str(file.contentType) || 'application/octet-stream',
-  }), str(file.filename) || 'audio.webm');
-  form.append('model', model);
-  form.append('response_format', 'json');
-  let response: Response;
-  try {
-    response = await fetchImpl(`${apiBase}/audio/transcriptions`, {
-      method: 'POST',
-      headers: key ? { authorization: `Bearer ${key}` } : {},
-      body: form,
-      signal: AbortSignal.timeout(TRANSCRIPTION_TIMEOUT_MS),
-    });
-  } catch (error) {
-    const timedOut = error instanceof Error
-      && (error.name === 'TimeoutError' || error.name === 'AbortError');
-    return err(timedOut ? 504 : 502, timedOut
-      ? `transcription request timed out after ${TRANSCRIPTION_TIMEOUT_MS}ms`
-      : 'transcription request failed (network error)');
-  }
-  if (!response.ok) {
-    return err(502, `transcription provider returned HTTP ${response.status}`);
-  }
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    return err(502, 'transcription provider returned invalid JSON');
-  }
-  const text = isRec(payload) && typeof payload.text === 'string' ? payload.text : '';
-  if (!text) return err(502, 'transcription provider returned no text');
-  return ok({ text, provider_id: str(entry.id) });
 }
 
 const read = { permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json' } as const;

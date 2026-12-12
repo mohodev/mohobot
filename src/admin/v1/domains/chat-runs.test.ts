@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { routes } from './chat.js';
 import {
-  ChatRunnerUnavailableError, activeRunsForSession, createPipelineChatRunner,
-  type ChatRunner, type ChatRunnerInput,
+  ChatRunnerUnavailableError, SelectedProviderUnavailableError, activeRunsForSession,
+  createPipelineChatRunner, type ChatRunner, type ChatRunnerInput,
 } from './chat-runs.js';
 import { ChatStore, threadSessionKey } from './chat-store.js';
 import { FilesStore } from './files-store.js';
@@ -799,5 +799,99 @@ describe('createPipelineChatRunner', () => {
     await expect(failed(baseInput())).resolves.toMatchObject({
       outcome: 'ai_failed', reason: 'server',
     });
+  });
+});
+
+describe('per-request provider selection', () => {
+  const baseInput = (over: Partial<ChatRunnerInput> = {}): ChatRunnerInput => ({
+    runId: 'run-sel', sessionId: 's1', turnId: 't1', creator: 'alice',
+    platformId: 'webchat', text: 'hello', parts: [{ type: 'plain', text: 'hello' }],
+    signal: new AbortController().signal, emit: () => {},
+    ...over,
+  });
+  const fakeProvider = {
+    name: 'openai-compatible', model: 'selected-model',
+    chat: async () => ({ content: 'ok', model: 'selected-model', ms: 1 }),
+    health: async () => ({ ok: true }),
+  };
+
+  it('mappable selection runs the turn with providerOverride', async () => {
+    let captured: Rec = {};
+    const seenSelections: Rec[] = [];
+    const runner = createPipelineChatRunner({
+      bots: () => [{
+        id: 'main', running: true, provider: 'openai-compatible', model: 'bot-model',
+        handle: async (message, options) => {
+          captured = { message, options };
+          await options.send!({ channelId: message.channel.id, content: 'hi' });
+          return { outcome: 'replied' as const };
+        },
+      }],
+      resolveSelectedProvider: async (selection) => {
+        seenSelections.push(selection);
+        return fakeProvider;
+      },
+    });
+    const result = await runner(baseInput({ selectedProvider: 'deepseek/deepseek-chat', selectedModel: 'deepseek-chat' }));
+    expect(result).toMatchObject({ outcome: 'replied', text: 'hi' });
+    expect(seenSelections).toEqual([{ selectedProvider: 'deepseek/deepseek-chat', selectedModel: 'deepseek-chat' }]);
+    expect(captured.options.providerOverride).toBe(fakeProvider);
+  });
+
+  it('unmappable selection fails explicitly; bot pipeline never runs', async () => {
+    let handled = false;
+    const runner = createPipelineChatRunner({
+      bots: () => [{
+        id: 'main', running: true, provider: 'openai-compatible', model: 'bot-model',
+        handle: async () => { handled = true; return { outcome: 'replied' as const }; },
+      }],
+      resolveSelectedProvider: async () => {
+        throw new Error('selected provider "ghost/model" is not a configured provider');
+      },
+    });
+    await expect(runner(baseInput({ selectedProvider: 'ghost/model' })))
+      .rejects.toMatchObject({ code: 'selected_provider_unavailable' });
+    expect(handled).toBe(false);
+  });
+
+  it('selection without a wired resolver is an explicit error, not silent fallback', async () => {
+    const runner = createPipelineChatRunner({
+      bots: () => [{
+        id: 'main', running: true, provider: 'openai-compatible', model: 'bot-model',
+        handle: async () => ({ outcome: 'replied' as const }),
+      }],
+    });
+    await expect(runner(baseInput({ selectedModel: 'other-model' })))
+      .rejects.toBeInstanceOf(SelectedProviderUnavailableError);
+  });
+
+  it('selection naming the bot itself needs no override', async () => {
+    let captured: Rec = {};
+    const runner = createPipelineChatRunner({
+      bots: () => [{
+        id: 'main', running: true, provider: 'openai-compatible', model: 'bot-model',
+        handle: async (message, options) => {
+          captured = { options };
+          await options.send!({ channelId: message.channel.id, content: 'hi' });
+          return { outcome: 'replied' as const };
+        },
+      }],
+    });
+    const result = await runner(baseInput({ selectedProvider: 'main', selectedModel: 'bot-model' }));
+    expect(result.outcome).toBe('replied');
+    expect(captured.options.providerOverride).toBeUndefined();
+  });
+
+  it('run stream carries selected_provider_unavailable as an error event', async () => {
+    const sessionId = newSession();
+    const runner: ChatRunner = async () => {
+      throw new SelectedProviderUnavailableError('selected provider "ghost/model" is not a configured provider');
+    };
+    const events = await collect(await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: runner },
+      body: sendBody(sessionId, 'hi', { selected_provider: 'ghost/model' }),
+    }));
+    expect(types(events)).toEqual(['run_started', 'user_message_saved', 'error', 'end']);
+    expect(events[2]!.data).toMatchObject({ code: 'selected_provider_unavailable' });
   });
 });

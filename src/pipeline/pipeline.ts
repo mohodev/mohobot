@@ -58,7 +58,7 @@ import { buildConversationContext } from './conversation-context.js';
 import { chatWithTools } from './chat-with-tools.js';
 import { deliverReply, deliverReplyPlan } from './reply-delivery.js';
 import type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAbBridge } from './bridges.js';
-import type { KnowledgeSearchStore } from '../knowledge/retrieve.js';
+import type { KnowledgeReranker, KnowledgeSearchStore } from '../knowledge/retrieve.js';
 export type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAbBridge } from './bridges.js';
 export { buildContextAnchor, buildHistorySummaryBlock } from './context-prompts.js';
 export { ADMIN_COMMAND_ALIASES, normalizeAbVote } from './command-tokens.js';
@@ -96,6 +96,8 @@ export interface PipelineDeps {
    * omitted = feature off. Retrieval logic lives in src/knowledge/retrieve.ts.
    */
   knowledge?: KnowledgeSearchStore;
+  /** Optional configured rerank provider for knowledge retrieval. */
+  knowledgeReranker?: KnowledgeReranker;
   /** Explicit public-only relation facts; never derived from affinity or DMs. */
   publicRelationships?: PublicRelationshipStore;
   reflection?: Pick<ProfileReflectionWorker, 'reflect'>;
@@ -151,6 +153,15 @@ export interface PipelineStats {
 export interface PipelineRunOptions {
   signal?: AbortSignal;
   send?: PipelineDeps['send'];
+  /**
+   * Per-run chat provider override (webchat selected_provider/model,
+   * already whitelist-resolved by the caller against configured
+   * providers). When set, this run's reply + persona-ab model calls use
+   * it instead of the bot's configured provider; everything else
+   * (memory, plugins, social gates, delivery) is unchanged. The message
+   * planner keeps the bot provider (webchat DMs bypass it anyway).
+   */
+  providerOverride?: AIProvider;
 }
 
 export interface PipelineRunOutcome {
@@ -255,6 +266,11 @@ export class MessagePipeline {
     const status = result && typeof result === 'object' ? result.status : 'delivered';
     if (context && status === 'delivered') context.replied = true;
     return result;
+  }
+
+  /** Provider for this run: per-request override wins over bot config. */
+  #runProvider(): AIProvider {
+    return this.#runContext.getStore()?.providerOverride ?? this.#deps.provider;
   }
 
   #setOutcome(outcome: PipelineRunOutcome): void {
@@ -642,6 +658,7 @@ export class MessagePipeline {
         personaAb: this.#deps.personaAb,
         jargonMemory: this.#deps.jargonMemory,
         knowledge: this.#deps.knowledge,
+        knowledgeReranker: this.#deps.knowledgeReranker,
         plugins: this.#deps.plugins,
       },
     );
@@ -682,17 +699,17 @@ export class MessagePipeline {
       }
       reply = abOutcome.reply;
       runtimeMetrics.ai.record(Date.now() - aiStarted, true);
-      this.#trace(trace, 'model_completed', { model: this.#deps.provider.model, latencyMs: Date.now() - aiStarted, length: reply.length, protocol: 'persona-ab' });
+      this.#trace(trace, 'model_completed', { model: this.#runProvider().model, latencyMs: Date.now() - aiStarted, length: reply.length, protocol: 'persona-ab' });
     } else {
     // reply-plan is a control protocol, not chat text. Buffer every upstream
     // delta so an incomplete JSON fence can never be sent to Discord.
     const protocolDeltas: string[] = [];
-    this.#trace(trace, 'model_started', { model: this.#deps.provider.model, contextMessages: messages.length, stream: cfg.ai.stream, protocol: 'reply-plan' });
+    this.#trace(trace, 'model_started', { model: this.#runProvider().model, contextMessages: messages.length, stream: cfg.ai.stream, protocol: 'reply-plan' });
     try {
       const response = await chatWithTools({
         messages,
         config: cfg,
-        provider: this.#deps.provider,
+        provider: this.#runProvider(),
         tools: this.#deps.chatTools,
         signal: controller.signal,
         message,
@@ -1114,14 +1131,14 @@ export class MessagePipeline {
       return null;
     }
     if (!record) return null;
-    this.#trace(trace, 'model_started', { model: this.#deps.provider.model, contextMessages: messages.length, stream: false, protocol: 'persona-ab' });
+    this.#trace(trace, 'model_started', { model: this.#runProvider().model, contextMessages: messages.length, stream: false, protocol: 'persona-ab' });
 
     // Both candidates share the prepared input; only the persona block changes.
     const at = messages.findIndex((m) => m.role === 'system' && m.content === personaText);
     const personaIndex = at >= 0 ? at : 0;
     const generate = async (personaContent: string): Promise<string> => {
       const variant = messages.map((m, i) => (i === personaIndex ? { ...m, content: personaContent } : m));
-      const response = await this.#deps.provider.chat(variant, {
+      const response = await this.#runProvider().chat(variant, {
         task: 'ab',
         temperature: cfg.ai.temperature,
         timeoutMs: cfg.ai.timeoutMs,
