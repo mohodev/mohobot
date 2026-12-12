@@ -120,6 +120,7 @@ describe('providers domain routes registration', () => {
       'PUT /api/v1/providers/by-id',
       'DELETE /api/v1/providers/by-id',
       'PATCH /api/v1/providers/enabled',
+      'POST /api/v1/providers/enabled',
       'PUT /api/v1/providers/default',
       'POST /api/v1/providers/test',
       'POST /api/v1/providers/embedding-dimension',
@@ -318,6 +319,16 @@ describe('providers domain writes', () => {
       body: { provider_id: 'openai/text-embedding-3-small', enabled: false },
     });
     expect(toggled['provider']).toMatchObject({ enable: false, enabled: false });
+
+    // Legacy POST alias shares the real handler (was unsupported 409):
+    // same persisted toggle and saved/applied reporting as PATCH.
+    const postRoute = routes.find((r) => r.method === 'POST' && r.path === '/api/v1/providers/enabled')!;
+    expect(postRoute).toMatchObject({ status: 'real', risk: 'impact', confirmation: true });
+    const toggledBack = await call(deps, 'POST', '/api/v1/providers/enabled', {
+      body: { provider_id: 'openai/text-embedding-3-small', enabled: true },
+    });
+    expect(toggledBack['provider']).toMatchObject({ enable: true, enabled: true });
+    expect(toggledBack['effective']).toMatchObject({ saved: true });
 
     const renamed = await call(deps, 'PUT', '/api/v1/provider-sources/by-id', {
       body: {

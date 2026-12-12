@@ -64,8 +64,8 @@ type Rec = Record<string, unknown>;
 function ok(data: unknown, status = 200): Result {
   return { status, body: { status: 'ok', data } };
 }
-function err(status: number, message: string): Result {
-  return { status, body: { status: 'error', message, data: {} } };
+function err(status: number, message: string, data: Rec = {}): Result {
+  return { status, body: { status: 'error', message, data } };
 }
 function rec(value: unknown): Rec {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Rec) : {};
@@ -623,6 +623,91 @@ async function deleteBot(ctx: V1Context, botId: string): Promise<Result> {
   });
 }
 
+/**
+ * AstrBot platform registration is a QR/device-code flow
+ * (`action: 'start' | 'poll'`, registration_code/device_code/qrcode)
+ * for platforms that pair by scanning. Discord has no such flow: a bot
+ * is created in the Discord Developer Portal and MohoBot only ever
+ * reads its token from the environment, so there is no registration
+ * session to start or poll and this route stays degraded. What it can
+ * do truthfully: refuse plaintext tokens outright (never echoed or
+ * stored), reject unknown actions, and return the concrete manual
+ * steps plus the real creation endpoint in the error data.
+ */
+const REGISTRATION_GUIDANCE: Rec = {
+  registration_supported: false,
+  bot_type: 'discord',
+  reason: 'Discord bots are created in the Discord Developer Portal; there is no QR/device-code registration flow to start or poll',
+  steps: [
+    'Create an application + bot in the Discord Developer Portal and copy its token',
+    'Enable the gateway intents the bot needs and invite it to the server with an OAuth2 URL',
+    'Set DISCORD_TOKEN (or MOHO_BOT_<BOT_ID>_DISCORD_TOKEN) in data/.env.local or the process environment; never send the plaintext token to this API',
+    'Create the bot config via POST /api/v1/bots with { id, type: "discord" } (no token field); it starts on config hot-reload or process restart',
+  ],
+  create_endpoint: 'POST /api/v1/bots',
+  token_env: ['DISCORD_TOKEN', 'MOHO_BOT_<BOT_ID>_DISCORD_TOKEN'],
+};
+
+const REGISTRATION_SECRET_KEY_RE = /(token|apikey|password|secret|privatekey|authorization)$/;
+const REGISTRATION_ENV_PLACEHOLDER_RE = /^\$\{[A-Z_][A-Z0-9_]*\}$|^env:[A-Z_][A-Z0-9_]*$/;
+
+/** Field paths holding a plaintext secret (values are never read out). */
+function plaintextSecretFields(value: unknown, at: string, out: string[]): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => plaintextSecretFields(item, `${at}[${index}]`, out));
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  for (const [key, child] of Object.entries(value as Rec)) {
+    const here = at ? `${at}.${key}` : key;
+    const normalized = key.toLowerCase().replace(/[_-]/g, '');
+    if (
+      REGISTRATION_SECRET_KEY_RE.test(normalized)
+      && typeof child === 'string'
+      && child.trim() !== ''
+      && !REGISTRATION_ENV_PLACEHOLDER_RE.test(child.trim())
+    ) {
+      out.push(here);
+    }
+    plaintextSecretFields(child, here, out);
+  }
+}
+
+async function registration(ctx: V1Context): Promise<Result> {
+  const botType = str(paramsOf(ctx).bot_type);
+  if (botType !== 'discord') return err(404, `unknown bot type: ${botType || '(empty)'}`);
+  const body = bodyOf(ctx);
+  const secrets: string[] = [];
+  plaintextSecretFields(body, '', secrets);
+  if (secrets.length > 0) {
+    return err(
+      400,
+      `plaintext secret field(s) refused and not stored: ${secrets.join(', ')}; `
+        + 'set the Discord token via DISCORD_TOKEN in data/.env.local or the process environment instead',
+      { ...REGISTRATION_GUIDANCE, refused_secret_fields: secrets },
+    );
+  }
+  const action = str(body.action) || 'start';
+  if (action !== 'start' && action !== 'poll') {
+    return err(400, `unknown registration action: ${action} (expected "start" or "poll")`, REGISTRATION_GUIDANCE);
+  }
+  if (action === 'poll') {
+    return err(
+      409,
+      'no Discord registration session exists to poll: Discord has no QR/device-code registration flow in MohoBot; '
+        + 'create the bot in the Discord Developer Portal, set DISCORD_TOKEN in the environment, '
+        + 'then create the config via POST /api/v1/bots',
+      REGISTRATION_GUIDANCE,
+    );
+  }
+  return err(
+    409,
+    'discord has no registration flow in MohoBot; create the bot in the Discord Developer Portal, '
+      + 'set DISCORD_TOKEN in the environment, then create the config via POST /api/v1/bots',
+    REGISTRATION_GUIDANCE,
+  );
+}
+
 const read = { permission: 'gateway.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json' } as const;
 // 写操作 confirmation+risk 按现有 policy 模式：impact/dangerous 需确认，
 // test 与 providers.test 一致 reversible 不确认。权限暂用现有
@@ -708,10 +793,6 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST', path: '/api/v1/bot-types/{bot_type}/registration', action: 'v1.bot-types.registration',
     ...writeImpact, status: 'degraded',
-    handler: async (ctx: V1Context) => {
-      const botType = str(paramsOf(ctx).bot_type);
-      if (botType !== 'discord') return err(404, `unknown bot type: ${botType || '(empty)'}`);
-      return err(409, 'discord has no registration flow in MohoBot; configure the bot token via config files / environment');
-    },
+    handler: async (ctx: V1Context) => registration(ctx),
   }),
 ];

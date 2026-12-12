@@ -293,9 +293,9 @@ describe('v1 plugins domain', () => {
     expect(route('POST', '/api/v1/plugins/{plugin_id}/update')).toMatchObject({
       risk: 'dangerous', confirmation: true, status: 'real',
     });
-    // Exactly these six stay degraded, each with an explicit blocker.
-    // (log-level flipped real: persisted mohobot.plugins.logLevels +
-    // live logger-registry gate; ratchet 45 -> 44 on regen.)
+    // Exactly these five stay degraded, each with an explicit blocker.
+    // (source bind flipped real: bound update_source is consumed by
+    // locator-less update; ratchet shrinks on regen.)
     const degraded = (routes as unknown as Rec[])
       .filter((r) => r.status === 'degraded')
       .map((r) => `${r.method} ${r.path}`)
@@ -305,7 +305,6 @@ describe('v1 plugins domain', () => {
       'DELETE /api/v1/plugin-sources/{source_id}',
       'POST /api/v1/plugin-sources',
       'POST /api/v1/plugins/install/git',
-      'POST /api/v1/plugins/{plugin_id}/source',
       'PUT /api/v1/plugin-sources',
     ]);
   });
@@ -701,26 +700,30 @@ describe('v1 plugins domain: market / remote install / update / version / config
     const sources = await call('GET', '/api/v1/plugin-sources', { deps });
     expect(sources.body.data).toEqual({ sources: [] });
     expect(sources.body.message).toContain('never be fetched');
-    for (const [method, pathName, ctx] of [
-      ['POST', '/api/v1/plugin-sources', { body: { url: 'https://example.com' } }],
-      ['PUT', '/api/v1/plugin-sources', { body: { sources: [] } }],
-      ['DELETE', '/api/v1/plugin-sources/by-id', { query: { source_id: 'x' } }],
-      ['DELETE', '/api/v1/plugin-sources/{source_id}', { params: { source_id: 'x' } }],
+    for (const [method, pathName, ctx, expected] of [
+      ['POST', '/api/v1/plugin-sources', { body: { url: 'https://example.com' } }, 409],
+      ['PUT', '/api/v1/plugin-sources', { body: { sources: [] } }, 409],
+      // Delete against the always-empty list is an honest 404.
+      ['DELETE', '/api/v1/plugin-sources/by-id', { query: { source_id: 'x' } }, 404],
+      ['DELETE', '/api/v1/plugin-sources/{source_id}', { params: { source_id: 'x' } }, 404],
     ] as const) {
       const res = await call(method, pathName, { deps, ...ctx });
-      expect(res.status, `${method} ${pathName}`).toBe(409);
+      expect(res.status, `${method} ${pathName}`).toBe(expected);
       expect(res.body.message).toContain('never be fetched');
+      expect(res.body.message).toContain('/source');
     }
     const git = await call('POST', '/api/v1/plugins/install/git', {
       deps, body: { repository: 'https://example.com/a.git' },
     });
     expect(git.status).toBe(409);
     expect(git.body.message).toContain('git clone install is not supported');
+    // Source bind is real for installed plugins; bundled stays 409 and
+    // unknown plugins 404 (full bind/update-consume flow below).
     const bind = await call('POST', '/api/v1/plugins/{plugin_id}/source', {
-      deps, params: { plugin_id: 'ping' }, body: { source_id: 'x' },
+      deps, params: { plugin_id: 'ping' }, body: { registry_url: 'https://plugins.example.com/ping.zip' },
     });
     expect(bind.status).toBe(409);
-    expect(bind.body.message).toContain('no market or update checker');
+    expect(bind.body.message).toContain('bundled');
     expect((await call('POST', '/api/v1/plugins/{plugin_id}/source', {
       deps, params: { plugin_id: 'nope' }, body: {},
     })).status).toBe(404);
@@ -957,6 +960,85 @@ describe('v1 plugins domain: market / remote install / update / version / config
     expect((await call('POST', '/api/v1/plugins/{plugin_id}/update', {
       deps, params: { plugin_id: 'nope' }, body: { url: 'https://plugins.example.com/x.zip' },
     })).status).toBe(404);
+  });
+
+  it('bind source persists update_source and locator-less update consumes it', async () => {
+    const dir = await writeInstalled('demo-bind', { name: 'demo-bind', version: '1.0.0', main: 'index.ts' },
+      { 'index.ts': 'old\n' });
+    const seam = zipSeam(remotePluginZip('demo-bind', '1.1.0'));
+    const { deps } = fixture([], { pluginUrlFetch: seam.pluginUrlFetch });
+
+    // market_plugin_id alone binds nothing; credentialed/query locators refused.
+    expect((await call('POST', '/api/v1/plugins/{plugin_id}/source', {
+      deps, params: { plugin_id: 'demo-bind' }, body: { market_plugin_id: 'demo-bind' },
+    })).status).toBe(400);
+    expect((await call('POST', '/api/v1/plugins/{plugin_id}/source', {
+      deps, params: { plugin_id: 'demo-bind' },
+      body: { registry_url: 'https://user:pass@plugins.example.com/demo-bind.zip' },
+    })).status).toBe(400);
+    expect((await call('POST', '/api/v1/plugins/{plugin_id}/source', {
+      deps, params: { plugin_id: 'demo-bind' },
+      body: { registry_url: 'https://plugins.example.com/demo-bind.zip?token=abc' },
+    })).status).toBe(400);
+    expect((await call('POST', '/api/v1/plugins/{plugin_id}/source', {
+      deps, params: { plugin_id: 'demo-bind' },
+      body: { registry_url: 'http://plugins.example.com/demo-bind.zip' },
+    })).status).toBe(400);
+
+    const bind = await call('POST', '/api/v1/plugins/{plugin_id}/source', {
+      deps, params: { plugin_id: 'demo-bind' },
+      body: { registry_url: 'https://plugins.example.com/demo-bind.zip' },
+    });
+    expect(bind.status).toBe(200);
+    expect(bind.body.data).toMatchObject({
+      plugin_id: 'demo-bind', bound: true, verified: false,
+      update_source: 'https://plugins.example.com/demo-bind.zip',
+    });
+    expect(bind.body.data.consumed_by).toContain('/update');
+    const receipt = JSON.parse(await fs.readFile(path.join(dir, '.mohobot-install.json'), 'utf8'));
+    expect(receipt).toMatchObject({
+      update_source: 'https://plugins.example.com/demo-bind.zip',
+      source_url: 'https://plugins.example.com/demo-bind.zip',
+    });
+    const list = await call('GET', '/api/v1/plugins', { deps });
+    const demo = (list.body.data as Rec[]).find((p) => p.name === 'demo-bind')!;
+    expect(demo.install_source).toMatchObject({
+      update_source: 'https://plugins.example.com/demo-bind.zip',
+    });
+
+    // Locator-less update fetches the bound source and compares versions.
+    const res = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps, params: { plugin_id: 'demo-bind' }, body: {},
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      version: '1.1.0', previous_version: '1.0.0', updated: true,
+      update_source_origin: 'bound-source',
+      update_source: 'https://plugins.example.com/demo-bind.zip',
+    });
+    expect(seam.calls).toEqual(['https://plugins.example.com/demo-bind.zip']);
+    // Binding survives the receipt rewrite; same version now 409s.
+    const receipt2 = JSON.parse(await fs.readFile(path.join(dir, '.mohobot-install.json'), 'utf8'));
+    expect(receipt2.update_source).toBe('https://plugins.example.com/demo-bind.zip');
+    const again = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps, params: { plugin_id: 'demo-bind' }, body: {},
+    });
+    expect(again.status).toBe(409);
+    expect(again.body.message).toContain('not newer');
+
+    // Unbind is real and idempotent; locator-less update 409s again.
+    const unbind = await call('POST', '/api/v1/plugins/{plugin_id}/source', {
+      deps, params: { plugin_id: 'demo-bind' }, body: { registry_url: null },
+    });
+    expect(unbind.status).toBe(200);
+    expect(unbind.body.data).toMatchObject({ bound: false, was_bound: true });
+    const receipt3 = JSON.parse(await fs.readFile(path.join(dir, '.mohobot-install.json'), 'utf8'));
+    expect(receipt3.update_source).toBeUndefined();
+    const noSource = await call('POST', '/api/v1/plugins/{plugin_id}/update', {
+      deps, params: { plugin_id: 'demo-bind' }, body: {},
+    });
+    expect(noSource.status).toBe(409);
+    expect(noSource.body.message).toContain('no update source is bound');
   });
 
   it('batch update handles one plugin with a source and refuses multi-plugin batches', async () => {

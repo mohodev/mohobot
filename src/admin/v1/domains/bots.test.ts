@@ -182,7 +182,30 @@ describe('v1 bots domain', () => {
 
     const registration = await call('POST', '/api/v1/bot-types/{bot_type}/registration', { deps, params: { bot_type: 'discord' } });
     expect(registration.status).toBe(409);
+    expect(registration.body.data).toMatchObject({
+      registration_supported: false,
+      bot_type: 'discord',
+      create_endpoint: 'POST /api/v1/bots',
+    });
+    expect(registration.body.data.steps.join(' ')).toContain('DISCORD_TOKEN');
+    // poll: no session exists; unknown action: 400; unknown type: 404.
+    const poll = await call('POST', '/api/v1/bot-types/{bot_type}/registration', {
+      deps, params: { bot_type: 'discord' }, body: { action: 'poll', device_code: 'x' },
+    });
+    expect(poll.status).toBe(409);
+    expect(poll.body.message).toContain('no Discord registration session');
+    expect((await call('POST', '/api/v1/bot-types/{bot_type}/registration', {
+      deps, params: { bot_type: 'discord' }, body: { action: 'bogus' },
+    })).status).toBe(400);
     expect((await call('POST', '/api/v1/bot-types/{bot_type}/registration', { deps, params: { bot_type: 'qq' } })).status).toBe(404);
+    // Plaintext token is refused, never echoed back.
+    const secret = await call('POST', '/api/v1/bot-types/{bot_type}/registration', {
+      deps, params: { bot_type: 'discord' },
+      body: { action: 'start', platform_config: { token: 'plaintext-token-value' } },
+    });
+    expect(secret.status).toBe(400);
+    expect(JSON.stringify(secret.body)).not.toContain('plaintext-token-value');
+    expect(secret.body.data.refused_secret_fields).toEqual(['platform_config.token']);
 
     for (const [method, path] of [
       ['POST', '/api/v1/bots'], ['PUT', '/api/v1/bots/by-id'], ['DELETE', '/api/v1/bots/by-id'],
