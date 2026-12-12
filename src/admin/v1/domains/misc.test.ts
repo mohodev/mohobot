@@ -446,7 +446,7 @@ describe('config-routes / session rules / groups', () => {
 });
 
 describe('updates / trace / t2i / bridge surface', () => {
-  it('updates reads are real, apply/pip writes refused with controlled flow', async () => {
+  it('updates reads are real, apply/pip writes refused; trace is real (see trace.test.ts)', async () => {
     const { deps } = await makeDeps();
     // tmp root 不是 git checkout：check 如实报 state，不编造 has_update。
     const check = await call('GET', '/api/v1/updates/check', { deps });
@@ -491,11 +491,12 @@ describe('updates / trace / t2i / bridge surface', () => {
     }
     const history = await call('GET', '/api/v1/trace/history', { deps, query: { page: 1 } });
     expect(history.body.data.traces).toEqual([]);
-    expect(history.body.data.degraded).toBe(true);
+    expect(history.body.data.degraded).toBeUndefined();
     const detail = await call('GET', '/api/v1/trace/{trace_id}', { deps, params: { trace_id: 'x' } });
     expect(detail.status).toBe(404);
     const settings = await call('PUT', '/api/v1/trace/settings', { deps, body: { enabled: true } });
-    expect(settings.status).toBe(409);
+    expect(settings.status).toBe(200);
+    expect(settings.body.data.enabled).toBe(true);
   });
 
   it('t2i templates persist in KV, base cannot be deleted', async () => {

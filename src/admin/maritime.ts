@@ -37,6 +37,34 @@ export interface MaritimeChatInput {
 
 export type MaritimeChatRunner = (input: MaritimeChatInput) => Promise<string>;
 
+/**
+ * Desensitized summary of one finished maritime turn, for trace
+ * recording. Content crosses only as length + truncated SHA-256.
+ */
+export interface MaritimeTraceEvent {
+  startedAt: number;
+  finishedAt: number;
+  durationMs: number;
+  conversationId: string;
+  source: string;
+  status: "ok" | "error";
+  inputChars: number;
+  inputHash: string | null;
+  outputChars: number;
+  outputHash: string | null;
+  errorSummary?: string;
+}
+
+export type MaritimeTraceRecorder = (event: MaritimeTraceEvent) => void;
+
+function fingerprint(text: string): { chars: number; hash: string | null } {
+  if (!text) return { chars: 0, hash: null };
+  return {
+    chars: text.length,
+    hash: crypto.createHash("sha256").update(text).digest("hex").slice(0, 16),
+  };
+}
+
 export type SchedulerMode = "in-process" | "maritime";
 
 export interface MaritimeOptions {
@@ -55,6 +83,12 @@ export interface MaritimeOptions {
    */
   onWake?: () => void;
   now?: () => number;
+  /**
+   * Trace recorder for finished /chat turns. The host wires this to
+   * the trace store; absent in bare service tests (no recording).
+   * Recorder failures never affect the chat reply.
+   */
+  onTrace?: MaritimeTraceRecorder;
 }
 
 export class MaritimeError extends Error {
@@ -195,16 +229,55 @@ export class MaritimeChatService {
   readonly #timeoutMs: number;
   readonly #now: () => number;
   readonly #onError: (error: unknown) => void;
+  readonly #onTrace: MaritimeTraceRecorder | undefined;
   readonly #conversations = new Map<string, ConversationState>();
 
   constructor(
     runner: MaritimeChatRunner | undefined,
-    options: { timeoutMs?: number; now?: () => number; onError?: (error: unknown) => void } = {},
+    options: {
+      timeoutMs?: number;
+      now?: () => number;
+      onError?: (error: unknown) => void;
+      onTrace?: MaritimeTraceRecorder;
+    } = {},
   ) {
     this.#runner = runner;
     this.#timeoutMs = options.timeoutMs ?? 25_000;
     this.#now = options.now ?? Date.now;
     this.#onError = options.onError ?? (() => {});
+    this.#onTrace = options.onTrace;
+  }
+
+  #trace(
+    input: MaritimeChatInput,
+    startedAt: number,
+    status: "ok" | "error",
+    output: string,
+    error?: unknown,
+  ): void {
+    if (!this.#onTrace) return;
+    try {
+      const finishedAt = this.#now();
+      const inputPrint = fingerprint(input.message);
+      const outputPrint = fingerprint(output);
+      this.#onTrace({
+        startedAt,
+        finishedAt,
+        durationMs: Math.max(0, finishedAt - startedAt),
+        conversationId: input.conversationId,
+        source: input.source,
+        status,
+        inputChars: inputPrint.chars,
+        inputHash: inputPrint.hash,
+        outputChars: outputPrint.chars,
+        outputHash: outputPrint.hash,
+        ...(status === "error"
+          ? { errorSummary: error instanceof Error ? error.message : String(error) }
+          : {}),
+      });
+    } catch {
+      /* trace recording must never break the chat turn */
+    }
   }
 
   get configured(): boolean {
@@ -226,11 +299,14 @@ export class MaritimeChatService {
     state.pending += 1;
     const runner = this.#runner;
     state.queue = state.queue.then(async () => {
+      const startedAt = this.#now();
       try {
         const text = (await runner(input)).trim();
+        this.#trace(input, startedAt, "ok", text);
         state!.ready.push(text || MARITIME_EMPTY);
       } catch (error) {
         this.#onError(error);
+        this.#trace(input, startedAt, "error", "", error);
         state!.ready.push(MARITIME_FAILURE);
       } finally {
         state!.pending -= 1;
