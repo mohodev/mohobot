@@ -111,7 +111,7 @@ export class Runtime {
         'DATA_DIR seeding failed (continuing)',
       );
     }
-    this.#loader = new ConfigLoader({ rootDir: ROOT_DIR, logger: this.#logger, events: this.#events });
+    this.#loader = new ConfigLoader({ rootDir: ROOT_DIR, dataDir: DATA_DIR, logger: this.#logger, events: this.#events });
     this.#config = await this.#loader.load();
 
     this.#logger = createLogger({ name: 'mohobot', level: this.#config.global.logLevel, sink: this.#logs });
@@ -239,6 +239,7 @@ export class Runtime {
       this.#hotReload = new HotReloader({
         config: this.#config.global.hotReload,
         rootDir: ROOT_DIR,
+        dataDir: DATA_DIR,
         logger: this.#logger,
         onReload: (event) => this.#onReload(event),
       });
@@ -313,7 +314,7 @@ export class Runtime {
       // Webchat streaming runs go through the formal per-bot pipeline
       // (never debugChat): first running bot with a real provider answers.
       const chatRunner=createPipelineChatRunner({bots:()=>[...this.#bots.entries()].map(([id,bot])=>{const snap=bot.snapshot();return{id,running:bot.running,provider:snap.provider,model:snap.model,handle:(message,options)=>bot.runChatPipeline(message,options)};})});
-      const crossChatCatalog=new CharacterCatalog(ROOT_DIR);
+      const crossChatCatalog=new CharacterCatalog(ROOT_DIR,{dataDir:DATA_DIR});
       const crossChat=async(input:{characterIds:string[];topic:string;startWith?:string;botId?:string})=>{
         const botId=input.botId??[...this.#bots.keys()][0];
         const provider=botId?this.#bots.get(botId)?.debugProvider():undefined;

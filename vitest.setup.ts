@@ -18,13 +18,22 @@ import path from 'node:path';
 import { afterAll } from 'vitest';
 
 const previous = process.env['MOHO_ROOT'];
+const previousDataDir = process.env['MOHO_DATA_DIR'];
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mohobot-test-root-'));
 process.env['MOHO_ROOT'] = root;
+// A deployment's MOHO_DATA_DIR must not leak into tests either: config
+// loader / hot-reload / providers / characters now resolve DATA_DIR from
+// the process env, so an inherited volume path would make temp-root tests
+// read and write the real volume. Tests that exercise MOHO_DATA_DIR set it
+// themselves (and restore it).
+delete process.env['MOHO_DATA_DIR'];
 
 function cleanup(): void {
   try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
   if (previous === undefined) delete process.env['MOHO_ROOT'];
   else process.env['MOHO_ROOT'] = previous;
+  if (previousDataDir === undefined) delete process.env['MOHO_DATA_DIR'];
+  else process.env['MOHO_DATA_DIR'] = previousDataDir;
 }
 
 // `process.on('exit')` never fires in vitest's worker processes (they are torn

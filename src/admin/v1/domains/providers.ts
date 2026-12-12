@@ -2,10 +2,10 @@
  * AstrBot `/api/v1` providers / provider-sources 域（第一波 8/9：读补全 + 写消灭 409）。
  *
  * 数据模型与生效路径（写明，避免假成功）：
- * - Canonical store 是 `<rootDir>/data/config.json` 的 AstrBot 形状
+ * - Canonical store 是 `<DATA_DIR>/config.json` 的 AstrBot 形状
  *   （`provider[]` / `provider_sources[]` / `provider_settings.default_provider_id`），
  *   因为现有 ConfigLoader 真读它：`#loadDataConfigOverrides` 把 default provider
- *   投影进每个 bot 的 `ai` 配置，hot-reload 也监听 `data/config.json`
+ *   投影进每个 bot 的 `ai` 配置，hot-reload 也监听该文件
  *   （src/core/hot-reload.ts），变更后 reload 并重启配置变化的 bot。
  *   因此写操作落盘即走「文件 → hot-reload → loader 投影 → bot 重启」生效；
  *   非 default 的 provider/source 是存储态，选中为 default 后才影响运行时，
@@ -14,7 +14,7 @@
  *   做 CAS/审计/activation receipt；publication 的 onActivated 也会触发 reload。
  *   publication payload 本身不被 loader 消费，所以它不是生效的唯一路径，
  *   文件才是 source of truth。payload 只含脱敏后的条目。
- * - `data/config.json` 不存在且没有任何 provider 时，读路径从现有
+ * - `config.json` 不存在且没有任何 provider 时，读路径从现有
  *   ProviderControl（bot 配置投影）合成只读条目（`managed_by:'bot-config'`），
  *   保证 YAML/env 配置的部署在模型商页也能看到真实数据；对其写操作会
  *   materialize 成 config.json 条目（delete 除外，明确 422 说明原因）。
@@ -35,6 +35,7 @@ import type { ProviderControl } from '../../provider-control.js';
 import { registries } from '../../../core/registries.js';
 import { registerBuiltinProviders } from '../../../ai/index.js';
 import { AIConfigSchema } from '../../../config/schema.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
 
 /** 响应中代替历史明文密钥的哨兵；回写时表示「保留原值」。 */
 export const REDACTED_KEY = '__MOHO_KEY_REDACTED__';
@@ -92,6 +93,11 @@ export interface ProvidersPublicationAdapter {
  */
 export interface ProvidersDomainDeps {
   rootDir: string;
+  /**
+   * DATA_DIR holding `config.json` (the same file ConfigLoader projects).
+   * Explicit wins, then `MOHO_DATA_DIR`, then `<rootDir>/data`.
+   */
+  dataDir?: string;
   providerControl?: ProviderControl;
   configPublication?: ProvidersPublicationAdapter;
   env?: Record<string, string | undefined>;
@@ -125,6 +131,11 @@ function resolveDeps(rawDeps: unknown): ResolvedDeps {
     asRecord(deps['providersDomain']) ?? asRecord(deps['providersDeps']) ?? asRecord(deps['providerDomain']) ?? deps;
   const opts = asRecord(deps['opts']) ?? asRecord(domain['opts']) ?? {};
   const rootDir = asString(domain['rootDir']) ?? asString(opts['rootDir']) ?? asString(deps['rootDir']) ?? process.cwd();
+  const dataDir = resolveDataDir({
+    rootDir,
+    dataDir:
+      asString(domain['dataDir']) ?? asString(opts['dataDir']) ?? asString(opts['v1DataDir']) ?? asString(deps['dataDir']),
+  });
   let providerControl = (domain['providerControl'] ?? opts['providers']) as ProviderControl | undefined;
   if (!providerControl && isRecord(domain['providers']) && typeof domain['providers']['list'] === 'function') {
     providerControl = domain['providers'] as unknown as ProviderControl;
@@ -134,6 +145,7 @@ function resolveDeps(rawDeps: unknown): ResolvedDeps {
     | undefined;
   return {
     rootDir,
+    dataDir,
     providerControl,
     configPublication,
     env: (asRecord(domain['env']) as Record<string, string | undefined> | undefined) ?? process.env,
@@ -179,7 +191,7 @@ interface ProviderStore {
 }
 
 function configFile(deps: ResolvedDeps): string {
-  return path.join(deps.rootDir, 'data', 'config.json');
+  return path.join(deps.dataDir ?? resolveDataDir({ rootDir: deps.rootDir }), 'config.json');
 }
 
 async function loadStore(deps: ResolvedDeps): Promise<ProviderStore> {
@@ -187,13 +199,13 @@ async function loadStore(deps: ResolvedDeps): Promise<ProviderStore> {
   let existed = false;
   try {
     const parsed: unknown = JSON.parse(await readFile(configFile(deps), 'utf8'));
-    if (!isRecord(parsed)) throw new HttpError(500, 'data/config.json must contain a JSON object; refusing to overwrite it');
+    if (!isRecord(parsed)) throw new HttpError(500, 'config.json must contain a JSON object; refusing to overwrite it');
     root = parsed;
     existed = true;
   } catch (error) {
     if (error instanceof HttpError) throw error;
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw new HttpError(500, 'data/config.json is unreadable or invalid JSON; refusing to overwrite it');
+      throw new HttpError(500, 'config.json is unreadable or invalid JSON; refusing to overwrite it');
     }
   }
   const providers = Array.isArray(root['provider']) ? root['provider'].filter(isRecord) : [];
@@ -272,7 +284,7 @@ function normalizeSecretValue(value: unknown, field: string): string | undefined
   if (placeholder) return `\${${placeholder[1]}}`;
   throw new HttpError(
     400,
-    `${field} must be an env placeholder like \${AI_API_KEY}; plaintext API keys are never written to config (put the secret in data/.env or process env)`,
+    `${field} must be an env placeholder like \${AI_API_KEY}; plaintext API keys are never written to config (put the secret in <DATA_DIR>/.env or process env)`,
   );
 }
 
@@ -584,7 +596,7 @@ function buildConfigSchema(): JsonRecord {
     key: {
       type: 'list',
       description: 'API key (env placeholder only)',
-      hint: 'Use ${AI_API_KEY}; plaintext keys are rejected — secrets live in data/.env or process env',
+      hint: 'Use ${AI_API_KEY}; plaintext keys are rejected — secrets live in <DATA_DIR>/.env or process env',
       default: ['${AI_API_KEY}'],
     },
     enable: { type: 'bool', description: 'Enabled', default: true },
@@ -625,14 +637,14 @@ function effectiveInfo(store: ProviderStore, touchedProviderId?: string, touched
     return {
       applies: 'hot-reload',
       detail:
-        'data/config.json is watched by hot-reload; the loader re-projects the default provider into every bot and restarts bots whose ai config changed (also triggered by config publication activation).',
+        '<DATA_DIR>/config.json is watched by hot-reload; the loader re-projects the default provider into every bot and restarts bots whose ai config changed (also triggered by config publication activation).',
       default_provider_id: defaultId ?? null,
     };
   }
   return {
     applies: 'on-selection',
     detail:
-      'Stored in data/config.json. The runtime currently uses provider_settings.default_provider_id; this entry takes effect when selected as default (or referenced by a bot/task route), then via the same hot-reload projection.',
+      'Stored in <DATA_DIR>/config.json. The runtime currently uses provider_settings.default_provider_id; this entry takes effect when selected as default (or referenced by a bot/task route), then via the same hot-reload projection.',
     default_provider_id: defaultId ?? null,
   };
 }
@@ -704,7 +716,7 @@ async function mutate(
     const publication = await publishSnapshot(deps, store, principalId(ctx));
     const t = touched(store);
     const result: MutationResult = { publication, effective: effectiveInfo(store, t.providerId, t.sourceId) };
-    deps.logger?.info?.({ publication_ok: publication['ok'] }, 'providers domain mutation persisted to data/config.json');
+    deps.logger?.info?.({ publication_ok: publication['ok'] }, 'providers domain mutation persisted to config.json');
     return { ...data, ...result };
   });
 }
@@ -1188,7 +1200,7 @@ function deleteProvider(ctx: V1Context, providerId: string | undefined): Promise
         if (botRows(deps).some((r) => r.botId === id)) {
           throw new HttpError(
             422,
-            `provider ${id} is projected from bot config files and cannot be deleted here; remove/disable the bot in data/config/bots or create a managed provider to shadow it`,
+            `provider ${id} is projected from bot config files and cannot be deleted here; remove/disable the bot in <DATA_DIR>/config/bots or create a managed provider to shadow it`,
           );
         }
         throw new HttpError(404, `provider not found: ${id}`);
@@ -1307,7 +1319,7 @@ function deleteSource(ctx: V1Context, sourceId: string | undefined): Promise<Jso
         if (botRows(deps).some((r) => `bot:${r.botId}` === id)) {
           throw new HttpError(
             422,
-            `provider source ${id} is projected from bot config files and cannot be deleted here; change the bot config in data/config/bots instead`,
+            `provider source ${id} is projected from bot config files and cannot be deleted here; change the bot config in <DATA_DIR>/config/bots instead`,
           );
         }
         throw new HttpError(404, `provider source not found: ${id}`);

@@ -1,8 +1,8 @@
 # DATA_DIR 拆分：APP_ROOT / DATA_DIR 盘点与迁移状态
 
-阶段 1.5 第一刀（`pkg/datadir-inventory`）。本文是全仓路径盘点清单 + seed-on-first-boot 设计 + 已迁/未迁状态。实现入口：`src/core/data-dir.ts`，测试：`src/core/data-dir.test.ts`。
+阶段 1.5 第一刀（`pkg/datadir-inventory`）盘点 + 第二刀（`pkg/datadir2`）config 迁移。本文是全仓路径盘点清单 + seed-on-first-boot 设计 + 已迁/未迁状态。实现入口：`src/core/data-dir.ts`，测试：`src/core/data-dir.test.ts`、`src/core/data-dir-config.test.ts`。
 
-> **当前状态警告**：第一刀只迁了最集中的几处（见 §5）。`MOHO_DATA_DIR` 现在可以把 v1 files/chat/api-keys、主 SQLite、setup 写入和 seed 模板搬到外部卷，但 config loader、characters、world/device、emotion 等仍读写 `<APP_ROOT>/data`（§6 待迁清单）。因此**还不能**把 APP_ROOT 设为只读、也不能指望「只挂 /data 卷」就完整持久化；那要等 §6 全部落地。
+> **当前状态警告**：`MOHO_DATA_DIR` 现在可以把 v1 files/chat/api-keys、主 SQLite、setup 写入、seed 模板、**config loader 全部读路径（config/、.env*、config.json、provider(.local).yaml、systemPromptFile）、hot-reload 监听、providers/config-store 写路径、update/preflight 的 DB 判定与备份、characters catalog** 搬到外部卷，seed 的 config 会被 loader 真正读到。但 world/device、emotion、model-catalog 等仍读写 `<APP_ROOT>/data`（§6 待迁清单）。因此**还不能**把 APP_ROOT 设为只读、也不能指望「只挂 /data 卷」就完整持久化；那要等 §6 全部落地。
 
 ## 1. 定义
 
@@ -76,28 +76,29 @@ tracked 35 个文件全部是种子/模板；可变状态全部被 `.gitignore` 
 | `src/storage/chatlog.ts` `defaultChatLogPath` | fallback 句柄开 `<DATA_DIR>/mohobot.db`，与主库一致 | 写 | ✅（`MOHO_STORAGE_PATH` 自定义路径时 fallback 仍对不齐，属既有问题；attached 句柄优先） |
 | `src/setup.ts` `runSetup` | 目录、`.env.local`、`mohobot.db`、legacy 迁移目标、`*.local.yaml` overlay、seed | 写 | ✅ `SetupOptions.dataDir`/`SetupResult.dataDir`；`logs/`、`.secrets/` 仍 APP_ROOT |
 | `src/index.ts` `Runtime.boot` | 启动 seed、storage 与 AdminServer 注入 DATA_DIR、日志打印 root+dataDir | 写 seed | ✅ |
+| `src/config/loader.ts` | `<DATA_DIR>/config/`（global/bots + local overlay）、`<DATA_DIR>/.env*`、`<DATA_DIR>/config.json`、`<DATA_DIR>/provider(.local).yaml`、bot `systemPromptFile` 的 `data/...` 重基 | 读 | ✅ 第二刀；`ConfigLoaderOptions.dataDir` + `loader.dataDir`。root `.env*` 仍作 base layer 被 DATA_DIR 同名文件覆盖；legacy `<root>/config` 仅默认 in-tree 布局兜底，外部 DATA_DIR 时不读代码树 config，seed 副本为准 |
+| `src/core/hot-reload.ts` + schema `hotReload.paths` | `data/...` 监听路径经 `rebaseDataPath` 落 DATA_DIR，`plugins` 等仍 APP_ROOT；classify 双根判断（DATA_DIR 的 `config/`、`config.json`、`provider*.yaml`、`characters/` + legacy root 前缀） | 监听 | ✅ 第二刀；`data/characters/*.md` 现在也分类为 character（此前 unknown） |
+| `src/admin/v1/domains/providers.ts` | `<DATA_DIR>/config.json` 读写 | 写 | ✅ 第二刀；deps `dataDir`（domain/opts/deps 三处形状都认，含 `v1DataDir`），server 显式注入 |
+| `src/admin/v1/domains/config-store.ts` | `<DATA_DIR>/config/global(.local).yaml` 读写 | 写 | ✅ 第二刀；`ConfigStoreOptions.dataDir`，rootDir/dataDir 任一给出即启用落盘，都不给仍 sqlite-overlay-only；store cache 改按解析后 DATA_DIR 分键 |
+| `src/characters/catalog.ts` | `<DATA_DIR>/characters/*.md` | 读写删 | ✅ 第二刀；构造 `(rootDir, {dataDir})`，server 与 cross-chat 显式注入，seed 的 `moho.md` 从卷上读 |
+| `scripts/preflight.ts` | seed 外部 DATA_DIR、探活 DATA_DIR/backups/runtime + APP_ROOT `logs/`、loader 读 DATA_DIR、storage 路径 rebase | 写探针 | ✅ 第二刀；结果新增 `dataDir`，`writableDirectories` 改绝对路径 |
+| `scripts/update.ts` | DB 判定：process env → `<DATA_DIR>/.env.local` → root `.env.local`；`<DATA_DIR>/config/global.yaml`+`global.local.yaml` 合并 storage；`data/...` 路径 rebase；备份写 `<DATA_DIR>/backups/` | 写 | ✅ 第二刀；`UpdateOptions.dataDir` / `--data-dir`，结果新增 `dataDir`；更新锁仍 APP_ROOT |
+| `src/admin/setup-control.ts` | setup 写 `<DATA_DIR>/.env.local` | 写 | ✅ 第二刀显式透传 `dataDir`（此前靠 env）；文案改 `<DATA_DIR>` |
 
 ### 4.2 待迁（仍拼 `<rootDir>/data` 或 cwd）
 
 | 位置 | 路径 | 读写 | 备注 |
 |---|---|---|---|
-| `src/config/loader.ts` | `data/config/`、`data/.env*`、`data/config.json`、`data/provider(.local).yaml`、legacy `config/`、bot `systemPromptFile` 相对 root | 读 | **最大一块**；迁后 seed 的 config 才真正被读。需 `ConfigLoaderOptions.dataDir` + env 文件位置 + 热重载路径联动 |
-| `src/core/hot-reload.ts` + schema 默认 `hotReload.paths` | `data/config`、`data/config.json`、`data/provider*.yaml`、`plugins`；分类靠相对 root 的前缀判断 | 监听 | 与 loader 同批；分类逻辑要改成相对 DATA_DIR/APP_ROOT 双根 |
-| `src/characters/catalog.ts` | `data/characters/*.md` | 读写删 | personas 域与 cross-chat 共用；构造参数改 dataDir |
 | `src/admin/world.ts`、`device.ts`、`world-storage.ts`、`affinity.ts` | `data/mohobot.db`（第二连接）、`data/world/*.json`、`data/bots/<id>/world/*.json`、`data/memory/affinity.json`（legacy 读） | 写 | 主库路径应与 storage 解析结果一致，避免 DATA_DIR 下开错库；`src/index.ts` world.tick、`src/bot/runtime.ts`、`src/discord/client.ts`、`src/pipeline/pipeline.ts`（`stateRoot`）、`plugins/human-simulator` 都是调用方 |
 | `src/ai/model-catalog.ts`（+`catalog-refresh.ts`、admin server） | `data/models/catalog.json` | 写 | |
 | `src/emotion/manager.ts` | `data/emotion/<botId>/*.json` | 写 | bot runtime 注入 rootDir |
 | `src/pipeline/persona-ab.ts` | `data/persona-ab/` | 写 | |
 | `src/pipeline/public-relationships.ts` | `data/bots/<id>/relationships/public.json` / `data/relationships/public.json` | 读 | |
 | `src/context-archiver/index.ts` | `data/contexts/<botId>/*.jsonl`、archived | 写 | |
-| `src/admin/v1/domains/providers.ts` | `data/config.json` 读写（`deps.rootDir`） | 写 | 应改用 `ctx.deps.dataDir`；与 loader 投影同文件，必须同批 |
-| `src/admin/v1/domains/config-store.ts` | `data/config/global(.local).yaml` 读写 | 写 | 同上 |
-| `src/admin/v1/domains/auth.ts`、`src/admin/setup-control.ts` | setup 写 `data/.env.local`（经 `runSetup`，已迁）；文案/状态判断仍提旧路径 | 写 | setup-control 传 rootDir 给 runSetup，env 已生效；剩文案与显式 dataDir 透传 |
-| `src/admin/server.ts` 其余 | `docs/openapi.yaml`（🏠 APP_ROOT 读）、characters/world/affinity/device/catalog 构造传 rootDir | 读/写 | 随各 store 迁移改注入 |
+| `src/admin/v1/domains/auth.ts` | setup 相关文案/状态判断仍提旧路径 | 写 | setup 本体已迁（setup-control 第二刀显式透传）；剩 auth 域文案 |
+| `src/admin/server.ts` 其余 | `docs/openapi.yaml`（🏠 APP_ROOT 读）、world/affinity/device/catalog 构造传 rootDir | 读/写 | characters 已迁；随各 store 迁移改注入 |
 | `src/bot/runtime.ts` | `plugins.dir`（🏠）、`dist/plugins`（🏠）、prompt 文件相对 root 读、emotion/persona-ab/relationships 注入 | 读 | prompt 路径应支持 DATA_DIR 相对 |
 | `src/operator/tools.ts`、`src/acp/*`、`plugins/operator` | git/npm/patch 目标 rootDir（🏠 代码面）；config 工具限定 `data/config/` 前缀 | 写 | patch 面是 APP_ROOT 正确；config 工具前缀要改 DATA_DIR 语义，operator 安全边界单独评审 |
-| `scripts/preflight.ts` | WRITABLE=`data,data/backups,data/runtime,logs`；storage 路径相对 root | 写探针 | 改 DATA_DIR + rebase |
-| `scripts/update.ts` | 读 `data/.env.local`、`data/config/global.yaml` 定 DB 路径；备份写 `data/backups/`；锁 `.mohobot-update.lock/`（🏠） | 写 | 与 loader/storage 同批，否则更新备份错库 |
 | `scripts/sync-songs.ts`、`scripts/database-monitor.js` | 直拼 `data/mohobot.db`（后者 cwd） | 写 | 改 resolveDataDir |
 | `plugins/devtools/commands.ts` | `path.join(process.cwd(),'data','prompts')` | 读 | cwd 依赖，改注入 |
 | `extensions/demo-extension.ts` | jsonl storage `path.resolve(deps.rootDir, cfg.path)` | 写 | deps 已带 dataDir，示例扩展未用 |
@@ -108,20 +109,22 @@ tracked 35 个文件全部是种子/模板；可变状态全部被 `.gitignore` 
 
 `src/index.ts` extensions 加载（`extensions/`、`dist/extensions`）、`src/bot/runtime.ts` plugins 目录、`scripts/build.mjs`（`dist/`、plugin manifest 拷贝）、`dashboard/vite.config.ts` outDir→`webui/`、`src/admin/server.ts` openapi 与 webui 静态、`src/admin/v1/domains/stats.ts` 读 `package.json`/`dashboard/package.json` 版本、operator 的 git/npm/patch 代码面、`scripts/scan-secrets.ts`（git 工作树）、`app.js`（`dist/` 入口）。经 SQLite `Storage` 接口落盘的域（memory/knowledge/tasks/outbox/auth/audit 等）无独立路径，随主库迁移自动跟随。
 
-## 5. 本刀行为变化
+## 5. 行为变化（第一刀 + 第二刀）
 
 1. 设 `MOHO_DATA_DIR=/data` 后：v1 files/chat/api-keys、主 SQLite（默认 `./data/mohobot.db` 与 `data/...` 形态的 backupDir）、setup 全部写入、stats 统计/cleanup 落到 `/data`；启动与 setup 会 seed 模板并写 `/data/.moho-seed.json`。
-2. 不设 env：所有路径与历史一致；seed 为 no-op 且不写 marker，git 工作树无新文件。
-3. 显式注入（`v1DataDir`、`dataDir` 选项）仍优先于 env，测试隔离方式不变（`vitest.setup.ts` 的 throwaway `MOHO_ROOT` 继续有效）。
-4. 新增 `MOHO_WEBUI_DIR` / `AdminServerOptions.webuiDir`，默认 `<APP_ROOT>/webui` 不变。
-5. store cache key 改为解析后 DATA_DIR：同卷不同 rootDir 不再开两个 SQLite 连接。
+2. 第二刀起，config 也落卷：loader 读 `/data/config/`、`/data/.env*`（root `.env*` 仍作 base、卷上同名覆盖）、`/data/config.json`、`/data/provider(.local).yaml`，`systemPromptFile: data/...` 重基到卷上；hot-reload 监听卷上 config 文件；providers 写 `/data/config.json`、config-store 写 `/data/config/global.local.yaml`、characters 读写 `/data/characters/`；update 的 DB 判定/备份与 preflight 的探活/开库都对齐卷上路径。seed 的 config 因此真正被读，空卷冷启动的 config 面完整（world/emotion 等状态面仍未迁，见 §6）。
+3. 外部 DATA_DIR 时 legacy `<root>/config` 不再兜底（默认布局仍兜底）：代码树里的模板/旧 config 不会影子覆盖卷上用户 config；迁移已有部署时需把旧 `data/` 内容拷到卷上，seed 只补模板、不搬用户文件。
+4. 不设 env：所有路径与历史一致（hot-reload 对 `data/characters/*.md` 的分类由 unknown 变 character 是唯一例外，属修正）；seed 为 no-op 且不写 marker，git 工作树无新文件。
+5. 显式注入（`v1DataDir`、各 `dataDir` 选项）仍优先于 env；`vitest.setup.ts` 除 throwaway `MOHO_ROOT` 外也清掉继承的 `MOHO_DATA_DIR`，防部署 env 漏进测试读写真卷。
+6. 新增 `MOHO_WEBUI_DIR` / `AdminServerOptions.webuiDir`，默认 `<APP_ROOT>/webui` 不变。
+7. store cache key 改为解析后 DATA_DIR：同卷不同 rootDir 不再开两个 SQLite 连接；config-store cache 同理按 DATA_DIR 分键。
 
 ## 6. 待迁顺序建议
 
-1. **config loader + hot-reload + providers/config-store + update/preflight**（同一批：config 与 DB 路径判定必须一致；迁完 seed 的 config 才生效，空卷冷启动才完整）。
-2. characters catalog + model-catalog + emotion + persona-ab + context-archiver + public-relationships（构造参数 rootDir→dataDir 的机械替换，调用方在 bot runtime/admin server）。
+1. ~~config loader + hot-reload + providers/config-store + update/preflight~~ ✅ 第二刀（`pkg/datadir2`，含 characters catalog）。
+2. model-catalog + emotion + persona-ab + context-archiver + public-relationships（构造参数 rootDir→dataDir 的机械替换，调用方在 bot runtime/admin server）。
 3. world/device/affinity/world-storage 的主库第二连接改走 storage 解析路径（避免与主库分叉），连带 pipeline `stateRoot`、discord client、human-simulator。
-4. `logs/`、`.secrets/`、devtools prompts cwd、demo-extension、sync-songs/database-monitor、ecosystem 示例。
+4. `logs/`、`.secrets/`、devtools prompts cwd、demo-extension、sync-songs/database-monitor、ecosystem 示例；operator config 工具的 `data/config/` 前缀语义（安全边界单独评审）。
 5. 种子模板化：`config/bots/main.yaml` 去部署专属 ID；人格 prompt 库 14 个文件与 `admin/prompt-source*.json` 是否 seed 需产品确认后再加进 manifest。
 6. 全部落地后：APP_ROOT 只读冒烟 + 空 `/data` 冷启动 + 旧 `/data` 升级启动集成测试（阶段 1.5 验收），Dockerfile 设 `MOHO_DATA_DIR=/data`。
 
@@ -147,4 +150,11 @@ tracked 35 个文件全部是种子/模板；可变状态全部被 `.gitignore` 
 - seed 不覆盖用户文件、allowlist 不带秘密/DB、树内 no-op、源缺失跳过；
 - rebase 边界：绝对路径/`:memory:`/其它相对/`data/../` 逃逸。
 
-完整进程级空卷冷启动（Discord 网关等）要等 §6.1 config loader 迁移后才能验，本刀不宣称。
+第二刀新增 `src/core/data-dir-config.test.ts`（13 测试）+ hot-reload watch 路径断言：
+
+- 默认回归：无 env 时 loader/catalog/hot-reload 路径与历史一致；
+- 显式 `dataDir` 与 `MOHO_DATA_DIR` 落点：config/bots/env/provider/config.json/systemPromptFile 只读卷上副本（代码树 in-tree + legacy decoy 被忽略），providers/config-store/characters 只写卷上、`<root>/data` 不被创建，config-store 写后 loader 读回；
+- seed 后 config 被读：空卷 seed → loader 读到 seeded global/bot，catalog 列出 seeded `moho`；
+- preflight 空卷 seed+探活+rebased DB 落点；update 备份源/目标都在 DATA_DIR，`<DATA_DIR>/.env.local` 的 `MOHO_STORAGE_PATH` 优先于 root 副本。
+
+完整进程级空卷冷启动（Discord 网关等）要等 §6 剩余状态面迁完才能验，本刀不宣称。

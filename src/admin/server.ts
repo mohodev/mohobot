@@ -281,7 +281,7 @@ export class AdminServer {
     this.#dataDir = resolveDataDir({ dataDir: opts.v1DataDir, rootDir: opts.rootDir });
     this.#webuiDir = resolveWebuiDir({ webuiDir: opts.webuiDir, rootDir: opts.rootDir });
     this.#auth = new AdminAuthService({ storage: opts.storage });
-    this.#characters = new CharacterCatalog(opts.rootDir);
+    this.#characters = new CharacterCatalog(opts.rootDir, { dataDir: this.#dataDir });
     this.#world = new WorldStore(opts.rootDir);
     this.#affinity = new AffinityStore(opts.rootDir, opts.storage);
     this.#device = new DeviceStore(opts.rootDir);
@@ -294,7 +294,7 @@ export class AdminServer {
     this.#modelDashboard=new ModelOperationsDashboard({snapshots:opts.snapshots,usage:{totals:(botId,days)=>opts.snapshots().find((snapshot)=>snapshot.id===botId)?.usage?.totals(botId,days)??Promise.resolve([])}});
     this.#futureTasks=new FutureTaskStore(opts.storage);
     this.#token = opts.token;
-    this.#setup = new SetupControl({ rootDir: opts.rootDir, auth: this.#auth, token: () => this.#token });
+    this.#setup = new SetupControl({ rootDir: opts.rootDir, dataDir: this.#dataDir, auth: this.#auth, token: () => this.#token });
     this.#apiRouter = new AdminApiRouter({
       opts: this.#opts,
       auth: this.#auth,
@@ -588,10 +588,12 @@ export class AdminServer {
       config: {
         storage: this.#opts.storage,
         rootDir: this.#opts.rootDir,
+        dataDir: this.#dataDir,
         configPublication: this.#opts.configPublication,
       },
       providersDomain: {
         rootDir: this.#opts.rootDir,
+        dataDir: this.#dataDir,
         providerControl: this.#opts.providers,
         configPublication: this.#opts.configPublication,
         logger: this.#opts.logger,
@@ -603,6 +605,7 @@ export class AdminServer {
       chatRunner: this.#opts.chatRunner,
       opts: {
         ...this.#opts,
+        dataDir: this.#dataDir,
         storage: this.#opts.storage,
         auth: this.#auth,
         setup: this.#setup,
