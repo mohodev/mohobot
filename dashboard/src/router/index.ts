@@ -4,6 +4,11 @@ import AuthRoutes from './AuthRoutes';
 import ChatBoxRoutes from './ChatBoxRoutes';
 import { useAuthStore } from '@/stores/auth';
 import { useRouterLoadingStore } from '@/stores/routerLoading';
+import {
+  LOGIN_ROUTE,
+  POST_LOGIN_ROUTE,
+  setupRedirectFor,
+} from '@/utils/authFlow.mjs';
 
 export const router = createRouter({
   history: createWebHashHistory(import.meta.env.BASE_URL),
@@ -14,39 +19,38 @@ export const router = createRouter({
   ]
 });
 
-interface AuthStore {
-  username: string;
-  returnUrl: string | null;
-  // MohoBot login is username/password only (no TOTP stages).
-  login(username: string, password: string): Promise<void>;
-  logout(): void;
-  has_token(): boolean;
-}
-
 router.beforeEach(async (to, from, next) => {
   if (from.name && from.path !== to.path) {
     const loadingStore = useRouterLoadingStore();
     loadingStore.start();
   }
 
-  const publicPages = ['/auth/login', '/auth/setup'];
-  const authRequired = !publicPages.includes(to.path);
-  const auth: AuthStore = useAuthStore();
+  const publicPages = [LOGIN_ROUTE, '/auth/setup'];
+  const auth = useAuthStore();
 
-  // 如果用户已登录且试图访问登录页面，则重定向到首页
-  if (to.path === '/auth/login' && auth.has_token()) {
-    return next('/welcome');
+  // First-run gate: an uninitialized deployment goes to setup from any
+  // page; an initialized one may not sit on the setup page. Unknown
+  // status (endpoint unreachable) never redirects by itself.
+  const setupRedirect = setupRedirectFor(
+    to.path,
+    await auth.refreshSetupInitialized(),
+  );
+  if (setupRedirect) {
+    return next(setupRedirect);
+  }
+
+  // 如果用户已登录且试图访问登录页面，则重定向到落地页（侧边栏首项）
+  if (to.path === LOGIN_ROUTE && auth.has_token()) {
+    return next(POST_LOGIN_ROUTE);
   }
 
   if (to.matched.some((record) => record.meta.requiresAuth)) {
-    if (authRequired && !auth.has_token()) {
+    if (!publicPages.includes(to.path) && !auth.has_token()) {
       auth.returnUrl = to.fullPath;
-      return next('/auth/login');
+      return next(LOGIN_ROUTE);
     }
-    return next();
-  } else {
-    next();
   }
+  return next();
 });
 
 router.afterEach(() => {

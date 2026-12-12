@@ -8,6 +8,13 @@ import {
   MOHO_SESSION_KEY,
   MOHO_SESSION_USER_KEY,
 } from '@/api/http';
+import {
+  LOGIN_ROUTE,
+  parseSetupStatus,
+  POST_LOGIN_ROUTE,
+  safeReturnUrl,
+  SETUP_STATUS_PATH,
+} from '@/utils/authFlow.mjs';
 
 // MohoBot v1 auth (src/admin/v1/domains/auth.ts), AstrBot envelope
 // { status: 'ok' | 'error', message?, data }:
@@ -38,16 +45,10 @@ function envelopeError(res: { data?: unknown }, fallback: string): string {
   return String(data.message || data.error || fallback);
 }
 
-function setupStatus(): Promise<{ initialized: boolean; users: number }> {
+function setupStatus(): Promise<ReturnType<typeof parseSetupStatus>> {
   return httpClient
-    .get('/api/v1/auth/setup-status', { validateStatus: () => true })
-    .then((res) => {
-      const data = envelopeData(res);
-      return {
-        initialized: data.initialized === true,
-        users: Number(data.users ?? 0),
-      };
-    });
+    .get(SETUP_STATUS_PATH, { validateStatus: () => true, timeout: 5000 })
+    .then((res) => parseSetupStatus(res.data));
 }
 
 export const useAuthStore = defineStore("auth", {
@@ -56,6 +57,9 @@ export const useAuthStore = defineStore("auth", {
     returnUrl: null as string | null,
     // Shown once after first-run setup; the server only issues it at init.
     masterToken: '',
+    // Cached first-run state: true/false once known, null = unknown.
+    setupInitialized: null as boolean | null,
+    setupStatusChecked: false,
   }),
   actions: {
     async finishAuthenticatedSession(data: MohoSessionData): Promise<void> {
@@ -71,13 +75,14 @@ export const useAuthStore = defineStore("auth", {
       }
       useCustomizerStore().chatNavigationInSidebar = chatPreferences().global.navigationInSidebar === true;
 
-      const onboardingCompleted = await this.checkOnboardingCompleted();
+      // A live session implies first-run setup already happened (login)
+      // or just completed (setup token hot-swap): cache it so the router
+      // guard does not bounce us back to /auth/setup.
+      this.setupInitialized = true;
+      this.setupStatusChecked = true;
+      const target = safeReturnUrl(this.returnUrl) ?? POST_LOGIN_ROUTE;
       this.returnUrl = null;
-      if (onboardingCompleted) {
-        router.push('/dashboard/default');
-      } else {
-        router.push('/welcome');
-      }
+      router.push(target);
     },
     async login(username: string, password: string): Promise<void> {
       try {
@@ -141,38 +146,72 @@ export const useAuthStore = defineStore("auth", {
         );
       }
     },
+    /**
+     * Cached first-run state for the router guard: true = initialized,
+     * false = setup required, null = unknown (status endpoint failed).
+     * Fetched once per page load unless forced (login/setup pages force
+     * a fresh check); a failed fetch never blocks navigation by itself.
+     */
+    async refreshSetupInitialized(force = false): Promise<boolean | null> {
+      if (this.setupStatusChecked && !force) {
+        return this.setupInitialized;
+      }
+      try {
+        const status = await setupStatus();
+        if (status.initialized !== null) {
+          this.setupInitialized = status.initialized;
+        }
+      } catch (e) {
+        console.error('Failed to check setup status:', e);
+      }
+      this.setupStatusChecked = true;
+      return this.setupInitialized;
+    },
     async checkOnboardingCompleted(): Promise<boolean> {
       // MohoBot has no AstrBot-style platform/provider onboarding; a
       // deployment counts as onboarded once first-run setup has run.
-      try {
-        const status = await setupStatus();
-        return status.initialized;
-      } catch (e) {
-        console.error('Failed to check setup status:', e);
-        return false;
-      }
+      return (await this.refreshSetupInitialized(true)) === true;
     },
-    logout() {
+    clearLocalSession() {
       this.username = '';
       this.masterToken = '';
       useCustomizerStore().chatNavigationInSidebar = false;
-      // 先抓住 token 并显式带头再清 storage：旧实现先清后发，
-      // 拦截器读不到 token，服务端 session 从未被撤销。
-      const token = getSessionToken();
       try {
         sessionStorage.removeItem(MOHO_SESSION_KEY);
         sessionStorage.removeItem(MOHO_SESSION_USER_KEY);
       } catch {
-        // Storage availability must not prevent logout or the in-memory reset.
+        // Storage availability must not prevent the in-memory reset.
       }
-      void httpClient
-        .post(
+    },
+    /**
+     * Server already revoked every session (account change answers
+     * requires_relogin: true): drop the dead local session and return
+     * to login with an explanatory notice, no logout call needed.
+     */
+    forceRelogin() {
+      this.clearLocalSession();
+      router.push({ path: LOGIN_ROUTE, query: { reason: 'relogin' } });
+    },
+    async logout(): Promise<void> {
+      // 先调服务端撤销 session 再清本地：token 显式带头，避免清
+      // storage 后拦截器读不到；服务端失败/超时也不阻断本地登出。
+      const token = getSessionToken();
+      try {
+        await httpClient.post(
           '/api/v1/auth/logout',
           {},
-          token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
-        )
-        .catch(() => undefined);
-      router.push('/auth/login');
+          {
+            timeout: 5000,
+            ...(token
+              ? { headers: { Authorization: `Bearer ${token}` } }
+              : {}),
+          },
+        );
+      } catch {
+        // Session may already be revoked; local logout proceeds anyway.
+      }
+      this.clearLocalSession();
+      router.push(LOGIN_ROUTE);
     },
     has_token(): boolean {
       try {

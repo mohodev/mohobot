@@ -23,6 +23,7 @@ import { Minus, Square, X } from "@lucide/vue";
 import { useLanguageSwitcher } from "@/i18n/composables";
 import type { Locale } from "@/i18n/types";
 import { authApi } from "@/api/v1";
+import { accountUpdateOutcome } from "@/utils/authFlow.mjs";
 import { mohoApi } from "@/api/moho";
 
 enableKatex();
@@ -166,11 +167,21 @@ function accountEdit() {
         confirmPassword.value = "";
         return;
       }
+      // 后端改密/改名后撤销全部 session 并返回 requires_relogin:
+      // 明确提示重新登录，清本地 session 跳登录，而不是假装旧
+      // token 还能用（更不能再调 logout，那只会 401）。
+      const outcome = accountUpdateOutcome(res.data);
       accountEditStatus.value.success = true;
-      accountEditStatus.value.message = res.data.message || "";
+      accountEditStatus.value.message = outcome.requiresRelogin
+        ? t("core.header.accountDialog.messages.reloginRequired")
+        : res.data.message || "";
       setTimeout(() => {
-        dialog.value = !dialog.value;
-        authStore.logout();
+        dialog.value = false;
+        if (outcome.requiresRelogin) {
+          authStore.forceRelogin();
+        } else {
+          authStore.logout();
+        }
       }, 2000);
     })
     .catch((err) => {

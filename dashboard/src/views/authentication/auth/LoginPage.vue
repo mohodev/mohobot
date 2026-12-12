@@ -3,14 +3,17 @@ import AuthLogin from '../authForms/AuthLogin.vue';
 import LanguageSwitcher from '@/components/shared/LanguageSwitcher.vue';
 import { computed, onMounted, ref } from 'vue';
 import { useAuthStore } from '@/stores/auth';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useCustomizerStore } from "@/stores/customizer";
 import { useModuleI18n } from '@/i18n/composables';
 import { useTheme } from 'vuetify';
-import { httpClient } from '@/api/http';
+import { POST_LOGIN_ROUTE, setupRedirectFor } from '@/utils/authFlow.mjs';
 
 const cardVisible = ref(false);
 const router = useRouter();
+const route = useRoute();
+// Set by forceRelogin() after an account change revoked all sessions.
+const showReloginNotice = computed(() => route.query.reason === 'relogin');
 const authStore = useAuthStore();
 const customizer = useCustomizerStore();
 const { tm: t } = useModuleI18n('features/auth');
@@ -34,26 +37,22 @@ const currentThemeIcon = computed(() => {
 });
 
 onMounted(async () => {
-  // 检查用户是否已登录，如果已登录则重定向
+  // 检查用户是否已登录，如果已登录则重定向到落地页
   if (authStore.has_token()) {
-    const onboardingCompleted = await authStore.checkOnboardingCompleted();
-    if (onboardingCompleted) {
-      router.push('/dashboard/default');
-    } else {
-      router.push('/welcome');
-    }
+    router.push(POST_LOGIN_ROUTE);
     return;
   }
 
-  try {
-    // MohoBot: an uninitialized deployment must go through first-run setup.
-    const setupStatus = await httpClient.get('/api/setup/status');
-    if (setupStatus.data?.initialized === false) {
-      router.push('/auth/setup');
-      return;
-    }
-  } catch {
-    // Keep the normal login flow if setup status is unavailable.
+  // MohoBot: an uninitialized deployment must go through first-run
+  // setup (v1 setup-status via the auth store; unknown status keeps
+  // the normal login flow).
+  const redirect = setupRedirectFor(
+    '/auth/login',
+    await authStore.refreshSetupInitialized(true),
+  );
+  if (redirect) {
+    router.push(redirect);
+    return;
   }
 
   // 添加一个小延迟以获得更好的动画效果
@@ -128,6 +127,9 @@ onMounted(async () => {
         <div class="mt-2 ml-2" style="font-size: 14px; color: grey;">{{ t('logo.subtitle') }}</div>
       </v-card-title>
       <v-card-text>
+        <v-alert v-if="showReloginNotice" type="info" variant="tonal" class="mb-4">
+          {{ t('reloginNotice') }}
+        </v-alert>
         <AuthLogin />
       </v-card-text>
     </v-card>

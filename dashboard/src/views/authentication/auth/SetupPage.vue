@@ -6,9 +6,11 @@ import { useRouter } from 'vue-router';
 import { useCustomizerStore } from '@/stores/customizer';
 import { useModuleI18n } from '@/i18n/composables';
 import { useTheme } from 'vuetify';
-import { httpClient } from '@/api/http';
+import { useAuthStore } from '@/stores/auth';
+import { setupRedirectFor } from '@/utils/authFlow.mjs';
 
 const router = useRouter();
+const authStore = useAuthStore();
 const customizer = useCustomizerStore();
 const { tm: t } = useModuleI18n('features/auth');
 const theme = useTheme();
@@ -31,14 +33,16 @@ const currentThemeIcon = computed(() => {
 });
 
 onMounted(async () => {
-  try {
-    // MohoBot: setup is only available before first-run initialization.
-    const setupStatus = await httpClient.get('/api/setup/status');
-    if (setupStatus.data?.initialized === true) {
-      router.push('/auth/login');
-    }
-  } catch {
-    router.push('/auth/login');
+  // MohoBot: setup is only available before first-run initialization
+  // (v1 setup-status via the auth store). Unknown status stays on the
+  // setup page: the backend rejects setup once initialized, while
+  // bouncing to login would strand a genuine first run.
+  const redirect = setupRedirectFor(
+    '/auth/setup',
+    await authStore.refreshSetupInitialized(true),
+  );
+  if (redirect) {
+    router.push(redirect);
   }
 });
 </script>
