@@ -100,16 +100,18 @@ CI：`.github/workflows/ci.yml`，push/PR 触发，Node 22 + `npm ci`，
 dashboard（typecheck + test 阻塞）、contracts（三个 gen `--check` 阻塞、
 acceptance 非阻塞）。
 
-2026-12-12 基线（integration `5855954`）实测：阻塞集全绿
-（`dashboard:test` 165/165）；三个 gen `--check` 全绿且已转 CI 阻塞
-（barrel/degraded/openapi up to date，注册表 344、棘轮 124、SDK 334
-差集零）。非阻塞项两项，原因与转阻塞条件：
+2026-12-12 基线（`8bfaeb9`）实测：`dashboard:test` 180/180；三个 gen
+`--check` 全绿且已转 CI 阻塞（barrel/degraded/openapi up to date，
+注册表 363 条 = real 319 / degraded 43 / unsupported 1、棘轮 44、
+SDK 334 差集零、extra 29，parity 现状见 `docs/ASTRBOT_PARITY.md`）。
+非阻塞项两项，原因与转阻塞条件：
 
-- 后端 vitest：待 coordinator 全量复核后删 `continue-on-error` 并加入
-  `verify`；在此之前红不等于自己改动引入，先对照基线。
-- acceptance 爬虫：本基线爬 344 路由 passed=203 / acceptable=92 /
-  failed=49（fixtures 16/16），失败项收口（爬虫 fixture/分类与个别
-  degraded 形状）后转阻塞。
+- 后端 vitest：全量 217 文件 / 1844 用例，1840 过、4 红（硬编码计数
+  停留在旧基线的契约测试，待刷新）；收口后删 `continue-on-error`
+  并加入 `verify`；在此之前红不等于自己改动引入，先对照基线。
+- acceptance 爬虫：本基线爬 363 路由 passed=190 / acceptable=168 /
+  failedRoutes=5（fixtures 19/20），失败项收口（爬虫 fixture/分类与
+  需 query 的集合读）后转阻塞。
 
 不要为变绿改断言或删检查。
 

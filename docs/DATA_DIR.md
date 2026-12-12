@@ -167,9 +167,9 @@ tracked 35 个文件全部是种子/模板；可变状态全部被 `.gitignore` 
 ## 6. 待迁顺序建议
 
 1. ~~config loader + hot-reload + providers/config-store + update/preflight~~ ✅ 第二刀（`pkg/datadir2`，含 characters catalog）。
-2. model-catalog + emotion + persona-ab + context-archiver + public-relationships（构造参数 rootDir→dataDir 的机械替换，调用方在 bot runtime/admin server）。
-3. world/device/affinity/world-storage 的主库第二连接改走 storage 解析路径（避免与主库分叉），连带 pipeline `stateRoot`、discord client、human-simulator。
-4. `logs/`、`.secrets/`、devtools prompts cwd、demo-extension、sync-songs/database-monitor、ecosystem 示例；operator config 工具的 `data/config/` 前缀语义（安全边界单独评审）。
+2. ~~model-catalog + emotion + persona-ab + context-archiver + public-relationships~~ ✅ 第三刀。
+3. ~~world/device/affinity/world-storage 主库第二连接~~ ✅ 第三刀（共享 Storage；独立构造的 storage.path 分叉见第 6 项）。
+4. ~~`logs/`、`.secrets/`、devtools prompts cwd、sync-songs/database-monitor、ecosystem 示例~~ ✅ 第三刀；operator config 工具的 `data/config/` 前缀语义仍待单独评审（第 6 项）。
 5. ~~种子模板化~~ ✅ pkg/seed-templates：`MOHO_SEED_DIR`（Docker 单份种子）、`main.yaml` 去部署 ID、人格库 14 个 + `admin/prompt-source*.json` 进 manifest（`SEED_VERSION` 1→2），见 §7。
 6. ~~operator config 工具前缀改 DATA_DIR 语义~~ ✅ pkg/approot-ro：`src/operator/tools.ts` 的 config 工具路径语义仍为 `data/config/...`，但 `data/` 段重基到 `resolveDataDir`（显式 `ctx.dataDir` > `MOHO_DATA_DIR` > `<APP_ROOT>/data`，与 loader 同优先级；插件 `dataDir` 配置与 ACP context 可显式注入），外部 DATA_DIR 时读写卷上 `config/`、不再写代码树影子目录，默认布局逐字不变。写面扩大到持久卷的安全边界复核结论：白名单不放松（仅 `data/config/**` 的 yaml/yml/json、禁绝对路径/`..`/`.`/`~`/空段、解析后必须在 `<DATA_DIR>/config/` 内），并收紧两处——`.env*`/DB basename 显式拒绝（此前是空转的死代码、靠扩展名白名单兜底），`<DATA_DIR>/config/` 及以下任一已存在符号链接段拒绝（防植入链接把写入引出卷 config 根；DATA_DIR 本身是挂载软链不受影响）；确认（confirm staging）与审计流程不变。独立构造 World/Device 的共享 Storage 透传（gateway/plugin ctx）仍属后续，消除自定义 `storage.path` 分叉。
 7. APP_ROOT 只读冒烟：进程级 ✅ pkg/approot-ro（`src/core/app-root-readonly.test.ts`，见 §8）；容器级（docker build + `--read-only` + 只挂 `/data`）与旧 `/data` 升级启动集成测试仍待有余量的机器，**未测**。

@@ -8,6 +8,14 @@
 
 ## 1. 盘点结果（已核对，不是估计）
 
+> 现状注记（2026-12-12 终刷，基线 `8bfaeb9` 实测）：下文为 2026-11-22
+> 旧 `/api` 面盘点，数字仍描述该面（116 操作）。现 `docs/openapi.yaml`
+> 共 479 个 operationId = 旧面 116 + `/api/v1` 段 363（由
+> `scripts/gen-openapi.mjs` 从 v1 注册表生成、CI `--check` 阻塞）；
+> v1 注册表 363 条（real 319 / degraded 43 / unsupported 1）、棘轮 44，
+> 见 `docs/ASTRBOT_PARITY.md`。Route Policy 现为手写 BASE 108 条 +
+> 从 v1 注册表派生的策略拼接。
+
 - Route Policy 条目：**107 条**（`ROUTE_POLICIES`，不含接口定义和 `routePolicy()` 函数本身）。
 - 其中 3 条 policy 展开为多个操作：
   - `GET /api/world(?:/day-plan)?` → `GET /api/world`、`GET /api/world/day-plan`
