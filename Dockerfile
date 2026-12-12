@@ -82,6 +82,9 @@ RUN apt-get update \
  && mkdir -p /data/mohobot-data /data/tmp \
  && chown -R node:node /data
 
+# MOHO_SEED_DIR points seedDataDir() at the single seed-template copy
+# shipped below (/app/data-seed); without it the app would look in
+# <APP_ROOT>/data and the image would need the templates twice.
 # MOHO_ROOT pins the app root (config/webui discovery) independent of cwd.
 # MOHO_DATA_DIR is the native persistence switch (src/core/data-dir.ts):
 # every mutable path -- config, characters, SQLite, runtime state, logs,
@@ -97,6 +100,7 @@ RUN apt-get update \
 ENV NODE_ENV=production \
     MOHO_ROOT=/app \
     MOHO_DATA_DIR=/data/mohobot-data \
+    MOHO_SEED_DIR=/app/data-seed \
     TMPDIR=/data/tmp
 
 WORKDIR /app
@@ -117,17 +121,14 @@ COPY plugins ./plugins
 COPY extensions ./extensions
 
 # Seed templates from data/ (tracked config/prompts only; .dockerignore
-# keeps out databases, .env files and local overlays), shipped twice
-# (~228K, deliberate):
-#   data/      - the app's native seed source: seedDataDir() copies its
-#                allowlisted templates fill-missing into MOHO_DATA_DIR on
-#                every boot. The source path is hardcoded to
-#                <APP_ROOT>/data, so the templates must live there even
-#                though state itself belongs in MOHO_DATA_DIR.
-#   data-seed/ - the entrypoint's first-boot full-tree seed (persona
-#                prompt library included) and its fallback when a volume
-#                mounted on /app/data shadows the templates above.
-COPY data ./data
+# keeps out databases, .env files and local overlays), shipped ONCE as
+# data-seed/ (~228K): MOHO_SEED_DIR (above) makes it both the app's
+# native seed source (seedDataDir() copies its allowlisted templates
+# fill-missing into MOHO_DATA_DIR on every boot) and the entrypoint's
+# first-boot full-tree seed. There is deliberately no /app/data in the
+# image: state belongs in MOHO_DATA_DIR, and a volume/symlink mounted
+# at /app/data by a legacy deployment is adopted by the entrypoint
+# exactly as before.
 COPY data ./data-seed
 
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

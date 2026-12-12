@@ -1,8 +1,8 @@
 # DATA_DIR 拆分：APP_ROOT / DATA_DIR 盘点与迁移状态
 
-阶段 1.5 第一刀（pkg/datadir-inventory）盘点 + 第二刀（pkg/datadir2）config 迁移 + 第三刀（pkg/datadir3）运行时状态目录。本文是全仓路径盘点清单 + seed-on-first-boot 设计与迁移进度（第二、三刀均已合并）。
+阶段 1.5 第一刀（pkg/datadir-inventory）盘点 + 第二刀（pkg/datadir2）config 迁移 + 第三刀（pkg/datadir3）运行时状态目录 + 种子模板化包（pkg/seed-templates：`MOHO_SEED_DIR`、main.yaml 模板化、人格库 seed 决策）。本文是全仓路径盘点清单 + seed-on-first-boot 设计与迁移进度。
 
-> **当前状态警告**：`MOHO_DATA_DIR` 现在可以把 v1 files/chat/api-keys、主 SQLite、setup 写入、seed 模板、**config loader 全部读路径（config/、.env*、config.json、provider(.local).yaml、systemPromptFile）、hot-reload 监听、providers/config-store 写路径、update/preflight 的 DB 判定与备份、characters catalog** 搬到外部卷，seed 的 config 会被 loader 真正读到。world/device/emotion/model-catalog 等运行时状态第三刀已迁（§6 剩余：种子模板化、operator 工具语义、storage.path 分叉）。因此**还不能**把 APP_ROOT 设为只读、也不能指望「只挂 /data 卷」就完整持久化；那要等 §6 全部落地。
+> **当前状态警告**：`MOHO_DATA_DIR` 现在可以把 v1 files/chat/api-keys、主 SQLite、setup 写入、seed 模板、**config loader 全部读路径（config/、.env*、config.json、provider(.local).yaml、systemPromptFile）、hot-reload 监听、providers/config-store 写路径、update/preflight 的 DB 判定与备份、characters catalog** 搬到外部卷，seed 的 config 会被 loader 真正读到。world/device/emotion/model-catalog 等运行时状态第三刀已迁；种子模板化已落地（`MOHO_SEED_DIR` 单份种子、`main.yaml` 去部署 ID、人格库进 allowlist，§7）。§6 剩余：operator 工具语义（已评估、未改，见 §6）、storage.path 分叉、APP_ROOT 只读实测。因此**还不能**宣称 APP_ROOT 只读 + 只挂 /data 已实测通过。
 
 ## 1. 定义
 
@@ -11,6 +11,7 @@
 | APP_ROOT | `MOHO_ROOT` | 进程 cwd | 代码树：`src/`、`dist/`、`plugins/`、`extensions/`、`dashboard/`、`docs/`、`package.json`、构建产物 `webui/`、种子模板源 `data/`（tracked 部分） | 只读（目标） |
 | DATA_DIR | `MOHO_DATA_DIR` | `<APP_ROOT>/data` | 一切可变状态：config、`.env*`、SQLite、characters/prompts 用户文件、files/chat/api-keys、日志缓存等 | 可写、持久卷（如 Maritime `/data`） |
 | WEBUI_DIR | `MOHO_WEBUI_DIR` | `<APP_ROOT>/webui` | dashboard 构建产物（`dashboard/vite.config.ts` 的 `outDir`） | 只读；**是代码不是状态，永不跟随 DATA_DIR**，否则空卷上控制台 404 |
+| SEED_DIR | `MOHO_SEED_DIR` | `<APP_ROOT>/data` | seed 模板源（tracked 模板树）：`seedDataDir` allowlist 的拷贝来源。Docker 镜像只带一份 `/app/data-seed` 并设 `MOHO_SEED_DIR=/app/data-seed`，不再双份种子 | 只读 |
 
 解析优先级（`resolveDataDir`，`src/core/data-dir.ts`）：
 
@@ -18,7 +19,7 @@
 2. `MOHO_DATA_DIR`（空白视为未设；相对值相对 APP_ROOT 解析，不相对 cwd，结果与启动目录无关）；
 3. `<APP_ROOT>/data`（历史布局，未设 env 时行为完全不变）。
 
-`MOHO_DATA_DIR`/`MOHO_WEBUI_DIR` 必须是**进程环境变量**（部署层注入）：解析发生在 config loader 读 `data/.env*` 之前，写进 `.env.local` 不生效（与 `MOHO_ROOT` 现状一致）。
+`MOHO_DATA_DIR`/`MOHO_WEBUI_DIR`/`MOHO_SEED_DIR` 必须是**进程环境变量**（部署层注入）：解析发生在 config loader 读 `data/.env*` 之前，写进 `.env.local` 不生效（与 `MOHO_ROOT` 现状一致）。`MOHO_SEED_DIR` 解析优先级与 DATA_DIR 同形：显式 `seedDir` 选项 > env（空白视为未设、相对值相对 APP_ROOT）> `<APP_ROOT>/data`；未设时行为与历史完全一致（`resolveSeedDir`，`src/core/data-dir.ts`）。entrypoint 同步解析并导出 `MOHO_SEED_DIR`（显式 env > 镜像 `data-seed/` > 旧布局 `<APP_ROOT>/data`），保证入口脚本首跑全量 seed 与应用 fill-missing seed 同源。
 
 注意与三个 v1 store 原内联 fallback 的差别：原来是 `dataDir ?? rootDir/data ?? MOHO_DATA_DIR`，而 AdminServer 永远注入 `<rootDir>/data`，导致生产路径上 `MOHO_DATA_DIR` 永远不生效。现为 env 赢过 rootDir 派生默认值，显式注入仍赢过 env。
 
@@ -46,9 +47,9 @@ tracked 35 个文件全部是种子/模板；可变状态全部被 `.gitignore` 
 
 | 类别 | 文件 | 说明 |
 |---|---|---|
-| 种子·运行必需 | `config/global.yaml`、`config/bots/main.yaml`、`provider.yaml`、`characters/moho.md`、`prompts/moho-system.md` | 冷启动读路径；`main.yaml` 含部署专属 Discord ID，模板化待办（§6） |
+| 种子·运行必需 | `config/global.yaml`、`config/bots/main.yaml`、`provider.yaml`、`characters/moho.md`、`prompts/moho-system.md` | 冷启动读路径；`main.yaml` 已模板化（无部署 Discord ID、admin 默认关、占位只在注释，真实 ID 进 `main.local.yaml` overlay，§7） |
 | 种子·参考示例 | `.env.example`、`config.example.json`、`config/global.local.example.yaml`、`provider.example.yaml`、`models/*.example.yaml`（4 个） | 不被运行代码直接读 |
-| 种子·数据资产 | `models/free-endpoint-catalog.json`、`admin/prompt-source.json`、`admin/prompt-source-vc.json`、`prompts/*.txt` 人格库 14 个 + `moho-persona-acceptance.local.md` | catalog 被 model-catalog 读同目录的 `catalog.json`（可变）；prompt-source 与人格库的读路径在 devtools/admin |
+| 种子·数据资产 | `models/free-endpoint-catalog.json`、`admin/prompt-source.json`、`admin/prompt-source-vc.json`、`prompts/*.txt` 人格库 14 个 | 人格库为通用角色模板（无部署 ID/密钥），已进 seed allowlist 并连同来源记录一起 seed（§7 决策）；`moho-persona-acceptance.local.md` 是 operator 本地验收笔记（`.local`），**不 seed** |
 | 种子·占位 | `external-prompts/.gitkeep`、`memory/.gitkeep`、`runtime/.gitkeep`、`world/.gitkeep` | 只保目录 |
 | 可变·秘密 | `.env`、`.env.local`、`config.json`（AstrBot 投影，含 provider key 占位）、`config/*.local.yaml`、`provider.local.yaml` | 永不 seed、永不进镜像 |
 | 可变·数据库 | `mohobot.db`（+wal/shm）、`api-keys.db`、`chat/chat.db`、`files/files.db`、`backups/` | 主库与三个 v1 专用库 |
@@ -169,23 +170,24 @@ tracked 35 个文件全部是种子/模板；可变状态全部被 `.gitignore` 
 2. model-catalog + emotion + persona-ab + context-archiver + public-relationships（构造参数 rootDir→dataDir 的机械替换，调用方在 bot runtime/admin server）。
 3. world/device/affinity/world-storage 的主库第二连接改走 storage 解析路径（避免与主库分叉），连带 pipeline `stateRoot`、discord client、human-simulator。
 4. `logs/`、`.secrets/`、devtools prompts cwd、demo-extension、sync-songs/database-monitor、ecosystem 示例；operator config 工具的 `data/config/` 前缀语义（安全边界单独评审）。
-5. 种子模板化：`config/bots/main.yaml` 去部署专属 ID；人格 prompt 库 14 个文件与 `admin/prompt-source*.json` 是否 seed 需产品确认后再加进 manifest。
-6. 全部落地后：APP_ROOT 只读冒烟 + 空 `/data` 冷启动 + 旧 `/data` 升级启动集成测试（阶段 1.5 验收），Dockerfile 设 `MOHO_DATA_DIR=/data`。
-2. 种子模板化：`config/bots/main.yaml` 去部署专属 ID；人格 prompt 库 14 个文件与 `admin/prompt-source*.json` 是否 seed 需产品确认后再加进 manifest 并递增 `SEED_VERSION`。
-3. operator config 工具前缀改 DATA_DIR 语义（安全边界单独评审）；独立构造 World/Device 的共享 Storage 透传（gateway/plugin ctx），消除自定义 `storage.path` 分叉。
-4. 全部落地后：APP_ROOT 只读冒烟 + 空 `/data` 冷启动 + 旧 `/data` 升级启动集成测试（阶段 1.5 验收），Dockerfile 设 `MOHO_DATA_DIR=/data`。
+5. ~~种子模板化~~ ✅ pkg/seed-templates：`MOHO_SEED_DIR`（Docker 单份种子）、`main.yaml` 去部署 ID、人格库 14 个 + `admin/prompt-source*.json` 进 manifest（`SEED_VERSION` 1→2），见 §7。
+6. operator config 工具前缀改 DATA_DIR 语义——**本包只评估、未改**：`src/operator/tools.ts` 的 config 工具把 `data/config/` 前缀解析到 `<APP_ROOT>/data/config/`，外部 DATA_DIR 时 loader 读的是卷上 `config/`，operator 写入会落进代码树影子目录（热重载也监听卷上路径），等于写了不生效；单份种子镜像里 `/app/data` 甚至不存在，写入会新建该目录。改法是让 config 工具的允许根随 `resolveDataDir` 走、路径语义仍以 `data/config/...` 呈现（`data/` 段重基到 DATA_DIR，与 `rebaseDataPath` 一致），但这会把 operator 写面从代码树扩大到持久卷（含 `main.local.yaml` 等 overlay），属安全边界变更，需单独评审（确认流程、审计、禁止 `.env*`/DB 的现有校验在新根下复核）后再排期。独立构造 World/Device 的共享 Storage 透传（gateway/plugin ctx）同属后续，消除自定义 `storage.path` 分叉。
+7. 全部落地后：APP_ROOT 只读冒烟（`--read-only` + 只挂 `/data`）+ 旧 `/data` 升级启动集成测试（阶段 1.5 验收）；空卷冷启动进程级冒烟已由 `seed-templates.test.ts` 覆盖（seed→loader→AdminServer setup-status，§8），docker build/空卷实跑仍待有余量的机器。
 
 ## 7. Seed-on-first-boot 设计
 
 实现：`seedDataDir()`（`src/core/data-dir.ts`），由 `Runtime.boot` 与 `runSetup` 调用（setup 在 legacy 迁移之后调用，迁移的用户文件赢过种子）。
 
-- **Allowlist manifest** `SEED_FILES`（10 个）：`config/global.yaml`、`config/bots/main.yaml`、`config/global.local.example.yaml`、`provider.yaml`、`provider.example.yaml`、`config.example.json`、`.env.example`、`characters/moho.md`、`prompts/moho-system.md`、`models/free-endpoint-catalog.json`。绝不整目录拷贝——源 `data/` 在部署机上含 `.env.local`/`config.json`/`*.db`。
+- **Allowlist manifest** `SEED_FILES`（26 个，seed v2）：原 10 个（`config/global.yaml`、`config/bots/main.yaml`、`config/global.local.example.yaml`、`provider.yaml`、`provider.example.yaml`、`config.example.json`、`.env.example`、`characters/moho.md`、`prompts/moho-system.md`、`models/free-endpoint-catalog.json`）+ 人格 prompt 库 14 个 `prompts/*.txt` + 来源记录 `admin/prompt-source.json`、`admin/prompt-source-vc.json`。绝不整目录拷贝——源 `data/` 在部署机上含 `.env.local`/`config.json`/`*.db`。allowlist 全部文件经测试断言无 Discord snowflake 形态的个人 ID。
+- **人格库决策**：14 个 `prompts/*.txt` 是导入的通用虚拟歌手角色模板（含 `天依测试.txt`、`V6 图片识别提示词.txt`，与 `prompt-source-vc.json` 的 fileCount=14 对齐），无部署 ID/密钥，属通用模板而非个人数据，进 allowlist；`admin/prompt-source*.json` 是来源/许可记录（公开仓库 URL + commit），随人格一起 seed 使署名不脱离文件。注意来源仓库未声明许可（记录原文：keep imported prompt local unless permission is confirmed）——seed 只是把已 tracked 进本仓库/已烘进镜像的文件复制到 operator 自己的卷上，不构成再授权；对外分发镜像/仓库前仍需确认许可。`prompts/moho-persona-acceptance.local.md` 是 operator 本地验收笔记，不 seed；devtools `!换人` 的 DATA_DIR ∪ APP_ROOT 并集列表保留为兜底（用户自备人格 + 树内库），seed 后卷上即有全套。
+- **main.yaml 模板化**：tracked `config/bots/main.yaml` 不再含部署专属 Discord ID（原 admin userId/guildId、peerBot、logChannelId 已移除）。占位符只写在注释里，解析结果为 `admin.enabled=false`、`userIds=[]`、`guildIds=[]`、`peerBots=[]`、`logChannelId` 缺省、token 为空——loader 不会拿占位当真实 ID 连接/授权；admin 默认关是因为空 `guildIds` 时角色名授权会在 bot 加入的**每个** guild 生效，比任一单部署意图都宽。真实 ID 写 `config/bots/main.local.yaml`（gitignored overlay，递归合并、数组整体替换），模板注释内有示例。已有部署升级：卷上已有 `main.yaml` 不被 seed 覆盖；树内布局 `git pull` 后需把原 ID 迁入 `main.local.yaml` 并置 `admin.enabled=true`，否则 `?` 管理命令停用（fail-closed）。
+- **种子源**：`MOHO_SEED_DIR`/`seedDir` 选项可指任意只读模板树，默认 `<APP_ROOT>/data` 不变。Docker 镜像单份种子：`COPY data ./data-seed` + `ENV MOHO_SEED_DIR=/app/data-seed`，镜像内不再有 `/app/data`；entrypoint 兼容旧布局（无 `data-seed/` 时回退 `<APP_ROOT>/data` 为种子源、旧软链/有状态 `/app/data` 采用逻辑不变、`MOHO_DATA_LINK=0` 树内布局在新镜像里由 entrypoint 首跑 seed + 应用 fill-missing 共同补齐）。entrypoint 首跑仍全量拷贝种子树到**空** DATA_DIR（行为不变，含 examples 等非 allowlist 文件），之后每次启动由应用 allowlist fill-missing 接管。
 - **Fill-missing only**：每次启动补缺失文件，`COPYFILE_EXCL` 保证已存在文件永不覆盖（并发写也安全）；用户改动跨重启/升级保留。
 - **版本标记** `<DATA_DIR>/.moho-seed.json`：`{seedVersion, seededAt, files[]}`。`SEED_VERSION` 在 manifest 或模板有运营可见变化时递增；标记只记录「这卷最后按哪版 seed 过」，**不触发覆盖**。
 - **升级合并规则**：新版新增模板→下次启动自动补齐；新版修改已有模板→不自动合并，用户文件保持原样，运营按 marker 版本对照 APP_ROOT 模板手动合并（config 类文件本就有 `*.local.yaml` overlay 机制，模板变更主要影响新装）。这是刻意选择：自动三方合并 YAML/JSON 的风险大于收益。
 - **源缺失容忍**：manifest 源文件不存在时记入 `missing` 跳过，不阻断启动；seed 整体失败在 boot 只 warn（卷真不可写时 storage init 仍 fail-closed）。
-- **树内 no-op**：DATA_DIR 为默认 `<APP_ROOT>/data` 时不拷贝、不写 marker，历史布局与 git 状态零变化。
-- 未 seed：`.gitkeep` 占位、人格 prompt 库（默认 system prompt 除外）、`models/*.example.yaml`、`admin/prompt-source*.json`——见 §6.5，确认后再扩 manifest 并递增 `SEED_VERSION`。
+- **树内 no-op**：SEED_DIR 与 DATA_DIR 为同一目录时（默认布局两者都是 `<APP_ROOT>/data`）不拷贝、不写 marker，历史布局与 git 状态零变化；树内 DATA_DIR 配**不同** SEED_DIR（如 Docker `MOHO_DATA_LINK=0` 对单份 `data-seed/`）则 fill-missing seed 进 `<APP_ROOT>/data` 并写 marker。
+- 未 seed：`.gitkeep` 占位、`models/*.example.yaml` 参考示例、`prompts/moho-persona-acceptance.local.md`（operator 本地笔记）。
 
 ## 8. 验证
 
@@ -204,8 +206,7 @@ tracked 35 个文件全部是种子/模板；可变状态全部被 `.gitignore` 
 - seed 后 config 被读：空卷 seed → loader 读到 seeded global/bot，catalog 列出 seeded `moho`；
 - preflight 空卷 seed+探活+rebased DB 落点；update 备份源/目标都在 DATA_DIR，`<DATA_DIR>/.env.local` 的 `MOHO_STORAGE_PATH` 优先于 root 副本。
 
-完整进程级空卷冷启动（Discord 网关等）要等 §6 剩余状态面迁完才能验，本刀不宣称。
-完整进程级空卷冷启动（Discord 网关等）要等 §6.1 config loader 迁移后才能验，本刀不宣称。
+（Discord 网关真实连接不在冒烟范围：模板无 token/ID，冷启动只验 seed→loader→admin 面，见下。）
 
 第三刀验证 `src/core/data-dir-runtime.test.ts`（10 测试）+ `plugins/devtools/devtools.test.ts` 新增 1 测试：
 
@@ -214,3 +215,12 @@ tracked 35 个文件全部是种子/模板；可变状态全部被 `.gitignore` 
 - 显式 `dataDir` 赢 env；共享 Storage 时 world/device 不建第二 DB 文件且 `close()` 不关主连接；pipeline `stateRoot+dataDir+storage` 读到卷内 world 状态且 APP_ROOT 无文件；
 - 默认布局：各 store 路径逐字为 `<root>/data/...`，setup 建 `<root>/logs` + `<root>/.secrets`（0700）且 `directoriesCreated` 标签不变；外部 DATA_DIR 时 setup 只在卷内建 logs/.secrets（0700），APP_ROOT 为空；
 - devtools `!换人` 并集列出 DATA_DIR 与 APP_ROOT 两处 prompts。
+
+种子模板化验证 `src/core/seed-templates.test.ts`（11 测试）+ `scripts/docker-entrypoint.test.sh`（34 检查）：
+
+- `resolveSeedDir` 优先级：默认 `<root>/data`、env 赢默认、显式赢 env、相对值相对 APP_ROOT、空白视为未设；
+- `MOHO_SEED_DIR` 指向单份种子树且 `<root>/data` 不存在时 seed 全 allowlist、marker 版本 2、种子源里的 `.env.local`/`config.json`/acceptance.local decoy 不过卷；显式 `seedDir` 赢 env；树内 DATA_DIR + 不同 SEED_DIR 会 seed、两者相同 no-op；
+- 人格决策：allowlist 含 14 个 `prompts/*.txt` + 2 个 prompt-source、不含 acceptance.local/`.gitkeep`；allowlist 全部 tracked 文件存在且无 snowflake；用户改过的人格文件 re-seed 不覆盖、删掉的补齐；
+- main.yaml 模板：无 snowflake，loader 解析为 admin 关/空 ID 列表/无 logChannelId/空 token（占位不连接）；
+- 空卷冷启动冒烟（进程级、不跑 docker）：临时 APP_ROOT 副本（只有 `data-seed/` + `webui/`，无 `data/`）+ 空 DATA_DIR，env 按镜像方式注入，seed 26 文件 → loader 读到 main bot 与 seeded system prompt → AdminServer `/api/setup/status` 200 `initialized:false`（v1 setup-status 亦可达），且 `<APP_ROOT>/data` 全程未被创建；
+- entrypoint 模拟：单份种子首跑 seed 且不重建 `/app/data`、`MOHO_SEED_DIR` 导出给应用、`MOHO_DATA_LINK=0` 树内 seed、旧布局（只有 `data/`）种子源回退、显式 `MOHO_SEED_DIR` 优先，旧软链/冲突/有状态采用等既有场景不回归。

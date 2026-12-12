@@ -6,16 +6,29 @@ id: main
 name: 墨染荷韵
 
 # Only this designated administrator persona may process `?` commands.
-# Put actual Discord user IDs here; everyone else receives no response.
+# This tracked file is a seed TEMPLATE: it deliberately contains no
+# deployment-specific Discord IDs. The placeholders below live in
+# comments only, so a fresh seed parses to empty lists and the loader
+# never treats a placeholder as a real ID to connect to / authorize.
+# Put your real IDs in config/bots/main.local.yaml (gitignored overlay,
+# recursively merged over this file; arrays replace wholesale), e.g.:
+#   admin:
+#     enabled: true
+#     userIds: ["<YOUR_DISCORD_USER_ID>"]
+#     guildIds: ["<YOUR_GUILD_ID>"]
+#   discord:
+#     peerBots: ["<PEER_BOT_USER_ID>"]
+#     logChannelId: "<LOG_CHANNEL_ID>"
+# Until then admin stays disabled: with empty guildIds, role-name
+# administration would otherwise be honored in *every* guild the bot
+# joins, which is broader than any single deployment intends.
 admin:
-  enabled: true
+  enabled: false
   # Emergency break-glass owner only. Normal Discord admin access is role-based.
-  userIds:
-    - "1352719954222383115"
+  userIds: []
   roleNames:
     - "Bot 管理"
-  guildIds:
-    - "1535564960929681418"
+  guildIds: []
 
 # Optional coarse public activity in Discord, projected from the character
 # world state. It never exposes relationship scores, diary text or exact device data.
@@ -37,11 +50,13 @@ discord:
   blockedUsers: []
   ignoreBots: true
   # Fellow RP bots allowed to banter with Moho (Discord user IDs).
-  peerBots: ["1350074476829605898"]
+  peerBots: []
   typingIndicator: true
   maxReplyLength: 1900
-  # #记录：only redacted failures and lifecycle warnings, never chat bodies.
-  logChannelId: "1538031083893817345"
+  # Optional log channel: only redacted failures and lifecycle warnings,
+  # never chat bodies. Omitted in the template = no log channel is
+  # contacted; set the real channel ID in main.local.yaml (see above).
+  # logChannelId: "<LOG_CHANNEL_ID>"
 
 session:
   # One shared timeline per group/channel, so the persona can follow the room.

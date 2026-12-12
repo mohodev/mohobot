@@ -11,6 +11,16 @@
  *   `<APP_ROOT>/data`, which is exactly the historical layout, so an
  *   unset `MOHO_DATA_DIR` changes nothing. On Maritime-style deployments
  *   it is set to the persistent volume (e.g. `/data`).
+ * - SEED_DIR (`MOHO_SEED_DIR` env): read-only seed-template source that
+ *   `seedDataDir` copies its allowlist from. Defaults to
+ *   `<APP_ROOT>/data` (the tracked templates in a source checkout), so
+ *   an unset `MOHO_SEED_DIR` changes nothing. The Docker image ships a
+ *   single copy at `/app/data-seed` and sets `MOHO_SEED_DIR` to it, so
+ *   the templates no longer have to be duplicated into `<APP_ROOT>/data`
+ *   just to be found. Same precedence/relative rules as DATA_DIR:
+ *   explicit `seedDir` option, then env (blank = unset, relative =
+ *   against APP_ROOT), then the default. Like `MOHO_DATA_DIR` it must
+ *   be a process env var: seeding happens before `.env*` is read.
  *
  * Resolution precedence for DATA_DIR:
  *   1. an explicit `dataDir` option injected by the host/tests;
@@ -34,6 +44,8 @@ import path from 'node:path';
 export interface DataDirOptions {
   /** Explicit data directory. Wins over `MOHO_DATA_DIR`. */
   dataDir?: string;
+  /** Explicit seed-template source. Wins over `MOHO_SEED_DIR`. */
+  seedDir?: string;
   /** APP_ROOT. Defaults to `MOHO_ROOT`, then the process cwd. */
   rootDir?: string;
   /** Environment to read. Defaults to `process.env` (tests inject). */
@@ -61,6 +73,15 @@ export function resolveDataDir(opts: DataDirOptions = {}): string {
   if (fromEnv) return path.resolve(rootDir, fromEnv);
   return path.join(rootDir, 'data');
 }
+
+/** SEED_DIR: explicit option, then `MOHO_SEED_DIR`, then `<APP_ROOT>/data`. */
+export function resolveSeedDir(opts: DataDirOptions = {}): string {
+  const env = opts.env ?? process.env;
+  const rootDir = resolveAppRoot({ rootDir: opts.rootDir, env });
+  const explicit = clean(opts.seedDir) ?? clean(env['MOHO_SEED_DIR']);
+  return explicit ? path.resolve(rootDir, explicit) : path.join(rootDir, 'data');
+}
+
 
 /**
  * The built dashboard bundle. This is code, not state: it stays under
@@ -135,23 +156,32 @@ export function rebaseDataPath(raw: string, opts: DataDirOptions = {}): string {
  * operators should notice. The version is recorded in the marker file;
  * it never triggers an overwrite (see seedDataDir).
  */
-export const SEED_VERSION = 1;
+export const SEED_VERSION = 2;
 
 /** Marker written into an external DATA_DIR after seeding. */
 export const SEED_MARKER = '.moho-seed.json';
 
 /**
- * Allowlist of tracked files copied from `<APP_ROOT>/data` into an
- * external DATA_DIR on first boot, as paths relative to the data dir.
+ * Allowlist of tracked files copied from SEED_DIR into DATA_DIR on
+ * first boot, as paths relative to the data dir.
  *
  * An allowlist, never a directory walk: in a real deployment the source
  * `<APP_ROOT>/data` also holds runtime state and secrets (`.env.local`,
  * `config.json`, `*.db`, chat logs), and none of that may be copied
  * into a fresh volume. Only files that are tracked in git and needed
  * for a cold boot (or useful as reference examples) are listed.
- * `.gitkeep` placeholders and the persona prompt library under
- * `prompts/` beyond the default system prompt are deliberately not
- * seeded yet; see docs/DATA_DIR.md.
+ *
+ * Persona library decision (seed v2, docs/DATA_DIR.md §7): the 14
+ * imported `prompts/*.txt` character templates are generic public
+ * character prompts with no deployment IDs or secrets, so they seed
+ * (fill-missing, user edits win) together with their provenance
+ * records `admin/prompt-source*.json` — attribution travels with the
+ * prompts. The source repos declare no license, so this does not
+ * relicense them; it only copies files already tracked in this repo /
+ * baked into the image into the operator's own volume. Deliberately
+ * NOT seeded: `prompts/moho-persona-acceptance.local.md` (operator-
+ * local acceptance note, `.local` = deployment-private), `.gitkeep`
+ * placeholders and `models/*.example.yaml` reference examples.
  */
 export const SEED_FILES: readonly string[] = [
   'config/global.yaml',
@@ -164,11 +194,30 @@ export const SEED_FILES: readonly string[] = [
   'characters/moho.md',
   'prompts/moho-system.md',
   'models/free-endpoint-catalog.json',
+  // Persona prompt library (generic character templates) + provenance.
+  'prompts/V6 图片识别提示词.txt',
+  'prompts/乐正绫1.0.txt',
+  'prompts/初音未来1.0.txt',
+  'prompts/墨清弦1.0.txt',
+  'prompts/天依1.0.txt',
+  'prompts/天依测试.txt',
+  'prompts/心华1.0.txt',
+  'prompts/摩柯1.0.txt',
+  'prompts/星尘1.0.txt',
+  'prompts/海伊1.0.txt',
+  'prompts/言和1.0.txt',
+  'prompts/诗岸1.0.txt',
+  'prompts/赤羽1.0.txt',
+  'prompts/龙牙1.0.txt',
+  'admin/prompt-source.json',
+  'admin/prompt-source-vc.json',
 ];
 
 export interface SeedResult {
   dataDir: string;
-  /** True when DATA_DIR is the in-tree `<APP_ROOT>/data` (nothing to do). */
+  /** Resolved seed-template source (see resolveSeedDir). */
+  seedDir: string;
+  /** True when DATA_DIR is the in-tree `<APP_ROOT>/data`. */
   inTree: boolean;
   /** Relative paths copied on this run. */
   seeded: string[];
@@ -186,8 +235,9 @@ interface SeedMarker {
 }
 
 /**
- * Seed an external DATA_DIR from the tracked templates in
- * `<APP_ROOT>/data`. Fill-missing only, on every boot:
+ * Seed DATA_DIR from the tracked templates in SEED_DIR
+ * (`MOHO_SEED_DIR`, default `<APP_ROOT>/data`). Fill-missing only, on
+ * every boot:
  *
  * - a file that already exists in DATA_DIR is never overwritten, so
  *   user edits survive upgrades and restarts (copy uses COPYFILE_EXCL,
@@ -197,24 +247,29 @@ interface SeedMarker {
  *   existing user file. The marker records the seed version the volume
  *   was last seeded with so support can tell how stale the templates
  *   are; merging is a manual, documented step (docs/DATA_DIR.md);
- * - when DATA_DIR is the default in-tree `<APP_ROOT>/data` this is a
- *   no-op and writes no marker, keeping the historical layout (and the
- *   git working tree) untouched.
+ * - when SEED_DIR and DATA_DIR are the same directory — the default
+ *   in-tree layout, both `<APP_ROOT>/data` — this is a no-op and
+ *   writes no marker, keeping the historical layout (and the git
+ *   working tree) untouched. An in-tree DATA_DIR with a *distinct*
+ *   SEED_DIR (Docker `MOHO_DATA_LINK=0` against the single
+ *   `/app/data-seed` copy) does seed fill-missing into `<APP_ROOT>/data`.
  */
 export async function seedDataDir(opts: DataDirOptions & { now?: () => Date } = {}): Promise<SeedResult> {
   const rootDir = resolveAppRoot({ rootDir: opts.rootDir, env: opts.env });
   const dataDir = resolveDataDir(opts);
+  const seedDir = resolveSeedDir(opts);
   const result: SeedResult = {
     dataDir,
+    seedDir,
     inTree: dataDir === path.join(rootDir, 'data'),
     seeded: [],
     kept: [],
     missing: [],
     seedVersion: SEED_VERSION,
   };
-  if (result.inTree) return result;
+  if (seedDir === dataDir) return result;
 
-  const sourceDir = path.join(rootDir, 'data');
+  const sourceDir = seedDir;
   await fs.mkdir(dataDir, { recursive: true });
   for (const relative of SEED_FILES) {
     const from = path.join(sourceDir, relative);

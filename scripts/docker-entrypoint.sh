@@ -10,10 +10,12 @@
 #      /etc/hosts without it, which breaks loopback tooling and healthchecks).
 #   2. Resolve the data directory (default /data/mohobot-data on the
 #      persistent volume; see "layout" below), create it, and seed it from
-#      the image's data-seed/ on first boot only. The app itself then does
-#      fill-missing seeding of its allowlisted templates from /app/data on
-#      every boot (seedDataDir), so upgrades add new templates without
-#      ever overwriting user files.
+#      the image's single seed copy on first boot only. The seed source
+#      is $MOHO_SEED_DIR (image default /app/data-seed; an old image
+#      without data-seed/ falls back to /app/data), exported so the app
+#      itself does fill-missing seeding of its allowlisted templates
+#      from the same source on every boot (seedDataDir), so upgrades add
+#      new templates without ever overwriting user files.
 #   3. Point TMPDIR under /data (persistent volume) when writable.
 #   4. Map an injected $PORT (Maritime) onto the admin server:
 #      MOHO_ADMIN_PORT=$PORT and MOHO_ADMIN_HOST=0.0.0.0, unless already set.
@@ -54,7 +56,6 @@
 set -eu
 
 APP_ROOT="${MOHO_ROOT:-/app}"
-SEED_DIR="$APP_ROOT/data-seed"
 APP_DATA="$APP_ROOT/data"
 DEFAULT_DATA_DIR="/data/mohobot-data"
 HOSTS_FILE="${MOHO_ENTRYPOINT_HOSTS_FILE:-/etc/hosts}"
@@ -70,6 +71,18 @@ abs_path() {
     *) printf '%s/%s\n' "$APP_ROOT" "$1" ;;
   esac
 }
+
+# Seed source: explicit MOHO_SEED_DIR wins (relative = against APP_ROOT,
+# mirroring resolveSeedDir in the app); else the image's data-seed/;
+# else <APP_ROOT>/data, the old double-seed image layout. Exported below
+# so entrypoint and app seed from the same tree.
+if [ -n "${MOHO_SEED_DIR:-}" ]; then
+  SEED_DIR="$(abs_path "$MOHO_SEED_DIR")"
+elif [ -d "$APP_ROOT/data-seed" ]; then
+  SEED_DIR="$APP_ROOT/data-seed"
+else
+  SEED_DIR="$APP_DATA"
+fi
 
 dir_nonempty() {
   [ -d "$1" ] && [ -n "$(ls -A "$1" 2>/dev/null)" ]
@@ -127,14 +140,10 @@ if [ -n "$LEGACY_DIR" ] && [ "$LEGACY_DIR" != "$DATA_DIR" ] && dir_nonempty "$LE
   fi
 fi
 
-# Restore the app's seed source if a volume shadowed /app/data (empty) or
-# it is missing: seedDataDir reads templates from <APP_ROOT>/data. Best
-# effort only -- the entrypoint seed below covers first boot regardless.
-if [ "$DATA_DIR" != "$APP_DATA" ] && [ -d "$SEED_DIR" ] && ! dir_nonempty "$APP_DATA" && [ ! -L "$APP_DATA" ]; then
-  if mkdir -p "$APP_DATA" 2>/dev/null && cp -a "$SEED_DIR/." "$APP_DATA/" 2>/dev/null; then
-    log "restored seed templates into $APP_DATA (was empty or shadowed by a volume)"
-  fi
-fi
+# No seed-source restore into /app/data any more: the app reads its
+# templates from $MOHO_SEED_DIR directly, so a volume shadowing
+# /app/data (or the single-seed image having no /app/data at all) does
+# not hide them. Legacy state at /app/data was adopted above.
 
 # Create + first-boot seed. Fail closed on an uncreatable/unwritable data
 # dir: silently falling back to the image layer would lose state on the
@@ -144,13 +153,21 @@ if ! mkdir -p "$DATA_DIR" 2>/dev/null; then
   echo "[entrypoint] ERROR: mount a writable volume at /data, or set MOHO_DATA_DIR to a writable path" >&2
   exit 1
 fi
-if [ "$DATA_DIR" != "$APP_DATA" ] && [ -d "$SEED_DIR" ] && ! dir_nonempty "$DATA_DIR"; then
+# First-boot full-tree seed, only into an empty data dir and never from
+# the data dir onto itself (old-layout SEED_DIR=/app/data adopted as
+# DATA_DIR, or an operator pointing both at one place). This also
+# covers the legacy in-tree opt-out (MOHO_DATA_LINK=0): /app/data does
+# not exist in the single-seed image, so it is created and seeded here;
+# the app's fill-missing seed from $MOHO_SEED_DIR covers later boots.
+if [ -d "$SEED_DIR" ] && [ "$SEED_DIR" != "$DATA_DIR" ] && ! dir_nonempty "$DATA_DIR"; then
   cp -a "$SEED_DIR/." "$DATA_DIR/"
-  log "seeded $DATA_DIR from image data-seed/ (first boot; app fill-missing seeding takes over from here)"
+  log "seeded $DATA_DIR from $SEED_DIR (first boot; app fill-missing seeding takes over from here)"
 fi
 MOHO_DATA_DIR="$DATA_DIR"
 export MOHO_DATA_DIR
-log "data directory: $MOHO_DATA_DIR"
+MOHO_SEED_DIR="$SEED_DIR"
+export MOHO_SEED_DIR
+log "data directory: $MOHO_DATA_DIR (seed source: $MOHO_SEED_DIR)"
 
 # 3. TMPDIR under /data when possible.
 TMPDIR="${TMPDIR:-/data/tmp}"

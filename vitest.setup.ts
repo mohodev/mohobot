@@ -19,6 +19,7 @@ import { afterAll } from 'vitest';
 
 const previous = process.env['MOHO_ROOT'];
 const previousDataDir = process.env['MOHO_DATA_DIR'];
+const previousSeedDir = process.env['MOHO_SEED_DIR'];
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mohobot-test-root-'));
 process.env['MOHO_ROOT'] = root;
 // A deployment's MOHO_DATA_DIR must not leak into tests either: config
@@ -27,6 +28,9 @@ process.env['MOHO_ROOT'] = root;
 // read and write the real volume. Tests that exercise MOHO_DATA_DIR set it
 // themselves (and restore it).
 delete process.env['MOHO_DATA_DIR'];
+// Same for MOHO_SEED_DIR: an inherited seed source (Docker image env)
+// would make seed tests read the image templates instead of fixtures.
+delete process.env['MOHO_SEED_DIR'];
 
 function cleanup(): void {
   try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
@@ -34,6 +38,8 @@ function cleanup(): void {
   else process.env['MOHO_ROOT'] = previous;
   if (previousDataDir === undefined) delete process.env['MOHO_DATA_DIR'];
   else process.env['MOHO_DATA_DIR'] = previousDataDir;
+  if (previousSeedDir === undefined) delete process.env['MOHO_SEED_DIR'];
+  else process.env['MOHO_SEED_DIR'] = previousSeedDir;
 }
 
 // `process.on('exit')` never fires in vitest's worker processes (they are torn
