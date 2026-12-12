@@ -143,6 +143,7 @@ describe('conversations list/filter/detail', () => {
     const webItem = items.find((c: Rec) => c.cid === web.sessionId);
     expect(webItem).toMatchObject({
       platform_id: 'webchat', user_id: web.userId, title: 'Web chat title',
+      source: 'webchat', message_count: 2,
     });
     expect(webItem.umo_info).toMatchObject({ platform: 'webchat', message_type: 'FriendMessage' });
     const ext = items.find((c: Rec) => c.cid === SESSION_KEY);
@@ -151,6 +152,7 @@ describe('conversations list/filter/detail', () => {
       user_id: 'main:FriendMessage:chan-1',
       title: 'hello discord',
       updated_at: 1_700_000_120,
+      source: 'session', message_count: 3,
     });
     expect(ext.history).toBeUndefined();
   });

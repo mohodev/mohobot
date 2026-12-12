@@ -100,7 +100,7 @@ describe('cron jobs', () => {
     const created = await call('POST', '/api/v1/cron/jobs', {
       deps,
       body: {
-        name: 'tick', run_once: true, run_at: runAt,
+        name: 'tick', run_once: true, run_at: runAt, max_retries: 5,
         payload: { type: 'world.tick', botId: 'main' },
       },
     });
@@ -110,11 +110,18 @@ describe('cron jobs', () => {
     const task = await futureTasks.get(job.future_task_id);
     expect(task?.type).toBe('world.tick');
     expect(task?.status).toBe('pending');
+    // 旧 future/schedule 的 maxRetries 经 max_retries 透传
+    expect(task?.maxRetries).toBe(5);
+    expect(job.max_retries).toBe(5);
 
     const listed = await call('GET', '/api/v1/cron/jobs', { deps });
     expect(listed.body.data.items.map((j: Rec) => j.id)).toContain(job.id);
     // 被 job 引用的 future task 不重复出现
     expect(listed.body.data.items.filter((j: Rec) => j.id === `future:${job.future_task_id}`)).toHaveLength(0);
+    // type=future 是旧 /api/tasks/future 等价视图：含被 job 引用的 occurrence
+    const futureListed = await call('GET', '/api/v1/cron/jobs', { deps, query: { type: 'future' } });
+    const futureItem = futureListed.body.data.items.find((j: Rec) => j.id === `future:${job.future_task_id}`);
+    expect(futureItem).toMatchObject({ type: 'world.tick', status: 'pending', max_retries: 5 });
 
     const paused = await call('PATCH', '/api/v1/cron/jobs/{job_id}', {
       deps, params: { job_id: job.id }, body: { enabled: false },

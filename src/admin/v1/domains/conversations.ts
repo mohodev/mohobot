@@ -51,6 +51,8 @@ interface Conversation {
   updated_at: number; // epoch seconds
   message_type: string;
   session_id: string;
+  /** 消息数（旧 ops sessions 的 messageCount 等价；未知时 undefined）。 */
+  message_count?: number;
   /** LLM-style history, loaded lazily (undefined = not loaded). */
   history?: Array<{ role: string; content: unknown }>;
   /** Plain text for keyword search when history is already loaded. */
@@ -98,6 +100,7 @@ async function loadConversations(ctx: V1Context, withHistory: boolean): Promise<
       updated_at: sec(msOf(session.updated_at)),
       message_type: session.is_group ? 'GroupMessage' : 'FriendMessage',
       session_id: `webchat!${session.creator}!${session.session_id}`,
+      message_count: store.allMessages(session.session_id).length,
     };
     if (withHistory) {
       conv.history = store.allMessages(session.session_id).map(recordToHistory);
@@ -134,6 +137,7 @@ async function loadConversations(ctx: V1Context, withHistory: boolean): Promise<
         updated_at: sec(s.updatedAt),
         message_type: messageType,
         session_id: s.channelId,
+        message_count: s.messages.length,
       };
       if (withHistory) {
         conv.history = active.map(sessionMessageToHistory);
@@ -185,6 +189,7 @@ async function loadConversations(ctx: V1Context, withHistory: boolean): Promise<
         updated_at: rows.length ? sec(rows[rows.length - 1]!.created_at) : 0,
         message_type: 'GroupMessage',
         session_id: channelId,
+        message_count: rows.length,
       };
       if (withHistory) {
         conv.history = rows.map((row) => ({ role: 'user', content: row.content }));
@@ -204,6 +209,8 @@ function view(conv: Conversation, includeHistory: boolean): Rec {
     cid: conv.cid,
     title: conv.title,
     persona_id: conv.persona_id,
+    source: conv.source,
+    message_count: conv.message_count ?? null,
     created_at: conv.created_at,
     updated_at: conv.updated_at,
     umo_info: {

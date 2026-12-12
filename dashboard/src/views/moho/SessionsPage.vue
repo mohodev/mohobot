@@ -22,7 +22,7 @@
           <v-data-table :headers="sessionHeaders" :items="sessions" :loading="loading" density="compact" :items-per-page="20">
             <template #item.updatedAt="{ item }">{{ formatTime(item.updatedAt) }}</template>
             <template #item.actions="{ item }">
-              <v-btn size="small" variant="text" color="error" @click="deleteSession(item)">删除</v-btn>
+              <v-btn v-if="item.deletable !== false" size="small" variant="text" color="error" @click="deleteSession(item)">删除</v-btn>
             </template>
           </v-data-table>
         </v-card>
@@ -49,6 +49,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { confirmed, mohoApi } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 
 const loading = ref(false);
 const error = ref('');
@@ -119,20 +120,31 @@ async function loadAll() {
   loading.value = true;
   error.value = '';
   try {
-    const [s, c, dc, a, dis, op] = await Promise.all([
-      mohoApi.opsSessionsRead({ query: { limit: 50 } }),
+    // 各 tab 独立加载：单个来源失败（如 chat-log 缺 channelId 必 400）
+    // 不再拖垮整页；首个错误仍展示。会话 tab 已迁 v1 conversations，
+    // 其余 tab 为 C 类待补域，暂留旧 /api。
+    const results = await Promise.allSettled([
+      mohoV1.opsSessionsRead({ query: { limit: 50 } }),
       mohoApi.opsChatLogRead({ query: { limit: 50 } as never }),
       mohoApi.opsDiscordChatLogRead({ query: { limit: 50 } }),
       mohoApi.auditRead({ query: { limit: 50 } as never }),
       mohoApi.socialDisclosureAuditRead({ query: { limit: 50 } }),
       mohoApi.opsOperatorAuditRead({ query: { limit: 50 } as never }),
     ]);
-    sessions.value = pageItems((s.data ?? {}) as Record<string, unknown>, 'sessions');
-    chatLog.value = pageItems((c.data ?? {}) as Record<string, unknown>, 'messages');
-    discordLog.value = pageItems((dc.data ?? {}) as Record<string, unknown>, 'messages');
-    audit.value = pageItems((a.data ?? {}) as Record<string, unknown>, 'audit');
-    disclosure.value = pageItems((dis.data ?? {}) as Record<string, unknown>, 'entries');
-    operatorAudit.value = pageItems((op.data ?? {}) as Record<string, unknown>, 'entries');
+    const dataOf = (i: number): Record<string, unknown> => {
+      const r = results[i];
+      return r?.status === 'fulfilled' ? ((r.value.data ?? {}) as Record<string, unknown>) : {};
+    };
+    sessions.value = pageItems(dataOf(0), 'sessions');
+    chatLog.value = pageItems(dataOf(1), 'messages');
+    discordLog.value = pageItems(dataOf(2), 'messages');
+    audit.value = pageItems(dataOf(3), 'audit');
+    disclosure.value = pageItems(dataOf(4), 'entries');
+    operatorAudit.value = pageItems(dataOf(5), 'entries');
+    const failed = results.find((r) => r.status === 'rejected');
+    if (failed?.status === 'rejected') {
+      error.value = failed.reason instanceof Error ? failed.reason.message : '部分会话数据读取失败';
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '读取会话数据失败';
   } finally {
@@ -144,12 +156,14 @@ async function deleteSession(row: Record<string, unknown>) {
   const key = String(row.key ?? row.id ?? '');
   if (!key) return;
   try {
+    // v1 conversations 删除需 body.user_id（UMO），nonce 同绑此 body
+    const body = { user_id: String(row.user_id ?? '') };
     await confirmed(
       `删除会话 ${key}`,
       'DELETE',
-      `/api/ops/sessions/${encodeURIComponent(key)}`,
-      {},
-      (h) => mohoApi.opsSessionsDelete({ path: { sessionKey: key }, headers: h }),
+      `/api/v1/conversations/${encodeURIComponent(key)}`,
+      body,
+      (h) => mohoV1.opsSessionsDelete({ path: { sessionKey: key }, body, headers: h }),
     );
     notice.value = '会话已删除。';
     await loadAll();

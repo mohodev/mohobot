@@ -664,6 +664,8 @@ interface CronJobRecord {
   run_once: boolean;
   run_at: string | null;
   payload: Record<string, unknown>;
+  /** 旧 future/schedule 的 maxRetries 透传（缺省走 FutureTaskStore 默认 3）。 */
+  max_retries?: number;
   future_task_id: string | null;
   next_run_at: string | null;
   last_run_at: string | null;
@@ -757,6 +759,7 @@ async function scheduleCronFuture(
     payload: payload as Record<string, unknown>,
     scheduledAt: scheduledAtMs,
     ...(type === 'cron.prompt' ? { timeoutMs: 120_000 } : {}),
+    ...(record.max_retries !== undefined ? { maxRetries: record.max_retries } : {}),
     owner: principalId(ctx),
   });
   return task.id;
@@ -814,6 +817,7 @@ function cronJobView(record: CronJobRecord): Rec {
     run_once: record.run_once,
     run_at: record.run_at,
     payload: record.payload,
+    max_retries: record.max_retries ?? null,
     future_task_id: record.future_task_id,
     next_run_at: record.next_run_at,
     next_run_time: record.next_run_at,
@@ -863,6 +867,7 @@ function futureJobView(task: FutureTask): Rec {
     status: task.status,
     owner: task.owner,
     retry_count: task.retryCount,
+    max_retries: task.maxRetries,
     error: task.error ?? null,
     created_at: new Date(task.createdAt).toISOString(),
   };
@@ -894,7 +899,10 @@ async function listCronJobs(ctx: V1Context): Promise<Result> {
   if (store && typeFilter !== 'interval' && typeFilter !== 'cron') {
     const tasks = await store.list({ limit: 500 });
     for (const task of tasks) {
-      if (referenced.has(task.id)) continue;
+      // type=future 是旧 /api/tasks/future 的等价视图：含 cron job
+      // 物化的 occurrence（真实 status/attempts），不去重、不按
+      // task.type 过滤；无 type 时维持去重，避免 cron 页重复行。
+      if (typeFilter !== 'future' && referenced.has(task.id)) continue;
       if (typeFilter && typeFilter !== 'future' && task.type !== typeFilter) continue;
       items.push(futureJobView(task));
     }
@@ -920,6 +928,11 @@ async function createCronJob(ctx: V1Context): Promise<Result> {
   if (runOnce && !runAt) throw bad('run_at is required when run_once is true or cron_expression is absent');
   const timezone = str(body['timezone']) || 'UTC';
   if (cronExpression) nextCronRun(cronExpression, timezone, Date.now()); // 校验表达式/时区
+  const maxRetriesRaw = body['max_retries'] ?? body['maxRetries'];
+  if (maxRetriesRaw !== undefined
+    && (!Number.isInteger(maxRetriesRaw) || (maxRetriesRaw as number) < 0 || (maxRetriesRaw as number) > 20)) {
+    throw bad('max_retries must be an integer between 0 and 20');
+  }
   const now = new Date().toISOString();
   const record: CronJobRecord = {
     id: randomUUID(),
@@ -935,6 +948,7 @@ async function createCronJob(ctx: V1Context): Promise<Result> {
     run_once: runOnce,
     run_at: runAt,
     payload,
+    ...(maxRetriesRaw !== undefined ? { max_retries: maxRetriesRaw as number } : {}),
     future_task_id: null,
     next_run_at: null,
     last_run_at: null,

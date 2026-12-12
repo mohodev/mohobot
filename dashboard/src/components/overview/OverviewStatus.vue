@@ -45,7 +45,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { mohoApi } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 import { useModuleI18n } from '@/i18n/composables';
 
 const { tm } = useModuleI18n('features/welcome');
@@ -74,7 +74,7 @@ async function refresh() {
   if (loading.value) return;
   loading.value = true;
   try {
-    const response = await mohoApi.runtimeStatus();
+    const response = await mohoV1.runtimeStatus();
     const d = (response.data ?? {}) as Record<string, unknown>;
     bots.value = Array.isArray(d.bots) ? d.bots as BotSnapshot[] : [];
     loaded.value = true;

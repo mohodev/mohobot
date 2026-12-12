@@ -10,7 +10,7 @@
 </template>
 
 <script>
-import { mohoApi } from '@/api/moho'
+import { mohoV1 } from '@/api/moho-v1'
 import { useCommonStore } from '@/stores/common';
 import { useI18n } from '@/i18n/composables';
 
@@ -76,11 +76,11 @@ export default {
         },
         async checkStartTime() {
             // MohoBot restart detection: the backend briefly stops answering
-            // GET /api/status while it restarts. Reload once it answers again
+            // GET /api/v1/bots while it restarts. Reload once it answers again
             // after having been down (or after 10s of steady uptime, for
             // restarts too fast to observe any downtime).
             try {
-                await mohoApi.runtimeStatus()
+                await mohoV1.runtimeStatus()
                 if (this.sawDown || this.cnt >= 10) {
                     console.log('wfr: restarted')
                     this.newStartTime = 1

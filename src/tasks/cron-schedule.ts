@@ -44,6 +44,7 @@ export interface CronJobRecordLike {
   run_once: boolean;
   run_at: string | null;
   payload: Record<string, unknown>;
+  max_retries?: number;
   future_task_id: string | null;
   next_run_at: string | null;
   last_run_at: string | null;
@@ -155,7 +156,7 @@ export function cronOccurrenceTaskId(jobId: string, occurrenceMs: number): strin
  */
 export async function scheduleCronOccurrence(
   store: FutureTaskStore,
-  record: Pick<CronJobRecordLike, 'id' | 'payload'>,
+  record: Pick<CronJobRecordLike, 'id' | 'payload' | 'max_retries'>,
   occurrenceMs: number,
   owner: string,
 ): Promise<string> {
@@ -175,6 +176,7 @@ export async function scheduleCronOccurrence(
       scheduledAt: occurrenceMs,
       // Prompt jobs run a full LLM turn; the 30s default is too tight.
       ...(type === 'cron.prompt' ? { timeoutMs: 120_000 } : {}),
+      ...(record.max_retries !== undefined ? { maxRetries: record.max_retries } : {}),
       owner,
       cronJobId: record.id,
     });

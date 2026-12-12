@@ -1,6 +1,7 @@
 # 旧 /api 退场盘点与路线
 
-核对日期：2026-12-12，基线 `c717f9b`（integration）。本文是
+核对日期：2026-12-12，第一批基线 `c717f9b`、第二批基线 `279cc69`
+（integration）。本文是
 `docs/ASTRBOT_PARITY.md`「旧 /api（非 v1）退场标准」的执行盘点：
 逐条列出旧路由的前端使用情况与处置。数字为 grep 实测，口径见下；
 与代码不一致时以代码为准并顺手修本文。
@@ -14,14 +15,47 @@
   `POST /api/setup/init`，在 `server.ts` 直派）。
 - **前端旧调用面**（`dashboard/src`，排除 `api/generated/`）：
   - generated moho client（`api/generated/moho`，116 个操作）被
-    `mohoApi.*` 引用的调用点：迁移前 **58** 处 / 53 个函数，
-    本包迁移后 **42** 处 / 38 个函数（其中 2 处是注释示例与
-    confirmation 发行，见保留例外）。
-  - 手写旧路径字面量（`"/api/..."` 非 v1）：迁移前 **24** 处，
-    本包后 **17** 处。
-- **本包迁移**：16 个 `mohoApi.*` 调用点 + 7 处手写字面量
+    `mohoApi.*` 引用的调用点：第一批前 **58** 处 / 53 个函数，
+    第一批后 **42** 处 / 38 个函数，第二批后 **25** 处 / 25 个
+    函数（其中 2 处是注释示例与 confirmation 发行，见保留例外；
+    其余 23 处均为 C 类待补域）。
+  - 手写旧路径字面量（`"/api/..."` 非 v1）：第一批前 **24** 处，
+    第一批后 **17** 处，第二批后 **11** 处（UsersPage 4 +
+    TasksPage reconcile 1 为 C 类；余 6 处为 confirmation/bootstrap
+    保留例外与注释/前缀判断）。
+- **第一批迁移**：16 个 `mohoApi.*` 调用点 + 7 处手写字面量
   （含 4 处无后端的 `/api/stat/*` 死 fallback）；5 个 Moho 专属页
   （World / Device / Affinity / Memory / Jargon）零旧 `/api` 调用。
+- **第二批迁移（B 类）**：17 个 `mohoApi.*` 调用点 + 6 处手写
+  字面量。ConsolePage logs → `GET /api/v1/logs/history` +
+  `logs/live` SSE（断开降级 history 轮询，after 均为 seq）；
+  BotsPage bots/restart/reload → v1 bots/plugins；runtimeStatus
+  4 处 → `GET /api/v1/bots`；PluginViewCard bridge-sdk →
+  `GET /api/v1/plugins/page-bridge-sdk.js`；TasksPage
+  tasks/pause/resume/run/future 列表/调度 → v1 cron/jobs；
+  SessionsPage 会话列表/删除 → v1 conversations。形状适配在
+  `dashboard/src/api/moho-v1.ts` + 纯函数
+  `mohoV1Adapters.mjs`（单测 `mohoV1Adapters.test.mjs`）。
+  confirmation 写全部保留 `confirmed()` 人工输入「确认」：
+  nonce 绑定实际 v1 method/path/body，http.ts 自动补 nonce
+  见到已有 header 跳过，不绕过人工确认（已核实）。
+  后端最小补字段（无新路由、注册表/棘轮不变）：cron/jobs
+  `type=future` 列表含被 job 引用的 occurrence 且
+  future 项带 `max_retries`，create 接受 `max_retries`
+  并透传 FutureTask（occurrence/手动 run 均透传）；
+  conversations 项带 `source`/`message_count`。
+  语义变化（已核对权限档位不变）：plugin reload 由 per-bot
+  变为所有加载该插件的 bot 一并重载（plugins.write 与
+  plugin.reload 同为 admin 档）；bots 列表含已配置未加载的
+  bot；runtimeStatus 改 gateway.read（与 status.read 同为
+  read 档）；future 列表改 cron.read 全量（旧版非 admin
+  按 owner 过滤，同为 read 档）；conversations 列表比旧
+  ops sessions 更宽（含 webchat/chat_log 来源，chat_log
+  append-only 不可删、页面已隐藏其删除按钮；删除
+  conversations.write 与 sessions.chat.delete 同为
+  operator 档）。顺带修复：ConsolePage 旧读法把 after 当
+  ts 且把分页对象当数组，日志实际读不到；SessionsPage
+  各 tab 改独立加载，单个来源失败不再拖垮整页。
 - 旧后端路由**一条未删**：删除门槛（无前端调用 + 有 v1 等价 +
   确认无外部调用方 + policy/OpenAPI/契约同步）尚未满足，见文末。
 
@@ -90,54 +124,65 @@ Moho 专属页（`dashboard/src/views/moho/`）：
 | AffinityPage | ~~2+1 字面量~~ → 0 | A 本包已迁 |
 | MemoryPage | ~~3+1 字面量~~ → 0 | A 本包已迁 |
 | JargonPage | ~~3+1 字面量~~ → 0 | A 本包已迁 |
-| BotsPage | botsList / gatewayRead / pluginsList / pluginReload / runtimeRestart / guildInventory / guildPlan + 2 字面量 | B（bots/plugins/restart 有 v1 等价）+ C（gateway、guild 需补） |
+| BotsPage | gatewayRead / pluginsList / guildInventory / guildPlan（~~botsList / pluginReload / runtimeRestart + 2 字面量~~ 第二批已迁） | C（gateway、guild、per-bot plugins 需补） |
 | ModelsPage | modelsRead / modelsDashboard / modelsHealth / modelsProviderHealth / modelsUsage | C 需补 moho 域（providers/stats 只覆盖一部分） |
-| SessionsPage | opsSessionsRead / opsChatLogRead / opsDiscordChatLogRead / auditRead / socialDisclosureAuditRead / opsOperatorAuditRead / opsSessionsDelete + 1 字面量 | B 部分（conversations）+ C（audit 类需补） |
-| TasksPage | tasksRead / tasksControl{Pause,Resume,Run} / futureTasks{List,Schedule,Reconcile} + 3 字面量 | B 部分（cron）+ C（future reconcile 等） |
+| SessionsPage | opsChatLogRead / opsDiscordChatLogRead / auditRead / socialDisclosureAuditRead / opsOperatorAuditRead（~~opsSessionsRead / opsSessionsDelete + 1 字面量~~ 第二批已迁 conversations） | B 部分（chat-log，见下）+ C（audit 类需补） |
+| TasksPage | futureTasksReconcile + 1 字面量（~~tasksRead / tasksControl{Pause,Resume,Run} / futureTasks{List,Schedule} + 2 字面量~~ 第二批已迁 cron/jobs） | C（future reconcile 需补） |
 | UsersPage | users{List,Create,Update,PasswordRotate} / sessions{List,Revoke} / tokensList + 4 字面量 | C 需补 moho 域（account/api-keys 不是等价物） |
 
 非专属页：
 
 | 文件 | 旧调用 | 处置 |
 |---|---|---|
-| views/ConsolePage.vue | logsRead ×2（GET /api/logs） | B：GET /api/v1/logs/history real，after 语义 seq vs ts 需适配 |
-| views/WelcomePage.vue | runtimeStatus / metricsRead | B 部分：stats/bots-stats；metrics 快照 C |
-| components/overview/OverviewStatus.vue | runtimeStatus | B 部分同上 |
-| components/shared/WaitingForRestart.vue | runtimeStatus | B 部分同上 |
-| layouts/.../VerticalHeader.vue | runtimeStatus | B 部分同上 |
-| components/chat/.../PluginViewCard.vue | GET /api/plugin/page/bridge-sdk.js（无后端，必失败） | B：GET /api/v1/plugins/page-bridge-sdk.js real；chat 区域并行包在改，本包未碰 |
+| views/ConsolePage.vue | ~~logsRead ×2~~ → 0 | A 第二批已迁 history+live（seq 游标） |
+| views/WelcomePage.vue | metricsRead（~~runtimeStatus~~ 第二批已迁 v1 bots） | C metrics 快照需补 |
+| components/overview/OverviewStatus.vue | ~~runtimeStatus~~ → 0 | A 第二批已迁 |
+| components/shared/WaitingForRestart.vue | ~~runtimeStatus~~ → 0 | A 第二批已迁 |
+| layouts/.../VerticalHeader.vue | ~~runtimeStatus~~ → 0 | A 第二批已迁 |
+| components/chat/.../PluginViewCard.vue | ~~GET /api/plugin/page/bridge-sdk.js~~ → v1 | A 第二批已迁（旧路径无后端必失败） |
 | api/http.ts | POST /api/confirmations | D 保留例外 |
 | api/moho.ts | confirmationIssue + confirmed() 注释示例 | D 保留例外 |
 | utils/authFlow.mjs | /api/auth/{login,session,bootstrap/session} 字面量（401 豁免清单，非调用） | D 保留例外（bootstrap） |
 
 ## 后端旧路由逐条处置（112 条）
 
-### A 已迁（16 条，前端零调用）
+### A 已迁（第一批 16 条 + 第二批 11 条，前端零调用）
 
-world 读/day-plan/schedule 读/tick/events/trust、device 读/transition、
-affinity 读/adjust、memory 列表/详情/删除、jargon 列表/approve/reject
-——即上表 16 条的旧孪生。删前仍需确认无外部调用方（脚本/插件/文档）。
+第一批：world 读/day-plan/schedule 读/tick/events/trust、device
+读/transition、affinity 读/adjust、memory 列表/详情/删除、jargon
+列表/approve/reject——即上表 16 条的旧孪生。
 
-### B 已有 v1 等价、前端未迁
+第二批：`GET /api/logs`、`GET /api/bots`、
+`POST /api/bots/{id}/restart`、
+`POST /api/bots/{id}/plugins/{pid}/reload`、`GET /api/status`、
+`GET /api/tasks`、`POST /api/tasks/{id}/{pause,resume,run}`、
+`GET /api/tasks/future`、`POST /api/tasks/future/schedule`、
+`GET /api/ops/sessions`、`DELETE /api/ops/sessions/{key}`
+（pause/resume 经核实后端 interval PATCH enabled 直达
+taskControl.pause/resume，由 C 改判 B 并已迁；bridge-sdk 旧
+路径无后端路由，不计入 112 条）。删前仍需确认无外部调用方
+（脚本/插件/文档）。
+
+### B 已有 v1 等价（前端使用列标第二批已迁者归 A）
 
 | 旧路由 | 前端使用 | v1 等价（real） | 备注 |
 |---|---|---|---|
-| GET /api/logs | ConsolePage | GET /api/v1/logs/history | level/component/limit 对齐；after 由 ts 改 seq |
-| GET /api/bots | BotsPage | GET /api/v1/bots | AstrBot 形状需适配 |
+| GET /api/logs | ~~ConsolePage~~ 第二批已迁 | GET /api/v1/logs/history + live | after 为 seq；页面旧 ts 读法一并修复 |
+| GET /api/bots | ~~BotsPage~~ 第二批已迁 | GET /api/v1/bots | 字段同形；另含已配置未加载 bot |
 | GET /api/bots/{id} | 无 | GET /api/v1/bots/{bot_id} | |
-| POST /api/bots/{id}/restart | BotsPage | POST /api/v1/bots/{bot_id}/restart | permission/risk/conf 全对齐 |
-| POST /api/bots/{id}/plugins/{pid}/reload | BotsPage | POST /api/v1/plugins/{plugin_id}/reload | permission 名 plugin.reload→plugins.write（同为 admin 档） |
+| POST /api/bots/{id}/restart | ~~BotsPage~~ 第二批已迁 | POST /api/v1/bots/{bot_id}/restart | permission/risk/conf 全对齐 |
+| POST /api/bots/{id}/plugins/{pid}/reload | ~~BotsPage~~ 第二批已迁 | POST /api/v1/plugins/{plugin_id}/reload | plugin.reload→plugins.write（同 admin 档）；语义扩为全 bot 重载 |
 | GET /api/providers | 无 | GET /api/v1/providers | 形状不同（AstrBot provider 配置） |
 | POST /api/providers/{id}/probe | 无 | POST /api/v1/providers/{provider_id}/test | permission providers.probe 对齐 |
 | GET /api/characters[/{id}]、POST、PUT | 无 | personas CRUD | permission characters.write、conf 对齐 |
 | knowledge-bases 全套 12 条 | 无 | /api/v1/knowledge-bases/* | documents upsert→upload 形状不同；其余基本对齐 |
 | GET /api/auth/me | 无 | GET /api/v1/auth/me | |
 | POST /api/auth/logout | 无 | POST /api/v1/auth/logout | |
-| GET /api/status | 4 处 | GET /api/v1/stats + /api/v1/bots/stats | bots 快照字段需核对是否全覆盖 |
+| GET /api/status | ~~4 处~~ 第二批已迁 | GET /api/v1/bots | bots 字段全覆盖；now 改客户端时刻；gateway.read 与 status.read 同档 |
 | GET /api/admin/health | 无 | GET /api/v1/stats | healthSnapshot 字段需核对 |
-| GET /api/tasks、POST /api/tasks/{id}/run | TasksPage | GET /api/v1/cron/jobs、POST /api/v1/cron/jobs/{job_id}/run | permission tasks.*→cron.*；pause/resume 无直接等价（PATCH enabled 语义不同） |
-| GET /api/tasks/future、POST schedule | TasksPage | cron jobs（run_once 由 FutureTaskStore  backing） | 形状/校验（world.tick、discord.deliver 白名单）需核对 |
-| GET /api/ops/sessions、DELETE /api/ops/sessions/{key} | SessionsPage | GET /api/v1/conversations、DELETE /api/v1/conversations/{id} | permission sessions.chat.*→conversations.*；key 语义需核对 |
+| GET /api/tasks、POST /api/tasks/{id}/{pause,resume,run} | ~~TasksPage~~ 第二批已迁 | GET /api/v1/cron/jobs?type=interval、POST .../run、PATCH enabled | tasks.*→cron.* 同档；interval PATCH 直达 pause/resume |
+| GET /api/tasks/future、POST schedule | ~~TasksPage~~ 第二批已迁 | cron/jobs?type=future、POST cron/jobs run_once | 白名单同为 world.tick/discord.deliver；max_retries 已补透传；列表 owner 过滤放宽（见总览） |
+| GET /api/ops/sessions、DELETE /api/ops/sessions/{key} | ~~SessionsPage~~ 第二批已迁 | GET /api/v1/conversations、DELETE /api/v1/conversations/{id} | sessions.chat.*→conversations.* 同档；删除需 body.user_id；来源更宽、chat_log 不可删 |
 | GET /api/ops/chat-log | SessionsPage | GET /api/v1/logs/history?source=chat 或 conversations 详情 | 权限面不同（chats.log.read），接线层决定 |
 | GET /api/mcp/tools | 无 | GET /api/v1/tools | |
 | POST /api/debug/chat | 无 | POST /api/v1/chat | capabilities 无等价，见 C |
@@ -153,7 +198,7 @@ affinity 读/adjust、memory 列表/详情/删除、jargon 列表/approve/reject
 | admin/users CRUD + password、auth/sessions 列表/吊销、auth/temporary-tokens 全套 | UsersPage | v1 account 是自助改密、api-keys 是另一套凭据，都不是用户管理等价物；permission/conf 必须原样搬 |
 | GET /api/admin/audit、/ops/operator-audit、/ops/operator-tools、/social/disclosure-audit、GET /api/admin/actions | SessionsPage（前三类） | 审计面无 v1 等价（trace 域是 degraded 且语义不同） |
 | GET /api/ops/discord-chat-log | SessionsPage | Discord 原始日志缓冲无 v1 等价 |
-| POST /api/tasks/{id}/pause、/resume；POST /api/tasks/future/{id}/reconcile | TasksPage | cron PATCH enabled 不等价于 pause/resume；reconcile 是 Moho 专属 |
+| POST /api/tasks/future/{id}/reconcile | TasksPage | reconcile 是 Moho 专属（pause/resume 已核实等价并第二批迁走） |
 | POST /api/world/schedule、/world/schedule/dry-run、GET /api/world/trace | 无 | 与本包 world 路由同域续补即可 |
 | memory/expressions 全套 7 条、memory/semantic 治理 5 条 | 无 | 表达/语义记忆治理，无页面但有业务；补 moho 域或确认废弃 |
 | POST /api/behavior/dry-run | 无 | 行为干跑 |
@@ -195,12 +240,15 @@ mcp、config 发布、expressions/semantic 治理、setup/auth 旧入口等，
    注册表 344→360、extra 10→26，更新 v1-contract 硬编码；
    合并后 5 个专属页才真正走通 v1（合并前前端会 404，
    因为 moho 域未进 barrel）。
-2. **第二批（B 类前端迁移）**：ConsolePage logs、BotsPage
-   bots/restart/reload、runtimeStatus 4 处、PluginViewCard
-   bridge-sdk（chat 包协调）、TasksPage cron 部分。
+2. **第二批（B 类前端迁移）**：已完成（见总览第二批迁移；
+   含 SessionsPage 会话 tab 与 TasksPage pause/resume）。
+   B 类仅剩无前端使用的条目（providers/characters/knowledge/
+   auth me/logout/admin health/mcp tools/debug chat 等）与
+   ops/chat-log（页面未传 channelId 必 400，权限面
+   chats.log.read 与 logs source=chat 的接线决定未定）。
 3. **第三批（C 类补域）**：moho 域续补 models/metrics、users/
    sessions/tokens、audit 类、guild、gateway/per-bot plugins，
-   迁完 Models/Users/Sessions/Bots 四页；Tasks 剩余 pause/resume/
-   reconcile 同批。
+   迁完 Models/Users/Sessions/Bots 四页；Tasks 剩余 reconcile
+   同批。
 4. **删除批**：A 类 16 条先行（外部确认后），随后按域推进；
    confirmation/bootstrap 最后，待 v1 发行口与拦截器同步切换。

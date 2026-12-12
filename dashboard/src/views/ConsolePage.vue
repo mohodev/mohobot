@@ -29,13 +29,9 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { mohoApi } from '@/api/moho';
+import { logsLive, mohoV1, type MohoLogEntry } from '@/api/moho-v1';
 
-interface LogRow {
-  id?: string | number; ts?: string | number; at?: string; level?: string;
-  component?: string; msg?: string; message?: string;
-  [key: string]: unknown;
-}
+type LogRow = MohoLogEntry;
 
 const LOG_LIMIT = 200;
 const loading = ref(false);
@@ -44,8 +40,11 @@ const level = ref('');
 const component = ref('');
 const autoRefresh = ref(true);
 const logs = ref<LogRow[]>([]);
-const lastTs = ref<number | undefined>(undefined);
+// v1 logs/history 与 logs/live 的游标都是 seq（旧页面误把 after 当 ts，
+// 且旧 /api/logs 的 d.logs 是分页对象而非数组，日志实际读不到）。
+const lastSeq = ref<number | undefined>(undefined);
 let timer: ReturnType<typeof setInterval> | undefined;
+let closeLive: (() => void) | undefined;
 
 const levelItems = [
   { title: '全部', value: '' },
@@ -69,26 +68,34 @@ function formatTime(v: unknown): string {
   return typeof v === 'string' ? v : '—';
 }
 function logKey(log: LogRow): string {
-  return String(log.id ?? `${log.ts ?? log.at}-${log.msg ?? log.message ?? ''}`);
+  return String(log.id ?? `${log.ts}-${log.msg ?? ''}`);
 }
-function toTs(v: unknown): number | undefined {
-  const n = typeof v === 'number' ? v : Number(v);
-  return Number.isFinite(n) ? n : undefined;
+function filterQuery(): Record<string, unknown> {
+  const query: Record<string, unknown> = { limit: LOG_LIMIT };
+  if (level.value) query.level = level.value;
+  if (component.value.trim()) query.component = component.value.trim();
+  return query;
+}
+function append(items: LogRow[]) {
+  const fresh = items.filter(
+    (item) => item.seq === undefined || lastSeq.value === undefined || item.seq > lastSeq.value,
+  );
+  if (!fresh.length) return;
+  logs.value = [...logs.value, ...fresh].slice(-LOG_LIMIT);
+  const last = fresh[fresh.length - 1];
+  if (last?.seq !== undefined) lastSeq.value = last.seq;
 }
 
 async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const query: Record<string, unknown> = { limit: LOG_LIMIT };
-    if (level.value) query.level = level.value;
-    if (component.value.trim()) query.component = component.value.trim();
-    const res = await mohoApi.logsRead({ query: query as never });
-    const d = (res.data ?? {}) as Record<string, unknown>;
-    const items = Array.isArray(d.logs) ? d.logs as LogRow[] : [];
+    const res = await mohoV1.logsHistory({ query: filterQuery() });
+    const d = res.data as Record<string, unknown>;
+    const items = Array.isArray(d.logs) ? (d.logs as LogRow[]) : [];
     logs.value = items;
     const last = items[items.length - 1];
-    lastTs.value = last ? toTs(last.ts ?? last.at) : undefined;
+    lastSeq.value = last?.seq ?? (typeof d.latestSeq === 'number' ? d.latestSeq : undefined);
   } catch (e) {
     error.value = e instanceof Error ? e.message : '读取日志失败';
   } finally {
@@ -99,21 +106,42 @@ async function load() {
 async function poll() {
   if (!autoRefresh.value || document.hidden) return;
   try {
-    const query: Record<string, unknown> = { limit: LOG_LIMIT };
-    if (level.value) query.level = level.value;
-    if (component.value.trim()) query.component = component.value.trim();
-    if (lastTs.value !== undefined) query.after = lastTs.value;
-    const res = await mohoApi.logsRead({ query: query as never });
-    const d = (res.data ?? {}) as Record<string, unknown>;
-    const items = Array.isArray(d.logs) ? d.logs as LogRow[] : [];
-    if (items.length) {
-      logs.value = [...logs.value, ...items].slice(-LOG_LIMIT);
-      const last = items[items.length - 1];
-      lastTs.value = toTs(last.ts ?? last.at) ?? lastTs.value;
-    }
+    const query = filterQuery();
+    if (lastSeq.value !== undefined) query.after = lastSeq.value;
+    const res = await mohoV1.logsHistory({ query });
+    const d = res.data as Record<string, unknown>;
+    append(Array.isArray(d.logs) ? (d.logs as LogRow[]) : []);
   } catch (e) {
     console.error('Failed to poll logs:', e);
   }
+}
+
+function stopLive() {
+  closeLive?.();
+  closeLive = undefined;
+  if (timer) clearInterval(timer);
+  timer = undefined;
+}
+
+function startLive() {
+  stopLive();
+  if (!autoRefresh.value) return;
+  closeLive = logsLive(
+    {
+      level: level.value || undefined,
+      component: component.value.trim() || undefined,
+      after: lastSeq.value,
+    },
+    (entry) => append([entry]),
+    (e) => {
+      // live 断开降级为 history 轮询（seq 游标续读，不丢不重）
+      console.error('logs/live unavailable, falling back to polling:', e);
+      closeLive = undefined;
+      if (!timer && autoRefresh.value) {
+        timer = setInterval(() => { void poll(); }, 5000);
+      }
+    },
+  );
 }
 
 function exportLogs() {
@@ -127,13 +155,11 @@ function exportLogs() {
   URL.revokeObjectURL(url);
 }
 
-watch([level, component], () => { lastTs.value = undefined; void load(); });
+watch([level, component], () => { stopLive(); lastSeq.value = undefined; void load().then(startLive); });
+watch(autoRefresh, () => { if (autoRefresh.value) startLive(); else stopLive(); });
 
-onMounted(() => {
-  void load();
-  timer = setInterval(() => { void poll(); }, 5000);
-});
-onUnmounted(() => { if (timer) clearInterval(timer); });
+onMounted(() => { void load().then(startLive); });
+onUnmounted(stopLive);
 </script>
 
 <style scoped>
