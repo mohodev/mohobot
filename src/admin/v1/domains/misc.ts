@@ -25,8 +25,11 @@
  * - config-routes / session 规则 / session-groups / t2i 模板持久化到
  *   SQLite KV（`v1-misc:` 前缀），CRUD 真实落盘；但运行时尚未消费这些
  *   路由/覆盖/模板，route 登记 degraded，响应带 `applied: false`。
- * - updates/changelogs/pip/trace 无在线更新与 trace 存储：读为形状正确
- *   的 degraded 空状态，写操作明确拒绝。
+ * - updates/changelogs 已做真（见 updates.ts）：check 真查本地版本/git +
+ *   配置 remote 的 ls-remote（缓存、失败如实报、has_update 不编造），
+ *   releases/changelogs 读本地 tag/CHANGELOG/git log，progress 读
+ *   update 锁；apply/pip 写操作保持 409 受控流程拒绝。trace 无存储，
+ *   读为形状正确的 degraded 空状态，写操作明确拒绝。
  *
  * deps 形状与现有 AdminApiRouterDeps 对齐（deps.opts.* / deps.futureTasks），
  * 同时容忍扁平形状。handler 返回自带 envelope 的 { status, body }，
@@ -47,6 +50,15 @@ import type { TaskControlFacade } from '../../task-control.js';
 import { FilesStore, FilesStoreError } from './files-store.js';
 import { resolveConfigStore } from './config-store.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
+import {
+  checkForUpdates,
+  getChangelog as getUpdateChangelog,
+  listChangelogs as listUpdateChangelogs,
+  listReleases as listUpdateReleases,
+  updateApplyRefusal,
+  updateProgress as readUpdateProgress,
+  type UpdatesDeps,
+} from './updates.js';
 
 /* ------------------------------------------------------------------ types */
 
@@ -70,6 +82,7 @@ export interface MiscDeps {
     snapshots?: () => Array<{ id: string }>;
     taskControl?: TaskControlFacade;
     mcp?: MiscMcpPort;
+    updates?: UpdatesDeps;
   };
   rootDir?: string;
   dataDir?: string;
@@ -77,6 +90,7 @@ export interface MiscDeps {
   snapshots?: () => Array<{ id: string }>;
   taskControl?: TaskControlFacade;
   mcp?: MiscMcpPort;
+  updates?: UpdatesDeps;
   futureTasks?: FutureTaskStore;
   filesStore?: FilesStore;
   files?: FilesStore;
@@ -1822,42 +1836,40 @@ async function neoEmptyList(): Promise<Result> {
 
 /* ------------------------------------------- updates / changelogs / pip */
 
+/* 实现在 updates.ts：check/releases/changelogs/progress 做真，
+ * apply 保持 dangerous+confirmation+409 受控流程（不裸执行更新）。 */
+function updatesDepsOf(deps: MiscDeps): UpdatesDeps {
+  return deps.opts?.updates ?? deps.updates ?? {};
+}
 async function checkUpdate(ctx: V1Context): Promise<Result> {
-  const current = miscVersion(rootDirOf(depsOf(ctx)));
-  return ok({
-    current_version: current,
-    latest_version: null,
-    has_update: null,
-    checked: false,
-    degraded: true,
-    note: 'online update check is not wired; use the guarded host flow: npm run check-update',
-  });
+  const deps = depsOf(ctx);
+  const refresh = ['1', 'true'].includes(str(queryOf(ctx)['refresh']).toLowerCase());
+  return checkForUpdates(rootDirOf(deps), updatesDepsOf(deps), { refresh });
 }
 async function listReleases(ctx: V1Context): Promise<Result> {
-  return ok({
-    items: [], releases: [], total: 0,
-    current_version: miscVersion(rootDirOf(depsOf(ctx))),
-    degraded: true,
-    note: 'release listing is not wired; use the guarded host flow: npm run check-update',
-  });
+  const deps = depsOf(ctx);
+  return listUpdateReleases(rootDirOf(deps), updatesDepsOf(deps));
 }
-async function updateDegraded(): Promise<Result> {
-  throw degraded(
-    'in-dashboard update is disabled; production updates use the guarded host flow '
-    + '(npm run check-update, then authorized npm run update)',
-  );
+async function updateCoreDegraded(): Promise<Result> {
+  return updateApplyRefusal('core');
+}
+async function updateDashboardDegraded(): Promise<Result> {
+  return updateApplyRefusal('dashboard');
 }
 async function updateProgress(ctx: V1Context): Promise<Result> {
-  throw notFound(`update task not found: ${str(paramsOf(ctx)['task_id'])}`);
+  const deps = depsOf(ctx);
+  return readUpdateProgress(rootDirOf(deps), str(paramsOf(ctx)['task_id']), updatesDepsOf(deps));
 }
 async function pipInstallDegraded(): Promise<Result> {
   throw degraded('MohoBot is a Node.js runtime; pip package installation is not supported');
 }
-async function listChangelogs(): Promise<Result> {
-  return ok({ versions: [], degraded: true, note: 'no changelog is shipped with MohoBot' });
+async function listChangelogs(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  return listUpdateChangelogs(rootDirOf(deps), updatesDepsOf(deps));
 }
 async function getChangelog(ctx: V1Context): Promise<Result> {
-  throw notFound(`changelog not found: ${str(paramsOf(ctx)['version'])}`);
+  const deps = depsOf(ctx);
+  return getUpdateChangelog(rootDirOf(deps), str(paramsOf(ctx)['version']), updatesDepsOf(deps));
 }
 
 /* ------------------------------------------------------------------ trace */
@@ -2099,15 +2111,15 @@ export const routes: V1Route[] = [
   route('GET', '/api/v1/skills/{skill_name}/files', 'v1.skills.files', read('skills.read', 'degraded'), skillNotFound),
   route('GET', '/api/v1/skills/{skill_name}/files/{file_path}', 'v1.skills.file', read('skills.read', 'degraded'), skillNotFound),
   route('PUT', '/api/v1/skills/{skill_name}/files/{file_path}', 'v1.skills.file.update', write('skills.write', 'degraded'), skillsDegraded),
-  // updates / changelogs / pip（degraded）
-  route('GET', '/api/v1/updates/check', 'v1.updates.check', read('updates.read', 'degraded'), checkUpdate),
-  route('GET', '/api/v1/updates/releases', 'v1.updates.releases', read('updates.read', 'degraded'), listReleases),
-  route('POST', '/api/v1/updates/core', 'v1.updates.core', danger('updates.write', 'degraded'), updateDegraded),
-  route('POST', '/api/v1/updates/dashboard', 'v1.updates.dashboard', danger('updates.write', 'degraded'), updateDegraded),
-  route('GET', '/api/v1/updates/progress/{task_id}', 'v1.updates.progress', read('updates.read', 'degraded'), updateProgress),
+  // updates / changelogs（读做真 real；apply/pip 写保持 degraded 受控拒绝）
+  route('GET', '/api/v1/updates/check', 'v1.updates.check', read('updates.read'), checkUpdate),
+  route('GET', '/api/v1/updates/releases', 'v1.updates.releases', read('updates.read'), listReleases),
+  route('POST', '/api/v1/updates/core', 'v1.updates.core', danger('updates.write', 'degraded'), updateCoreDegraded),
+  route('POST', '/api/v1/updates/dashboard', 'v1.updates.dashboard', danger('updates.write', 'degraded'), updateDashboardDegraded),
+  route('GET', '/api/v1/updates/progress/{task_id}', 'v1.updates.progress', read('updates.read'), updateProgress),
   route('POST', '/api/v1/pip/install', 'v1.pip.install', danger('updates.write', 'degraded'), pipInstallDegraded),
-  route('GET', '/api/v1/changelogs', 'v1.changelogs.list', read('updates.read', 'degraded'), listChangelogs),
-  route('GET', '/api/v1/changelogs/{version}', 'v1.changelogs.get', read('updates.read', 'degraded'), getChangelog),
+  route('GET', '/api/v1/changelogs', 'v1.changelogs.list', read('updates.read'), listChangelogs),
+  route('GET', '/api/v1/changelogs/{version}', 'v1.changelogs.get', read('updates.read'), getChangelog),
   // trace（degraded；settings 字面量先于 {trace_id}）
   route('GET', '/api/v1/trace/history', 'v1.trace.history', read('trace.read', 'degraded'), listTraces),
   route('GET', '/api/v1/trace/settings', 'v1.trace.settings.get', read('trace.read', 'degraded'), getTraceSettings),
