@@ -102,7 +102,8 @@ describe('v1 auth routes metadata', () => {
     expect(byPath.get('GET /api/v1/auth/setup-status')?.auth).toBe('public');
     expect(byPath.get('POST /api/v1/auth/logout')?.auth).toBe('session');
     expect(byPath.get('GET /api/v1/auth/me')?.auth).toBe('session');
-    expect(byPath.get('PATCH /api/v1/auth/account')?.auth).toBe('session');
+    // PATCH /api/v1/auth/account is registered by the account domain.
+    expect(byPath.has('PATCH /api/v1/auth/account')).toBe(false);
     for (const route of routes) {
       expect(route.status).toBe('real');
       expect(route.transport).toBe('json');

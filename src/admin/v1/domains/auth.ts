@@ -384,6 +384,8 @@ export async function updateAccountHandler(ctx: V1Context): Promise<Body> {
   }
 }
 
+// PATCH /api/v1/auth/account is owned by the account domain (same
+// current-password check); updateAccountHandler stays exported for tests.
 export const routes: V1Route[] = [
   defineRoute({
     method: 'POST',
@@ -422,7 +424,10 @@ export const routes: V1Route[] = [
     method: 'POST',
     path: '/api/v1/auth/setup',
     action: 'v1.auth.setup',
-    risk: 'dangerous',
+    // Public routes cannot bind a confirmation nonce (no permission),
+    // so the framework caps risk at reversible; SetupControl itself
+    // refuses re-initialization, which is the real guard.
+    risk: 'reversible',
     confirmation: false,
     auth: 'public',
     status: 'real',
@@ -439,16 +444,5 @@ export const routes: V1Route[] = [
     status: 'real',
     transport: 'json',
     handler: meHandler,
-  }),
-  defineRoute({
-    method: 'PATCH',
-    path: '/api/v1/auth/account',
-    action: 'v1.auth.account.update',
-    risk: 'dangerous',
-    confirmation: false,
-    auth: 'session',
-    status: 'real',
-    transport: 'json',
-    handler: updateAccountHandler,
   }),
 ];

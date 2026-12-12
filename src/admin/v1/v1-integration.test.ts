@@ -1,0 +1,236 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createNullLogger, clearSecrets } from "../../core/logger.js";
+import { LogBuffer } from "../../core/log-buffer.js";
+import { MemoryStorage } from "../../storage/memory.js";
+import { AdminServer } from "../server.js";
+
+/**
+ * Full-chain v1 integration smoke: setup -> login (real token) ->
+ * session calls into personas/providers/config/bots/stats/logs ->
+ * confirmation-nonce write -> API-key scope auth -> 404 envelope.
+ * Also pins the envelope contract both ways: domains returning bare
+ * data (personas/providers) get wrapped once, domains returning their
+ * own envelope (config/bots) are not double-wrapped.
+ */
+describe("v1 integration (AdminServer full chain)", () => {
+  let root: string;
+  let storage: MemoryStorage;
+  let server: AdminServer;
+  let base: string;
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "mohobot-v1-integration-"));
+    await fs.mkdir(path.join(root, "webui"), { recursive: true });
+    await fs.writeFile(path.join(root, "webui", "index.html"), "<h1>console</h1>");
+    clearSecrets();
+    storage = new MemoryStorage({ logger: createNullLogger() });
+    await storage.init();
+    const logs = new LogBuffer({ capacity: 50 });
+    logs.write({ level: "info", bindings: { component: "runtime" }, message: "boot complete" });
+    server = new AdminServer({
+      rootDir: root,
+      host: "127.0.0.1",
+      port: 0,
+      token: "",
+      logger: createNullLogger(),
+      storage,
+      logs,
+      snapshots: () => [{
+        id: "main", name: "Main Bot", running: true, adapter: "discord",
+        gateway: { connected: true, reconnects: 0 }, sessions: 1, plugins: [],
+      } as never],
+    });
+    await server.start();
+    base = "http://127.0.0.1:" + server.port;
+  });
+
+  afterEach(async () => {
+    await server.stop();
+    await storage.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  async function req(method: string, pathname: string, options: {
+    token?: string; body?: unknown; confirmation?: string;
+  } = {}) {
+    const headers: Record<string, string> = {};
+    if (options.token) headers.authorization = "Bearer " + options.token;
+    if (options.confirmation) headers["x-admin-confirmation"] = options.confirmation;
+    let body: string | undefined;
+    if (options.body !== undefined) {
+      headers["content-type"] = "application/json";
+      body = JSON.stringify(options.body);
+    }
+    const res = await fetch(base + pathname, { method, headers, body });
+    const text = await res.text();
+    let data: Record<string, any> = {};
+    try { data = JSON.parse(text) as Record<string, any>; } catch { /* binary */ }
+    return { status: res.status, data, text };
+  }
+
+  async function confirmation(token: string, method: string, pathname: string, body: unknown): Promise<string> {
+    const r = await req("POST", "/api/confirmations", { token, body: { method, path: pathname, body } });
+    expect(r.status).toBe(201);
+    return r.data.confirmation.nonce as string;
+  }
+
+  /** Setup (public) then login (public) and return the login token. */
+  async function setupAndLogin(): Promise<{ token: string; masterToken: string }> {
+    const status = await req("GET", "/api/v1/auth/setup-status");
+    expect(status.status).toBe(200);
+    expect(status.data).toMatchObject({ status: "ok", data: { initialized: false, setup_required: true } });
+
+    const setup = await req("POST", "/api/v1/auth/setup", {
+      body: { username: "owner", password: "correct horse battery", confirm_password: "correct horse battery" },
+    });
+    expect(setup.status).toBe(201);
+    expect(setup.data.status).toBe("ok");
+    expect(typeof setup.data.data.token).toBe("string");
+    expect(typeof setup.data.data.masterToken).toBe("string");
+
+    const again = await req("POST", "/api/v1/auth/setup", {
+      body: { username: "second", password: "correct horse battery" },
+    });
+    expect(again.status).toBe(409);
+    expect(again.data).toMatchObject({ status: "error", data: {} });
+
+    // The new master token was hot-swapped in: bootstrap exchange works
+    // without a restart (onSetupInitialized wiring).
+    const bootstrap = await fetch(base + "/api/auth/bootstrap/session", {
+      method: "POST",
+      headers: { "x-admin-token": setup.data.data.masterToken },
+    });
+    expect(bootstrap.status).toBe(201);
+
+    const badLogin = await req("POST", "/api/v1/auth/login", {
+      body: { username: "owner", password: "wrong password here" },
+    });
+    expect(badLogin.status).toBe(401);
+    expect(badLogin.data).toMatchObject({ status: "error", data: {} });
+
+    const login = await req("POST", "/api/v1/auth/login", {
+      body: { username: "owner", password: "correct horse battery" },
+    });
+    expect(login.status).toBe(201);
+    expect(login.data.status).toBe("ok");
+    expect(typeof login.data.data.token).toBe("string");
+    expect(login.data.data.username).toBe("owner");
+    return { token: login.data.data.token, masterToken: setup.data.data.masterToken };
+  }
+
+  it("setup -> login -> session reads across domains, single envelope", async () => {
+    const { token } = await setupAndLogin();
+
+    const me = await req("GET", "/api/v1/auth/me", { token });
+    expect(me.status).toBe(200);
+    expect(me.data.data.username).toBe("owner");
+
+    const personas = await req("GET", "/api/v1/personas", { token });
+    expect(personas.status).toBe(200);
+    expect(personas.data.status).toBe("ok");
+    expect(Array.isArray(personas.data.data)).toBe(true);
+
+    const providers = await req("GET", "/api/v1/providers", { token });
+    expect(providers.status).toBe(200);
+    expect(providers.data.status).toBe("ok");
+    expect(Array.isArray(providers.data.data.providers)).toBe(true);
+    expect(providers.data.data.status).toBeUndefined();
+
+    const config = await req("GET", "/api/v1/system-config", { token });
+    expect(config.status).toBe(200);
+    expect(config.data.status).toBe("ok");
+    expect(config.data.data.config).toBeTypeOf("object");
+    expect(config.data.data.status).toBeUndefined();
+
+    const bots = await req("GET", "/api/v1/bots", { token });
+    expect(bots.status).toBe(200);
+    expect(bots.data.data.bots[0].id).toBe("main");
+    expect(bots.data.data.status).toBeUndefined();
+
+    const stats = await req("GET", "/api/v1/stats/version", { token });
+    expect(stats.status).toBe(200);
+    expect(typeof stats.data.data.version).toBe("string");
+
+    const logs = await req("GET", "/api/v1/logs/history", { token });
+    expect(logs.status).toBe(200);
+    expect(JSON.stringify(logs.data)).toContain("boot complete");
+
+    const anon = await req("GET", "/api/v1/personas");
+    expect(anon.status).toBe(401);
+    expect(anon.data).toMatchObject({ status: "error", data: {} });
+  });
+
+  it("write operations require and consume a confirmation nonce", async () => {
+    const { token } = await setupAndLogin();
+    const body = {
+      persona_id: "alice",
+      system_prompt: "You are a helpful test persona with a sufficiently long prompt.",
+    };
+    const noNonce = await req("POST", "/api/v1/personas", { token, body });
+    expect(noNonce.status).toBe(409);
+    expect(noNonce.data).toMatchObject({ status: "error", message: "confirmation required" });
+
+    const nonce = await confirmation(token, "POST", "/api/v1/personas", body);
+    const created = await req("POST", "/api/v1/personas", { token, body, confirmation: nonce });
+    expect(created.status).toBe(201);
+    expect(created.data.data.persona_id).toBe("alice");
+
+    const replay = await req("POST", "/api/v1/personas", { token, body, confirmation: nonce });
+    expect(replay.status).toBe(409);
+
+    const list = await req("GET", "/api/v1/personas", { token });
+    expect(list.data.data.map((p: any) => p.persona_id)).toContain("alice");
+  });
+
+  it("api keys authenticate by scope and cannot manage accounts or keys", async () => {
+    const { token } = await setupAndLogin();
+
+    const createBody = { name: "integration", scopes: ["persona"] };
+    const nonce = await confirmation(token, "POST", "/api/v1/api-keys", createBody);
+    const created = await req("POST", "/api/v1/api-keys", { token, body: createBody, confirmation: nonce });
+    expect(created.status).toBe(201);
+    const apiKey = created.data.data.api_key as string;
+    expect(apiKey.startsWith("moho_sk_")).toBe(true);
+
+    const personas = await req("GET", "/api/v1/personas", { token: apiKey });
+    expect(personas.status).toBe(200);
+    expect(personas.data.status).toBe("ok");
+
+    const providers = await req("GET", "/api/v1/providers", { token: apiKey });
+    expect(providers.status).toBe(403);
+    expect(providers.data).toMatchObject({ status: "error", data: {} });
+
+    const keys = await req("GET", "/api/v1/api-keys", { token: apiKey });
+    expect(keys.status).toBe(403);
+    const account = await req("GET", "/api/v1/auth/account", { token: apiKey });
+    expect(account.status).toBe(403);
+    const me = await req("GET", "/api/v1/auth/me", { token: apiKey });
+    expect(me.status).toBe(403);
+
+    const legacy = await req("GET", "/api/status", { token: apiKey });
+    expect(legacy.status).toBe(401);
+
+    const bogus = await req("GET", "/api/v1/personas", { token: "moho_sk_not-a-real-key" });
+    expect(bogus.status).toBe(401);
+
+    const bareBody = { name: "bare" };
+    const bareNonce = await confirmation(token, "POST", "/api/v1/api-keys", bareBody);
+    const bare = await req("POST", "/api/v1/api-keys", { token, body: bareBody, confirmation: bareNonce });
+    expect(bare.status).toBe(201);
+    const denied = await req("GET", "/api/v1/personas", { token: bare.data.data.api_key });
+    expect(denied.status).toBe(403);
+  });
+
+  it("unregistered v1 paths return a 404 error envelope", async () => {
+    const { token } = await setupAndLogin();
+    const missing = await req("GET", "/api/v1/definitely-not-a-route", { token });
+    expect(missing.status).toBe(404);
+    expect(missing.data).toMatchObject({ status: "error", message: "route not found", data: {} });
+    const missingAnon = await req("POST", "/api/v1/nope/nope", { body: {} });
+    expect(missingAnon.status).toBe(404);
+    expect(missingAnon.data.status).toBe("error");
+  });
+});

@@ -29,15 +29,19 @@ describe('v1 registry contract', () => {
     const registered = new Set(v1Registry.routes.map(v1RouteKey));
     const missing = [...sdk].filter((key) => !registered.has(key)).sort();
     const extra = [...registered].filter((key) => !sdk.has(key)).sort();
-    // 334 SDK operations over 249 unique paths; the only registry-only
-    // routes are the three pre-framework legacy aliases.
+    // 334 SDK operations over 249 unique paths; registry-only routes
+    // are the account read/PUT alias, auth/me, bot restart, and the two
+    // remaining legacy providers aliases.
     expect(sdk.size).toBe(334);
     expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
     expect(missing).toEqual([]);
     expect(extra).toEqual([
+      'GET /api/v1/auth/account',
       'GET /api/v1/auth/me',
       'GET /api/v1/providers/embedding-dimension',
+      'POST /api/v1/bots/{bot_id}/restart',
       'POST /api/v1/providers/enabled',
+      'PUT /api/v1/auth/account',
     ]);
   });
 

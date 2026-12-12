@@ -74,6 +74,20 @@ export interface V1Deps {
   dataDir: string;
   /** Files-domain store when the host wires one; otherwise use dataDir. */
   filesStore?: unknown;
+  /** Shared ApiKeysStore (account domain + Bearer moho_sk_ auth). */
+  apiKeysStore?: unknown;
+  /** AdminAuthService instance (auth/account domains). */
+  auth?: unknown;
+  /** SetupControl instance shared with the legacy /api/setup routes. */
+  setup?: unknown;
+  /** Hot-swap the deployment master token after v1 setup succeeds. */
+  onSetupInitialized?: (masterToken: string) => void;
+  /** LogBuffer when configured (logs domain). */
+  logs?: unknown;
+  /** BotControlFacade when configured (bots domain). */
+  botControl?: unknown;
+  /** ConfigPublicationAdapter when configured (config/providers). */
+  configPublication?: unknown;
   [key: string]: unknown;
 }
 

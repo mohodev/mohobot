@@ -88,7 +88,8 @@ describe('v1 framework dispatch (AdminServer)', () => {
     expect(setup.data.status).toBe('ok');
 
     const login = await req('POST', '/api/v1/auth/login', { body: { username: 'x', password: 'y' } });
-    expect(login.status).toBe(409);
+    // Real auth domain: bad credentials are a generic 401, not a stub.
+    expect(login.status).toBe(401);
     expect(login.data).toMatchObject({ status: 'error', data: {} });
 
     const unknown = await req('GET', '/api/v1/definitely-not-a-route');
@@ -126,35 +127,33 @@ describe('v1 framework dispatch (AdminServer)', () => {
     expect(degraded.data.message).toContain('not supported');
   });
 
-  it('parses multipart uploads and binds confirmation to the byte digest', async () => {
+  it('parses multipart uploads through the real files domain', async () => {
     const token = await adminToken();
     const boundary = '----mohobot-test-boundary';
     const raw = Buffer.from([
-      `--${boundary}`,
+      '--' + boundary,
       'Content-Disposition: form-data; name="note"',
       '',
       'hello',
-      `--${boundary}`,
+      '--' + boundary,
       'Content-Disposition: form-data; name="file"; filename="a.txt"',
       'Content-Type: text/plain',
       '',
       'file-bytes',
-      `--${boundary}--`,
+      '--' + boundary + '--',
       '',
     ].join('\r\n'));
-    const contentType = `multipart/form-data; boundary=${boundary}`;
-    const digest = {
-      __v1Transport: 'multipart',
-      contentType,
-      size: raw.length,
-      sha256: crypto.createHash('sha256').update(raw).digest('hex'),
-    };
-    const nonce = await confirmation(token, 'POST', '/api/v1/files', digest);
-    const r = await req('POST', '/api/v1/files', { token, rawBody: raw, contentType, confirmation: nonce });
-    // Degraded write: explicit error, not fake success, and the nonce
-    // was accepted (digest binding matches the transport payload).
-    expect(r.status).toBe(409);
-    expect(r.data.message).toContain('not supported');
+    const contentType = 'multipart/form-data; boundary=' + boundary;
+    // Uploads are reversible without confirmation (files domain policy);
+    // the stored file round-trips through the binary download route.
+    const r = await req('POST', '/api/v1/files', { token, rawBody: raw, contentType });
+    expect(r.status).toBe(200);
+    expect(r.data.status).toBe('ok');
+    expect(r.data.data.original_name).toBe('a.txt');
+    expect(r.data.data.size).toBe(10);
+    const download = await req('GET', '/api/v1/files/' + r.data.data.attachment_id + '/content', { token });
+    expect(download.status).toBe(200);
+    expect(download.text).toBe('file-bytes');
   });
 
   it('serves degraded binary downloads as empty octet-stream', async () => {

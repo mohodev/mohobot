@@ -115,8 +115,10 @@ describe('account routes registration', () => {
     expect(byPath('GET', '/api/v1/api-keys')).toMatchObject({
       permission: 'apikeys.read', risk: 'read', confirmation: false,
     });
+    // Self-service: no permission to bind a nonce to, so risk is capped
+    // at reversible and the current-password check is the confirmation.
     expect(byPath('PATCH', '/api/v1/auth/account')).toMatchObject({
-      risk: 'dangerous', confirmation: true, status: 'real',
+      risk: 'reversible', confirmation: false, status: 'real',
     });
     for (const routePath of ['/api/v1/auth/totp/setup', '/api/v1/auth/totp/recovery']) {
       expect(byPath('POST', routePath).status).toBe('degraded');

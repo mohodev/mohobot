@@ -14,8 +14,11 @@ const domainsDir = path.join(root, 'src/admin/v1/domains');
 const outFile = path.join(domainsDir, 'index.ts');
 
 export function domainFiles(dir = domainsDir) {
+  // Only files that actually export the frozen routes surface are
+  // domains; sibling store/helper modules (files-store.ts etc.) are not.
   return fs.readdirSync(dir)
     .filter((name) => name.endsWith('.ts') && name !== 'index.ts' && !name.endsWith('.test.ts'))
+    .filter((name) => /export const routes\b/.test(fs.readFileSync(path.join(dir, name), 'utf8')))
     .sort();
 }
 

@@ -38,47 +38,64 @@ export function extractSdkRoutes(source) {
 
 /**
  * Extract literal route metadata from domain sources. Route metadata
- * must stay literal in `defineRoute({...})` / `degradedRoute({...})`
- * calls (framework contract) so this tooling can read it.
+ * must stay literal in defineRoute/degradedRoute calls, in same-file
+ * metadata presets spread into them, or in handlerKey descriptor
+ * tables (framework contract) so this tooling can read it.
  */
+function parseRouteFields(block, presets) {
+  const fields = {};
+  const token = /\.\.\.(\w+)|\b(method|path|action|permission|risk|auth|transport|status):\s*'([^']*)'|\bconfirmation:\s*(true|false)/g;
+  for (const match of block.matchAll(token)) {
+    if (match[1]) Object.assign(fields, presets[match[1]] ?? {});
+    else if (match[2]) fields[match[2]] = match[3];
+    else fields.confirmation = match[4] === 'true';
+  }
+  return fields;
+}
+
 export function extractDomainRoutes(source) {
+  // Same-file metadata presets (const read = { ... } as const) spread
+  // into defineRoute calls are resolved in source order, so explicit
+  // fields after a spread win exactly as they do at runtime.
+  const presets = {};
+  for (const match of source.matchAll(/const (\w+) = \{([^}]*)\} as const;/g)) {
+    presets[match[1]] = parseRouteFields(match[2], {});
+  }
   const routes = [];
-  const pattern = /(?:defineRoute|degradedRoute)\(\{([\s\S]*?)\bhandler\s*:/g;
-  for (const match of source.matchAll(pattern)) {
-    const block = match[1];
-    const field = (name) => block.match(new RegExp(`\\b${name}:\\s*'([^']*)'`))?.[1];
-    const method = field('method');
-    const routePath = field('path');
-    if (!method || !routePath) continue;
+  const seen = new Set();
+  const push = (fields, fallbackStatus) => {
+    if (!fields.method || !fields.path) return;
+    const key = fields.method + ' ' + fields.path;
+    if (seen.has(key)) return;
+    seen.add(key);
     routes.push({
-      method,
-      path: routePath,
-      action: field('action'),
-      permission: field('permission'),
-      risk: field('risk'),
-      confirmation: /\bconfirmation:\s*true/.test(block),
-      auth: field('auth'),
-      transport: field('transport'),
-      status: field('status') ?? (match[0].startsWith('degradedRoute') ? 'degraded' : undefined),
+      method: fields.method,
+      path: fields.path,
+      action: fields.action,
+      permission: fields.permission,
+      risk: fields.risk,
+      confirmation: fields.confirmation ?? false,
+      auth: fields.auth,
+      transport: fields.transport,
+      status: fields.status ?? fallbackStatus,
     });
+  };
+  const pattern = /(defineRoute|degradedRoute)\(\{([\s\S]*?)\bhandler\s*:/g;
+  for (const match of source.matchAll(pattern)) {
+    push(parseRouteFields(match[2], presets), match[1] === 'degradedRoute' ? 'degraded' : undefined);
   }
   // degradedRoute entries have no handler field; catch them separately.
   // One entry per line (generated format); paths contain {param} braces,
   // so match to end-of-line rather than the first closing brace.
   const degradedPattern = /degradedRoute\(\{(.*)\}\),?$/gm;
   for (const match of source.matchAll(degradedPattern)) {
-    const block = match[1];
-    const field = (name) => block.match(new RegExp(`\\b${name}:\\s*'([^']*)'`))?.[1];
-    const method = field('method');
-    const routePath = field('path');
-    if (!method || !routePath) continue;
-    if (!routes.some((r) => r.method === method && r.path === routePath)) {
-      routes.push({
-        method, path: routePath, action: field('action'), permission: field('permission'),
-        risk: field('risk'), confirmation: /\bconfirmation:\s*true/.test(block),
-        auth: field('auth'), transport: field('transport'), status: field('status') ?? 'degraded',
-      });
-    }
+    push(parseRouteFields(match[1], presets), 'degraded');
+  }
+  // Descriptor tables mapped through defineRoute elsewhere (config
+  // domain): plain objects carrying method/path/action plus handlerKey.
+  const descriptorPattern = /^\s*\{ method: '[A-Z]+', path: '[^']+', action: '[^']+',.*handlerKey: '\w+' \},?$/gm;
+  for (const match of source.matchAll(descriptorPattern)) {
+    push(parseRouteFields(match[0], presets), undefined);
   }
   return routes;
 }
