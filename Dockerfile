@@ -9,6 +9,8 @@
 #   builder   - full workspace install + `npm run build` (tsc + dashboard -> webui/)
 #   prod-deps - root production dependencies only, better-sqlite3 compiled here
 #   runtime   - slim image: dist/ + webui/ + prod node_modules + data seed
+#               templates; state lives on the /data volume via the native
+#               MOHO_DATA_DIR=/data/mohobot-data (no /app/data symlink)
 
 # ---------------------------------------------------------------- builder
 FROM node:22-bookworm-slim AS builder
@@ -68,17 +70,33 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 # ---------------------------------------------------------------- runtime
 FROM node:22-bookworm-slim AS runtime
 
+# gosu: the entrypoint starts as root only to create/chown the data dirs
+# on the volume (migrating a legacy root-owned volume), then drops to the
+# unprivileged `node` user before exec'ing the app. There is deliberately
+# no USER directive: with USER node the entrypoint could not fix ownership
+# of an existing root-owned volume. `docker run --user node` is supported
+# when the volume is already node-owned; see docs/DEPLOY.md.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates gosu \
  && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /data/tmp
+ && mkdir -p /data/mohobot-data /data/tmp \
+ && chown -R node:node /data
 
-# MOHO_ROOT pins the app root (config/data/webui discovery) independent of cwd.
-# TMPDIR lives under /data so temp files survive on the persistent volume and
-# never fill the image layer; the entrypoint falls back to /tmp if /data is
-# not writable.
+# MOHO_ROOT pins the app root (config/webui discovery) independent of cwd.
+# MOHO_DATA_DIR is the native persistence switch (src/core/data-dir.ts):
+# every mutable path -- config, characters, SQLite, runtime state, logs,
+# .secrets -- resolves under it. It points at /data/mohobot-data rather
+# than /data itself so existing volumes from the legacy symlink layout
+# (which already kept state there) migrate with zero moves, and TMPDIR /
+# the platform's HOME=/data stay outside the app state tree. Operators may
+# override it; the entrypoint still adopts a legacy stateful /app/data or
+# symlink target over an empty resolved dir so state is never orphaned.
+# TMPDIR lives under /data so temp files stay on the persistent volume and
+# never fill the image layer (or RAM-backed /tmp on Maritime); the
+# entrypoint falls back to /tmp if /data is not writable.
 ENV NODE_ENV=production \
     MOHO_ROOT=/app \
+    MOHO_DATA_DIR=/data/mohobot-data \
     TMPDIR=/data/tmp
 
 WORKDIR /app
@@ -98,10 +116,18 @@ COPY dashboard/package.json dashboard/package.json
 COPY plugins ./plugins
 COPY extensions ./extensions
 
-# Seed copy of data/ (tracked config/prompts only; .dockerignore keeps out
-# databases, .env files and local overlays). The entrypoint seeds the
-# persistent data directory from this on first boot; /app/data itself is
-# intentionally absent from the image so a mounted volume is never shadowed.
+# Seed templates from data/ (tracked config/prompts only; .dockerignore
+# keeps out databases, .env files and local overlays), shipped twice
+# (~228K, deliberate):
+#   data/      - the app's native seed source: seedDataDir() copies its
+#                allowlisted templates fill-missing into MOHO_DATA_DIR on
+#                every boot. The source path is hardcoded to
+#                <APP_ROOT>/data, so the templates must live there even
+#                though state itself belongs in MOHO_DATA_DIR.
+#   data-seed/ - the entrypoint's first-boot full-tree seed (persona
+#                prompt library included) and its fallback when a volume
+#                mounted on /app/data shadows the templates above.
+COPY data ./data
 COPY data ./data-seed
 
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
@@ -111,10 +137,11 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # the entrypoint maps it onto the admin server instead; see docs/DEPLOY.md.
 EXPOSE 3210
 
-# Liveness only: the public setup-status endpoint proves the admin HTTP
-# server is answering. There is no unauthenticated /health route yet.
+# Liveness only: the Maritime contract's unauthenticated GET /health
+# (minimal {status:"ok"}, no side effects) proves the admin HTTP server
+# is answering. Authenticated readiness is GET /readyz, not probed here.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["node", "-e", "const p=process.env.MOHO_ADMIN_PORT||process.env.PORT||3210;fetch('http://127.0.0.1:'+p+'/api/setup/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+  CMD ["node", "-e", "const p=process.env.MOHO_ADMIN_PORT||process.env.PORT||3210;fetch('http://127.0.0.1:'+p+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "app.js"]
