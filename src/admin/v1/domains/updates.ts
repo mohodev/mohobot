@@ -19,17 +19,29 @@
  * - progress 真查 scripts/update.ts 的锁目录 `.mohobot-update.lock/owner.json`
  *   与 pid 存活；update 脚本不发布百分比进度，progress=null 明说。
  *   无锁/任务 id 不匹配明确 404。
- * - apply（core/dashboard）保持 409 受控流程，不从 WebUI 裸执行：
- *   scripts/update.ts 会跑 npm ci/setup/preflight/typecheck/test/build 并可
- *   重启服务本身，从请求 handler 触发会让正在服务的进程自我替换，且没有
- *   持久任务注册表/审计/进度落盘；备份先行与 ff-only 等护栏都在宿主流程里。
- *   响应明示受控步骤。pip 安装同理保持拒绝（Node 运行时）。
+ * - apply（core/dashboard）默认拒绝（409 + 受控步骤）；仅当运维显式
+ *   opt-in（MOHO_ALLOW_DASHBOARD_UPDATE=1，默认关）+ route
+ *   dangerous/confirmation + body confirmed=true 时，才以 detached
+ *   子进程启动同一条宿主护栏流程 scripts/update.ts（锁、脏树/分叉拒绝、
+ *   已验证 SQLite 备份先行、ff-only、npm ci/setup/preflight/typecheck/
+ *   test/build），绝不静默自更新、绝不自动重启：更新完进程仍跑旧代码，
+ *   重启是另一个显式步骤（system/restart 或宿主）。handler 先做快速
+ *   预检（部署形态/锁/脏树/ ahead·分叉）快速失败，脚本是最终权威并在
+ *   fetch 后复检。任务记录落 `<dataDir>/update-task.json`、输出落
+ *   `<dataDir>/logs/update-<ts>.log`，progress 合并锁与任务记录如实报
+ *   running/completed/failed。Docker/Maritime 镜像内无 git 树与
+ *   scripts/，apply 明示需重建镜像/平台重新部署。dashboard 与 core
+ *   同一仓库同一流程（build 步骤重建 dashboard 资产）。
+ * - pip/install 保持拒绝：MohoBot 是 Node 运行时，代码库无任何 Python
+ *   消费者（插件是 JS/TS、依赖走 npm），装了也无人用；响应明示理由。
  *
  * 运维配置（env，非请求参数）：
  * - MOHO_UPDATE_CHECK=off|0|false 关闭远程检查（state=check_disabled）。
  * - MOHO_UPDATE_REMOTE=<name> 选择 git config 中已配置的 remote 名
  *   （默认取当前分支 upstream 的 remote，否则 origin）；名字不在
  *   `git remote` 列表里一律拒绝，不当 URL 用。
+ * - MOHO_ALLOW_DASHBOARD_UPDATE=1|true|yes 显式开启 in-dashboard
+ *   apply（默认关；只认这三个值，其余一律关）。
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -42,6 +54,20 @@ export interface UpdateGitResult { code: number; stdout: string; stderr: string 
 export interface UpdateGitRunner {
   run(args: readonly string[], options: { cwd: string; timeoutMs: number }): Promise<UpdateGitResult>;
 }
+export interface UpdateSpawnSpec {
+  command: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string | undefined>;
+  logFile: string;
+}
+export interface UpdateSpawnHandle {
+  pid: number;
+  onExit(cb: (code: number | null) => void): void;
+}
+/** apply 子进程接缝：测试注入 mock，绝不真执行更新。 */
+export type UpdateSpawner = (spec: UpdateSpawnSpec) => UpdateSpawnHandle;
+
 export interface UpdatesDeps {
   runner?: UpdateGitRunner;
   now?: () => number;
@@ -49,6 +75,7 @@ export interface UpdatesDeps {
   cacheTtlMs?: number;
   remoteTimeoutMs?: number;
   pidAlive?: (pid: number) => boolean;
+  spawnUpdate?: UpdateSpawner;
 }
 
 type Result = { status: number; body: unknown };
@@ -219,6 +246,8 @@ const CONTROLLED_FLOW = [
   'on the host: npm run check-update (local graph vs fetched upstream, no changes)',
   'on the host, authorized: npm run update (verified SQLite backup first, ff-only merge, npm ci/setup/preflight/typecheck/test/build; optional --restart-command / --health-url)',
   'verify the service health after restart; recovery point is printed on failure',
+  'or opt in on the host: MOHO_ALLOW_DASHBOARD_UPDATE=1 enables POST /api/v1/updates/core|dashboard '
+    + '(same guarded scripts/update.ts as a detached child, progress + log on disk; restart stays a separate explicit step)',
 ] as const;
 
 interface CacheEntry { expiresAt: number; payload: Rec }
@@ -585,6 +614,50 @@ export async function getChangelog(
   });
 }
 
+/* ------------------------------------------------------- opt-in + task */
+
+export const UPDATE_OPT_IN_ENV = 'MOHO_ALLOW_DASHBOARD_UPDATE';
+
+export function optInEnabled(
+  env: Record<string, string | undefined>, name: string,
+): boolean {
+  return ['1', 'true', 'yes'].includes((env[name] ?? '').trim().toLowerCase());
+}
+
+interface UpdateTaskRecord {
+  task_id: string;
+  kind: 'core' | 'dashboard';
+  pid: number;
+  started_at: string;
+  status: 'running' | 'completed' | 'failed';
+  finished_at?: string;
+  exit_code?: number | null;
+  log_file: string;
+  pre_head: string | null;
+  restart_required?: boolean;
+}
+
+function taskRecordPath(dataDir: string): string {
+  return path.join(dataDir, 'update-task.json');
+}
+function readTaskRecord(dataDir: string | undefined): UpdateTaskRecord | null {
+  if (!dataDir) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(taskRecordPath(dataDir), 'utf8')) as Rec;
+    if (typeof parsed['task_id'] !== 'string' || typeof parsed['pid'] !== 'number') return null;
+    return parsed as unknown as UpdateTaskRecord;
+  } catch {
+    return null;
+  }
+}
+function writeTaskRecord(dataDir: string, record: UpdateTaskRecord): void {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const file = taskRecordPath(dataDir);
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
 /* ---------------------------------------------------------------- progress */
 
 function defaultPidAlive(pid: number): boolean {
@@ -596,9 +669,14 @@ function defaultPidAlive(pid: number): boolean {
   }
 }
 
-export function updateProgress(rootDir: string, taskIdRaw: string, deps: UpdatesDeps = {}): Result {
+export function updateProgress(
+  rootDir: string, taskIdRaw: string, deps: UpdatesDeps = {}, dataDir?: string,
+): Result {
   const taskId = taskIdRaw.trim();
   const lockDir = path.join(rootDir, '.mohobot-update.lock');
+  const record = readTaskRecord(dataDir);
+  const recordMatches = record !== null
+    && (taskId === 'current' || taskId === record.task_id || taskId === String(record.pid));
   let owner: Rec | null = null;
   try {
     owner = JSON.parse(fs.readFileSync(path.join(lockDir, 'owner.json'), 'utf8')) as Rec;
@@ -608,21 +686,56 @@ export function updateProgress(rootDir: string, taskIdRaw: string, deps: Updates
   if (!owner) {
     if (fs.existsSync(lockDir)) {
       // 锁在但 owner.json 读不出：不能断言无更新在跑，如实报 unknown。
-      if (taskId !== 'current') return err(404, `update task not found: ${taskId}`, { degraded: false });
+      if (taskId !== 'current' && !recordMatches) {
+        return err(404, `update task not found: ${taskId}`, { degraded: false });
+      }
       return ok({
-        task_id: 'current', status: 'unknown', pid: null, started_at: null,
+        task_id: recordMatches ? record!.task_id : 'current',
+        status: 'unknown', pid: recordMatches ? record!.pid : null,
+        started_at: recordMatches ? record!.started_at : null,
         progress: null, degraded: false,
+        ...(recordMatches ? { kind: record!.kind, log_file: record!.log_file } : {}),
         note: '.mohobot-update.lock exists but owner.json is unreadable; '
           + 'verify on the host whether an updater is running before removing the lock',
       });
     }
+    if (recordMatches) {
+      const alive = (deps.pidAlive ?? defaultPidAlive)(record!.pid);
+      const status = record!.status !== 'running'
+        ? record!.status
+        : alive ? 'running' : 'unknown';
+      return ok({
+        task_id: record!.task_id,
+        kind: record!.kind,
+        status,
+        pid: record!.pid,
+        started_at: record!.started_at,
+        finished_at: record!.finished_at ?? null,
+        exit_code: record!.exit_code ?? null,
+        log_file: record!.log_file,
+        pre_head: record!.pre_head,
+        restart_required: record!.restart_required ?? (status === 'completed'),
+        progress: null,
+        degraded: false,
+        note: status === 'completed'
+          ? 'update finished; the running process still serves the old code until an explicit restart '
+            + '(POST /api/v1/system/restart with its own opt-in, or restart on the host)'
+          : status === 'failed'
+            ? 'update failed; no automatic reset or restore was performed — '
+              + 'read the log (recovery point, verified backup path) before any manual recovery'
+            : status === 'running'
+              ? 'updater process is alive; scripts/update.ts publishes no percentage progress — poll again or read the log'
+              : 'task record says running but the updater pid is gone and no lock remains; '
+                + 'the service may have restarted mid-update — read the log to see how far it got',
+      });
+    }
     return err(404, `update task not found: ${taskId} (no update is running; `
-      + 'in-dashboard updates are disabled, see the guarded host flow)', {
+      + 'in-dashboard updates are disabled unless the host opts in, see the guarded flow)', {
       degraded: false, controlled_flow: [...CONTROLLED_FLOW],
     });
   }
   const pid = typeof owner['pid'] === 'number' ? owner['pid'] : null;
-  if (taskId !== 'current' && (pid === null || taskId !== String(pid))) {
+  if (taskId !== 'current' && (pid === null || taskId !== String(pid)) && !recordMatches) {
     return err(404, `update task not found: ${taskId}`, { degraded: false });
   }
   const alive = pid !== null && (deps.pidAlive ?? defaultPidAlive)(pid);
@@ -633,6 +746,9 @@ export function updateProgress(rootDir: string, taskIdRaw: string, deps: Updates
     started_at: typeof owner['startedAt'] === 'string' ? owner['startedAt'] : null,
     progress: null,
     degraded: false,
+    ...(recordMatches
+      ? { kind: record!.kind, log_file: record!.log_file, pre_head: record!.pre_head }
+      : {}),
     note: 'scripts/update.ts publishes only its lock (pid + start time), no percentage progress; '
       + (pid !== null && !alive
         ? 'lock pid is not alive — verify no updater is running, then remove .mohobot-update.lock manually'
@@ -643,20 +759,206 @@ export function updateProgress(rootDir: string, taskIdRaw: string, deps: Updates
 /* ------------------------------------------------------------------- apply */
 
 /**
- * apply 保持受控拒绝：不从 WebUI 触发 scripts/update.ts。理由见文件头；
- * 响应带明示步骤，前端/运维照做即可，route 保持 dangerous+confirmation。
+ * apply 默认受控拒绝（opt-in 关）：响应带明示步骤与开启方式，
+ * route 保持 dangerous+confirmation。opt-in 开后走 applyUpdate。
  */
 export function updateApplyRefusal(kind: 'core' | 'dashboard'): Result {
   return err(409,
-    `degraded: in-dashboard ${kind} update is disabled; production updates use the guarded host flow`,
+    `degraded: in-dashboard ${kind} update is disabled (opt-in off); `
+      + 'production updates use the guarded host flow',
     {
       degraded: true,
       kind,
+      opt_in: { env: UPDATE_OPT_IN_ENV, enabled: false },
       controlled_flow: [...CONTROLLED_FLOW],
       check_endpoint: 'GET /api/v1/updates/check',
       progress_endpoint: 'GET /api/v1/updates/progress/{task_id}',
       note: kind === 'dashboard'
         ? 'dashboard assets are rebuilt by the host update flow (npm run build inside npm run update)'
         : 'the host update flow backs up SQLite (verified) before the ff-only merge and prints a recovery point on failure',
+    });
+}
+
+const defaultSpawner: UpdateSpawner = (spec) => {
+  fs.mkdirSync(path.dirname(spec.logFile), { recursive: true });
+  const fd = fs.openSync(spec.logFile, 'a', 0o600);
+  try {
+    const child = spawn(spec.command, spec.args, {
+      cwd: spec.cwd,
+      shell: false,
+      detached: true,
+      stdio: ['ignore', fd, fd],
+      env: {
+        ...Object.fromEntries(Object.entries(spec.env).filter(([, v]) => v !== undefined)),
+        GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'true',
+      },
+    });
+    if (typeof child.pid !== 'number') throw new Error('failed to spawn updater');
+    let firedCode: number | null | undefined;
+    const callbacks: Array<(code: number | null) => void> = [];
+    const fire = (code: number | null) => {
+      if (firedCode !== undefined) return;
+      firedCode = code;
+      for (const cb of callbacks) cb(code);
+    };
+    child.once('exit', (code) => fire(code));
+    child.once('error', () => fire(null));
+    child.unref();
+    return {
+      pid: child.pid,
+      onExit(cb) { if (firedCode !== undefined) cb(firedCode); else callbacks.push(cb); },
+    };
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
+/**
+ * 受控 apply：opt-in（默认关）+ confirmed=true 后，快速预检
+ * （锁/部署形态/脏树/ahead·分叉）通过才以 detached 子进程启动
+ * scripts/update.ts。脚本在 fetch 后复检全部护栏（备份先行、
+ * ff-only、ci/setup/preflight/typecheck/test/build），是最终权威；
+ * 本函数不等待完成、不自动重启，进度经任务记录 + 锁查询。
+ */
+export async function applyUpdate(
+  rootDir: string,
+  dataDir: string,
+  kind: 'core' | 'dashboard',
+  body: Rec,
+  deps: UpdatesDeps = {},
+): Promise<Result> {
+  const env = deps.env ?? process.env;
+  if (!optInEnabled(env, UPDATE_OPT_IN_ENV)) return updateApplyRefusal(kind);
+  if (body['confirmed'] !== true) {
+    return err(400, 'confirmed=true is required to apply an update', {
+      degraded: false, kind, opt_in: { env: UPDATE_OPT_IN_ENV, enabled: true },
+    });
+  }
+  if (fs.existsSync(path.join(rootDir, '.mohobot-update.lock'))) {
+    return err(409, 'an update is already running (lock present)', {
+      degraded: false, kind,
+      progress_endpoint: 'GET /api/v1/updates/progress/current',
+    });
+  }
+  const updateScript = path.join(rootDir, 'scripts', 'update.ts');
+  const tsxCli = path.join(rootDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const local = await readLocalGit(deps, rootDir);
+  if (!local || !fs.existsSync(updateScript) || !fs.existsSync(tsxCli)) {
+    return err(409,
+      'in-dashboard update is only possible in a git checkout deployment; '
+        + 'this deployment has no git tree / update script (Docker or Maritime image) — '
+        + 'rebuild the image or redeploy on the platform instead',
+      {
+        degraded: false, kind, deployment: 'image',
+        opt_in: { env: UPDATE_OPT_IN_ENV, enabled: true },
+        controlled_flow: [...CONTROLLED_FLOW],
+      });
+  }
+  if (local.dirty) {
+    return err(409,
+      'tracked working tree or index changes must be committed or stashed first (dirty tree)',
+      { degraded: false, kind, git: { head: local.head, branch: local.branch, dirty: true } });
+  }
+  if (!local.upstream || local.ahead === null || local.behind === null) {
+    return err(409,
+      'current branch has no upstream; cannot verify a fast-forward update path',
+      { degraded: false, kind, git: { head: local.head, branch: local.branch, upstream: local.upstream } });
+  }
+  if (local.ahead > 0) {
+    return err(409,
+      local.behind > 0
+        ? 'local and upstream histories have diverged; refusing automatic update (not fast-forward)'
+        : 'local branch is ahead of upstream; review local commits on the host before updating',
+      {
+        degraded: false, kind,
+        git: { head: local.head, branch: local.branch, upstream: local.upstream, ahead: local.ahead, behind: local.behind },
+      });
+  }
+  const now = deps.now ?? Date.now;
+  const startedAt = new Date(now()).toISOString();
+  const logFile = path.join(
+    dataDir, 'logs', `update-${startedAt.replace(/[:.]/g, '-')}.log`,
+  );
+  let handle: UpdateSpawnHandle;
+  try {
+    handle = (deps.spawnUpdate ?? defaultSpawner)({
+      command: process.execPath,
+      args: [tsxCli, updateScript, `--data-dir=${dataDir}`],
+      cwd: rootDir,
+      env: { ...process.env, ...env },
+      logFile,
+    });
+  } catch (error) {
+    return err(502,
+      `failed to start updater: ${sanitizeGitError(error instanceof Error ? error.message : String(error))}`,
+      { degraded: false, kind });
+  }
+  const record: UpdateTaskRecord = {
+    task_id: String(handle.pid),
+    kind,
+    pid: handle.pid,
+    started_at: startedAt,
+    status: 'running',
+    log_file: logFile,
+    pre_head: local.head,
+  };
+  try {
+    writeTaskRecord(dataDir, record);
+  } catch {
+    // 任务记录落盘失败不杀已启动的更新；progress 仍可读脚本的锁。
+  }
+  handle.onExit((code) => {
+    try {
+      const current = readTaskRecord(dataDir);
+      if (!current || current.task_id !== record.task_id) return;
+      writeTaskRecord(dataDir, {
+        ...current,
+        status: code === 0 ? 'completed' : 'failed',
+        finished_at: new Date(now()).toISOString(),
+        exit_code: code,
+        restart_required: code === 0,
+      });
+    } catch { /* best effort; lock + log remain the fallback truth */ }
+  });
+  return ok({
+    task_id: record.task_id,
+    kind,
+    status: 'running',
+    pid: handle.pid,
+    started_at: startedAt,
+    pre_head: local.head,
+    branch: local.branch,
+    upstream: local.upstream,
+    behind: local.behind,
+    log_file: logFile,
+    progress_endpoint: `/api/v1/updates/progress/${record.task_id}`,
+    auto_restart: false,
+    restart_required_after_update: true,
+    degraded: false,
+    note: 'guarded host flow started detached (verified SQLite backup first, ff-only merge, '
+      + 'npm ci/setup/preflight/typecheck/test/build); this process keeps serving the old code — '
+      + 'restart explicitly after completion, nothing restarts automatically',
+  }, 202);
+}
+
+/* --------------------------------------------------------------------- pip */
+
+/**
+ * pip/install 保持拒绝并论证：MohoBot 是 Node 运行时，插件是 JS/TS、
+ * 依赖走 npm，代码库无任何 Python 消费者，装包无人使用只添攻击面。
+ */
+export function pipInstallRefusal(): Result {
+  return err(409,
+    'degraded: MohoBot is a Node.js runtime; pip package installation is not supported',
+    {
+      degraded: true,
+      reason: 'no_python_consumer',
+      note: 'there is no Python runtime or consumer in MohoBot (plugins are JS/TS, '
+        + 'dependencies install via npm); installing pip packages would change nothing '
+        + 'the app can load',
+      alternatives: [
+        'plugin dependencies: declare them in the plugin package.json (npm)',
+        'host tools: install Python packages on the host outside the dashboard',
+      ],
     });
 }

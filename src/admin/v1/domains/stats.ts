@@ -10,8 +10,14 @@
  * 统计含其占用与条数，cleanup 对它跑 trace store 的保留策略清理
  * （过期/超量真删，removed_traces 如实计数）；旧版 `<dataDir>/traces`
  * 目录若仍有残留文件，一并计入统计并在 cleanup 时删除。
- * system/restart 保持现有行为：dangerous + confirmation，handler
- * 明确 409（重启由宿主进程管理），不假装成功。
+ * system/restart：dangerous + confirmation，默认拒绝（409，重启由
+ * 宿主进程管理）；仅当运维显式 opt-in（MOHO_ALLOW_DASHBOARD_RESTART=1，
+ * 默认关）+ body confirmed=true 时才真重启——响应先回 202，再对自身
+ * 发 SIGTERM 走 index.ts 既有优雅关停（gateway/admin/tasks/storage
+ * 顺序关闭，退出码 0），由监督者拉起。无监督者/监督者策略不拉起
+ * exit 0（systemd on-failure、docker on-failure）时进程就停下，
+ * 响应 notes 逐形态明示，绝不假装成功。Maritime 上进程退出把生命
+ * 周期交给平台，拉起时机是平台语义，优先平台重启/重新部署。
  *
  * deps 形状：与现有 AdminApiRouterDeps 对齐（`deps.opts.snapshots` /
  * `deps.opts.rootDir`），同时容忍扁平形状。data 目录默认
@@ -42,6 +48,14 @@ export interface MirrorProbeDeps extends ImportUrlDeps {
   concurrency?: number;
 }
 
+export interface RestartDeps {
+  env?: Record<string, string | undefined>;
+  /** 信号接缝（测试注入 mock，绝不真发信号）；默认对自身发 SIGTERM。 */
+  signal?: (signal: NodeJS.Signals) => void;
+  /** 响应回出后再发信号的延迟毫秒；默认 300，钳 0..10000。 */
+  delayMs?: number;
+}
+
 export interface StatsDeps {
   opts?: {
     snapshots?: () => BotSnapshot[];
@@ -50,7 +64,9 @@ export interface StatsDeps {
     storage?: unknown;
     mirrorProbe?: MirrorProbeDeps;
     traceStore?: TraceStore;
+    restart?: RestartDeps;
   };
+  restart?: RestartDeps;
   snapshots?: () => BotSnapshot[];
   rootDir?: string;
   dataDir?: string;
@@ -79,8 +95,8 @@ type Rec = Record<string, unknown>;
 function ok(data: unknown, status = 200): Result {
   return { status, body: { status: 'ok', data } };
 }
-function err(status: number, message: string): Result {
-  return { status, body: { status: 'error', message, data: {} } };
+function err(status: number, message: string, data: Rec = {}): Result {
+  return { status, body: { status: 'error', message, data } };
 }
 function rec(value: unknown): Rec {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Rec) : {};
@@ -1034,6 +1050,63 @@ async function probeMirror(
 
 const readStatus = { permission: 'status.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json' } as const;
 
+/* --------------------------------------------------------- system/restart */
+
+export const RESTART_OPT_IN_ENV = 'MOHO_ALLOW_DASHBOARD_RESTART';
+
+const RESTART_NOTES = [
+  'graceful: SIGTERM runs the normal shutdown path (gateway/admin/tasks/storage close, '
+    + 'bounded by shutdownTimeoutMs) and the process exits 0',
+  'a supervisor must relaunch it: pm2 autorestart (ecosystem.config.cjs) does; '
+    + 'systemd needs Restart=always or on-success — Restart=on-failure will NOT relaunch after exit 0',
+  'docker: --restart always/unless-stopped relaunches, --restart on-failure will not (exit 0); '
+    + 'maritime: process exit hands the lifecycle to the platform and relaunch timing is platform '
+    + 'semantics — prefer a platform restart/redeploy there',
+  'bare node with no supervisor: the process exits and stays down',
+] as const;
+
+function systemRestart(ctx: V1Context): Result {
+  const deps = depsOf(ctx);
+  const restart = deps.opts?.restart ?? deps.restart ?? {};
+  const env = restart.env ?? process.env;
+  const enabled = ['1', 'true', 'yes']
+    .includes((env[RESTART_OPT_IN_ENV] ?? '').trim().toLowerCase());
+  if (!enabled) {
+    return err(409,
+      'runtime restart is managed by the host process; '
+        + 'in-dashboard restart is disabled (opt-in off)',
+      {
+        degraded: true,
+        opt_in: { env: RESTART_OPT_IN_ENV, enabled: false },
+        notes: [...RESTART_NOTES],
+      });
+  }
+  if (bodyOf(ctx)['confirmed'] !== true) {
+    return err(400, 'confirmed=true is required to restart the runtime', {
+      degraded: false,
+      opt_in: { env: RESTART_OPT_IN_ENV, enabled: true },
+      notes: [...RESTART_NOTES],
+    });
+  }
+  const signal = restart.signal ?? ((sig: NodeJS.Signals) => { process.kill(process.pid, sig); });
+  const delayMs = Math.max(0, Math.min(restart.delayMs ?? 300, 10_000));
+  // 先回响应再发信号：前端 WaitingForRestart 靠后端短暂无响应感知重启。
+  // timer 不 unref——延迟内进程必须活着把信号发出去。
+  setTimeout(() => {
+    try { signal('SIGTERM'); } catch { /* 响应已回；信号失败则进程继续运行，前端等待超时如实报 */ }
+  }, delayMs);
+  return ok({
+    restarting: true,
+    signal: 'SIGTERM',
+    exit_code: 0,
+    graceful: true,
+    delay_ms: delayMs,
+    supervisor_required: true,
+    opt_in: { env: RESTART_OPT_IN_ENV, enabled: true },
+    notes: [...RESTART_NOTES],
+  }, 202);
+}
+
 export const routes: V1Route[] = [
   defineRoute({
     method: 'GET', path: '/api/v1/stats', action: 'v1.stats', ...readStatus,
@@ -1144,9 +1217,9 @@ export const routes: V1Route[] = [
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/system/restart', action: 'v1.system.restart',
-    permission: 'runtime.restart', risk: 'dangerous', confirmation: true, auth: 'session', status: 'degraded', transport: 'json',
-    // 与现有行为一致：不盲目触发重启，明确报错而不是假装成功。
-    handler: async () => err(409, 'runtime restart is managed by the host process'),
+    permission: 'runtime.restart', risk: 'dangerous', confirmation: true, auth: 'session', status: 'real', transport: 'json',
+    // 默认拒绝；opt-in + confirmed 后真发 SIGTERM 优雅重启（见 systemRestart）。
+    handler: (ctx: V1Context) => systemRestart(ctx),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/stats/first-notice', action: 'v1.stats.get-first-notice', permission: 'status.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',

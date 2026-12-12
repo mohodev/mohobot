@@ -42,8 +42,10 @@
  *   模板 markup 永不原样进 SVG，文本始终转义（见 t2i-render.ts）。
  * - updates/changelogs 已做真（见 updates.ts）：check 真查本地版本/git +
  *   配置 remote 的 ls-remote（缓存、失败如实报、has_update 不编造），
- *   releases/changelogs 读本地 tag/CHANGELOG/git log，progress 读
- *   update 锁；apply/pip 写操作保持 409 受控流程拒绝。
+ *   releases/changelogs 读本地 tag/CHANGELOG/git log，progress 合并
+ *   update 锁与任务记录；apply 默认 409 拒绝，运维 opt-in
+ *   （MOHO_ALLOW_DASHBOARD_UPDATE=1）+ confirmed 后才以 detached
+ *   子进程跑宿主护栏脚本（不自动重启）；pip 无 Python 消费者保持拒绝。
  * - trace 接 trace-store（独立 SQLite `<dataDir>/trace/trace.db`）：
  *   chat-runs / maritime 完成与失败处记录脱敏摘要（内容只记长度+哈希），
  *   history 分页/筛选、detail、settings 开关与保留策略真实生效。
@@ -82,11 +84,12 @@ import {
 } from './trace-store.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
 import {
+  applyUpdate,
   checkForUpdates,
   getChangelog as getUpdateChangelog,
   listChangelogs as listUpdateChangelogs,
   listReleases as listUpdateReleases,
-  updateApplyRefusal,
+  pipInstallRefusal,
   updateProgress as readUpdateProgress,
   type UpdatesDeps,
 } from './updates.js';
@@ -2604,8 +2607,8 @@ async function setToolPermission(ctx: V1Context): Promise<Result> {
 
 /* ------------------------------------------- updates / changelogs / pip */
 
-/* 实现在 updates.ts：check/releases/changelogs/progress 做真，
- * apply 保持 dangerous+confirmation+409 受控流程（不裸执行更新）。 */
+/* 实现在 updates.ts：check/releases/changelogs/progress 做真；
+ * apply dangerous+confirmation，默认拒绝，opt-in 后受控子进程执行。 */
 function updatesDepsOf(deps: MiscDeps): UpdatesDeps {
   return deps.opts?.updates ?? deps.updates ?? {};
 }
@@ -2618,18 +2621,22 @@ async function listReleases(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
   return listUpdateReleases(rootDirOf(deps), updatesDepsOf(deps));
 }
-async function updateCoreDegraded(): Promise<Result> {
-  return updateApplyRefusal('core');
+async function updateCore(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  return applyUpdate(rootDirOf(deps), dataDirOf(deps), 'core', bodyOf(ctx), updatesDepsOf(deps));
 }
-async function updateDashboardDegraded(): Promise<Result> {
-  return updateApplyRefusal('dashboard');
+async function updateDashboard(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  return applyUpdate(rootDirOf(deps), dataDirOf(deps), 'dashboard', bodyOf(ctx), updatesDepsOf(deps));
 }
 async function updateProgress(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
-  return readUpdateProgress(rootDirOf(deps), str(paramsOf(ctx)['task_id']), updatesDepsOf(deps));
+  return readUpdateProgress(
+    rootDirOf(deps), str(paramsOf(ctx)['task_id']), updatesDepsOf(deps), dataDirOf(deps),
+  );
 }
 async function pipInstallDegraded(): Promise<Result> {
-  throw degraded('MohoBot is a Node.js runtime; pip package installation is not supported');
+  return pipInstallRefusal();
 }
 async function listChangelogs(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
@@ -3006,11 +3013,11 @@ export const routes: V1Route[] = [
   route('GET', '/api/v1/tools', 'v1.tools.list', read('tools.read'), listTools),
   route('PATCH', '/api/v1/tools/{tool_id}/enabled', 'v1.tools.enabled', write('tools.write'), setToolEnabled),
   route('PATCH', '/api/v1/tools/{tool_id}/permission', 'v1.tools.permission', write('tools.write'), setToolPermission),
-  // updates / changelogs（读做真 real；apply/pip 写保持 degraded 受控拒绝）
+  // updates / changelogs（读做真；apply opt-in 受控执行 real，pip 无消费者保持 degraded）
   route('GET', '/api/v1/updates/check', 'v1.updates.check', read('updates.read'), checkUpdate),
   route('GET', '/api/v1/updates/releases', 'v1.updates.releases', read('updates.read'), listReleases),
-  route('POST', '/api/v1/updates/core', 'v1.updates.core', danger('updates.write', 'degraded'), updateCoreDegraded),
-  route('POST', '/api/v1/updates/dashboard', 'v1.updates.dashboard', danger('updates.write', 'degraded'), updateDashboardDegraded),
+  route('POST', '/api/v1/updates/core', 'v1.updates.core', danger('updates.write'), updateCore),
+  route('POST', '/api/v1/updates/dashboard', 'v1.updates.dashboard', danger('updates.write'), updateDashboard),
   route('GET', '/api/v1/updates/progress/{task_id}', 'v1.updates.progress', read('updates.read'), updateProgress),
   route('POST', '/api/v1/pip/install', 'v1.pip.install', danger('updates.write', 'degraded'), pipInstallDegraded),
   route('GET', '/api/v1/changelogs', 'v1.changelogs.list', read('updates.read'), listChangelogs),

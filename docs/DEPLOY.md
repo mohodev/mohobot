@@ -34,6 +34,33 @@ npm start            # node app.js，加载 dist/
   `data/` 内容拷过去，seed 只补模板、不搬用户文件。备份对象随之变成该目录。
 - 密钥只走环境变量（`data/.env`、`data/.env.local` 或进程环境），不进 YAML。
 
+### 自更新与重启（受控，默认关）
+
+生产更新的正道是宿主流程：`npm run check-update` 只看不改，
+`npm run update` 在已验证 SQLite 备份先行、ff-only 合并的前提下跑
+`npm ci/setup/preflight/typecheck/test/build`，失败打印恢复点，
+不自动 reset/restore。dashboard 的 `POST /api/v1/updates/core|dashboard`
+默认拒绝（409 + 上述步骤）；只有运维显式设
+`MOHO_ALLOW_DASHBOARD_UPDATE=1`（进程环境，默认关）后，管理员经
+dangerous confirmation + `confirmed=true` 才能从 dashboard 触发同一条
+宿主脚本（detached 子进程，预检脏树/ahead·分叉/锁，任务记录
+`<dataDir>/update-task.json`、日志 `<dataDir>/logs/update-*.log`，
+`GET /api/v1/updates/progress/{task_id}` 查状态）。绝不静默自更新、
+绝不自动重启：更新完成后进程仍跑旧代码，重启是独立显式步骤。
+Docker/Maritime 镜像内无 git 树与 `scripts/`，apply 明示拒绝，
+升级靠重建镜像/平台重新部署。`POST /api/v1/pip/install` 恒拒绝：
+Node 运行时无 Python 消费者，插件依赖走 npm。
+
+`POST /api/v1/system/restart` 同理默认拒绝；设
+`MOHO_ALLOW_DASHBOARD_RESTART=1` + confirmation + `confirmed=true`
+后回 202 并对自身发 `SIGTERM`，走既有优雅关停以退出码 0 结束，
+靠监督者拉起：pm2 `autorestart`（`ecosystem.config.cjs`）会拉起；
+systemd 需 `Restart=always` 或 `on-success`（`on-failure` 不拉起
+exit 0）；Docker 需 `--restart always/unless-stopped`
+（`on-failure` 同样不拉起）；无监督者裸跑则进程退出后停下。
+Maritime 上进程退出把生命周期交给平台，拉起时机是平台语义，
+优先用平台重启/重新部署，不要依赖该端点。
+
 ## 2. Docker（可选）
 
 仓库根 `Dockerfile` 为三阶段构建：
@@ -154,6 +181,8 @@ admin server 默认拒绝非 loopback 绑定（防误暴露）。容器/Maritime
 | `TMPDIR` | 镜像内 `/data/tmp` | 临时文件目录；不可写时入口脚本回退 `/tmp` |
 | `MOHO_RUN_AS_USER` | `node` | 入口脚本降权目标；`root` 为调试逃生口 |
 | `MOHO_PERSIST_DATA_DIR` / `MOHO_DATA_LINK` | 无 | 旧软链时代的兼容变量，新部署用 `MOHO_DATA_DIR` |
+| `MOHO_ALLOW_DASHBOARD_UPDATE` | 无（关） | `1` 时允许 dashboard 触发受控自更新（仅 git 检出部署；见 §1 自更新与重启） |
+| `MOHO_ALLOW_DASHBOARD_RESTART` | 无（关） | `1` 时允许 dashboard 触发优雅重启（SIGTERM + exit 0，靠监督者拉起；见 §1） |
 
 其余应用密钥（Discord/provider 等）同样只走 env secret，见 setup 生成的
 `.env.example`。
