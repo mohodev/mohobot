@@ -31,10 +31,10 @@ describe('v1 registry contract', () => {
     const extra = [...registered].filter((key) => !sdk.has(key)).sort();
     // 334 SDK operations over 249 unique paths; registry-only routes
     // are the account read/PUT alias, auth/me, bot restart, the two
-    // remaining legacy providers aliases, and the four knowledge
-    // search/bindings mirrors of the old /api surface.
+    // remaining legacy providers aliases, providers set-default, and the
+    // four knowledge search/bindings mirrors of the old /api surface.
     expect(sdk.size).toBe(334);
-    expect(v1Registry.routes).toHaveLength(344);
+    expect(v1Registry.routes).toHaveLength(345);
     expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
     expect(missing).toEqual([]);
     expect(extra).toEqual([
@@ -48,6 +48,7 @@ describe('v1 registry contract', () => {
       'POST /api/v1/knowledge-bases/{kb_id}/bindings',
       'POST /api/v1/providers/enabled',
       'PUT /api/v1/auth/account',
+      'PUT /api/v1/providers/default',
     ]);
   });
 
@@ -57,8 +58,9 @@ describe('v1 registry contract', () => {
     ) as { expires: string; count: number; routes: string[] };
     expect(ratchet.expires).toBe('2027-01-31');
     // Ratchet history: 322 (framework) -> 243 (integration wire 1)
-    // -> 140 (wire 2) -> 133 (bots write paths real).
-    expect(ratchet.count).toBe(127);
+    // -> 140 (wire 2) -> 133 (bots write paths real) -> 127
+    // -> 126 (chat transcriptions real via STT provider).
+    expect(ratchet.count).toBe(126);
     expect(ratchet.count).toBe(ratchet.routes.length);
     const degraded = v1Registry.routes
       .filter((route) => route.status === 'degraded' || route.status === 'unsupported')

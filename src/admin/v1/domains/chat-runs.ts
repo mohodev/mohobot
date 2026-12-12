@@ -28,10 +28,14 @@
  *
  * Without a wired runner, or without a running bot/provider, the stream
  * carries an explicit `error` event (`provider_unavailable`); nothing is
- * faked. Per-request `selected_provider`/`selected_model` and the
- * reasoning/genui flags are carried in the runner input for future use
- * but the formal pipeline is authoritative today: the bot's configured
- * provider answers, and no reasoning stream is exposed.
+ * faked. Per-request `selected_provider`/`selected_model` are resolved
+ * against the configured providers whitelist (config.json entries only,
+ * key env must resolve): a mappable selection runs this turn on that
+ * provider/model via the pipeline's providerOverride, an unmappable one
+ * fails the run with an explicit `selected_provider_unavailable` error
+ * event — it is never silently ignored in favour of the bot provider.
+ * Reasoning/genui flags remain carried-only; no reasoning stream is
+ * exposed.
  *
  * SSE event shapes mirror the frontend consumer
  * (dashboard/src/composables/useMessages.ts processStreamPayload):
@@ -64,6 +68,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { MohoMessage, OutboundMessage } from '../../../core/types.js';
+import type { AIProvider } from '../../../ai/types.js';
 import type { PipelineRunOptions, PipelineRunOutcome } from '../../../pipeline/pipeline.js';
 import type { V1Context, V1Route } from '../registry.js';
 import {
@@ -130,6 +135,19 @@ export class ChatRunnerUnavailableError extends Error {
   }
 }
 
+/**
+ * Per-request selection could not be mapped onto a configured provider.
+ * Surfaced as an explicit run error event; the bot's configured provider
+ * must NOT silently answer instead.
+ */
+export class SelectedProviderUnavailableError extends Error {
+  readonly code = 'selected_provider_unavailable';
+  constructor(message: string) {
+    super(message);
+    this.name = 'SelectedProviderUnavailableError';
+  }
+}
+
 interface ChatRunDeps {
   chatRunner?: ChatRunner;
   chatRunTimeoutMs?: number;
@@ -185,7 +203,18 @@ function outboundText(out: OutboundMessage): string {
  * means the credential is missing, which must surface as
  * `provider_unavailable` instead of canned replies masquerading as chat.
  */
-export function createPipelineChatRunner(deps: { bots: () => PipelineChatBot[] }): ChatRunner {
+export function createPipelineChatRunner(deps: {
+  bots: () => PipelineChatBot[];
+  /**
+   * Whitelist-resolve a per-request selection to a callable provider.
+   * Production wiring resolves against <DATA_DIR>/config.json entries;
+   * when absent, any non-empty selection is an explicit error.
+   */
+  resolveSelectedProvider?: (selection: {
+    selectedProvider?: string;
+    selectedModel?: string;
+  }) => Promise<AIProvider>;
+}): ChatRunner {
   return async (input) => {
     let bots: PipelineChatBot[] = [];
     try {
@@ -197,6 +226,36 @@ export function createPipelineChatRunner(deps: { bots: () => PipelineChatBot[] }
       && candidate.provider && candidate.provider !== 'none'
       && candidate.provider !== 'mock' && !candidate.provider.endsWith(':mock'));
     if (!bot) throw new ChatRunnerUnavailableError();
+
+    // Per-request selection: resolve BEFORE the pipeline runs so an
+    // unmappable selection fails explicitly instead of silently falling
+    // back to the bot provider. A selection that already names this
+    // bot's own synthetic provider entry (id == bot id, model == bot
+    // model) needs no override — it is truthfully the same provider.
+    let providerOverride: AIProvider | undefined;
+    const selectedProvider = input.selectedProvider?.trim() || undefined;
+    const selectedModel = input.selectedModel?.trim() || undefined;
+    if (selectedProvider || selectedModel) {
+      const namesBotItself =
+        (selectedProvider === undefined || selectedProvider === bot.id) &&
+        (selectedModel === undefined || selectedModel === bot.model) &&
+        (selectedProvider === bot.id || selectedModel === bot.model);
+      if (!namesBotItself) {
+        if (!deps.resolveSelectedProvider) {
+          throw new SelectedProviderUnavailableError(
+            'per-request provider selection is not wired in this deployment (no configured-provider resolver); refusing to silently use the bot provider',
+          );
+        }
+        try {
+          providerOverride = await deps.resolveSelectedProvider({ selectedProvider, selectedModel });
+        } catch (error) {
+          if (error instanceof SelectedProviderUnavailableError) throw error;
+          throw new SelectedProviderUnavailableError(
+            error instanceof Error ? error.message : 'selected provider is unavailable',
+          );
+        }
+      }
+    }
 
     const channelId = input.thread
       ? `webchat:${input.sessionId}:thread:${input.thread.threadId}`
@@ -229,6 +288,7 @@ export function createPipelineChatRunner(deps: { bots: () => PipelineChatBot[] }
     const segments: string[] = [];
     const outcome = await bot.handle(message, {
       signal: input.signal,
+      ...(providerOverride ? { providerOverride } : {}),
       send: async (out) => {
         const text = outboundText(out);
         if (text) {

@@ -842,6 +842,25 @@ export class ConfigLoader {
       this.#log.warn({ file, defaultProviderId: defaultId || undefined }, 'data config default provider is missing or disabled; ignoring it');
       return {};
     }
+    // Only a chat provider may be projected into bot ai config. A
+    // speech/embedding/rerank/decision entry selected as default (stale
+    // hand-edited config.json) must fail closed, not become the chat model.
+    const declaredType =
+      (typeof selected['provider_type'] === 'string' && selected['provider_type'].trim()) ||
+      (typeof selected['type'] === 'string' && selected['type'].trim()) ||
+      '';
+    const nonChatTypes = new Set([
+      'speech_to_text', 'text_to_speech', 'embedding', 'rerank', 'decision',
+      'openai_whisper_api', 'openai_tts_api', 'openai_embedding',
+      'openai_rerank', 'openai_decision', 'system_one_decision',
+    ]);
+    if (declaredType && nonChatTypes.has(declaredType)) {
+      this.#log.warn(
+        { file, defaultProviderId: defaultId, providerType: declaredType },
+        'data config default provider is not a chat_completion provider; ignoring it',
+      );
+      return {};
+    }
     const sourceId = typeof selected['provider_source_id'] === 'string' ? selected['provider_source_id'] : '';
     const sources = Array.isArray(parsed['provider_sources']) ? parsed['provider_sources'] : [];
     const foundSource = sources.find((item) => isRecord(item) && item['id'] === sourceId && item['enable'] !== false);

@@ -206,3 +206,52 @@ describe('retrieveKnowledgeContext', () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe('retrieveKnowledgeContext rerank', () => {
+  async function twoDocStore(): Promise<KnowledgeBaseStore> {
+    const storage = new MemoryStorage({ logger: createNullLogger() });
+    await storage.init();
+    const store = new KnowledgeBaseStore(storage);
+    await store.create({ id: 'kb-r', name: '重排库' });
+    await store.upsertDocument({
+      baseId: 'kb-r', id: 'doc-first', name: '甲',
+      text: '洛天依 洛天依 洛天依 的生日是七月十二日，关键词命中更多。',
+    });
+    await store.upsertDocument({
+      baseId: 'kb-r', id: 'doc-second', name: '乙',
+      text: '洛天依喜欢小笼包。',
+    });
+    await store.bind({ baseId: 'kb-r', targetType: 'bot', targetId: 'bot-a' });
+    return store;
+  }
+
+  it('reranker reorders candidates before the topK cut', async () => {
+    const store = await twoDocStore();
+    const seen: string[][] = [];
+    const block = await retrieveKnowledgeContext(store, {
+      ...defaults, topK: 1, query: '洛天依',
+      reranker: {
+        rerank: async ({ documents }) => {
+          seen.push(documents);
+          // Prefer the document mentioning 小笼包 regardless of keyword score.
+          return documents.map((doc, index) => ({ index, score: doc.includes('小笼包') ? 0.99 : 0.01 }));
+        },
+      },
+    });
+    expect(seen[0]!.length).toBeGreaterThan(1);
+    expect(block).toContain('小笼包');
+    expect(block).not.toContain('七月十二日');
+  });
+
+  it('rerank failure keeps keyword order and reports the error', async () => {
+    const store = await twoDocStore();
+    const errors: unknown[] = [];
+    const block = await retrieveKnowledgeContext(store, {
+      ...defaults, topK: 1, query: '洛天依',
+      reranker: { rerank: async () => { throw new Error('rerank down'); } },
+      onRerankError: (error) => errors.push(error),
+    });
+    expect(errors).toHaveLength(1);
+    expect(block).toContain('七月十二日');
+  });
+});

@@ -397,10 +397,20 @@ export type SupervisorConfig = z.infer<typeof SupervisorConfigSchema>;
 export const HotReloadConfigSchema = z.object({
   enabled: z.boolean().default(true),
   /**
-   * Directories watched for changes. `data/...` entries rebase onto
-   * DATA_DIR; other relative entries resolve against APP_ROOT.
+   * Paths watched for changes. `data/...` entries rebase onto DATA_DIR;
+   * other relative entries resolve against APP_ROOT. The defaults match
+   * the shipped global.yaml and include the provider control-plane files
+   * (data/config.json + provider(.local).yaml): without them a provider
+   * selection saved through the admin API would not hot-apply in a
+   * deployment that relies on schema defaults.
    */
-  paths: z.array(z.string()).default(['data/config', 'plugins']),
+  paths: z.array(z.string()).default([
+    'data/config',
+    'data/provider.yaml',
+    'data/provider.local.yaml',
+    'data/config.json',
+    'plugins',
+  ]),
   debounceMs: z.number().int().positive().default(300),
 });
 export type HotReloadConfig = z.infer<typeof HotReloadConfigSchema>;

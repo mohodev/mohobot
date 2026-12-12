@@ -36,6 +36,9 @@ import{ActivationReceiptLedger}from'./config/activation-receipt.js';
 import{ConfigPublicationAdminAdapter}from'./config/publication-admin.js';
 import{DebugChatFacade}from'./admin/debug-chat.js';
 import{createPipelineChatRunner}from'./admin/v1/domains/chat-runs.js';
+import{loadConfiguredProviders,resolveChatSelection}from'./ai/configured-providers.js';
+import{OpenAICompatibleProvider}from'./ai/openai-compatible.js';
+import{AIConfigSchema}from'./config/schema.js';
 import{CrossChatRunner}from'./characters/cross-chat.js';
 import{CharacterCatalog}from'./characters/catalog.js';
 import{ProviderControlFacade}from'./admin/provider-control.js';
@@ -313,7 +316,16 @@ export class Runtime {
       const debugChat=new DebugChatFacade({providers:()=>[...this.#bots.entries()].map(([id,bot])=>({id,provider:bot.debugProvider()})),logger:this.#logger});
       // Webchat streaming runs go through the formal per-bot pipeline
       // (never debugChat): first running bot with a real provider answers.
-      const chatRunner=createPipelineChatRunner({bots:()=>[...this.#bots.entries()].map(([id,bot])=>{const snap=bot.snapshot();return{id,running:bot.running,provider:snap.provider,model:snap.model,handle:(message,options)=>bot.runChatPipeline(message,options)};})});
+      const chatRunner=createPipelineChatRunner({bots:()=>[...this.#bots.entries()].map(([id,bot])=>{const snap=bot.snapshot();return{id,running:bot.running,provider:snap.provider,model:snap.model,handle:(message,options)=>bot.runChatPipeline(message,options)};}),
+        // Per-request selected_provider/selected_model: whitelist-resolve
+        // against <DATA_DIR>/config.json on every run (fresh read, so a
+        // provider saved seconds ago is selectable; key env must resolve).
+        resolveSelectedProvider:async(selection)=>{
+          const store=await loadConfiguredProviders({rootDir:ROOT_DIR,dataDir:DATA_DIR});
+          const endpoint=resolveChatSelection(store,selection);
+          const cfg=AIConfigSchema.parse({provider:'openai-compatible',baseUrl:endpoint.apiBase,apiKey:endpoint.apiKey,model:endpoint.model,...(endpoint.timeoutMs?{timeoutMs:endpoint.timeoutMs}:{})});
+          return new OpenAICompatibleProvider(cfg,{logger:this.#logger.child({component:'webchat-selected-provider',providerId:endpoint.providerId,model:endpoint.model})});
+        }});
       const crossChatCatalog=new CharacterCatalog(ROOT_DIR,{dataDir:DATA_DIR});
       const crossChat=async(input:{characterIds:string[];topic:string;startWith?:string;botId?:string})=>{
         const botId=input.botId??[...this.#bots.keys()][0];

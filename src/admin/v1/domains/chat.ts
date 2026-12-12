@@ -13,10 +13,13 @@
  * Streaming runs are real (chat-runs.ts): send / run-stream resume /
  * stop / regenerate / thread send execute through the formal pipeline
  * via the injected chat runner, and `active_runs` lists live runs.
- * Still degraded (explicit 501, never fake success): audio
- * transcription, chat websockets, project workspace files, chat configs
- * (unless deps.chatConfigs is wired). debug-chat.ts bypasses the
- * pipeline and is not used here.
+ * Audio transcription is real: POST /chat/transcriptions resolves the
+ * requested (or first enabled) speech_to_text provider from
+ * <DATA_DIR>/config.json and calls {api_base}/audio/transcriptions;
+ * no usable STT provider is an explicit 422, never fake text.
+ * Still degraded (explicit 501, never fake success): chat websockets,
+ * project workspace files, chat configs (unless deps.chatConfigs is
+ * wired). debug-chat.ts bypasses the pipeline and is not used here.
  *
  * Ownership: sessions/projects/threads are scoped to the authenticated
  * principal (creator). Without a principal (local/dev wiring) the creator
@@ -32,6 +35,9 @@ import {
   activeRunsForSession, regenerateChatMessage, resumeChatRun, sendChatMessage,
   sendThreadMessage, stopChatSession,
 } from './chat-runs.js';
+import {
+  ProviderSelectionError, loadConfiguredProviders, resolveCapabilityEndpoint,
+} from '../../../ai/configured-providers.js';
 
 export type { ChatDeps } from './chat-store.js';
 
@@ -388,6 +394,91 @@ async function deleteThread(ctx: V1Context): Promise<Result> {
 const RUNS_PENDING =
   'chat websockets are not available yet; use the SSE chat runs (POST /api/v1/chat)';
 
+interface TranscriptionFile {
+  name?: string;
+  field?: string;
+  filename?: string;
+  contentType?: string;
+  data?: Buffer;
+}
+
+const MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024;
+
+/**
+ * POST /api/v1/chat/transcriptions (multipart: file + provider_id).
+ * Real upstream call to the configured speech_to_text provider; the
+ * frontend consumer reads data.text. Errors are explicit: 400 no file,
+ * 413 too large, 422 no usable STT provider (incl. unset key env),
+ * 502 upstream failure. The API key never leaves this handler.
+ */
+async function transcribeAudio(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const body = bodyOf(ctx);
+  const fields = (body['fields'] && typeof body['fields'] === 'object'
+    ? body['fields']
+    : {}) as Rec;
+  const files = (Array.isArray(body['files']) ? body['files'] : []) as TranscriptionFile[];
+  const file = files.find((f) => (f.field ?? f.name) === 'file') ?? files[0];
+  if (!file || !file.data || file.data.length === 0) {
+    return err(400, 'audio file is required (multipart field "file")');
+  }
+  if (file.data.length > MAX_TRANSCRIPTION_BYTES) {
+    return err(413, `audio file exceeds ${MAX_TRANSCRIPTION_BYTES} bytes`);
+  }
+  const providerId = str(fields['provider_id']) || str(body['provider_id']) || undefined;
+  const rootDir = deps.rootDir ?? deps.opts?.rootDir ?? process.cwd();
+  const dataDir = deps.dataDir ?? deps.opts?.dataDir;
+  let endpoint;
+  try {
+    const store = await loadConfiguredProviders({
+      rootDir,
+      dataDir,
+      env: deps.env ?? deps.opts?.env,
+    });
+    endpoint = resolveCapabilityEndpoint(store, 'speech_to_text', providerId);
+  } catch (error) {
+    if (error instanceof ProviderSelectionError) return err(422, error.message);
+    throw error;
+  }
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([new Uint8Array(file.data)], { type: file.contentType || 'application/octet-stream' }),
+    file.filename || 'audio.webm',
+  );
+  form.append('model', endpoint.model);
+  const fetchImpl = deps.fetchImpl ?? deps.opts?.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), endpoint.timeoutMs ?? 60_000);
+  try {
+    const response = await fetchImpl(`${endpoint.apiBase}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${endpoint.apiKey}` },
+      body: form,
+      signal: controller.signal,
+    });
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      json = undefined;
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return err(502, `transcription upstream failed: HTTP ${response.status} from ${endpoint.apiBase}/audio/transcriptions`);
+    }
+    const text = (json as Rec | undefined)?.['text'];
+    if (typeof text !== 'string') {
+      return err(502, 'transcription upstream response did not contain text');
+    }
+    return ok({ text, provider_id: endpoint.providerId, model: endpoint.model });
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') return err(504, 'transcription upstream timed out');
+    return err(502, `transcription upstream failed: ${error instanceof Error ? error.message : 'network error'}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function chatConfigs(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
   if (deps.chatConfigs) return ok(await deps.chatConfigs());
@@ -411,8 +502,8 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST', path: '/api/v1/chat/transcriptions', action: 'v1.chat.transcriptions',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'multipart',
-    handler: async () => err(501, 'audio transcription is not available in the MohoBot backend'),
+    status: 'real', transport: 'multipart',
+    handler: (ctx: V1Context) => transcribeAudio(ctx),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/chat/ws', action: 'v1.chat.ws',

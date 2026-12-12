@@ -103,8 +103,10 @@ describe('v1 chat domain registration', () => {
       status: 'real', transport: 'sse',
     });
     expect(route('POST', '/api/v1/chat')).toMatchObject({ status: 'real', transport: 'sse' });
+    expect(route('POST', '/api/v1/chat/transcriptions')).toMatchObject({
+      status: 'real', transport: 'multipart',
+    });
     for (const [method, routePath] of [
-      ['POST', '/api/v1/chat/transcriptions'],
       ['GET', '/api/v1/chat/configs'],
       ['GET', '/api/v1/chat/projects/{project_id}/workspace/files'],
     ] as const) {
@@ -362,5 +364,67 @@ describe('chat projects and threads CRUD', () => {
     });
     expect(wired.status).toBe(200);
     expect(wired.body.data).toEqual([{ id: 'default', name: 'Default' }]);
+  });
+});
+
+describe('chat transcriptions (STT provider)', () => {
+  function seedStt(): void {
+    fs.mkdirSync(path.join(rootDir, 'data'), { recursive: true });
+    fs.writeFileSync(
+      path.join(rootDir, 'data', 'config.json'),
+      JSON.stringify({
+        provider: [
+          { id: 'whisper/whisper-1', enable: true, provider_source_id: 'openai', model: 'whisper-1', provider_type: 'speech_to_text' },
+        ],
+        provider_sources: [
+          { id: 'openai', enable: true, api_base: 'https://api.openai.com/v1', key: ['${TEST_STT_KEY}'], provider_type: 'speech_to_text' },
+        ],
+        provider_settings: {},
+      }),
+      'utf8',
+    );
+  }
+  const audioBody = {
+    fields: { provider_id: 'whisper/whisper-1' },
+    files: [{ name: 'file', field: 'file', filename: 'a.webm', contentType: 'audio/webm', data: Buffer.from('fake-audio') }],
+  };
+
+  it('calls the configured STT endpoint and returns text', async () => {
+    seedStt();
+    const calls: Rec[] = [];
+    const fetchImpl = (async (url: string, init: Rec) => {
+      calls.push({ url: String(url), init });
+      return { status: 200, json: async () => ({ text: '你好世界' }) };
+    }) as unknown as typeof fetch;
+    const res = await call('POST', '/api/v1/chat/transcriptions', {
+      deps: { chatStore: store, rootDir, env: { TEST_STT_KEY: 'stt-secret' }, fetchImpl },
+      body: audioBody,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ text: '你好世界', provider_id: 'whisper/whisper-1', model: 'whisper-1' });
+    expect(calls[0]!.url).toBe('https://api.openai.com/v1/audio/transcriptions');
+    expect(calls[0]!.init.headers.authorization).toBe('Bearer stt-secret');
+    expect(JSON.stringify(res.body)).not.toContain('stt-secret');
+  });
+
+  it('no usable STT provider is an explicit 422, never fake text', async () => {
+    const res = await call('POST', '/api/v1/chat/transcriptions', {
+      deps: { chatStore: store, rootDir, env: {} },
+      body: audioBody,
+    });
+    expect(res.status).toBe(422);
+    expect(res.body.status).toBe('error');
+    seedStt();
+    const unsetEnv = await call('POST', '/api/v1/chat/transcriptions', {
+      deps: { chatStore: store, rootDir, env: {} },
+      body: audioBody,
+    });
+    expect(unsetEnv.status).toBe(422);
+    expect(unsetEnv.body.message).toContain('TEST_STT_KEY is not set');
+    const noFile = await call('POST', '/api/v1/chat/transcriptions', {
+      deps: { chatStore: store, rootDir, env: { TEST_STT_KEY: 'x' } },
+      body: { fields: {}, files: [] },
+    });
+    expect(noFile.status).toBe(400);
   });
 });

@@ -54,6 +54,8 @@ import { SemanticDeletionSink } from '../memory/semantic-deletion-sink.js';
 import { SqliteTalkGovernorStateStore } from '../pipeline/talk-governor-sqlite-store.js';
 import { JargonMemory } from '../memory/jargon-memory.js';
 import { KnowledgeBaseStore } from '../knowledge/store.js';
+import { loadConfiguredProviders, resolveCapabilityEndpoint } from '../ai/configured-providers.js';
+import { OpenAIRerankProvider } from '../ai/rerank.js';
 import { LaneProvider } from '../ai/lane-provider.js';
 
 export interface BotRuntimeDeps {
@@ -469,6 +471,37 @@ export class BotRuntime implements Managed {
     // the admin KnowledgeBaseStore), so bases/bindings created in the admin UI
     // are the ones searched here. Constructed only when opted in.
     const knowledge = this.#deps.storage && cfg.knowledge.enabled ? new KnowledgeBaseStore(this.#deps.storage) : undefined;
+    // Optional rerank provider from <DATA_DIR>/config.json (providers
+    // domain): first enabled rerank entry reorders knowledge chunks.
+    // Resolved lazily with a short cache so adding/changing a rerank
+    // provider hot-applies without a bot restart; absent/unresolvable
+    // (e.g. key env unset) throws into retrieve(), which keeps keyword
+    // order and logs — never silently pretended.
+    let knowledgeReranker: { rerank: OpenAIRerankProvider['rerank'] } | undefined;
+    if (knowledge) {
+      let cache: { at: number; provider?: OpenAIRerankProvider; error?: string } | undefined;
+      knowledgeReranker = {
+        rerank: async (input) => {
+          if (!cache || Date.now() - cache.at > 30_000) {
+            try {
+              const store = await loadConfiguredProviders({ rootDir: this.#deps.rootDir, dataDir: this.#deps.dataDir });
+              const endpoint = resolveCapabilityEndpoint(store, 'rerank');
+              cache = {
+                at: Date.now(),
+                provider: new OpenAIRerankProvider(
+                  { baseUrl: endpoint.apiBase, apiKey: endpoint.apiKey, model: endpoint.model, timeoutMs: endpoint.timeoutMs },
+                  this.#logger,
+                ),
+              };
+            } catch (error) {
+              cache = { at: Date.now(), error: error instanceof Error ? error.message : String(error) };
+            }
+          }
+          if (!cache.provider) throw new Error(cache.error ?? 'no rerank provider configured');
+          return cache.provider.rerank(input);
+        },
+      };
+    }
     this.#pipeline = new MessagePipeline({
       config: cfg,
       provider: this.#provider,
@@ -476,6 +509,7 @@ export class BotRuntime implements Managed {
       storage: this.#deps.storage,
       jargonMemory,
       knowledge,
+      knowledgeReranker,
       plugins: this.#plugins,
       events: this.#deps.events,
       logger: this.#logger,
