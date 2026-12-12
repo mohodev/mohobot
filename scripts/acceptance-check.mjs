@@ -12,25 +12,42 @@
  * hard-coded route list, so registry changes re-classify automatically):
  *
  *   FAIL (red)        unregistered 404 (`route not found`), 401/403 for
- *                     the bootstrap admin, envelope shape errors, 5xx
- *                     (except an explicit degraded/unsupported 501),
- *                     degraded/unsupported writes that fake-succeed with
- *                     2xx, real routes answering 2xx with a
+ *                     the bootstrap admin (except a forged public HMAC
+ *                     asset token, see ACCEPTABLE), envelope shape
+ *                     errors, 5xx (except an explicit
+ *                     degraded/unsupported 501), degraded/unsupported
+ *                     writes that fake-succeed with 2xx *without* an
+ *                     explicit degraded/applied:false marker in the
+ *                     payload, real routes answering 2xx with a
  *                     degraded/unsupported marker in the payload, real
- *                     collection reads (GET without path params) that do
- *                     not succeed, and any fixture failure.
- *   ACCEPTABLE        real routes rejecting a synthetic/empty request
- *                     with an explicit validation error (400/422), an
- *                     entity-level 404 for a synthetic id, or an explicit
- *                     state conflict (409, e.g. setup after setup).
- *                     Counted and listed separately in the summary so a
- *                     wall of 400s can never silently pass: fixtures
- *                     prove the success paths, collection reads must
- *                     succeed, and a minimum real-success ratio is
- *                     asserted.
- *   PASS              real 2xx, degraded reads answering a shape-correct
- *                     empty state, degraded/unsupported writes and
- *                     streams answering explicit 409/501.
+ *                     collection reads (GET without path params, other
+ *                     than the query-required reads below) that do not
+ *                     succeed, and any fixture failure.
+ *   ACCEPTABLE        explicit, explained refusals, each counted and
+ *                     listed separately in the summary so a wall of
+ *                     rejections can never silently pass: real routes
+ *                     rejecting a synthetic/empty request with a
+ *                     validation error (400/422), an entity-level 404
+ *                     for a synthetic id, or a state conflict (409,
+ *                     e.g. setup after setup); degraded reads answering
+ *                     an explicit error (400/404/409/501 with a message,
+ *                     e.g. "no skills subsystem") instead of an empty
+ *                     state; degraded writes rejected by parameter /
+ *                     entity validation (400/404/422) before reaching
+ *                     the explicit 409/501; degraded writes that
+ *                     persist but declare `degraded:true` /
+ *                     `applied:false` in a 2xx payload (persisted, not
+ *                     consumed by the runtime — declared, not fake);
+ *                     and a forged public plugin-view asset token
+ *                     (`/_t/{token}/`, public + HMAC by design)
+ *                     answering 403. Fixtures prove the success paths,
+ *                     collection reads must succeed, and a minimum
+ *                     real-success ratio is asserted.
+ *   PASS              real 2xx (SSE streams: 200 + text/event-stream +
+ *                     a first frame read before disconnecting),
+ *                     degraded reads answering a shape-correct empty
+ *                     state, degraded/unsupported writes and streams
+ *                     answering explicit 409/501.
  *
  * Confirmation routes are exercised through the real nonce chain
  * (POST /api/confirmations, digest binding for multipart), the same way
@@ -117,6 +134,23 @@ const fx = {
   chunkPayload: 'acceptance-chunk-bytes',
 };
 
+// Real GET routes without path params that legitimately require a
+// `plugin_id` query parameter (AstrBot by-id shape). They are exempt
+// from the collection-read must-succeed rule; with a synthetic id they
+// must answer an explicit entity 404 (listed as acceptable).
+const PLUGIN_QUERY_READS = new Set([
+  'GET /api/v1/plugins/views',
+  'GET /api/v1/plugins/pages',
+  'GET /api/v1/plugins/view',
+  'GET /api/v1/plugins/page',
+  'GET /api/v1/plugins/by-id',
+  'GET /api/v1/plugins/config',
+  'GET /api/v1/plugins/config/schema',
+  'GET /api/v1/plugins/config-files',
+  'GET /api/v1/plugins/readme',
+  'GET /api/v1/plugins/changelog',
+]);
+
 // --- request shaping --------------------------------------------------------
 function paramValue(route, name) {
   const key = `${route.method} ${route.path}`;
@@ -178,6 +212,21 @@ function concretePath(route) {
     query.set('source_id', 'acceptance-nonexistent');
   } else if (key === 'GET /api/v1/provider-sources/providers') {
     query.set('source_id', fx.source);
+  } else if (PLUGIN_QUERY_READS.has(key)) {
+    // Real plugin detail reads take the id as a query parameter; a
+    // synthetic id must answer an explicit entity 404, not 400.
+    query.set('plugin_id', 'acceptance-nonexistent');
+    query.set('page_name', 'acceptance');
+  } else if (key === 'GET /api/v1/sessions/overrides') {
+    query.set('umo', 'acceptance-umo');
+  } else if (key === 'GET /api/v1/logs/live') {
+    // Replay the retained backlog so the first SSE frame is the seeded
+    // log entry instead of waiting for the 15s heartbeat.
+    query.set('after', '0');
+  } else if (key === 'DELETE /api/v1/mcp/servers/by-name') {
+    query.set('server_name', 'acceptance-nonexistent');
+  } else if (key === 'DELETE /api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}') {
+    query.set('document_id', 'acceptance-nonexistent');
   }
   const qs = query.toString();
   return qs ? `${pathname}?${qs}` : pathname;
@@ -283,6 +332,27 @@ function jsonBodyFor(route) {
       return { source_id: fx.source, config: { model: 'acceptance-model-3', enable: true } };
     case 'POST /api/v1/provider-sources/{source_id}/providers':
       return { config: { model: 'acceptance-model-4', enable: true } };
+    // degraded-but-persisted writes (misc): valid bodies so the crawl
+    // proves the response declares degraded/applied:false instead of
+    // stopping at parameter validation.
+    case 'PUT /api/v1/config-routes/{umo}':
+      return { config_id: 'default' };
+    case 'POST /api/v1/sessions/rules':
+      return { umo: 'acceptance-umo', rule_key: 'acceptance', rule_value: true };
+    case 'POST /api/v1/sessions/rules/delete':
+      return { umo: 'acceptance-umo', rule_key: 'acceptance' };
+    case 'POST /api/v1/session-groups':
+      return { name: 'acceptance-crawl-group', umos: [] };
+    case 'POST /api/v1/t2i/templates':
+      return { name: 'acceptance-crawl-tpl', content: '<p>{{ content }}</p>' };
+    case 'PUT /api/v1/t2i/templates/active':
+      return { name: 'base' };
+    case 'PUT /api/v1/t2i/templates/{name}':
+      return { content: '<p>{{ content }}</p>' };
+    case 'PATCH /api/v1/mcp/servers/enabled':
+      return { server_name: 'acceptance-nonexistent', enabled: true };
+    case 'PATCH /api/v1/mcp/servers/{server_name}/enabled':
+      return { enabled: true };
     // stats / knowledge
     case 'POST /api/v1/stats/storage/cleanup':
       return { target: 'traces' };
@@ -345,8 +415,20 @@ function envelopeProblem(body) {
 function degradedMarker(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
   if (data.status === 'degraded' || data.status === 'unsupported') return data.status;
+  if (data.degraded === true) return 'degraded:true';
   if (data.supported === false) return 'supported:false';
   return undefined;
+}
+
+/**
+ * Declared not-applied marker: the write persisted but the runtime does
+ * not consume it yet. Only meaningful on degraded routes — real routes
+ * may legitimately answer `applied:false` with `restart_required:true`,
+ * so this never counts as a degraded marker for the real-route check.
+ */
+function notAppliedMarker(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
+  return data.applied === false ? 'applied:false' : undefined;
 }
 
 // --- harness ----------------------------------------------------------------
@@ -459,6 +541,58 @@ function wsUpgrade(pathname, token) {
   });
 }
 
+/**
+ * SSE routes: open the stream, read until the first frame (or the
+ * heartbeat comment), then disconnect. A non-stream answer (explicit
+ * 4xx/5xx envelope) is read to completion like a normal JSON response.
+ * Without this the long-lived logs/live stream just times out.
+ */
+async function sseRequest(route, pathname, { json, token } = {}) {
+  const headers = { accept: 'text/event-stream' };
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (route.confirmation) {
+    headers['x-admin-confirmation'] = await issueConfirmation(
+      route.method, pathname.split('?')[0], json ?? {});
+  }
+  let body;
+  if (route.method !== 'GET') {
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(json ?? {});
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opt.timeoutMs);
+  try {
+    const res = await fetch(`${base}${pathname}`, {
+      method: route.method, headers, body,
+      signal: controller.signal, redirect: 'manual',
+    });
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      const text = await res.text();
+      let data;
+      try { data = JSON.parse(text); } catch { data = undefined; }
+      return { status: res.status, data, text, contentType };
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    try {
+      while (!text.includes('\n\n')) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        if (text.length > 65536) break;
+      }
+    } finally {
+      controller.abort();
+      await reader.cancel().catch(() => {});
+    }
+    return { status: res.status, data: undefined, text, contentType, sseFrame: text.includes('\n\n') };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // --- classification ---------------------------------------------------------
 // Real collection reads that legitimately need a query parameter; every
 // other real GET without path params must succeed (anti-fake-green).
@@ -466,6 +600,7 @@ const QUERY_REQUIRED_READS = new Set([
   'GET /api/v1/file',
   'GET /api/v1/files/content',
   'GET /api/v1/provider-sources/models',
+  ...PLUGIN_QUERY_READS,
 ]);
 
 function classify(route, res) {
@@ -474,10 +609,13 @@ function classify(route, res) {
   const isStream = route.transport === 'sse' || route.transport === 'ws';
   const message = typeof res.data?.message === 'string' ? res.data.message : '';
   const marker = degradedMarker(res.data?.data);
+  const notApplied = notAppliedMarker(res.data?.data);
   const binarySuccess = route.transport === 'binary' && res.status < 400;
+  const sseSuccess = route.transport === 'sse' && res.status < 400
+    && res.contentType.includes('text/event-stream') && res.sseFrame === true;
   const explicitMessage = message.length >= 3 && !/^(error|failed|invalid)$/i.test(message.trim());
 
-  if (!binarySuccess && res.status !== 101) {
+  if (!binarySuccess && !sseSuccess && res.status !== 101) {
     const problem = envelopeProblem(res.data);
     if (problem) {
       return { outcome: 'fail', category: 'envelope', detail: `${problem}; HTTP ${res.status}; body=${res.text.slice(0, 160)}` };
@@ -490,6 +628,15 @@ function classify(route, res) {
     return { outcome: 'fail', category: 'unauthorized-401', detail: `401 ${JSON.stringify(message)}` };
   }
   if (res.status === 403) {
+    // Plugin-view assets are public + HMAC-token by design (the token in
+    // the path is the credential); a forged token must be refused.
+    if (route.auth === 'public' && route.path.includes('/_t/{token}/') && explicitMessage) {
+      return {
+        outcome: 'acceptable',
+        category: 'public-token-rejected',
+        detail: `HTTP 403 ${JSON.stringify(message)} (public HMAC asset token refused, by design)`,
+      };
+    }
     return { outcome: 'fail', category: 'forbidden-403', detail: `403 ${JSON.stringify(message)} for bootstrap admin` };
   }
   if (res.status >= 500) {
@@ -503,6 +650,10 @@ function classify(route, res) {
 
   if (route.status === 'real') {
     if (res.status < 400) {
+      if (sseSuccess) return { outcome: 'pass', category: 'real-sse-stream' };
+      if (route.transport === 'sse') {
+        return { outcome: 'fail', category: 'real-sse-no-frame', detail: `real SSE route -> HTTP ${res.status} ${res.contentType} without a first frame` };
+      }
       if (!binarySuccess && res.data?.status !== 'ok') {
         return { outcome: 'fail', category: 'real-not-ok', detail: `real route -> HTTP ${res.status} without ok envelope` };
       }
@@ -535,23 +686,54 @@ function classify(route, res) {
   // degraded / unsupported
   if (isWrite || isStream) {
     if (res.status < 400) {
-      return { outcome: 'fail', category: 'degraded-fake-success', detail: `${route.status} ${route.risk} route -> HTTP ${res.status} (fake success)` };
+      // Persisted-but-not-consumed writes are honest only when the
+      // payload declares it; undeclared 2xx is still fake success.
+      const declared = marker ?? notApplied;
+      if (!sseSuccess && declared !== undefined && res.data?.status === 'ok') {
+        return {
+          outcome: 'acceptable',
+          category: 'degraded-persisted-not-applied',
+          detail: `HTTP ${res.status} with declared marker (${declared}); persisted, runtime does not consume it yet`,
+        };
+      }
+      return { outcome: 'fail', category: 'degraded-fake-success', detail: `${route.status} ${route.risk} route -> HTTP ${res.status} without degraded/applied:false marker (fake success)` };
     }
     if (res.status === 409 || res.status === 501) {
       if (res.data?.status === 'error') return { outcome: 'pass', category: 'degraded-explicit' };
       if (marker !== undefined) {
         // Explicit refusal, but wrapped in an ok envelope instead of the
-        // error envelope (e.g. account TOTP). Counted + warned, not red:
-        // HTTP status and payload both say "not supported".
+        // error envelope. Counted + warned, not red: HTTP status and
+        // payload both say "not supported".
         return { outcome: 'acceptable', category: 'degraded-explicit-nonstandard-envelope', detail: `HTTP ${res.status} ok-envelope with marker (${marker})` };
       }
       return { outcome: 'fail', category: 'degraded-write-envelope', detail: `${route.status} write -> HTTP ${res.status} without error envelope or degraded marker` };
     }
+    // Parameter/entity validation runs before the explicit refusal in
+    // several domains; an explained 400/404/422 is an honest rejection,
+    // listed per route like every other acceptable verdict.
+    if ((res.status === 400 || res.status === 404 || res.status === 422)
+      && res.data?.status === 'error' && explicitMessage) {
+      return {
+        outcome: 'acceptable',
+        category: 'degraded-write-validation-rejected',
+        detail: `HTTP ${res.status} ${JSON.stringify(message)}`,
+      };
+    }
     return { outcome: 'fail', category: 'degraded-write-status', detail: `${route.status} write -> HTTP ${res.status} ${JSON.stringify(message)}, expected 409/501 explicit error` };
   }
-  // Degraded read: shape-correct empty state, never an error page.
+  // Degraded read: shape-correct empty state, or an explicit explained
+  // error (404/409/501, e.g. "no skills subsystem") — never a bare
+  // error page and never a fake 200 payload.
   if (res.status !== 200) {
-    return { outcome: 'fail', category: 'degraded-read-error', detail: `degraded read -> HTTP ${res.status} ${JSON.stringify(message)}, expected 200 empty state` };
+    if ((res.status === 400 || res.status === 404 || res.status === 409 || res.status === 501)
+      && res.data?.status === 'error' && explicitMessage) {
+      return {
+        outcome: 'acceptable',
+        category: 'degraded-read-explicit-error',
+        detail: `HTTP ${res.status} ${JSON.stringify(message)}`,
+      };
+    }
+    return { outcome: 'fail', category: 'degraded-read-error', detail: `degraded read -> HTTP ${res.status} ${JSON.stringify(message)}, expected 200 empty state or explicit error` };
   }
   if (!binarySuccess && res.data?.status !== 'ok') {
     return { outcome: 'fail', category: 'degraded-read-not-ok', detail: 'degraded read -> 200 without ok envelope' };
@@ -570,6 +752,10 @@ async function crawlRoute(route) {
       let data;
       try { data = JSON.parse(upgrade.text); } catch { data = undefined; }
       res = { status: upgrade.status, data, text: upgrade.text, contentType: 'application/json' };
+    } else if (route.transport === 'sse') {
+      res = await sseRequest(route, pathname, {
+        json: route.method === 'GET' ? undefined : jsonBodyFor(route), token,
+      });
     } else if (route.transport === 'multipart') {
       const { raw, contentType } = multipartFor(route);
       res = await callRoute(route.method, route.path, pathname, { raw, contentType, token });
@@ -917,6 +1103,125 @@ async function runFixtures(restarts) {
     expect(history.status === 200 || history.status === 409 || history.status === 501,
       `logs history (${route?.status}) -> HTTP ${history.status}`);
     return `${route?.status} HTTP ${history.status}`;
+  });
+
+  // 17. Cron job create (misc): a supported payload type is backed by a
+  // real future task; an AstrBot prompt payload is refused explicitly.
+  await fixture('cron job create', async () => {
+    const route = routeByKey.get('POST /api/v1/cron/jobs');
+    const runAt = new Date(Date.now() + 3_600_000).toISOString();
+    const created = await callRoute('POST', '/api/v1/cron/jobs', '/api/v1/cron/jobs', {
+      json: {
+        name: 'acceptance-cron', run_once: true, run_at: runAt,
+        payload: { type: 'world.tick', botId: 'main' },
+      },
+    });
+    if (route?.status !== 'real') {
+      expect(created.status === 409 || created.status === 501,
+        `cron create (${route?.status}) -> HTTP ${created.status}, expected explicit 409/501`);
+      return `${route?.status} explicit refusal HTTP ${created.status}`;
+    }
+    expect(created.status === 201 && dataOf(created).id,
+      `cron create -> HTTP ${created.status} ${created.text.slice(0, 160)}`);
+    expect(dataOf(created).future_task_id,
+      `cron job not backed by a future task: ${created.text.slice(0, 160)}`);
+    const list = await rawRequest('GET', '/api/v1/cron/jobs', { token: adminToken });
+    expect(list.status === 200
+      && (dataOf(list).items ?? []).some((j) => j.id === dataOf(created).id),
+    `cron list -> HTTP ${list.status} ${list.text.slice(0, 160)}`);
+    const prompt = await callRoute('POST', '/api/v1/cron/jobs', '/api/v1/cron/jobs', {
+      json: {
+        name: 'acceptance-cron-prompt', run_once: true, run_at: runAt,
+        payload: { type: 'prompt', botId: 'main' },
+      },
+    });
+    expect(prompt.status === 409,
+      `unsupported cron payload -> HTTP ${prompt.status}, expected explicit 409`);
+    const removed = await callRoute('DELETE', '/api/v1/cron/jobs/{job_id}',
+      `/api/v1/cron/jobs/${encodeURIComponent(dataOf(created).id)}`, { json: {} });
+    expect(removed.status === 200, `cron delete -> HTTP ${removed.status}`);
+    return 'run_once job + future task, prompt payload 409, delete ok';
+  });
+
+  // 18. Plugins list (plugins): real list + failed map, shape-correct
+  // even with no plugins installed.
+  await fixture('plugins list', async () => {
+    const route = routeByKey.get('GET /api/v1/plugins');
+    const list = await rawRequest('GET', '/api/v1/plugins', { token: adminToken });
+    if (route?.status !== 'real') {
+      expect(list.status === 200 || list.status === 409 || list.status === 501,
+        `plugins list (${route?.status}) -> HTTP ${list.status}`);
+      return `${route?.status} HTTP ${list.status}`;
+    }
+    expect(list.status === 200 && Array.isArray(dataOf(list)),
+      `plugins list -> HTTP ${list.status} ${list.text.slice(0, 160)}`);
+    const failed = await rawRequest('GET', '/api/v1/plugins/failed', { token: adminToken });
+    expect(failed.status === 200 && dataOf(failed) && typeof dataOf(failed) === 'object',
+      `plugins failed -> HTTP ${failed.status} ${failed.text.slice(0, 160)}`);
+    const missing = await rawRequest('GET',
+      '/api/v1/plugins/by-id?plugin_id=acceptance-nonexistent', { token: adminToken });
+    expect(missing.status === 404, `plugins by-id synthetic -> HTTP ${missing.status}, expected entity 404`);
+    return `${dataOf(list).length} plugin(s) listed, failed map ok, synthetic id 404`;
+  });
+
+  // 19. MCP server create (mcp): persists config (restart required,
+  // never spawns), duplicate is 409, and the test probe against an
+  // unreachable loopback endpoint fails explicitly instead of fake-ok.
+  await fixture('mcp server create + probe failure', async () => {
+    const route = routeByKey.get('POST /api/v1/mcp/servers');
+    const body = {
+      name: 'acceptance-mcp', transport: 'streamable_http',
+      url: 'http://127.0.0.1:9/mcp', active: false, timeout: 1,
+    };
+    const created = await callRoute('POST', '/api/v1/mcp/servers', '/api/v1/mcp/servers', { json: body });
+    if (route?.status !== 'real') {
+      expect(created.status === 409 || created.status === 501,
+        `mcp create (${route?.status}) -> HTTP ${created.status}, expected explicit 409/501`);
+      return `${route?.status} explicit refusal HTTP ${created.status}`;
+    }
+    expect(created.status === 201 && dataOf(created).name === 'acceptance-mcp'
+      && dataOf(created).persisted === true && dataOf(created).restart_required === true,
+    `mcp create -> HTTP ${created.status} ${created.text.slice(0, 200)}`);
+    const list = await rawRequest('GET', '/api/v1/mcp/servers', { token: adminToken });
+    expect(list.status === 200 && Array.isArray(dataOf(list))
+      && dataOf(list).some((srv) => srv.name === 'acceptance-mcp'),
+    `mcp list -> HTTP ${list.status} ${list.text.slice(0, 160)}`);
+    const duplicate = await callRoute('POST', '/api/v1/mcp/servers', '/api/v1/mcp/servers', { json: body });
+    expect(duplicate.status === 409, `mcp duplicate -> HTTP ${duplicate.status}, expected 409`);
+    const probe = await callRoute('POST', '/api/v1/mcp/servers/test', '/api/v1/mcp/servers/test', {
+      json: { mcp_server_config: body },
+    });
+    expect(probe.status === 502 && probe.data?.status === 'error',
+      `mcp probe unreachable -> HTTP ${probe.status} ${probe.text.slice(0, 160)}, expected explicit 502`);
+    const removed = await callRoute('DELETE', '/api/v1/mcp/servers/by-name',
+      '/api/v1/mcp/servers/by-name?server_name=acceptance-mcp', { json: {} });
+    expect(removed.status === 200 && dataOf(removed).deleted === true,
+      `mcp delete -> HTTP ${removed.status} ${removed.text.slice(0, 160)}`);
+    return 'create 201 persisted+restart_required, duplicate 409, probe 502, delete ok';
+  });
+
+  // 20. Degraded-but-persisted writes (misc config-routes + t2i) must
+  // declare degraded/applied:false and read back what they persisted —
+  // the marker is the honesty contract the crawl verdict relies on.
+  await fixture('config-routes/t2i declared not-applied', async () => {
+    const put = await callRoute('PUT', '/api/v1/config-routes/{umo}',
+      '/api/v1/config-routes/acceptance-umo', { json: { config_id: 'default' } });
+    expect(put.status === 200 && dataOf(put).degraded === true && dataOf(put).applied === false,
+      `config-route upsert -> HTTP ${put.status} ${put.text.slice(0, 160)}`);
+    const tpl = await callRoute('POST', '/api/v1/t2i/templates', '/api/v1/t2i/templates', {
+      json: { name: 'acceptance-fixture-tpl', content: '<p>{{ content }}</p>' },
+    });
+    expect(tpl.status === 201 && dataOf(tpl).degraded === true && dataOf(tpl).applied === false,
+      `t2i create -> HTTP ${tpl.status} ${tpl.text.slice(0, 160)}`);
+    const back = await rawRequest('GET', '/api/v1/t2i/templates/acceptance-fixture-tpl',
+      { token: adminToken });
+    expect(back.status === 200 && dataOf(back).content === '<p>{{ content }}</p>',
+      `t2i readback -> HTTP ${back.status} ${back.text.slice(0, 160)}`);
+    const removed = await callRoute('DELETE', '/api/v1/t2i/templates/{name}',
+      '/api/v1/t2i/templates/acceptance-fixture-tpl', { json: {} });
+    expect(removed.status === 200 && dataOf(removed).applied === false,
+      `t2i delete -> HTTP ${removed.status} ${removed.text.slice(0, 160)}`);
+    return 'config-routes + t2i persist with degraded/applied:false declared';
   });
 }
 

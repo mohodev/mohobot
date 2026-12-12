@@ -6,28 +6,25 @@
 payload fixture，再爬全部 v1 路由）；本文是它的人工对照表，状态变化时
 两边一起更新。覆盖 12 个入口、122 行可点动作（同状态的批量动作合并一行）。
 
-## 基线（2026-12-12，integration `5d68cc6`，integration-wire 后）
+## 基线（2026-12-12，integration `4488ca5`，acceptance3 后）
 
 - 侧边栏 9 入口（`dashboard/src/layouts/full/vertical-sidebar/sidebarItem.ts`）：
   `/welcome`、`/platforms`、`/providers`、`/extension`、`/config`、`/data`、
   `/persona`、`/knowledge-base`、`/tasks`；另加 `/chat`、`/settings`、
   `/auth/login`、`/auth/setup`。旧 moho `/bots` 页仍有路由、无侧边栏入口。
 - 已分发的 v1 注册表（`src/admin/v1/domains/index.ts` barrel）：
-  **340 条路由 = real 97 / degraded 242 / unsupported 1**
-  （json 302、binary 18、multipart 13、sse 4、ws 3；
-  read 158、impact 116、dangerous 38、reversible 28）。
-  degraded 棘轮 `degraded-ratchet.json` 243 条，只许缩小。
-- 已真实接线的 domain：`account`（含 api-keys、TOTP degraded）、`auth`、
-  `bots`（部分）、`config`（config-profiles + system-config）、`files`、
-  `logs`（history/export）、`personas`（含 persona-folders）、`providers`
-  （含 provider-sources）、`stats`（部分）；外加 `degraded-all` 兜底与
-  `legacy` 2 条别名（`GET providers/embedding-dimension` degraded、
-  `POST providers/enabled` unsupported）。
-- 尚未接线、当前仍由 degraded-all 应答的 domain 文件：`chat`、
-  `conversations`、`knowledge`、`mcp`、`misc`、`plugin-install`、
-  `plugins`（见附录 C）。下表按**当前注册表 status** 标注，不按 domain
-  文件的自称状态标注；接线后须逐行翻转并重跑脚本（脚本按 status 动态
-  判定，fixture 对 knowledge/chat 已做 real/degraded 自适应）。
+  **344 条路由 = real 218 / degraded 125 / unsupported 1**
+  （json 312、binary 12、multipart 12、sse 5、ws 3；
+  read 151、impact 100、dangerous 56、reversible 37）。
+  degraded 棘轮 `degraded-ratchet.json` 126 条，只许缩小。
+- 全部 domain 文件均已接线进 barrel（`account`、`auth`、`bots`、
+  `chat`/`chat-runs`、`config`、`conversations`、`files`、`knowledge`、
+  `logs`、`mcp`、`misc`、`personas`、`plugin-install`、`plugins`、
+  `providers`、`stats`），外加 `degraded-all` 兜底（未实现的 SDK 路由
+  仍登记为 degraded）与 `legacy` 2 条别名（`GET
+  providers/embedding-dimension` degraded、`POST providers/enabled`
+  unsupported）。下表逐行期望仍有部分行停留在接线前的 degraded 标注，
+  以注册表 status 与附录 A/B 为准；逐行翻转随各页验收推进。
 - 前端生成 SDK（`dashboard/src/api/generated/openapi-v1/sdk.gen.ts`）
   334 个操作**全部已登记**（334/334），不存在未登记 404；未实现功能走
   degraded 空态/明确错误，而不是死按钮。
@@ -42,19 +39,25 @@ payload fixture，再爬全部 v1 路由）；本文是它的人工对照表，�
 | --- | --- | --- |
 | `real` | 真实现，数据落 MohoBot 后端 | 读 200 + ok envelope；写成功且可回读 |
 | `real (legacy)` | 走 `/api/*` 既有实现 | 同上（envelope 为 `{ok,...}`） |
-| `degraded` | 未实现但已登记 | 读：200 空态（列表为空、详情为 `{}`、binary 为空流）；写/流：409/501 + error envelope，页面显式报错，**绝不假成功** |
+| `degraded` | 未实现但已登记 | 读：200 空态，或明确错误（404/409/501 带说明，如无 skills 子系统）；写/流：409/501 + error envelope，或持久化真但响应明示 `degraded:true`/`applied:false`（运行时未消费），页面显式报错，**绝不假成功** |
 | `unsupported` | 明确不支持 | 写：409/501 + error envelope，页面显式报错 |
 | `隐藏` | 前端不应出现入口（无侧边栏、重定向、孤儿组件、已移除 tab） | 导航不可达；直达 URL 应重定向到对应入口 |
 
 脚本三分类判定（按注册表 status 动态分类，不硬编码路由清单）：
-**真失败**（红）= 未登记 404、401/403、envelope 形状错误、5xx
-（degraded/unsupported 明确 501 除外）、degraded 写 2xx 假成功、real
-路由 2xx 但 payload 带 degraded/unsupported 标记、real 集合读
-（无路径参数的 GET）不成功、任一 fixture 失败；
+**真失败**（红）= 未登记 404、401/403（伪造 public HMAC asset token
+的 403 除外，见下）、envelope 形状错误、5xx（degraded/unsupported
+明确 501 除外）、degraded 写 2xx 且无 `degraded`/`applied:false`
+明示（假成功）、real 路由 2xx 但 payload 带 degraded/unsupported
+标记、real 集合读（无路径参数的 GET，需 query 的 by-id 读除外）
+不成功、任一 fixture 失败；
 **可接受**（单独计数并逐条列出）= real 路由对合成/空请求的明确校验
-拒绝（400/422 带校验信息）、合成 id 的实体 404、明确状态冲突 409，
-以及 degraded 明确拒绝但 envelope 非标准（见附录 B 的 TOTP）；
-**通过** = real 2xx、degraded 读空态、degraded 写/流明确 409/501。
+拒绝（400/422 带校验信息）、合成 id 的实体 404、明确状态冲突 409；
+degraded 读的明确错误（400/404/409/501 带说明）；degraded 写先被
+参数/实体校验拒绝（400/404/422）；degraded 写持久化但明示
+`degraded:true`/`applied:false`；伪造 public 插件视图 asset token
+（`/_t/{token}/`，public + HMAC 设计）被 403 拒绝；
+**通过** = real 2xx（SSE 为 200 + `text/event-stream` + 读到首帧后
+断开）、degraded 读空态、degraded 写/流明确 409/501。
 防假绿：关键写路径有真实 payload fixture 必须走通成功路径（见附录 B），
 real 集合读必须成功，且 real 成功率低于 35% 时脚本直接红。
 confirmation 路由经 `POST /api/confirmations` nonce 链
@@ -237,7 +240,7 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 | 当前用户 | `GET /api/v1/auth/me` | real | username/role/permissions 真实 |
 | 顶栏改账号（用户名/密码） | `GET/PATCH/PUT /api/v1/auth/account` | real | 验当前密码后改名/改密，旧 session 全撤销需重登；空 body 校验 400 |
 | 登出 | `POST /api/v1/auth/logout`（无回退） | real | 真撤销服务端 session；脚本 fixture 与爬取末尾均断言登出后 `me` 401 |
-| TOTP 设置/恢复 | `POST /api/v1/auth/totp/setup|recovery`（public） | degraded（隐藏） | 无 UI 入口（不在范围）；直调 501 明确不支持。注意 envelope 非标准：501 但 body 为 ok envelope 包 degraded 标记，脚本计可接受并 warning，待 account 域改 error envelope |
+| TOTP 设置/恢复 | `POST /api/v1/auth/totp/setup|recovery`（public） | degraded（隐藏） | 无 UI 入口（不在范围）；直调 501 + error envelope 明确不支持，data 带 `supported:false`/`feature:'totp'`/`degraded:true` 标记，前端 `degradedTotpMessage` 翻译兼容 |
 | Webhook 平台回调 | `GET/POST /api/v1/webhooks/platforms/{webhook_uuid}`（public） | degraded（隐藏） | 无 UI；读空态、写 409，不处理真实回调 |
 | 登录成功后跳转 | auth store / LoginPage：onboarding 完成跳 `/dashboard/default`，否则 `/welcome` | 隐藏（路由不存在） | 路由表无 `/dashboard/default` 且无 catch-all，onboarding 已完成时登录会跳空白页；应改为 `/welcome`，属前端遗留 |
 | 未登录访问受保护页 | 路由守卫 → `/auth/login` | real（前端） | 无 token 直达 /welcome 等应跳登录；API 匿名 session 路由 401 envelope |
@@ -251,29 +254,31 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 | agent-configs / agent-runtimes | 6 | 0 | 6 | 0 |
 | api-keys | 4 | 4 | 0 | 0 |
 | auth | 10 | 8 | 2 | 0 |
-| backups | 14 | 0 | 14 | 0 |
-| bot-types / bots | 16 | 8 | 8 | 0 |
+| backups | 14 | 14 | 0 | 0 |
+| bot-types / bots | 16 | 15 | 1 | 0 |
 | changelogs | 2 | 0 | 2 | 0 |
-| chat / live-chat / unified-chat / im | 38 | 0 | 38 | 0 |
-| commands / tools | 6 | 0 | 6 | 0 |
+| chat / live-chat / unified-chat / im | 38 | 23 | 15 | 0 |
+| commands / tools | 6 | 3 | 3 | 0 |
 | config-profiles / config-routes / system-config | 15 | 11 | 4 | 0 |
-| conversations / session-groups / sessions | 18 | 0 | 18 | 0 |
-| cron | 5 | 0 | 5 | 0 |
+| conversations / session-groups / sessions | 18 | 10 | 8 | 0 |
+| cron | 5 | 5 | 0 | 0 |
 | file / files | 13 | 13 | 0 | 0 |
-| knowledge-bases | 16 | 0 | 16 | 0 |
-| logs / trace | 7 | 2 | 5 | 0 |
-| mcp | 11 | 0 | 11 | 0 |
+| knowledge-bases | 20 | 15 | 5 | 0 |
+| logs / trace | 7 | 3 | 4 | 0 |
+| mcp | 11 | 8 | 3 | 0 |
 | persona-folders / personas | 15 | 15 | 0 | 0 |
 | pip / updates / stats / system | 19 | 7 | 12 | 0 |
-| plugin-sources / plugins / skills | 84 | 0 | 84 | 0 |
+| plugin-sources / plugins / skills | 84 | 35 | 49 | 0 |
 | provider-sources / providers | 31 | 29 | 1 | 1 |
 | t2i | 8 | 0 | 8 | 0 |
 | webhooks | 2 | 0 | 2 | 0 |
-| **合计** | **340** | **97** | **242** | **1** |
+| **合计** | **344** | **218** | **125** | **1** |
 
-real 的 97 条分布：providers/provider-sources 29、personas/persona-folders
-15、files/file 13、config（profiles+system）11、auth 8、bots/bot-types 8、
-stats 7、api-keys 4、logs 2。逐条清单以
+real 的 218 条分布：plugins 35、providers/provider-sources 29、
+chat 23、knowledge-bases 15、personas/persona-folders 15、
+bots/bot-types 15、backups 14、files/file 13、config（profiles+system）
+11、conversations/sessions 10、auth 8、mcp 8、stats 7、cron 5、
+api-keys 4、logs 3、commands/tools 3。逐条清单以
 `node scripts/acceptance-check.mjs --json --verbose` 为准，不在此手抄。
 
 ## 附录 B：验收脚本当前运行结果（2026-12-12，基线同上）
@@ -282,62 +287,56 @@ stats 7、api-keys 4、logs 2。逐条清单以
 真实首启 setup + bootstrap admin + 无网络 provider 投影/env 占位密钥，
 退出码 0）：
 
-- registry 340（real 97 / degraded 242 / unsupported 1）；
+- registry 344（real 218 / degraded 125 / unsupported 1）；
   SDK 覆盖 334/334；侧边栏 9 入口齐全；
   probe：未知 v1 路由 envelope 404 ✓、匿名 session 路由 envelope 401 ✓、
-  爬取登出真撤销 bootstrap session ✓。
-- fixture **16/16 通过**：auth setup+bootstrap、auth 登录+登出撤销、
+  爬取登出真撤销 bootstrap session ✓。无 warning。
+- fixture **20/20 通过**：auth setup+bootstrap、auth 登录+登出撤销、
   personas 建/改、persona-folders 建、provider-sources 建（env 占位密钥
   不外泄）、providers 建、config-profiles 建、files 单传、files 分片
   round-trip、bots enabled、bots restart（facade）、stats cleanup 真删、
-  api-keys 建+撤销后不可认证、knowledge-base 建（degraded 明确 409）、
-  chat session 建（degraded 空态）、logs history/export。
-- 爬取 340 条：**通过 330，可接受 10，真失败 0**；real 路由
-  89/97 成功、8 条可接受拒绝。HTTP 分布 200×188、201×9、400×2、
-  404×3、409×130、422×2、501×6。无未登记 404、无 401/403、
-  无 envelope 形状错误、无 5xx。
-- 可接受 10 条（逐条列出，不静默）：
+  api-keys 建+撤销后不可认证、knowledge-base 真建（201）、
+  chat session 真建（200）、logs history/export、cron job 建
+  （future task 背书 + prompt payload 409 + 删除）、plugins 列表、
+  mcp server 建（持久化 + duplicate 409 + 不可达 probe 502 + 删除）、
+  config-routes/t2i 明示 not-applied 持久化。
+- 爬取 344 条：**通过 208，可接受 136，真失败 0**；real 路由
+  119/218 成功、99 条可接受拒绝。HTTP 分布 200×148、201×13、400×24、
+  403×1、404×87、409×60、422×2、501×9。无未登记 404、无 401、
+  无 envelope 形状错误、无 5xx；唯一 403 是伪造 public HMAC asset
+  token（设计内拒绝，计可接受）。
+- 可接受 136 条按类别（逐条见脚本输出，不静默）：
 
-  | 类别 | 路由 | 行为 |
-  | --- | --- | --- |
-  | validation-rejected | `PATCH/PUT /api/v1/auth/account` | 空 body 400「current password is required」 |
-  | validation-rejected | `POST /api/v1/providers/embedding-dimension`、`/{provider_id}/embedding-dimension` | 投影 provider 422 明确说明不可测（避免依赖上游网络） |
-  | conflict-explicit | `POST /api/v1/auth/setup` | 已初始化 409 `already_initialized` |
-  | entity-404 | `GET /api/v1/files/tokens/{file_token}` | 合成 token 404「file not found」 |
-  | entity-404 | `GET /api/v1/provider-sources/models`、`/{source_id}/models` | 合成 source 404（真 source 会打上游网络，验收不依赖） |
-  | degraded-explicit-nonstandard-envelope | `POST /api/v1/auth/totp/setup|recovery` | 501 明确不支持，但 ok envelope 包 degraded 标记而非 error envelope（warning，待 account 域修复） |
+  | 类别 | 条数 | 行为 |
+  | --- | ---: | --- |
+  | entity-404 | 64 | 合成 id 的实体 404（含需 `plugin_id` query 的 plugins by-id 读 10 条） |
+  | validation-rejected | 26 | real 写对空/合成请求的明确 400/422（如 account 空 body、投影 provider embedding 422） |
+  | degraded-read-explicit-error | 16 | degraded 读明确错误：skills 无子系统 404×7、chat workspace 501×3、knowledge chunks 409、trace/changelog/t2i/updates 404、plugins extensions 409 |
+  | degraded-write-validation-rejected | 12 | degraded 写先被参数/实体校验拒绝（session-group/command/tool/plugin/mcp/t2i 合成 id 404 等） |
+  | degraded-persisted-not-applied | 9 | config-routes/sessions rules/session-groups/t2i 持久化真、明示 `degraded:true`/`applied:false` |
+  | conflict-explicit | 8 | 如重复 setup 409、bots 停用/无配置文件 409 |
+  | public-token-rejected | 1 | 伪造 `/_t/{token}/` asset token 403（public + HMAC 设计） |
 
-- 上一版的 8 条 legacy 假成功（stats cleanup、personas move/reorder、
-  persona-folders 建/改/删、provider-sources 删、auth logout）已全部被
-  真实现取代，脚本不再有假成功红灯。
+- `GET /api/v1/logs/live`（real SSE）以 `?after=0` 回放 backlog，
+  读到首帧（seeded 日志条目）后主动断开判定通过，不再超时。
 
-## 附录 C：已实现未接线 domain 与集成前置
+## 附录 C：degraded 面与后续翻转
 
-以下文件在仓库中存在且多有单测，但**不在 barrel 分发面内**，
-其路由当前仍按 degraded 应答（上表已按此标注）：
+全部 domain 文件已接线（见基线）；剩余 degraded 125 + unsupported 1
+由两部分组成：`degraded-all` 兜底的未实现 SDK 路由，以及已接线
+domain 内自报 degraded 的路由（如 config-routes/t2i 持久化未消费、
+skills 无子系统、mcp enabled、plugins log-level/source/update）。
+棘轮 `degraded-ratchet.json` 126 条只许缩小。
 
-| 文件 | 自称状态（静态提取） | 当前注册表面 |
-| --- | --- | --- |
-| `domains/chat.ts`（+chat-store） | real 4 / degraded 13 | chat 前缀 38 条全 degraded |
-| `domains/conversations.ts` | real 4 | conversations 前缀全 degraded |
-| `domains/knowledge.ts` | real 3 / degraded 6 | knowledge-bases 16 条全 degraded |
-| `domains/mcp.ts` | real 8 / degraded 3 | mcp 11 条全 degraded |
-| `domains/misc.ts` | real 5 | 对应前缀仍 degraded |
-| `domains/plugin-install.ts` | real 11 / degraded 5 | plugins 前缀全 degraded |
-| `domains/plugins.ts` | real 18 / degraded 26 | plugins/plugin-sources/skills 84 条全 degraded |
-
-接线时至少要处理：① 从 degraded-all 删除被接管条目并重跑
-`gen-degraded-all.mjs`（棘轮只许缩小，当前 243）；
-② 重跑 `gen-domain-barrel.mjs` 与 `gen-openapi.mjs` 并确认 `--check`；
-③ 生产装配（`src/index.ts`）注入各 domain 需要的 facade/store
-（chat runner、knowledge store、mcp manager、plugin runtime 等）；
-④ 接线后逐行翻转本矩阵期望并重跑验收脚本——脚本按 status 动态判定，
-knowledge/chat fixture 会自动从「断言明确拒绝」翻为「断言真创建」，
-但新 real 写的成功路径仍需补 fixture/爬取 payload，不能只靠
-可接受校验拒绝凑绿（real 成功率 35% 护栏会拦）。
-另有三处已知小疵（不阻塞验收，见正文）：TOTP 501 envelope 非标准、
-bots enabled 路由 status 标 degraded 但启用方向已真实、
-登录后跳不存在的 `/dashboard/default`（onboarding 完成时）。
+翻转一条 degraded 路由为 real 时至少要处理：① 实现后重跑
+`gen-degraded-all.mjs`（条目自动掉出、棘轮缩小）与
+`gen-domain-barrel.mjs`/`gen-openapi.mjs` 并确认 `--check`；
+② 给新 real 写补 fixture 或爬取 payload 证明成功路径，不能只靠
+可接受校验拒绝凑绿（real 成功率 35% 护栏会拦）；
+③ 同步本表对应行与附录 A/B 数字并重跑验收脚本。
+已知小疵（不阻塞验收，见正文）：bots enabled 停用方向无 stop 能力
+明确 409、登录后跳不存在的 `/dashboard/default`（onboarding 完成时）、
+正文逐行期望仍有接线前 degraded 标注待逐行翻转。
 
 ## 维护约定
 
@@ -345,7 +344,8 @@ bots enabled 路由 status 标 degraded 但启用方向已真实、
   对应行与附录 A/B 数字；数字以 `node scripts/acceptance-check.mjs`
   输出为准，不手算。
 - degraded 写假成功是红线：新路由要么 real 落盘，要么 409/501
-  显式错误；脚本的 degraded-fake-success 断言不许加白名单绕过。
+  显式错误，要么持久化并明示 `degraded:true`/`applied:false`；
+  脚本的 degraded-fake-success 断言不许加白名单绕过。
   可接受拒绝必须逐条出现在脚本汇总里；新增可接受类别或放宽判定
   前先补 fixture 证明成功路径。
 - 页面级点击验收（Playwright）未做：浏览器下载体积大且当前
