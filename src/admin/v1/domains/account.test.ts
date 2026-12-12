@@ -329,12 +329,12 @@ describe('api keys', () => {
 });
 
 describe('totp degraded', () => {
-  it('answers 501 with a degraded envelope, never fake success', async () => {
+  it('answers 501 with an error envelope carrying degraded markers, never fake success', async () => {
     for (const routePath of ['/api/v1/auth/totp/setup', '/api/v1/auth/totp/recovery']) {
       const res = await call('POST', routePath, { body: { code: '123456' } });
       expect(res.status).toBe(501);
-      expect(res.body.status).toBe('degraded');
-      expect(res.body.data).toMatchObject({ supported: false, feature: 'totp' });
+      expect(res.body.status).toBe('error');
+      expect(res.body.data).toMatchObject({ supported: false, feature: 'totp', degraded: true });
       expect(res.body.message).toContain('not supported');
     }
   });

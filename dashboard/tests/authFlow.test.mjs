@@ -150,6 +150,14 @@ test('degraded TOTP answers become an explicit unsupported message', () => {
   assert.equal(degradedTotpMessage({ response: { status: 501, data: body } }), TOTP_UNSUPPORTED_MESSAGE);
   assert.equal(degradedTotpMessage({ status: 501, data: body }), TOTP_UNSUPPORTED_MESSAGE);
   assert.equal(degradedTotpMessage(body), TOTP_UNSUPPORTED_MESSAGE);
+  // Current backend shape: standard error envelope + degraded markers in data.
+  const errorBody = {
+    status: 'error',
+    message: 'TOTP two-factor authentication is not supported in this build',
+    data: { supported: false, feature: 'totp', degraded: true },
+  };
+  assert.equal(degradedTotpMessage({ response: { status: 501, data: errorBody } }), TOTP_UNSUPPORTED_MESSAGE);
+  assert.equal(degradedTotpMessage(errorBody), TOTP_UNSUPPORTED_MESSAGE);
   assert.equal(degradedTotpMessage({ status: 200, data: { status: 'ok', data: {} } }), null);
   assert.equal(degradedTotpMessage(new Error('network down')), null);
   assert.equal(degradedTotpMessage(null), null);

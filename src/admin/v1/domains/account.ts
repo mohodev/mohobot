@@ -37,7 +37,9 @@
  * mean no scopes (least privilege), omitted expiry means never expires.
  *
  * TOTP is a cut feature: both routes are registered as degraded and answer
- * 501 with a {status:'degraded'} envelope instead of faking success.
+ * 501 with the standard error envelope (data carries the degraded markers
+ * {supported:false, feature:'totp', degraded:true} so the dashboard's
+ * degradedTotpMessage translation keeps working) instead of faking success.
  *
  * Deps wiring (server/framework package):
  * - deps.auth or deps.authService: the shared AdminAuthService instance.
@@ -417,9 +419,9 @@ function degradedTotp(): HandlerResult {
   return {
     status: 501,
     body: {
-      status: 'degraded',
+      status: 'error',
       message: 'TOTP two-factor authentication is not supported in this build',
-      data: { supported: false, feature: 'totp' },
+      data: { supported: false, feature: 'totp', degraded: true },
     },
   };
 }
