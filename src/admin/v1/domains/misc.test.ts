@@ -469,5 +469,73 @@ describe('updates / trace / t2i / bridge degraded surface', () => {
     expect(del.body.data.deleted).toBe(true);
     const activeAfter = await call('GET', '/api/v1/t2i/templates/active', { deps });
     expect(activeAfter.body.data.active_template).toBe('base');
+    expect(activeAfter.body.data.applied).toBe(true);
+  });
+
+  it('t2i render consumes the active template as SVG; PNG refused honestly', async () => {
+    const { deps } = await makeDeps();
+    for (const [method, pathName] of [
+      ['GET', '/api/v1/t2i/templates'], ['POST', '/api/v1/t2i/templates'],
+      ['GET', '/api/v1/t2i/templates/active'], ['PUT', '/api/v1/t2i/templates/active'],
+      ['POST', '/api/v1/t2i/templates/default/reset'],
+      ['GET', '/api/v1/t2i/templates/{name}'], ['PUT', '/api/v1/t2i/templates/{name}'],
+      ['DELETE', '/api/v1/t2i/templates/{name}'], ['POST', '/api/v1/t2i/render'],
+    ] as const) expect(route(method, pathName).status).toBe('real');
+
+    const dark = '<html><head><style>body{background:#112233;color:#ffffff}'
+      + '</style><script src="https://evil.example/x.js"></script></head>'
+      + '<body><div class="t2i">{{ text | safe }}</div></body></html>';
+    await call('POST', '/api/v1/t2i/templates', { deps, body: { name: 'dark', content: dark } });
+    await call('PUT', '/api/v1/t2i/templates/active', { deps, body: { name: 'dark' } });
+
+    // No template named -> active template drives the render.
+    const rendered = await call('POST', '/api/v1/t2i/render', {
+      deps, body: { text: '你好 <b>世界</b>' },
+    });
+    expect(rendered.status).toBe(200);
+    expect(rendered.body.data).toMatchObject({
+      format: 'svg', content_type: 'image/svg+xml', template: 'dark',
+    });
+    expect(rendered.body.data.svg).toContain('fill="#112233"');
+    expect(rendered.body.data.svg).toContain('&lt;b&gt;');
+    expect(rendered.body.data.svg).not.toContain('evil.example');
+    expect(rendered.body.data.width).toBe(800);
+    expect(rendered.body.data.height).toBeGreaterThan(0);
+
+    // Named template overrides active; base falls back to the default.
+    const base = await call('POST', '/api/v1/t2i/render', {
+      deps, body: { text: 'hi', template: 'base', width: 640 },
+    });
+    expect(base.body.data.template).toBe('base');
+    expect(base.body.data.width).toBe(640);
+    expect(base.body.data.svg).toContain('fill="#ffffff"');
+
+    // html format: sanitized + substituted, text escaped despite | safe.
+    const html = await call('POST', '/api/v1/t2i/render', {
+      deps, body: { text: '<i>x</i>', format: 'html' },
+    });
+    expect(html.body.data.format).toBe('html');
+    expect(html.body.data.html).toContain('&lt;i&gt;x&lt;/i&gt;');
+    expect(html.body.data.html).not.toContain('<script');
+    expect(html.body.data.html).not.toContain('evil.example');
+
+    // No rasterizer dependency -> PNG is an explicit 422, never a fake image.
+    const png = await call('POST', '/api/v1/t2i/render', {
+      deps, body: { text: 'hi', format: 'png' },
+    });
+    expect(png.status).toBe(422);
+    expect(png.body.message).toContain('format=svg');
+
+    const missing = await call('POST', '/api/v1/t2i/render', {
+      deps, body: { text: 'hi', template: 'nope' },
+    });
+    expect(missing.status).toBe(404);
+    const empty = await call('POST', '/api/v1/t2i/render', { deps, body: { text: '  ' } });
+    expect(empty.status).toBe(400);
+
+    // Resetting default restores the built-in base content.
+    const reset = await call('POST', '/api/v1/t2i/templates/default/reset', { deps });
+    expect(reset.body.data.applied).toBe(true);
+    expect(reset.body.data.content).toContain('{{ text | safe }}');
   });
 });

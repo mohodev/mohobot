@@ -22,9 +22,13 @@
  *   MCP tools、可注入的 plugin commands）；启停/改名/权限在运行时没有
  *   对应开关，写操作明确 409 degraded，绝不存一份假 override。
  * - skills 无对应子系统：列表为真实空集，写操作 409 degraded。
- * - config-routes / session 规则 / session-groups / t2i 模板持久化到
+ * - config-routes / session 规则 / session-groups 持久化到
  *   SQLite KV（`v1-misc:` 前缀），CRUD 真实落盘；但运行时尚未消费这些
- *   路由/覆盖/模板，route 登记 degraded，响应带 `applied: false`。
+ *   路由/覆盖，route 登记 degraded，响应带 `applied: false`。
+ * - t2i 模板持久化到同一 KV，active 模板被 POST /t2i/render 真消费：
+ *   纯 Node 把文本按模板呈现提示排版成 SVG（无光栅化依赖，PNG
+ *   明确 422 不造假）；format=html 返回消毒+变量替换后的预览 HTML。
+ *   模板 markup 永不原样进 SVG，文本始终转义（见 t2i-render.ts）。
  * - updates/changelogs/pip/trace 无在线更新与 trace 存储：读为形状正确
  *   的 degraded 空状态，写操作明确拒绝。
  *
@@ -46,6 +50,7 @@ import type { FutureTask, FutureTaskStore } from '../../../tasks/future-task.js'
 import type { TaskControlFacade } from '../../task-control.js';
 import { FilesStore, FilesStoreError } from './files-store.js';
 import { resolveConfigStore } from './config-store.js';
+import { renderT2iSvg, substituteTemplate } from './t2i-render.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
 
 /* ------------------------------------------------------------------ types */
@@ -1884,8 +1889,10 @@ async function updateTraceSettings(): Promise<Result> {
 
 /* -------------------------------------------------------------------- t2i */
 
-const T2I_BASE_CONTENT = '<!DOCTYPE html>\n<html><head><meta charset="utf-8"></head>'
-  + '<body><div class="t2i">{{ content }}</div></body></html>\n';
+const T2I_BASE_CONTENT = '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><style>'
+  + 'body{background:#ffffff;color:#1f2328;font-family:sans-serif;font-size:28px}'
+  + '.t2i{max-width:800px;padding:32px;white-space:pre-wrap}</style></head>'
+  + '<body><div class="t2i">{{ text | safe }}</div></body></html>\n';
 interface T2iRecord { name: string; content: string; updated_at: string }
 function validateT2iName(raw: unknown): string {
   const name = str(raw);
@@ -1905,8 +1912,8 @@ async function listT2iTemplates(ctx: V1Context): Promise<Result> {
 async function getT2iTemplate(ctx: V1Context): Promise<Result> {
   const name = validateT2iName(paramsOf(ctx)['name']);
   const record = await loadT2i(storageOf(depsOf(ctx)), name);
-  if (record) return ok({ name, content: record.content, degraded: true, applied: false });
-  if (name === 'base') return ok({ name, content: T2I_BASE_CONTENT, degraded: true, applied: false });
+  if (record) return ok({ name, content: record.content, applied: true });
+  if (name === 'base') return ok({ name, content: T2I_BASE_CONTENT, applied: true });
   throw notFound(`t2i template not found: ${name}`);
 }
 async function createT2iTemplate(ctx: V1Context): Promise<Result> {
@@ -1918,7 +1925,7 @@ async function createT2iTemplate(ctx: V1Context): Promise<Result> {
   if (await loadT2i(storage, name)) throw conflict(`t2i template already exists: ${name}`);
   const record: T2iRecord = { name, content: body['content'], updated_at: new Date().toISOString() };
   await storage.save(kvKey('t2i', name), record);
-  return ok({ name, content: record.content, degraded: true, applied: false }, 201);
+  return ok({ name, content: record.content, applied: true }, 201);
 }
 async function updateT2iTemplate(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
@@ -1928,7 +1935,7 @@ async function updateT2iTemplate(ctx: V1Context): Promise<Result> {
   if (name !== 'base' && !(await loadT2i(storage, name))) throw notFound(`t2i template not found: ${name}`);
   const record: T2iRecord = { name, content, updated_at: new Date().toISOString() };
   await storage.save(kvKey('t2i', name), record);
-  return ok({ name, content, degraded: true, applied: false });
+  return ok({ name, content, applied: true });
 }
 async function deleteT2iTemplate(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
@@ -1938,24 +1945,97 @@ async function deleteT2iTemplate(ctx: V1Context): Promise<Result> {
   await storage.delete(kvKey('t2i', name));
   const active = await kvGet<{ name: string }>(storage, `${KV}t2i-active`);
   if (active?.name === name) await storage.save(`${KV}t2i-active`, { name: 'base' });
-  return ok({ name, deleted: true, degraded: true, applied: false });
+  return ok({ name, deleted: true, applied: true });
 }
 async function getActiveT2iTemplate(ctx: V1Context): Promise<Result> {
   const storage = storageOf(depsOf(ctx));
   const active = storage ? await kvGet<{ name: string }>(storage, `${KV}t2i-active`) : undefined;
-  return ok({ active_template: active?.name ?? 'base', degraded: true, applied: false });
+  return ok({ active_template: active?.name ?? 'base', applied: true });
 }
 async function setActiveT2iTemplate(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
   const name = validateT2iName(bodyOf(ctx)['name']);
   if (name !== 'base' && !(await loadT2i(storage, name))) throw notFound(`t2i template not found: ${name}`);
   await storage.save(`${KV}t2i-active`, { name });
-  return ok({ active_template: name, degraded: true, applied: false });
+  return ok({ active_template: name, applied: true });
 }
 async function resetDefaultT2iTemplate(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
   await storage.delete(kvKey('t2i', 'base'));
-  return ok({ name: 'base', content: T2I_BASE_CONTENT, degraded: true, applied: false });
+  return ok({ name: 'base', content: T2I_BASE_CONTENT, applied: true });
+}
+
+/**
+ * POST /api/v1/t2i/render — the consumer that makes templates real:
+ * renders text with the active template (or a named one) into SVG.
+ * Frontend has no render call today (its preview is a local iframe);
+ * this is a registry-only route like the knowledge mirrors, so chat /
+ * plugins / a future preview can consume the active template.
+ * format=png is refused 422: no rasterizer in the dependency tree,
+ * and a fake PNG would be a lie. format=html returns sanitized,
+ * variable-substituted template HTML for browser preview.
+ */
+async function renderT2i(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const storage = storageOf(deps);
+  const body = bodyOf(ctx);
+  const text = typeof body['text'] === 'string' ? body['text']
+    : typeof body['content'] === 'string' ? body['content'] : '';
+  if (!text.trim() || text.length > 20_000) throw bad('text is required (max 20000 chars)');
+  const format = typeof body['format'] === 'string' ? body['format'].toLowerCase() : 'svg';
+  if (format === 'png') {
+    throw new MiscError(422,
+      't2i PNG rendering is not available: MohoBot has no rasterizer dependency '
+      + '(sharp/canvas/resvg/headless browser); use format=svg');
+  }
+  if (format !== 'svg' && format !== 'html') throw bad(`unsupported t2i format: ${format}`);
+  let width: number | undefined;
+  if (body['width'] !== undefined) {
+    if (typeof body['width'] !== 'number' || !Number.isFinite(body['width'])) {
+      throw bad('width must be a number');
+    }
+    width = body['width'];
+  }
+  let name: string;
+  let content: string;
+  if (body['template'] !== undefined) {
+    name = validateT2iName(body['template']);
+    const record = await loadT2i(storage, name);
+    if (record) content = record.content;
+    else if (name === 'base') content = T2I_BASE_CONTENT;
+    else throw notFound(`t2i template not found: ${name}`);
+  } else {
+    const active = storage ? await kvGet<{ name: string }>(storage, `${KV}t2i-active`) : undefined;
+    name = active?.name ?? 'base';
+    const record = await loadT2i(storage, name);
+    if (record) content = record.content;
+    else { name = 'base'; content = T2I_BASE_CONTENT; }
+  }
+  if (format === 'html') {
+    return ok({
+      format: 'html',
+      content_type: 'text/html; charset=utf-8',
+      template: name,
+      sanitized: true,
+      html: substituteTemplate(content, { text, version: miscVersion(rootDirOf(deps)) }),
+    });
+  }
+  const rendered = renderT2iSvg({ template: content, text, width });
+  return ok({
+    format: 'svg',
+    content_type: 'image/svg+xml',
+    template: name,
+    renderer: 'mohobot-svg-text',
+    sanitized: true,
+    width: rendered.width,
+    height: rendered.height,
+    style: {
+      background: rendered.style.background,
+      color: rendered.style.color,
+      font_size: rendered.style.fontSize,
+    },
+    svg: rendered.svg,
+  });
 }
 
 /* ------------------------------------------------------- page bridge SDK */
@@ -2113,14 +2193,16 @@ export const routes: V1Route[] = [
   route('GET', '/api/v1/trace/settings', 'v1.trace.settings.get', read('trace.read', 'degraded'), getTraceSettings),
   route('PUT', '/api/v1/trace/settings', 'v1.trace.settings.update', write('trace.write', 'degraded'), updateTraceSettings),
   route('GET', '/api/v1/trace/{trace_id}', 'v1.trace.detail', read('trace.read', 'degraded'), getTraceDetail),
-  // t2i（模板持久化真，渲染未消费 -> degraded；active/default 字面量先于 {name}）
-  route('GET', '/api/v1/t2i/templates', 'v1.t2i.templates.list', read('t2i.read', 'degraded'), listT2iTemplates),
-  route('POST', '/api/v1/t2i/templates', 'v1.t2i.templates.create', write('t2i.write', 'degraded'), createT2iTemplate),
-  route('GET', '/api/v1/t2i/templates/active', 'v1.t2i.templates.active.get', read('t2i.read', 'degraded'), getActiveT2iTemplate),
-  route('PUT', '/api/v1/t2i/templates/active', 'v1.t2i.templates.active.set', write('t2i.write', 'degraded'), setActiveT2iTemplate),
-  route('POST', '/api/v1/t2i/templates/default/reset', 'v1.t2i.templates.default.reset', write('t2i.write', 'degraded'), resetDefaultT2iTemplate),
-  route('GET', '/api/v1/t2i/templates/{name}', 'v1.t2i.templates.get', read('t2i.read', 'degraded'), getT2iTemplate),
-  route('PUT', '/api/v1/t2i/templates/{name}', 'v1.t2i.templates.update', write('t2i.write', 'degraded'), updateT2iTemplate),
-  route('DELETE', '/api/v1/t2i/templates/{name}', 'v1.t2i.templates.delete', danger('t2i.write', 'degraded'), deleteT2iTemplate),
+  // t2i（模板持久化 + render 真消费 active 模板 -> real；render 为
+  // registry-only 路由，前端预览仍是本地 iframe；active/default 字面量先于 {name}）
+  route('GET', '/api/v1/t2i/templates', 'v1.t2i.templates.list', read('t2i.read'), listT2iTemplates),
+  route('POST', '/api/v1/t2i/templates', 'v1.t2i.templates.create', write('t2i.write'), createT2iTemplate),
+  route('GET', '/api/v1/t2i/templates/active', 'v1.t2i.templates.active.get', read('t2i.read'), getActiveT2iTemplate),
+  route('PUT', '/api/v1/t2i/templates/active', 'v1.t2i.templates.active.set', write('t2i.write'), setActiveT2iTemplate),
+  route('POST', '/api/v1/t2i/templates/default/reset', 'v1.t2i.templates.default.reset', write('t2i.write'), resetDefaultT2iTemplate),
+  route('GET', '/api/v1/t2i/templates/{name}', 'v1.t2i.templates.get', read('t2i.read'), getT2iTemplate),
+  route('PUT', '/api/v1/t2i/templates/{name}', 'v1.t2i.templates.update', write('t2i.write'), updateT2iTemplate),
+  route('DELETE', '/api/v1/t2i/templates/{name}', 'v1.t2i.templates.delete', danger('t2i.write'), deleteT2iTemplate),
+  route('POST', '/api/v1/t2i/render', 'v1.t2i.render', read('t2i.read'), renderT2i),
   // page-bridge-sdk.js 由 plugin-install 域注册（public，插件页 iframe 需免登录加载）
 ];
