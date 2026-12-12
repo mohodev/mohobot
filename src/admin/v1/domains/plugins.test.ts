@@ -41,8 +41,21 @@ async function writePlugin(id: string, manifest: Rec, extra: Record<string, stri
   await fs.mkdir(dir, { recursive: true });
   await fs.writeFile(path.join(dir, 'plugin.json'), JSON.stringify(manifest, null, 2));
   for (const [name, content] of Object.entries(extra)) {
+    await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
     await fs.writeFile(path.join(dir, name), content);
   }
+}
+
+/** Uploaded plugin under <rootDir>/data/plugins-installed/<id>. */
+async function writeInstalled(id: string, manifest: Rec, extra: Record<string, string> = {}): Promise<string> {
+  const dir = path.join(rootDir, 'data', 'plugins-installed', id);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'plugin.json'), JSON.stringify(manifest, null, 2));
+  for (const [name, content] of Object.entries(extra)) {
+    await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await fs.writeFile(path.join(dir, name), content);
+  }
+  return dir;
 }
 
 function snapshot(plugins: BotSnapshot['plugins']): BotSnapshot {
@@ -164,9 +177,12 @@ describe('v1 plugins domain', () => {
     expect(route('POST', '/api/v1/plugins/reload')).toMatchObject({
       permission: 'plugins.write', risk: 'impact', confirmation: true,
     });
+    // Uninstall is real for uploaded plugins (dangerous + confirmation);
+    // bundled plugins still get an explicit 409 from the handler.
     expect(route('DELETE', '/api/v1/plugins/by-id')).toMatchObject({
-      permission: 'plugins.write', risk: 'dangerous', confirmation: true, status: 'degraded',
+      permission: 'plugins.write', risk: 'dangerous', confirmation: true, status: 'real',
     });
+    expect(route('PATCH', '/api/v1/plugins/enabled')).toMatchObject({ status: 'real' });
     expect(route('PATCH', '/api/v1/plugins/enabled')).toMatchObject({
       permission: 'plugins.write', confirmation: true,
     });
@@ -391,5 +407,195 @@ describe('v1 plugins domain', () => {
     expect(disable.status).toBe(409);
     const reload = await call('POST', '/api/v1/plugins/reload', { deps, body: { plugin_id: 'ping' } });
     expect(reload.status).toBe(409);
+  });
+});
+
+describe('v1 plugins domain: installed (uploaded) plugins', () => {
+  it('lists installed plugins with pages/views, non-reserved, upload source', async () => {
+    await writeInstalled('demo-up', {
+      name: 'demo-up', version: '2.0.0', description: 'Uploaded demo', author: 'someone',
+      pages: [{ name: 'demo', title: 'Demo Page' }],
+      config: { greeting: 'hi' },
+    }, {
+      'index.js': 'export default { name: "demo-up" };',
+      'pages/demo/index.html': '<h1>demo</h1>',
+      'views/extra/index.html': '<h1>extra</h1>',
+      'README.md': '# Demo Up\n',
+    });
+    const { deps } = fixture([snapshot([
+      { id: 'ping', state: 'loaded', errors: 0 },
+      { id: 'demo-up', state: 'loaded', errors: 0 },
+    ])]);
+    const res = await call('GET', '/api/v1/plugins', { deps });
+    const list = res.body.data as Rec[];
+    const demo = list.find((p) => p.name === 'demo-up')!;
+    expect(demo).toMatchObject({
+      version: '2.0.0', author: 'someone', activated: true, enabled: true,
+      reserved: false, state: 'loaded', updates_enabled: false,
+      pages: ['demo', 'extra'],
+    });
+    expect(demo.views).toEqual([
+      { name: 'demo', title: 'Demo Page' },
+      { name: 'extra', title: 'extra' },
+    ]);
+    expect(demo.install_source).toEqual({ install_method: 'upload' });
+    expect(demo.mohobot).toMatchObject({ source: 'installed', shadowed_installed_copy: false, on_disk: true });
+
+    const ping = list.find((p) => p.name === 'ping')!;
+    expect(ping).toMatchObject({ reserved: true, pages: [], views: [] });
+    expect(ping.install_source).toEqual({ install_method: 'bundled' });
+    expect(ping.mohobot.source).toBe('bundled');
+
+    // include_reserved=false now actually filters bundled plugins out.
+    const nonReserved = await call('GET', '/api/v1/plugins', { deps, query: { include_reserved: 'false' } });
+    expect((nonReserved.body.data as Rec[]).map((p) => p.name)).toEqual(['demo-up']);
+
+    // Detail/config/readme resolve against the installed directory.
+    const detail = await call('GET', '/api/v1/plugins/{plugin_id}', { deps, params: { plugin_id: 'demo-up' } });
+    expect(detail.body.data.pages).toEqual(['demo', 'extra']);
+    const config = await call('GET', '/api/v1/plugins/config', { deps, query: { plugin_id: 'demo-up' } });
+    expect(config.body.data.config).toEqual({ greeting: 'hi' });
+    const readme = await call('GET', '/api/v1/plugins/readme', { deps, query: { plugin_id: 'demo-up' } });
+    expect(readme.body.data.content).toContain('# Demo Up');
+  });
+
+  it('bundled entry shadows an installed copy in the list and blocks uninstall', async () => {
+    const shadowDir = await writeInstalled('ping', { name: 'ping', version: '9.9.9' });
+    const { deps } = fixture();
+    const list = (await call('GET', '/api/v1/plugins', { deps })).body.data as Rec[];
+    const ping = list.find((p) => p.name === 'ping')!;
+    expect(ping.version).toBe('1.0.0'); // bundled manifest, not the upload
+    expect(ping.reserved).toBe(true);
+    expect(ping.mohobot).toMatchObject({ source: 'bundled', shadowed_installed_copy: true });
+
+    const uninstall = await call('DELETE', '/api/v1/plugins/{plugin_id}', { deps, params: { plugin_id: 'ping' } });
+    expect(uninstall.status).toBe(409);
+    expect(uninstall.body.message).toContain('shadowed');
+    // Nothing was deleted.
+    await expect(fs.stat(shadowDir)).resolves.toBeTruthy();
+    await expect(fs.stat(path.join(rootDir, 'plugins', 'ping'))).resolves.toBeTruthy();
+  });
+
+  it('uninstall deletes the installed directory after live unload', async () => {
+    const dir = await writeInstalled('demo-up', { name: 'demo-up', version: '2.0.0' }, {
+      'index.js': 'export default {};',
+    });
+    const bots = [snapshot([{ id: 'demo-up', state: 'loaded', errors: 0 }])];
+    // Simulate production: live unload removes it from bot snapshots.
+    const unloadPlugin = vi.fn(async () => {
+      bots[0]!.plugins = [];
+      return true;
+    });
+    const { deps } = fixture(bots, { unloadPlugin });
+    const res = await call('DELETE', '/api/v1/plugins/by-id', { deps, query: { plugin_id: 'demo-up' } });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      plugin_id: 'demo-up', uninstalled: true, live_unloaded: true, restart_required: false,
+    });
+    expect(unloadPlugin).toHaveBeenCalledWith('demo-up');
+    await expect(fs.stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+    const list = (await call('GET', '/api/v1/plugins', { deps })).body.data as Rec[];
+    expect(list.map((p) => p.name)).not.toContain('demo-up');
+    // Bundled tree untouched.
+    await expect(fs.stat(path.join(rootDir, 'plugins', 'ping'))).resolves.toBeTruthy();
+  });
+
+  it('uninstall without live unload honestly requires restart when activated', async () => {
+    const dir = await writeInstalled('demo-up', { name: 'demo-up', version: '2.0.0' });
+    const { deps } = fixture([snapshot([{ id: 'demo-up', state: 'loaded', errors: 0 }])]);
+    const res = await call('DELETE', '/api/v1/plugins/{plugin_id}', { deps, params: { plugin_id: 'demo-up' } });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ uninstalled: true, live_unloaded: false, restart_required: true });
+    expect(res.body.message).toContain('restart');
+    await expect(fs.stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('uninstall cleans up a leftover deny entry so reinstall is not denied', async () => {
+    await writeInstalled('demo-up', { name: 'demo-up', version: '2.0.0' });
+    const { deps } = fixture([snapshot([])]);
+    const disable = await call('PATCH', '/api/v1/plugins/enabled', {
+      deps, body: { plugin_id: 'demo-up', enabled: false },
+    });
+    expect(disable.status).toBe(200);
+    const res = await call('DELETE', '/api/v1/plugins/by-id', { deps, query: { plugin_id: 'demo-up' } });
+    expect(res.status).toBe(200);
+    expect(res.body.data.deny_removed).toBe(true);
+    // Reinstall (same id) is enabled again.
+    await writeInstalled('demo-up', { name: 'demo-up', version: '3.0.0' });
+    const list = (await call('GET', '/api/v1/plugins', { deps })).body.data as Rec[];
+    expect(list.find((p) => p.name === 'demo-up')).toMatchObject({ enabled: true, version: '3.0.0' });
+  });
+
+  it('enable/disable and reload work for installed plugins via live capabilities', async () => {
+    await writeInstalled('demo-up', { name: 'demo-up', version: '2.0.0' });
+    const setPluginEnabled = vi.fn(async () => true);
+    const reloadPlugin = vi.fn(async () => true);
+    const { deps } = fixture([snapshot([])], { setPluginEnabled, reloadPlugin });
+
+    // Fresh upload, not loaded anywhere: reload loads it via the live cap.
+    const reload = await call('POST', '/api/v1/plugins/reload', { deps, body: { plugin_id: 'demo-up' } });
+    expect(reload.status).toBe(200);
+    expect(reloadPlugin).toHaveBeenCalledWith('demo-up');
+
+    const disable = await call('PATCH', '/api/v1/plugins/{plugin_id}/enabled', {
+      deps, params: { plugin_id: 'demo-up' }, body: { enabled: false },
+    });
+    expect(disable.status).toBe(200);
+    expect(disable.body.data).toMatchObject({ enabled: false, persisted: true, live_applied: true, restart_required: false });
+    expect(setPluginEnabled).toHaveBeenCalledWith('demo-up', false);
+    const list = (await call('GET', '/api/v1/plugins', { deps })).body.data as Rec[];
+    expect(list.find((p) => p.name === 'demo-up')).toMatchObject({ enabled: false, reserved: false });
+
+    // A denied plugin cannot be resurrected through reload.
+    const deniedReload = await call('POST', '/api/v1/plugins/reload', { deps, body: { plugin_id: 'demo-up' } });
+    expect(deniedReload.status).toBe(409);
+    expect(deniedReload.body.message).toContain('deny');
+
+    const enable = await call('PATCH', '/api/v1/plugins/enabled', {
+      deps, body: { plugin_id: 'demo-up', enabled: true },
+    });
+    expect(enable.status).toBe(200);
+    expect(setPluginEnabled).toHaveBeenCalledWith('demo-up', true);
+  });
+
+  it('config save writes the installed plugin.json; disabled plugins are not reloaded', async () => {
+    const dir = await writeInstalled('demo-up', {
+      name: 'demo-up', version: '2.0.0', config: { greeting: 'hi' },
+    });
+    const reloadPlugin = vi.fn(async () => true);
+    const { deps } = fixture([snapshot([])], { reloadPlugin });
+    const saved = await call('PUT', '/api/v1/plugins/config', {
+      deps, body: { plugin_id: 'demo-up', config: { greeting: 'yo' } },
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject({ saved: true, applied: true });
+    const manifest = JSON.parse(await fs.readFile(path.join(dir, 'plugin.json'), 'utf8'));
+    expect(manifest.config).toEqual({ greeting: 'yo' });
+    expect(manifest.version).toBe('2.0.0');
+
+    // Disable, then save: persisted but no reload attempt (no resurrection).
+    await call('PATCH', '/api/v1/plugins/enabled', { deps, body: { plugin_id: 'demo-up', enabled: false } });
+    reloadPlugin.mockClear();
+    const savedDisabled = await call('PUT', '/api/v1/plugins/config', {
+      deps, body: { plugin_id: 'demo-up', config: { greeting: 'later' } },
+    });
+    expect(savedDisabled.status).toBe(200);
+    expect(savedDisabled.body.data).toMatchObject({ saved: true, applied: false, reload_skipped: 'plugin_disabled' });
+    expect(reloadPlugin).not.toHaveBeenCalled();
+  });
+
+  it('failed installed plugin is listed as failed and non-reserved', async () => {
+    const dir = await writeInstalled('broken-up', { name: 'broken-up', version: '0.1.0' });
+    await fs.writeFile(path.join(dir, 'plugin.json'), '{not json');
+    const { deps } = fixture([snapshot([])]);
+    const failed = await call('GET', '/api/v1/plugins/failed', { deps });
+    expect(failed.body.data['broken-up']).toMatchObject({ name: 'broken-up', reserved: false });
+    expect(failed.body.data.broken).toMatchObject({ reserved: true });
+    // And it can be uninstalled through the failed route.
+    const res = await call('DELETE', '/api/v1/plugins/failed/{plugin_id}', {
+      deps, params: { plugin_id: 'broken-up' },
+    });
+    expect(res.status).toBe(200);
+    await expect(fs.stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });

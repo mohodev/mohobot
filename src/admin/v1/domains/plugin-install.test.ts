@@ -197,6 +197,10 @@ describe('v1 plugin-install domain', () => {
     expect(result.status).toBe(201);
     expect(result.body.status).toBe('ok');
     expect(result.body.message).toContain('NOT loaded');
+    // Loader scans plugins-installed at bot start now; install itself
+    // still executes/loads nothing and says how to load it.
+    expect(result.body.data.warnings.join('\n')).toContain('scans plugins-installed at bot start');
+    expect(result.body.data.warnings.join('\n')).not.toContain('not scanned');
     expect(result.body.data).toMatchObject({
       name: 'demo-plugin',
       plugin_id: 'demo-plugin',

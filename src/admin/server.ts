@@ -114,6 +114,17 @@ export interface AdminServerOptions {
   webuiDir?: string;
   /** API-keys store exposed as ctx.deps.apiKeysStore (default: lazy store under dataDir). */
   v1ApiKeysStore?: unknown;
+  /**
+   * Live plugin capabilities for the v1 plugins domain, exposed as
+   * `ctx.deps.reloadPlugin` / `setPluginEnabled` / `unloadPlugin`.
+   * The host fans them out to every running bot's PluginManager, so
+   * reload can load a not-yet-loaded (e.g. freshly uploaded) plugin,
+   * enable/disable applies without a restart, and uninstall unloads
+   * before the installed directory is deleted.
+   */
+  reloadPlugin?: (pluginId: string) => Promise<boolean>;
+  setPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<boolean>;
+  unloadPlugin?: (pluginId: string) => Promise<boolean>;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -428,6 +439,9 @@ export class AdminServer {
       providers: this.#opts.providers,
       providerControl: this.#opts.providers,
       botControl: this.#opts.botControl,
+      reloadPlugin: this.#opts.reloadPlugin,
+      setPluginEnabled: this.#opts.setPluginEnabled,
+      unloadPlugin: this.#opts.unloadPlugin,
       logs: this.#opts.logs,
       configPublication: this.#opts.configPublication,
       config: {

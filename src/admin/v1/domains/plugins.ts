@@ -4,11 +4,21 @@
  * deliberately NOT registered here).
  *
  * Real data sources, in order:
- * - Installed plugins are scanned from disk (`<rootDir>/plugins/<id>/plugin.json`,
+ * - Bundled plugins are scanned from disk (`<rootDir>/plugins/<id>/plugin.json`,
  *   honouring `mohobot.plugins.dir` from the config domain, falling back to
- *   `dist/plugins` for the compiled runtime). MohoBot plugins are bundled
- *   with the repository, so every entry is `reserved: true` with
+ *   `dist/plugins` for the compiled runtime) and are `reserved: true` with
  *   `updates_enabled: false`.
+ * - Uploaded plugins are scanned from `<dataDir>/plugins-installed/<id>/`
+ *   (where the upload-install domain lands them; `deps.dataDir` /
+ *   `deps.pluginInstallDir` override). They are `reserved: false`,
+ *   `install_source.install_method: 'upload'`, and uninstallable. A
+ *   bundled id shadows an installed copy (the loader does the same), so
+ *   the list shows the bundled entry with
+ *   `mohobot.shadowed_installed_copy: true`.
+ * - `pages`/`views` come from the real page discovery shared with the
+ *   upload domain (`pages/<view>/index.html` or `views/<view>/index.html`
+ *   inside the plugin directory, titles from manifest `pages`): `pages`
+ *   is the name list the dashboard sidebar consumes, `views` adds titles.
  * - Live state (`activated`, per-bot state/errors) comes from bot snapshots
  *   (`deps.opts.snapshots`, same shape the bots domain consumes).
  * - Registry contributions come from the extensions control facade
@@ -18,30 +28,39 @@
  *   domain (`ConfigDomainStore.getSystemConfig().mohobot.plugins`).
  *
  * Writes:
- * - Reload goes through the existing `BotControlFacade.reloadPlugin` for
- *   every bot that currently has the plugin. A plugin that is not loaded in
- *   any bot (disabled, denied, failed at boot, or no bots) cannot be
- *   reloaded through the facade: explicit 409, never fake success. The
- *   wiring layer may inject `deps.reloadPlugin(pluginId)` (e.g. fan-out to
- *   `BotRuntime.reloadPlugin`, which can load a not-yet-loaded plugin) to
- *   lift that limit.
+ * - Reload goes through the injected `deps.reloadPlugin(pluginId)` live
+ *   capability when wired (fan-out to `BotRuntime.reloadPlugin`, which
+ *   loads a not-yet-loaded plugin from either scan directory — e.g. a
+ *   fresh upload), else through `BotControlFacade.reloadPlugin` for
+ *   every bot that currently has the plugin. A disabled/denied plugin
+ *   is refused with 409 instead of being resurrected; a plugin loaded
+ *   nowhere and without the live capability is an explicit 409, never
+ *   fake success.
  * - Enable/disable persists `mohobot.plugins.deny` through the config
- *   domain (SQLite overlay + `data/config/global.local.yaml` + publication).
- *   The running PluginManager's deny list is fixed at bot start, so without
- *   an injected `deps.setPluginEnabled(pluginId, enabled)` live capability
- *   the change applies on next bot/process restart; the response says so
- *   (`restart_required: true`) and the list keeps showing the true live
- *   `activated` state. A plugin disabled in its own manifest
- *   (`"enabled": false`) cannot be enabled from here at all: 409.
+ *   domain (SQLite overlay + `data/config/global.local.yaml` + publication)
+ *   and, when `deps.setPluginEnabled(pluginId, enabled)` is wired (the
+ *   production host wires it), applies live: disable unloads, enable
+ *   loads from the bundled or installed directory. Without the live
+ *   capability the change applies on next bot/process restart; the
+ *   response says so (`restart_required: true`) and the list keeps
+ *   showing the true live `activated` state. A plugin disabled in its
+ *   own manifest (`"enabled": false`) cannot be enabled from here: 409.
  * - Plugin config is the manifest `config` object (`ctx.config`). Saving
- *   rewrites `plugins/<id>/plugin.json` atomically (other manifest fields
- *   preserved) and reloads the plugin in every bot that has it, which is
- *   exactly how the runtime picks the new config up. If every reload fails
- *   the response is 502 with `saved: true` in data: persisted, not applied.
- * - Uninstall, update, market, remote install (github/git/url), repo
- *   validation, source binding and plugin sources are castrated/degraded:
- *   bundled plugins are removed by removing them from the repository, and
- *   MohoBot has no plugin market. Market/source reads return shape-correct
+ *   rewrites the plugin's `plugin.json` atomically (bundled or installed
+ *   directory; other manifest fields preserved) and reloads the plugin,
+ *   which is exactly how the runtime picks the new config up. A disabled
+ *   plugin is saved without a reload attempt. If every reload fails the
+ *   response is 502 with `saved: true` in data: persisted, not applied.
+ * - Uninstall is real for uploaded plugins: the route is `dangerous` +
+ *   confirmation + `plugins.write` (framework chain), the live plugin
+ *   is unloaded first when `deps.unloadPlugin` is wired, then
+ *   `<dataDir>/plugins-installed/<id>/` is deleted (symlinks and paths
+ *   outside the install root are refused) and any deny-list entry is
+ *   cleaned up best-effort so a later reinstall is not silently denied.
+ *   Bundled plugins stay 409: they are removed from the repository.
+ *   Update, market, remote install (github/git/url), repo validation,
+ *   source binding and plugin sources are castrated/degraded: MohoBot
+ *   has no plugin market. Market/source reads return shape-correct
  *   empty states; writes return explicit 409.
  * - Per-plugin log level has no backend consumer: 409 degraded.
  * - Config-file items do not exist in MohoBot plugin config (no `file`
@@ -64,17 +83,28 @@ import {
   resolveConfigStore,
   type ConfigDomainStore,
 } from './config-store.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
+import { listPluginViews } from './plugin-install.js';
 
 export interface PluginsDeps {
   opts?: {
     rootDir?: string;
+    dataDir?: string;
+    pluginInstallDir?: string;
     storage?: unknown;
     snapshots?: () => BotSnapshot[];
     botControl?: BotControlFacade;
     extensions?: ExtensionsControl;
     configPublication?: unknown;
+    setPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<boolean>;
+    reloadPlugin?: (pluginId: string) => Promise<boolean>;
+    unloadPlugin?: (pluginId: string) => Promise<boolean>;
   };
   rootDir?: string;
+  /** DATA_DIR; uploaded plugins live under `<dataDir>/plugins-installed`. */
+  dataDir?: string;
+  /** Installed-plugins directory override; default `<dataDir>/plugins-installed`. */
+  pluginInstallDir?: string;
   storage?: unknown;
   snapshots?: () => BotSnapshot[];
   botControl?: BotControlFacade;
@@ -94,6 +124,12 @@ export interface PluginsDeps {
    * works through BotControlFacade for already-loaded plugins.
    */
   reloadPlugin?: (pluginId: string) => Promise<boolean>;
+  /**
+   * Optional live capability: unload a plugin in every running bot
+   * before uninstall deletes its installed directory. Without it, an
+   * activated plugin keeps running until restart (reported honestly).
+   */
+  unloadPlugin?: (pluginId: string) => Promise<boolean>;
 }
 
 type Result = { status: number; body: unknown };
@@ -153,6 +189,24 @@ function controlOf(deps: PluginsDeps): BotControlFacade | undefined {
 function extensionsOf(deps: PluginsDeps): ExtensionsControl | undefined {
   return deps.opts?.extensions ?? deps.extensions;
 }
+function reloadCapOf(deps: PluginsDeps): PluginsDeps['reloadPlugin'] {
+  return deps.reloadPlugin ?? deps.opts?.reloadPlugin;
+}
+function setEnabledCapOf(deps: PluginsDeps): PluginsDeps['setPluginEnabled'] {
+  return deps.setPluginEnabled ?? deps.opts?.setPluginEnabled;
+}
+function unloadCapOf(deps: PluginsDeps): PluginsDeps['unloadPlugin'] {
+  return deps.unloadPlugin ?? deps.opts?.unloadPlugin;
+}
+/** DATA_DIR: explicit deps win, then MOHO_DATA_DIR, then `<rootDir>/data`. */
+function dataDirOf(deps: PluginsDeps): string {
+  return resolveDataDir({ dataDir: deps.dataDir ?? deps.opts?.dataDir, rootDir: rootDirOf(deps) });
+}
+/** Where upload install lands plugins; the loader's second scan directory. */
+function installRootOf(deps: PluginsDeps): string {
+  const explicit = deps.pluginInstallDir ?? deps.opts?.pluginInstallDir;
+  return explicit ? path.resolve(explicit) : path.join(dataDirOf(deps), 'plugins-installed');
+}
 
 /** Config store when storage is wired; undefined (not a throw) otherwise. */
 function configStoreOf(deps: PluginsDeps): ConfigDomainStore | undefined {
@@ -194,9 +248,16 @@ interface DiskPlugin {
   manifest: Rec;
   manifestError?: string;
   hasManifest: boolean;
+  source: 'bundled' | 'installed';
+  /** Bundled entry hiding an installed copy with the same id. */
+  shadowedInstalled?: boolean;
 }
 
-async function scanPluginsDir(dir: string): Promise<DiskPlugin[] | undefined> {
+async function scanPluginsDir(
+  dir: string,
+  source: DiskPlugin['source'],
+  skipDot: boolean,
+): Promise<DiskPlugin[] | undefined> {
   let entries;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
@@ -204,7 +265,10 @@ async function scanPluginsDir(dir: string): Promise<DiskPlugin[] | undefined> {
     return undefined;
   }
   const out: DiskPlugin[] = [];
-  for (const entry of entries.filter((d) => d.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+  // Dot entries in the installed root are install staging dirs, never plugins.
+  for (const entry of entries
+    .filter((d) => d.isDirectory() && !(skipDot && d.name.startsWith('.')))
+    .sort((a, b) => a.name.localeCompare(b.name))) {
     const pluginDir = path.join(dir, entry.name);
     let manifest: Rec = {};
     let manifestError: string | undefined;
@@ -222,11 +286,18 @@ async function scanPluginsDir(dir: string): Promise<DiskPlugin[] | undefined> {
         manifestError = error instanceof Error ? error.message : String(error);
       }
     }
-    out.push({ id: entry.name, dir: pluginDir, manifest, manifestError, hasManifest });
+    out.push({ id: entry.name, dir: pluginDir, manifest, manifestError, hasManifest, source });
   }
   return out;
 }
 
+/**
+ * Bundled scan (first non-empty candidate, as before) merged with the
+ * installed scan. Bundled ids win: an installed copy with a bundled id
+ * only marks `shadowedInstalled` on the bundled entry, mirroring the
+ * loader. When the configured plugins dir IS the install root, the
+ * second scan is skipped so entries are not double-counted.
+ */
 async function diskPlugins(deps: PluginsDeps, global: GlobalPluginsConfig): Promise<DiskPlugin[]> {
   const root = rootDirOf(deps);
   const candidates: string[] = [];
@@ -234,13 +305,29 @@ async function diskPlugins(deps: PluginsDeps, global: GlobalPluginsConfig): Prom
   if (configured) candidates.push(path.isAbsolute(configured) ? configured : path.join(root, configured));
   candidates.push(path.join(root, 'plugins'), path.join(root, 'dist', 'plugins'));
   const seen = new Set<string>();
+  let bundled: DiskPlugin[] = [];
+  let bundledDir: string | undefined;
   for (const dir of candidates) {
     if (seen.has(dir)) continue;
     seen.add(dir);
-    const found = await scanPluginsDir(dir);
-    if (found && found.length > 0) return found;
+    const found = await scanPluginsDir(dir, 'bundled', false);
+    if (found && found.length > 0) {
+      bundled = found;
+      bundledDir = dir;
+      break;
+    }
   }
-  return [];
+  const installRoot = installRootOf(deps);
+  const installed = bundledDir && path.resolve(bundledDir) === path.resolve(installRoot)
+    ? []
+    : ((await scanPluginsDir(installRoot, 'installed', true)) ?? []);
+  const byId = new Map(bundled.map((plugin) => [plugin.id, plugin]));
+  for (const plugin of installed) {
+    const existing = byId.get(plugin.id);
+    if (existing) existing.shadowedInstalled = true;
+    else byId.set(plugin.id, plugin);
+  }
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 interface PluginView {
@@ -308,6 +395,8 @@ async function pluginViews(deps: PluginsDeps): Promise<PluginView[]> {
               ? (bots[0]?.state ?? 'unloaded')
               : 'not_loaded';
     const description = str(manifest['description']);
+    const pageInfos = onDisk ? await listPluginViews(onDisk.dir) : [];
+    const source = onDisk?.source ?? 'unknown';
     views.push({
       name: id,
       display_name: str(manifest['display_name']) || id,
@@ -318,20 +407,23 @@ async function pluginViews(deps: PluginsDeps): Promise<PluginView[]> {
       version: str(manifest['version']) || '0.0.0',
       activated,
       enabled,
-      reserved: true,
+      reserved: source !== 'installed',
       state,
       errors: bots.reduce((sum, b) => sum + b.errors, 0),
       ...(onDisk?.manifestError ? { error: onDisk.manifestError } : {}),
       priority: typeof manifest['priority'] === 'number' ? manifest['priority'] : 100,
       tags: [],
-      pages: [],
+      pages: pageInfos.map((page) => page.name),
+      views: pageInfos.map((page) => ({ name: page.name, title: page.title })),
       log_level: null,
       repo: '',
       marketplace_name: id,
       online_version: '',
       has_update: false,
       updates_enabled: false,
-      install_source: { install_method: onDisk ? 'bundled' : 'unknown' },
+      install_source: {
+        install_method: source === 'installed' ? 'upload' : source === 'bundled' ? 'bundled' : 'unknown',
+      },
       bots,
       extensions: extensionContributions(deps, id),
       mohobot: {
@@ -341,6 +433,8 @@ async function pluginViews(deps: PluginsDeps): Promise<PluginView[]> {
         plugins_globally_enabled: global.enabled,
         on_disk: Boolean(onDisk),
         has_manifest: onDisk?.hasManifest ?? false,
+        source,
+        shadowed_installed_copy: onDisk?.shadowedInstalled ?? false,
       },
     });
   }
@@ -362,9 +456,11 @@ async function listPlugins(ctx: V1Context): Promise<Result> {
   let plugins = await pluginViews(depsOf(ctx));
   const enabled = boolQuery(query['enabled']);
   if (enabled !== undefined) plugins = plugins.filter((p) => p.enabled === enabled);
-  // include_reserved is accepted but not honoured as a filter: every
-  // MohoBot plugin is bundled/reserved, so excluding reserved would always
-  // empty the installed list.
+  // Bundled plugins are reserved, uploaded ones are not; honour the
+  // AstrBot filter now that both kinds exist.
+  if (boolQuery(query['include_reserved']) === false) {
+    plugins = plugins.filter((p) => p['reserved'] !== true);
+  }
   return ok(plugins);
 }
 
@@ -386,7 +482,7 @@ async function listFailed(ctx: V1Context): Promise<Result> {
       display_name: plugin['display_name'],
       error: str(plugin['error']) || `plugin state: ${String(plugin['state'])}`,
       traceback: '',
-      reserved: true,
+      reserved: plugin['reserved'] === true,
     };
   }
   return ok(failed);
@@ -397,9 +493,10 @@ async function reloadPluginEverywhere(
   deps: PluginsDeps,
   id: string,
 ): Promise<{ reloadedBots: string[]; failures: Array<{ bot_id: string; error: string }>; unavailable?: string }> {
-  if (deps.reloadPlugin) {
+  const reloadCap = reloadCapOf(deps);
+  if (reloadCap) {
     try {
-      const done = await deps.reloadPlugin(id);
+      const done = await reloadCap(id);
       return done
         ? { reloadedBots: snapshotsOf(deps).map((b) => b.id), failures: [] }
         : { reloadedBots: [], failures: [{ bot_id: '*', error: 'reload returned false' }] };
@@ -439,6 +536,17 @@ async function reloadPlugin(ctx: V1Context, id: string): Promise<Result> {
   const deps = depsOf(ctx);
   const plugin = await findPlugin(deps, id);
   if (!plugin) return err(404, 'plugin not found');
+  if (plugin.enabled === false) {
+    const mohobot = rec(plugin['mohobot']);
+    const reason = mohobot['manifest_enabled'] === false
+      ? 'disabled in its own manifest (plugin.json "enabled": false)'
+      : mohobot['denied_by_config'] === true
+        ? 'denied by mohobot.plugins.deny; enable it first'
+        : mohobot['plugins_globally_enabled'] === false
+          ? 'plugins are globally disabled (mohobot.plugins.enabled=false)'
+          : 'not in mohobot.plugins.allow';
+    return err(409, `cannot reload plugin '${id}': ${reason}`);
+  }
   const outcome = await reloadPluginEverywhere(deps, id);
   if (outcome.unavailable) return err(409, `cannot reload plugin '${id}': ${outcome.unavailable}`);
   if (outcome.failures.length > 0) {
@@ -477,8 +585,9 @@ async function setPluginEnabled(ctx: V1Context, id: string, enabledValue: unknow
     return err(409, `plugin '${id}' is not in mohobot.plugins.allow`);
   }
 
+  const setEnabledCap = setEnabledCapOf(deps);
   const store = configStoreOf(deps);
-  if (!store && !deps.setPluginEnabled) {
+  if (!store && !setEnabledCap) {
     return err(409, 'plugin enable/disable unavailable: config store (storage) is not wired');
   }
 
@@ -506,9 +615,9 @@ async function setPluginEnabled(ctx: V1Context, id: string, enabledValue: unknow
 
   let liveApplied = false;
   let liveError: string | undefined;
-  if (deps.setPluginEnabled) {
+  if (setEnabledCap) {
     try {
-      liveApplied = await deps.setPluginEnabled(id, enabledValue);
+      liveApplied = await setEnabledCap(id, enabledValue);
       if (!liveApplied) liveError = 'live enable/disable returned false';
     } catch (error) {
       liveError = error instanceof Error ? error.message : String(error);
@@ -618,7 +727,13 @@ async function updatePluginConfig(ctx: V1Context, id: string, configValue: unkno
     return err(502, `failed to write plugin.json: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  const outcome = await reloadPluginEverywhere(deps, id);
+  // A disabled/denied plugin must not be resurrected by a config save;
+  // the new config applies when it is next enabled/loaded.
+  const view = await findPlugin(deps, id);
+  const reloadSkipped = view?.enabled === false;
+  const outcome = reloadSkipped
+    ? { reloadedBots: [] as string[], failures: [] as Array<{ bot_id: string; error: string }> }
+    : await reloadPluginEverywhere(deps, id);
   const applied = outcome.reloadedBots.length > 0 && outcome.failures.length === 0;
   const data = {
     plugin_id: id,
@@ -628,6 +743,7 @@ async function updatePluginConfig(ctx: V1Context, id: string, configValue: unkno
     reloaded_bots: outcome.reloadedBots,
     failures: outcome.failures,
     restart_required: !applied,
+    ...(reloadSkipped ? { reload_skipped: 'plugin_disabled' } : {}),
   };
   if (outcome.failures.length > 0 && outcome.reloadedBots.length === 0) {
     return err(502, `plugin config saved to plugin.json but reload failed: ${outcome.failures.map((f) => `${f.bot_id} (${f.error})`).join(', ')}`, data);
@@ -669,12 +785,103 @@ const MARKET_DISABLED =
 const BUNDLED =
   'MohoBot plugins are bundled with the repository (reserved); remove or update them in the repo and restart';
 
+/**
+ * Uninstall an uploaded plugin: unload live (when wired), then delete
+ * `<dataDir>/plugins-installed/<id>/`. The routes are dangerous +
+ * confirmation + plugins.write, so the framework has already bound a
+ * confirmation nonce to this exact request before we run. Bundled
+ * plugins (including one shadowing an installed copy) stay 409.
+ */
 async function uninstallPlugin(ctx: V1Context, id: string): Promise<Result> {
   const invalid = pluginIdOrError(id);
   if (invalid) return invalid;
-  const plugin = await findPlugin(depsOf(ctx), id);
+  const deps = depsOf(ctx);
+  const plugin = await findPlugin(deps, id);
   if (!plugin) return err(404, 'plugin not found');
-  return err(409, `cannot uninstall plugin '${id}': ${BUNDLED}`);
+  const onDisk = await diskPluginFor(deps, id);
+  if (!onDisk) {
+    return err(409, `cannot uninstall plugin '${id}': it has no on-disk plugin directory (live state only)`);
+  }
+  if (onDisk.source === 'bundled') {
+    return err(
+      409,
+      onDisk.shadowedInstalled
+        ? `cannot uninstall plugin '${id}': a bundled plugin with this id wins over the installed copy in ` +
+            'plugins-installed, so deleting the installed copy would not uninstall the visible plugin; ' +
+            'remove the shadowed copy manually if that is really intended'
+        : `cannot uninstall plugin '${id}': ${BUNDLED}`,
+    );
+  }
+  const installRoot = installRootOf(deps);
+  if (path.dirname(path.resolve(onDisk.dir)) !== path.resolve(installRoot)) {
+    return err(409, `cannot uninstall plugin '${id}': installed directory is outside the install root`);
+  }
+  let stat;
+  try {
+    stat = await fs.lstat(onDisk.dir);
+  } catch {
+    return err(404, 'plugin not found');
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    return err(409, `cannot uninstall plugin '${id}': installed path is not a real directory; refusing to delete`);
+  }
+
+  let liveUnloaded = false;
+  let liveError: string | undefined;
+  const unloadCap = unloadCapOf(deps);
+  if (plugin.activated && unloadCap) {
+    try {
+      liveUnloaded = (await unloadCap(id)) !== false;
+    } catch (error) {
+      liveError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  try {
+    await fs.rm(onDisk.dir, { recursive: true, force: true });
+  } catch (error) {
+    return err(
+      502,
+      `failed to delete installed plugin directory: ${error instanceof Error ? error.message : String(error)}`,
+      { plugin_id: id, live_unloaded: liveUnloaded },
+    );
+  }
+
+  // Best-effort deny cleanup: a reinstall of the same id must not be
+  // silently denied by a leftover entry. Failure here does not undo
+  // the uninstall, which has already happened.
+  let denyRemoved = false;
+  const store = configStoreOf(deps);
+  if (store) {
+    try {
+      const global = await globalPluginsConfig(deps);
+      if (global.deny.includes(id)) {
+        await store.updateSystemConfig(
+          { mohobot: { plugins: { deny: global.deny.filter((x) => x !== id) } } },
+          (ctx as { principal?: unknown }).principal,
+        );
+        denyRemoved = true;
+      }
+    } catch {
+      // best effort only
+    }
+  }
+
+  const restartRequired = plugin.activated && !liveUnloaded;
+  return ok(
+    {
+      plugin_id: id,
+      name: id,
+      uninstalled: true,
+      live_unloaded: liveUnloaded,
+      deny_removed: denyRemoved,
+      restart_required: restartRequired,
+      ...(liveError ? { live_error: liveError } : {}),
+    },
+    restartRequired
+      ? `plugin '${id}' uninstalled (installed directory deleted); it is still loaded in a running bot, ` +
+          'restart the bot/process to fully unload it'
+      : `plugin '${id}' uninstalled`,
+  );
 }
 
 async function degradedWrite(ctx: V1Context, id: string | undefined, message: string): Promise<Result> {
@@ -701,7 +908,7 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => getPlugin(ctx, str(queryOf(ctx)['plugin_id'])),
   }),
   defineRoute({
-    method: 'DELETE', path: '/api/v1/plugins/by-id', action: 'v1.plugins.uninstall', ...writeDangerous, status: 'degraded',
+    method: 'DELETE', path: '/api/v1/plugins/by-id', action: 'v1.plugins.uninstall', ...writeDangerous, status: 'real',
     handler: (ctx: V1Context) => uninstallPlugin(ctx, str(queryOf(ctx)['plugin_id'])),
   }),
   defineRoute({
@@ -750,7 +957,7 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => reloadPlugin(ctx, str(bodyOf(ctx)['plugin_id'])),
   }),
   defineRoute({
-    method: 'PATCH', path: '/api/v1/plugins/enabled', action: 'v1.plugins.set-enabled', ...writeImpact, status: 'degraded',
+    method: 'PATCH', path: '/api/v1/plugins/enabled', action: 'v1.plugins.set-enabled', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => setPluginEnabled(ctx, str(bodyOf(ctx)['plugin_id']), bodyOf(ctx)['enabled']),
   }),
   // Literal segments above must win over {plugin_id} in the framework router.
@@ -759,11 +966,11 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => listFailed(ctx),
   }),
   defineRoute({
-    method: 'DELETE', path: '/api/v1/plugins/failed/{plugin_id}', action: 'v1.plugins.failed.uninstall', ...writeDangerous, status: 'degraded',
+    method: 'DELETE', path: '/api/v1/plugins/failed/{plugin_id}', action: 'v1.plugins.failed.uninstall', ...writeDangerous, status: 'real',
     handler: (ctx: V1Context) => uninstallPlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/plugins/failed/{plugin_id}/reload', action: 'v1.plugins.failed.reload', ...writeImpact, status: 'degraded',
+    method: 'POST', path: '/api/v1/plugins/failed/{plugin_id}/reload', action: 'v1.plugins.failed.reload', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => reloadPlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
   defineRoute({
@@ -803,7 +1010,7 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => getPlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
   defineRoute({
-    method: 'DELETE', path: '/api/v1/plugins/{plugin_id}', action: 'v1.plugins.uninstall-by-path', ...writeDangerous, status: 'degraded',
+    method: 'DELETE', path: '/api/v1/plugins/{plugin_id}', action: 'v1.plugins.uninstall-by-path', ...writeDangerous, status: 'real',
     handler: (ctx: V1Context) => uninstallPlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
   defineRoute({
@@ -862,7 +1069,7 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => degradedWrite(ctx, str(paramsOf(ctx)['plugin_id']), MARKET_DISABLED),
   }),
   defineRoute({
-    method: 'PATCH', path: '/api/v1/plugins/{plugin_id}/enabled', action: 'v1.plugins.set-enabled-by-path', ...writeImpact, status: 'degraded',
+    method: 'PATCH', path: '/api/v1/plugins/{plugin_id}/enabled', action: 'v1.plugins.set-enabled-by-path', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => setPluginEnabled(ctx, str(paramsOf(ctx)['plugin_id']), bodyOf(ctx)['enabled']),
   }),
   defineRoute({

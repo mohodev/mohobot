@@ -34,12 +34,35 @@ function makeMessage(content: string): MohoMessage {
 }
 
 async function writePlugin(id: string, source: string, manifest?: Record<string, unknown>): Promise<void> {
-  const pdir = path.join(dir, id);
+  await writePluginAt(dir, id, source, manifest);
+}
+
+async function writePluginAt(
+  base: string,
+  id: string,
+  source: string,
+  manifest?: Record<string, unknown>,
+): Promise<string> {
+  const pdir = path.join(base, id);
   await fs.mkdir(pdir, { recursive: true });
   await fs.writeFile(path.join(pdir, 'index.ts'), source, 'utf8');
   if (manifest) {
     await fs.writeFile(path.join(pdir, 'plugin.json'), JSON.stringify(manifest), 'utf8');
   }
+  return pdir;
+}
+
+/** Logger that records warn/error calls (child returns itself). */
+function recordingLogger() {
+  const calls: Array<{ level: string; obj: unknown; msg?: string }> = [];
+  const logger: Record<string, unknown> = { calls };
+  for (const level of ['trace', 'debug', 'info', 'warn', 'error', 'fatal']) {
+    logger[level] = (obj: unknown, msg?: string) => void calls.push({ level, obj, msg });
+  }
+  logger.child = () => logger;
+  return logger as never as import('../core/logger.js').Logger & {
+    calls: Array<{ level: string; obj: unknown; msg?: string }>;
+  };
 }
 
 function makeBotConfig(): ResolvedBotConfig {
@@ -427,4 +450,166 @@ describe('PluginManager', () => {
     expect(pm.isTriggerContent('')).toBe(false);
     expect(pm.isTriggerContent('占卜', ['trig'])).toBe(false);
   });
+
 });
+
+describe('PluginManager installed directory (second scan root)', () => {
+  let installedDir: string;
+  beforeEach(async () => {
+    installedDir = await fs.mkdtemp(path.join(os.tmpdir(), 'moho-plugins-installed-'));
+  });
+  afterEach(async () => {
+    await fs.rm(installedDir, { recursive: true, force: true });
+  });
+
+  it('loads uploaded plugins from installedDir alongside bundled ones', async () => {
+    await writePlugin('bundled-one', `export default { name: 'bundled-one' };`, {
+      name: 'bundled-one', version: '1.0.0',
+    });
+    await writePluginAt(
+      installedDir,
+      'uploaded-one',
+      `export default {
+         name: 'uploaded-one',
+         onLoad(ctx) { ctx.registerCommand({ name: 'up', execute: () => 'uploaded' }); },
+       };`,
+      { name: 'uploaded-one', version: '2.0.0', pages: [{ name: 'demo', title: 'Demo' }, 'plain'] },
+    );
+    const pm = makeManager({ installedDir });
+    await pm.loadAll();
+
+    const byId = new Map(pm.list().map((p) => [p.id, p]));
+    expect(byId.get('bundled-one')).toMatchObject({ state: 'loaded', source: 'bundled' });
+    expect(byId.get('uploaded-one')).toMatchObject({ state: 'loaded', source: 'installed' });
+    expect(byId.get('uploaded-one')?.dir).toBe(path.join(installedDir, 'uploaded-one'));
+    expect(byId.get('uploaded-one')?.manifest.pages).toEqual([
+      { name: 'demo', title: 'Demo' },
+      { name: 'plain' },
+    ]);
+    expect([...pm.commands().keys()]).toContain('up');
+  });
+
+  it('bundled id wins over an installed copy, with a warning', async () => {
+    await writePlugin('same', `export default { name: 'same', onMessage() { return { reply: 'bundled' }; } };`, {
+      name: 'same', version: '1.0.0',
+    });
+    await writePluginAt(
+      installedDir,
+      'same',
+      `export default { name: 'same', onMessage() { return { reply: 'installed' }; } };`,
+      { name: 'same', version: '9.9.9' },
+    );
+    const logger = recordingLogger();
+    const pm = makeManager({ installedDir, logger });
+    await pm.loadAll();
+
+    expect(pm.list()).toHaveLength(1);
+    expect(pm.list()[0]).toMatchObject({ source: 'bundled' });
+    expect(pm.list()[0]?.manifest.version).toBe('1.0.0');
+    expect((await pm.runMessageHooks(makeMessage('x'))).reply).toBe('bundled');
+    expect(logger.calls.some((c) => c.level === 'warn' && String(c.msg).includes('shadowed'))).toBe(true);
+
+    // Single load/reload resolves the same way.
+    expect(await pm.load('same')).toBe(true);
+    expect(pm.list()[0]?.manifest.version).toBe('1.0.0');
+  });
+
+  it('a denied bundled plugin still shadows its installed copy', async () => {
+    await writePlugin('guarded', `export default { name: 'guarded' };`, { name: 'guarded', version: '1.0.0' });
+    await writePluginAt(installedDir, 'guarded', `export default { name: 'guarded' };`, {
+      name: 'guarded', version: '9.9.9',
+    });
+    const pm = makeManager({ installedDir, deny: ['guarded'] });
+    await pm.loadAll();
+    // Neither copy loads: an upload must not resurrect a denied plugin.
+    expect(pm.list()).toHaveLength(0);
+  });
+
+  it('deny and allow lists apply to installed plugins too', async () => {
+    await writePluginAt(installedDir, 'yes-up', `export default { name: 'yes-up' };`);
+    await writePluginAt(installedDir, 'no-up', `export default { name: 'no-up' };`);
+
+    const denied = makeManager({ installedDir, deny: ['no-up'] });
+    await denied.loadAll();
+    expect(denied.list().map((p) => p.id)).toEqual(['yes-up']);
+
+    const allowed = makeManager({ installedDir, allow: ['no-up'] });
+    await allowed.loadAll();
+    expect(allowed.list().map((p) => p.id)).toEqual(['no-up']);
+  });
+
+  it('skips dot-prefixed staging directories in the installed root', async () => {
+    await writePluginAt(installedDir, '.staging-demo-abc123', `export default { name: 'staging' };`, {
+      name: 'staging', version: '1.0.0',
+    });
+    await writePluginAt(installedDir, 'real-up', `export default { name: 'real-up' };`);
+    const pm = makeManager({ installedDir });
+    await pm.loadAll();
+    expect(pm.list().map((p) => p.id)).toEqual(['real-up']);
+  });
+
+  it('loads installed plugins even when the bundled directory is missing', async () => {
+    await writePluginAt(installedDir, 'only-up', `export default { name: 'only-up' };`);
+    const pm = makeManager({ dir: path.join(dir, 'does-not-exist'), installedDir });
+    await pm.loadAll();
+    expect(pm.list().map((p) => p.id)).toEqual(['only-up']);
+    expect(pm.list()[0]?.source).toBe('installed');
+  });
+
+  it('single load() resolves an installed-only plugin (reload after upload)', async () => {
+    await writePluginAt(installedDir, 'fresh-up', `export default { name: 'fresh-up' };`, {
+      name: 'fresh-up', version: '1.0.0',
+    });
+    const pm = makeManager({ installedDir });
+    expect(await pm.load('fresh-up')).toBe(true);
+    expect(pm.list()[0]).toMatchObject({ id: 'fresh-up', source: 'installed', state: 'loaded' });
+  });
+
+  it('compiled runtime rejects a .ts-only entry with an explicit reason', async () => {
+    await writePluginAt(installedDir, 'ts-only', `export default { name: 'ts-only' };`, {
+      name: 'ts-only', version: '1.0.0', main: 'index.ts',
+    });
+    const logger = recordingLogger();
+    const pm = makeManager({ installedDir, compiled: true, logger });
+    expect(await pm.load('ts-only')).toBe(false);
+    expect(pm.list()).toHaveLength(0);
+    const failure = logger.calls.find((c) => c.level === 'error' && String(c.msg).includes('load failed'));
+    expect(JSON.stringify(failure?.obj)).toContain('compiled sibling');
+    expect(JSON.stringify(failure?.obj)).toContain('index.js');
+  });
+
+  it('compiled runtime loads the .js sibling of a .ts entry', async () => {
+    const pdir = await writePluginAt(
+      installedDir,
+      'with-js',
+      `throw new Error('source must not run in compiled mode');`,
+      { name: 'with-js', version: '1.0.0', main: 'index.ts' },
+    );
+    await fs.writeFile(
+      path.join(pdir, 'index.js'),
+      `export default { name: 'with-js', onMessage() { return { reply: 'compiled' }; } };`,
+      'utf8',
+    );
+    const pm = makeManager({ installedDir, compiled: true });
+    expect(await pm.load('with-js')).toBe(true);
+    expect((await pm.runMessageHooks(makeMessage('x'))).reply).toBe('compiled');
+  });
+
+  it('setDenied drives live disable/enable of an installed plugin', async () => {
+    await writePluginAt(installedDir, 'toggle-up', `export default { name: 'toggle-up' };`);
+    const pm = makeManager({ installedDir });
+    await pm.loadAll();
+    expect(pm.list()).toHaveLength(1);
+
+    pm.setDenied('toggle-up', true);
+    await pm.unload('toggle-up');
+    expect(await pm.load('toggle-up')).toBe(false);
+    expect(pm.list()).toHaveLength(0);
+    expect(pm.isDenied('toggle-up')).toBe(true);
+
+    pm.setDenied('toggle-up', false);
+    expect(await pm.load('toggle-up')).toBe(true);
+    expect(pm.list()[0]?.source).toBe('installed');
+  });
+});
+
