@@ -2,7 +2,7 @@
 
 阶段 1.5 第一刀（pkg/datadir-inventory）盘点 + 第二刀（pkg/datadir2）config 迁移 + 第三刀（pkg/datadir3）运行时状态目录。本文是全仓路径盘点清单 + seed-on-first-boot 设计与迁移进度（第二、三刀均已合并）。
 
-> **当前状态警告**：`MOHO_DATA_DIR` 现在可以把 v1 files/chat/api-keys、主 SQLite、setup 写入、seed 模板、**config loader 全部读路径（config/、.env*、config.json、provider(.local).yaml、systemPromptFile）、hot-reload 监听、providers/config-store 写路径、update/preflight 的 DB 判定与备份、characters catalog** 搬到外部卷，seed 的 config 会被 loader 真正读到。但 world/device、emotion、model-catalog 等仍读写 `<APP_ROOT>/data`（§6 待迁清单）。因此**还不能**把 APP_ROOT 设为只读、也不能指望「只挂 /data 卷」就完整持久化；那要等 §6 全部落地。
+> **当前状态警告**：`MOHO_DATA_DIR` 现在可以把 v1 files/chat/api-keys、主 SQLite、setup 写入、seed 模板、**config loader 全部读路径（config/、.env*、config.json、provider(.local).yaml、systemPromptFile）、hot-reload 监听、providers/config-store 写路径、update/preflight 的 DB 判定与备份、characters catalog** 搬到外部卷，seed 的 config 会被 loader 真正读到。world/device/emotion/model-catalog 等运行时状态第三刀已迁（§6 剩余：种子模板化、operator 工具语义、storage.path 分叉）。因此**还不能**把 APP_ROOT 设为只读、也不能指望「只挂 /data 卷」就完整持久化；那要等 §6 全部落地。
 
 ## 1. 定义
 
