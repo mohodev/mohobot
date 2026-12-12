@@ -43,9 +43,9 @@ npm start            # node app.js，加载 dist/
    `package-lock.json` 钉版本），`better-sqlite3` 在镜像内从源码编译，
    不下载预编译包。
 3. `runtime`：`node:22-bookworm-slim` + `ca-certificates` + `gosu`，只带
-   `dist/`、`webui/`、生产 `node_modules` 与两份 `data/` 种子模板
-   （`data/` 是应用原生 seed 的模板源，`data-seed/` 是入口脚本首跑全量
-   seed 的来源；各约 228K，故意双份，原因见 Dockerfile 注释）。
+   `dist/`、`webui/`、生产 `node_modules` 与一份 `data-seed/` 种子模板
+   （约 228K；`MOHO_SEED_DIR=/app/data-seed` 使其同时是应用原生 seed 与
+   入口脚本首跑全量 seed 的来源，镜像内不再有 `/app/data`）。
 
 ```bash
 docker build -t mohobot .
@@ -68,9 +68,12 @@ docker run -d --name mohobot \
   与平台的 `HOME=/data` 也留在状态树之外，备份就是备份这一个目录。只需挂
   一个 `/data` 卷即可持久化全部状态。
 - 首跑：入口脚本在数据目录为空时把 `data-seed/` 全量 seed 进去（含人格
-  prompt 库）；之后每次启动应用原生 `seedDataDir` 只 fill-missing 补
-  allowlist 模板，永不覆盖用户文件，升级新增模板自动补齐、改动过的模板
-  不自动合并（按 `<DATA_DIR>/.moho-seed.json` 的版本标记手动比对）。
+  prompt 库）；之后每次启动应用原生 `seedDataDir` 从同一 `MOHO_SEED_DIR`
+  只 fill-missing 补 allowlist 模板（seed v2 起含人格库与来源记录），
+  永不覆盖用户文件，升级新增模板自动补齐、改动过的模板不自动合并
+  （按 `<DATA_DIR>/.moho-seed.json` 的版本标记手动比对）。种子
+  `config/bots/main.yaml` 不含部署 Discord ID 且 admin 默认关，真实 ID
+  写卷上 `config/bots/main.local.yaml` 后再启用（见 docs/DATA_DIR.md §7）。
 - 旧部署兼容（不丢状态）：`/app/data` 是旧入口脚本留下的软链、或有用户状态
   的真实目录（卷直接挂在 `/app/data`、旧只读根回退）时，若解析出的数据目录
   仍为空，入口脚本会采用旧位置并打警告；两边都有状态时用解析目录、旧目录
@@ -262,9 +265,8 @@ Dockerfile + 环境变量 + §3.1 端点，不靠该文件。注意 `.maritime/`
   键名与形状、port/health 声明方式）；micro-VM init 是否 honoured
   `ENTRYPOINT`（见 §3 表格）；`/data` 卷的初始属主（影响降权 chown 是否
   需要、以及平台若强制非 root uid 时卷是否可写）。
-- **应用侧缺口**（不在本包范围）：原生 seed 模板源硬编码
-  `<APP_ROOT>/data`（无 `MOHO_SEED_DIR`），故镜像双份种子；operator 工具
-  的 `data/config/` 前缀语义、种子模板化（`config/bots/main.yaml` 部署
-  专属 ID、人格 prompt 库是否进 seed manifest）见 `docs/DATA_DIR.md` §6。
+- **应用侧缺口**（不在本包范围）：operator 工具的 `data/config/` 前缀
+  语义（已评估未改，安全边界单独评审）见 `docs/DATA_DIR.md` §6；
+  `MOHO_SEED_DIR` 单份种子与种子模板化已落地（同文件 §7）。
   APP_ROOT 只读冒烟（`--read-only` + 只挂 `/data`）亦待实测：残余
   `<root>/data` 写路径在只读根下会失败，需逐个确认是可接受降级还是漏迁。

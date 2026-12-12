@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildInternalGuildPlan, type GuildInventory } from './guild-admin.js';
 
 const inventory: GuildInventory = {
-  guildId: '1535564960929681418', name: 'ForVOCTI', ownerId: '1352719954222383115', communityEnabled: false,
+  guildId: 'guild-1', name: 'Example Guild', ownerId: 'owner-1', communityEnabled: false,
   channels: [
     { id: 'cat-text', name: '文字区', kind: 'category', position: 0 },
     { id: 'general', name: '常规', kind: 'text', parentId: 'cat-text', position: 1 },

@@ -2,11 +2,12 @@
 # Simulation tests for scripts/docker-entrypoint.sh -- no Docker needed.
 #
 # Each scenario builds a fake image layout in a temp dir (APP_ROOT with
-# data/ seed templates + data-seed/, a fake volume, a fake /etc/hosts)
-# and runs the entrypoint with a probe command that prints the resolved
-# environment. Covers the three required scenarios -- first-boot seed,
-# legacy symlink migration, pre-existing data -- plus the conflict,
-# legacy opt-out, stateful /app/data and TMPDIR-fallback edges.
+# the single data-seed/ seed copy and NO /app/data, a fake volume, a
+# fake /etc/hosts) and runs the entrypoint with a probe command that
+# prints the resolved environment. Covers the three required scenarios
+# -- first-boot seed, legacy symlink migration, pre-existing data --
+# plus the conflict, legacy opt-out, stateful /app/data, old-layout
+# (data/-only) seed fallback, explicit MOHO_SEED_DIR and TMPDIR edges.
 #
 # Run: bash scripts/docker-entrypoint.test.sh
 set -u
@@ -27,8 +28,7 @@ make_layout() {
   ROOT="$1"
   APP="$ROOT/app"
   VOL="$ROOT/data"
-  mkdir -p "$APP/data/config" "$APP/data-seed/config" "$VOL"
-  echo "seed-global" > "$APP/data/config/global.yaml"
+  mkdir -p "$APP/data-seed/config" "$VOL"
   echo "seed-global" > "$APP/data-seed/config/global.yaml"
   echo "seed-persona" > "$APP/data-seed/prompts.txt"
   echo "127.0.0.1 localhost" > "$ROOT/hosts"
@@ -42,7 +42,7 @@ run_entrypoint() {
     MOHO_RUN_AS_USER=root \
     TMPDIR="$VOL/tmp" \
     "$@" \
-    sh "$ENTRYPOINT" sh -c 'printf "DATA_DIR=%s\nADMIN_HOST=%s\nADMIN_PORT=%s\nTMPDIR=%s\n" "$MOHO_DATA_DIR" "${MOHO_ADMIN_HOST:-}" "${MOHO_ADMIN_PORT:-}" "$TMPDIR"' \
+    sh "$ENTRYPOINT" sh -c 'printf "DATA_DIR=%s\nSEED_DIR=%s\nADMIN_HOST=%s\nADMIN_PORT=%s\nTMPDIR=%s\n" "$MOHO_DATA_DIR" "${MOHO_SEED_DIR:-}" "${MOHO_ADMIN_HOST:-}" "${MOHO_ADMIN_PORT:-}" "$TMPDIR"' \
     2>"$ROOT/stderr")"
   STATUS=$?
   ERR="$(cat "$ROOT/stderr")"
@@ -61,6 +61,8 @@ check "s1 data dir resolved" test "$(probe DATA_DIR)" = "$VOL/mohobot-data"
 check "s1 seeded config" test "$(cat "$VOL/mohobot-data/config/global.yaml")" = "seed-global"
 check "s1 seeded full seed tree (persona file)" test -f "$VOL/mohobot-data/prompts.txt"
 check "s1 no symlink created at /app/data" test ! -L "$APP/data"
+check "s1 /app/data not recreated (single seed copy)" test ! -e "$APP/data"
+check "s1 MOHO_SEED_DIR exported for the app" test "$(probe SEED_DIR)" = "$APP/data-seed"
 check "s1 PORT mapped to admin host/port" test "$(probe ADMIN_HOST):$(probe ADMIN_PORT)" = "0.0.0.0:18789"
 check "s1 non-loopback without token warns" grep -q "without MOHO_ADMIN_TOKEN" <<<"$ERR"
 
@@ -104,6 +106,7 @@ check "s4 legacy left untouched" test -f "$VOL/legacy/mohobot.db"
 
 # --- Scenario 5: stateful real /app/data (volume mounted there) ---------
 make_layout "$WORK/s5"
+mkdir -p "$APP/data"
 echo "secret" > "$APP/data/.env.local"
 run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data"
 check "s5 stateful /app/data adopted" test "$(probe DATA_DIR)" = "$APP/data"
@@ -113,6 +116,7 @@ check "s5 state preserved" test "$(cat "$APP/data/.env.local")" = "secret"
 make_layout "$WORK/s6"
 run_entrypoint MOHO_DATA_LINK=0
 check "s6 MOHO_DATA_LINK=0 keeps in-tree data" test "$(probe DATA_DIR)" = "$APP/data"
+check "s6 in-tree data seeded from data-seed (no /app/data in image)" test "$(cat "$APP/data/config/global.yaml")" = "seed-global"
 
 make_layout "$WORK/s6b"
 run_entrypoint MOHO_PERSIST_DATA_DIR="$VOL/old-override"
@@ -130,6 +134,24 @@ STATUS=$?
 check "s7 exit 0" test "$STATUS" -eq 0
 check "s7 TMPDIR fell back to /tmp" test "$(probe TMPDIR)" = "/tmp"
 check "s7 localhost added to hosts" grep -q "^127.0.0.1 localhost" "$ROOT/hosts"
+
+# --- Scenario 8: old image layout (templates only in /app/data) ---------
+make_layout "$WORK/s8"
+mkdir -p "$APP/data/config"
+echo "old-global" > "$APP/data/config/global.yaml"
+rm -rf "$APP/data-seed"
+run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data"
+check "s8 exit 0" test "$STATUS" -eq 0
+check "s8 seed source falls back to /app/data" test "$(probe SEED_DIR)" = "$APP/data"
+check "s8 seeded from old-layout /app/data" test "$(cat "$VOL/mohobot-data/config/global.yaml")" = "old-global"
+
+# --- Scenario 9: explicit MOHO_SEED_DIR wins over data-seed/ ------------
+make_layout "$WORK/s9"
+mkdir -p "$ROOT/custom-seed/config"
+echo "custom-global" > "$ROOT/custom-seed/config/global.yaml"
+run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data" MOHO_SEED_DIR="$ROOT/custom-seed"
+check "s9 explicit MOHO_SEED_DIR exported" test "$(probe SEED_DIR)" = "$ROOT/custom-seed"
+check "s9 seeded from explicit seed dir" test "$(cat "$VOL/mohobot-data/config/global.yaml")" = "custom-global"
 
 echo
 echo "docker-entrypoint.test.sh: $PASS passed, $FAIL failed"
