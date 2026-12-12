@@ -226,7 +226,11 @@ export class AdminServer {
 
   async start(): Promise<void> {
     if (this.#server) return;
-    if (!loopbackHost(this.#opts.host)) throw new Error('admin server must bind to a loopback host; use an HTTPS reverse proxy for remote access');
+    // Non-loopback binding stays refused by default; container/Maritime
+    // deployments that must listen on 0.0.0.0/PORT opt in explicitly via
+    // MOHO_ADMIN_ALLOW_NON_LOOPBACK=1 (see docs/DEPLOY.md).
+    if (!loopbackHost(this.#opts.host) && process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK !== '1') throw new Error('admin server must bind to a loopback host; use an HTTPS reverse proxy for remote access, or set MOHO_ADMIN_ALLOW_NON_LOOPBACK=1 for container deployments');
+    if (!loopbackHost(this.#opts.host)) this.#opts.logger.warn({ host: this.#opts.host, port: this.#opts.port }, 'admin WebUI binding non-loopback host (MOHO_ADMIN_ALLOW_NON_LOOPBACK=1); keep the deployment private or behind an HTTPS reverse proxy');
     this.#server = http.createServer((req, res) => void this.#handle(req, res));
     await new Promise<void>((resolve, reject) => {
       this.#server!.once('error', reject);
