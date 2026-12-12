@@ -100,23 +100,24 @@ CI：`.github/workflows/ci.yml`，push/PR 触发，Node 22 + `npm ci`，
 scan-secrets + vitest 全量）、dashboard（typecheck + test）、
 contracts（三个 gen `--check` + acceptance 爬虫）。
 
-2026-12-13 基线（`f811940`）实测：`dashboard:test` 180/180；三个 gen
-`--check` 全绿（barrel/degraded/openapi up to date，注册表 421 条 =
-real 390 / degraded 30 / unsupported 1、棘轮 31、degraded-all 0、
-SDK 334 差集零、extra 87（moho 域 74 + 别名 13），parity 现状与
-degraded 31 条逐条归类见 `docs/ASTRBOT_PARITY.md`）。
-已知红一项（收口中，不要为变绿改断言）：
+2026-12-13 最终基线（`b7b5108`）实测：三个 gen `--check` 全绿
+（barrel/degraded/openapi up to date，注册表 421 条 =
+real 415 / degraded 6 / unsupported 0、棘轮 6（历史 322→6）、
+degraded-all 0、SDK 334 差集零、extra 87（moho 域 74 + 别名 13），
+parity 现状与剩余 degraded 6 条逐条归类见 `docs/ASTRBOT_PARITY.md`）。
 
-- acceptance 爬虫：本基线爬 421 路由 passed=211 / acceptable=200 /
-  **failedRoutes=10，退出码 1**（fixtures 21/21）。392 路由基线曾
-  PASS（210/182/0）；10 条失败为 ws 101 分类误判×2、moho memory
-  集合读缺 botId×5、爬虫宿主 facade 未注入 409×3，待协调者改
-  爬虫分类/fixture 或注入 facade。CI contracts job 会因此红。
-- 后端 vitest 全量：392 路由基线 217 文件 / 1858 用例全绿；
-  421 基线未在 docs-refresh2 包复跑。
+- acceptance 爬虫：本基线爬 421 路由 **PASS**，passed=209 /
+  acceptable=212 / **failedRoutes=0**（real 415 条中 success 205 /
+  acceptable 210，fixtures 22/22，WS 101×3：chat / unified-chat /
+  live-chat 真握手验证）。
+- 后端 vitest 全量与 `dashboard:test` 未在本包（docs-final2）复跑；
+  历史数字（392 路由基线 vitest 217 文件 / 1858 用例全绿、
+  `f811940` 基线 `dashboard:test` 180/180）不代表最终基线实测。
 - 未验证/待决策：docker build 未实测、Maritime 平台待确认、
-  t2i PNG 光栅化、AstrBot 参考版本未 pin、人格 prompt 许可、
-  真实外部服务未实测、push 待用户指令（见 ASTRBOT_PARITY）。
+  t2i PNG 光栅化决策、AstrBot 参考版本未 pin、人格 prompt 许可、
+  真实外部服务未实测（Discord/TTS/STT/embedding/decision/
+  ModelScope/镜像站/插件远程安装/git clone）、bridge multipart
+  上传 confirmation 限制、push 待用户指令（见 ASTRBOT_PARITY）。
 
 不要为变绿改断言或删检查。
 

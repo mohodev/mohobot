@@ -1,6 +1,6 @@
 # Admin API module boundaries
 
-核对日期：2026-12-13（v1 注册表部分见文末，基线 `f811940`）。
+核对日期：2026-12-13（v1 注册表部分见文末，最终基线 `b7b5108`）。
 
 ## Request pipeline
 
@@ -47,27 +47,33 @@
 
 ## /api/v1 注册表架构（AstrBot 适配层）
 
-核对日期：2026-12-13（docs-refresh2 终刷，基线 `f811940`）。parity
-域清单与剩余 degraded 31 条逐条归类见
+核对日期：2026-12-13（docs-final2 终刷，最终基线 `b7b5108`）。parity
+域清单与剩余 degraded 6 条逐条归类见
 [`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md)。全域接线已落地：注册表
-421 条（real 390 / degraded 30 / unsupported 1），SDK 334 操作差集零、
+421 条（real 415 / degraded 6 / unsupported 0），SDK 334 操作差集零、
 extra 87（moho 域 74 + 其余别名 13），OpenAPI v1 段 421 操作
-（全 spec 538 操作 / 433 路径），棘轮 31、degraded-all 兜底 0
-（均为该基线实测：gen 脚本静态提取 + 三个 `--check` + v1-contract
-pin + acceptance 爬虫复跑，爬虫 10 条真失败见 ASTRBOT_PARITY 验收节）。
-legacy 形状兜底 `src/admin/astrbot-v1.ts` 已删除；旧 `/api` 迁移的
-v1 侧完成（moho 域 74 条全 real），旧后端路由一条未删。
-新能力一句话：skills 本地包真实现（Neo 面 degraded）、trace 摘要
-历史、webhooks HMAC 回调、chat WS（chat/ws + unified-chat/ws 真
-WebSocket，live-chat 仍 degraded）、TTS（chat/tts）、embedding
-（knowledge chunk 向量索引+混合检索、维度真测）、decision
-（opt-in message planner，probe 真探活）、ModelScope MCP sync、
-im/messages Discord 真投递、ghproxy/pypi 真测速（只测量）、
-commands/tools PATCH 真生效、plugins 市场空集 + github/url/上传
-安装 real + log-level 真生效、files 字节配额；provider 类型
+（全 spec 538 操作 / 433 路径），棘轮 6、degraded-all 兜底 0
+（均为该基线实测：gen 脚本静态提取 + 三个 `--check` 全绿 +
+acceptance 爬虫 PASS，failedRoutes=0，见 ASTRBOT_PARITY 验收节）。
+legacy 形状兜底 `src/admin/astrbot-v1.ts` 已删除、legacy 域已清空
+（`domains/legacy.ts` 注册 0 条）；旧 `/api` 迁移的 v1 侧完成
+（moho 域 74 条全 real），旧后端路由一条未删。
+新能力一句话：skills 本地包 + Neo 本地候选/发布流水线真实现、
+trace 摘要历史、webhooks HMAC 回调、三条 chat WS（chat/ws +
+unified-chat/ws + live-chat/ws 语音管线真 WebSocket）、TTS
+（chat/tts）、embedding（knowledge chunk 向量索引+混合检索、维度
+真测）、decision（opt-in message planner，probe 真探活）、
+ModelScope MCP sync、im/messages Discord 真投递、ghproxy/pypi
+真测速（只测量）、commands/tools PATCH 真生效、plugins 市场空集 +
+github/url/上传/git 受控 clone（默认 disabled）安装 real +
+extensions（`registerHttpRoute`）+ source 绑定 + log-level 真生效、
+chat views actions/outcome、TOTP setup/recovery（RFC 6238 +
+恢复码 + 登录第二因子）、updates/core+dashboard 与 system/restart
+（opt-in 受控，默认拒绝）、files 字节配额；provider 类型
 chat/embedding/tts/stt/rerank/decision 均已 runtime 消费，
-无 stored-only 类型。TOTP 仍是 cut feature（degraded 501，
-是否做待决策）。
+无 stored-only 类型。剩余 degraded 6 条全部有意诚实 degraded
+（plugin-sources 写面 4、bot-types registration 1、pip/install 1），
+均明确错误 + 替代路径。
 
 ### 单一事实源：defineRoute 注册表
 
@@ -109,11 +115,12 @@ binary/sse/ws 不包信封。
 - `domains/degraded-all.ts` 是生成文件：前端生成 client
   （`dashboard/src/api/generated/openapi-v1/sdk.gen.ts`，334 操作/249 路径）
   里未被域文件实现的每条路由都在此以 degraded 注册，保证前端调用不 404/403。
-  该文件已清零（基线 `f811940` 实测 `degraded=0`，只剩空清单）：
+  该文件已清零（最终基线 `b7b5108` 实测 `degraded=0`，只剩空清单）：
   剩余 degraded 全部是域文件内显式标注。
-- `src/admin/v1/degraded-ratchet.json` 是棘轮清单（基线 `f811940`
-  count=31 = degraded 30 + unsupported 1，expires 2027-01-31；
-  历史 322 → 243 → … → 44（363 基线）→ 40（392 基线）→ 31）：
+- `src/admin/v1/degraded-ratchet.json` 是棘轮清单（最终基线
+  `b7b5108` count=6 = degraded 6 + unsupported 0，
+  expires 2027-01-31；历史 322 → 243 → … → 44（363 基线）→
+  40（392 基线）→ 31 → 8 → 6）：
   degraded/unsupported 数量**只许缩小**；域实现一条、重跑生成脚本，
   清单就少一条。
 
@@ -146,6 +153,12 @@ openapi.yaml 的 v1 段）。
 旧 `/api/*` 写操作不走自动补齐，仍由页面显式两步确认
 （`dashboard/src/api/moho.ts`）。因此 `POST /api/confirmations` 在
 v1 等价签发口出现前是保留接口，见 parity 文档的旧 /api 退场标准。
+已知限制（bridge multipart 上传 confirmation）：前端自动补 nonce
+只能绑定 JSON object 请求体，FormData/二进制无法按 object 绑定
+（`dashboard/src/api/http.ts` 的 `confirmationBody` 返回 null），
+multipart 上传类 confirmation 路由在浏览器侧不会自动补 nonce、
+会看到原始 409；服务端 multipart digest confirmation 链本身可用，
+该限制待前端/bridge 侧解决。
 
 ### Confirmation 的 API-key 通道
 
