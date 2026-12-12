@@ -1,7 +1,7 @@
 {
   "description": "Degraded/unsupported /api/v1 routes. Count may only shrink; regenerate with scripts/gen-degraded-all.mjs.",
   "expires": "2027-01-31",
-  "count": 127,
+  "count": 126,
   "routes": [
     "DELETE /api/v1/agent-configs/{config_id}",
     "DELETE /api/v1/config-routes/{umo}",
@@ -33,7 +33,6 @@
     "GET /api/v1/im/bots",
     "GET /api/v1/knowledge-bases/{kb_id}/chunks",
     "GET /api/v1/live-chat/ws",
-    "GET /api/v1/logs/live",
     "GET /api/v1/plugin-sources",
     "GET /api/v1/plugins/extensions/{plugin_path}",
     "GET /api/v1/plugins/market",

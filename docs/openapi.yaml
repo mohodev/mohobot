@@ -12419,7 +12419,7 @@ paths:
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: sse
       responses:
         '200':
