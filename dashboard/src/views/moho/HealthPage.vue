@@ -1,7 +1,7 @@
 <template>
-  <v-container fluid class="pa-4 moho-page">
-    <div class="moho-page__head">
-      <h1 class="moho-page__title">服务健康</h1>
+  <v-container fluid class="pa-4">
+    <div class="d-flex align-center mb-4">
+      <h1 class="text-h5">服务健康</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="load">刷新</v-btn>
     </div>
@@ -10,7 +10,7 @@
     <v-row>
       <v-col cols="12" md="6">
         <v-card class="mb-4">
-          <v-card-title class="moho-card-title">运行时状态</v-card-title>
+          <v-card-title>运行时状态</v-card-title>
           <v-card-text>
             <v-table v-if="status" density="compact">
               <tbody>
@@ -21,28 +21,28 @@
                 <tr><td>会话总数</td><td>{{ totalSessions }}</td></tr>
               </tbody>
             </v-table>
-            <p v-else class="moho-empty">暂无数据。</p>
+            <p v-else class="text-medium-emphasis">暂无数据。</p>
           </v-card-text>
         </v-card>
         <v-card>
-          <v-card-title class="moho-card-title">依赖健康</v-card-title>
+          <v-card-title>依赖健康</v-card-title>
           <v-card-text>
-            <pre v-if="health" class="moho-json">{{ JSON.stringify(health, null, 2) }}</pre>
-            <p v-else class="moho-empty">暂无数据。</p>
+            <pre v-if="health" class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(health, null, 2) }}</pre>
+            <p v-else class="text-medium-emphasis">暂无数据。</p>
           </v-card-text>
         </v-card>
       </v-col>
       <v-col cols="12" md="6">
         <v-card>
-          <v-card-title class="moho-card-title">运行指标</v-card-title>
+          <v-card-title>运行指标</v-card-title>
           <v-card-text>
             <v-table v-if="scalarMetrics.length" density="compact">
               <tbody>
                 <tr v-for="[k, v] in scalarMetrics" :key="k"><td>{{ k }}</td><td>{{ v }}</td></tr>
               </tbody>
             </v-table>
-            <p v-else class="moho-empty">暂无标量指标。</p>
-            <pre v-if="structuredMetrics" class="moho-json">{{ JSON.stringify(structuredMetrics, null, 2) }}</pre>
+            <p v-else class="text-medium-emphasis">暂无标量指标。</p>
+            <pre v-if="structuredMetrics" class="text-body-2 mt-4" style="white-space: pre-wrap">{{ JSON.stringify(structuredMetrics, null, 2) }}</pre>
           </v-card-text>
         </v-card>
       </v-col>
@@ -108,7 +108,3 @@ async function load() {
 
 onMounted(load);
 </script>
-
-<style scoped>
-@import "@/styles/moho-pages.css";
-</style>

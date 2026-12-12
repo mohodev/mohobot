@@ -1,10 +1,10 @@
 <template>
-  <v-container fluid class="pa-4 moho-page">
-    <div class="moho-page__head">
-      <h1 class="moho-page__title">用户与访问</h1>
+  <v-container fluid class="pa-4">
+    <div class="d-flex align-center mb-4">
+      <h1 class="text-h5">用户与访问</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="loadAll">刷新</v-btn>
-      <v-btn class="ml-2" color="primary" variant="tonal" @click="createDialog = true">创建管理员账号</v-btn>
+      <v-btn class="ml-2" color="primary" @click="createDialog = true">创建管理员账号</v-btn>
     </div>
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
     <v-alert v-if="notice" type="success" variant="tonal" class="mb-4">{{ notice }}</v-alert>
@@ -52,7 +52,7 @@
 
     <v-dialog v-model="createDialog" max-width="480">
       <v-card>
-        <v-card-title class="moho-card-title text-h6">创建管理员账号</v-card-title>
+        <v-card-title class="text-h6">创建管理员账号</v-card-title>
         <v-card-text>
           <v-text-field v-model="createForm.username" label="用户名" variant="outlined" density="compact" />
           <v-text-field v-model="createForm.password" label="密码" type="password" variant="outlined" density="compact" />
@@ -69,7 +69,7 @@
 
     <v-dialog v-model="rotateDialog" max-width="480">
       <v-card>
-        <v-card-title class="moho-card-title text-h6">重置密码：{{ rotateTarget?.username }}</v-card-title>
+        <v-card-title class="text-h6">重置密码：{{ rotateTarget?.username }}</v-card-title>
         <v-card-text>
           <v-text-field v-model="rotatePassword" label="新密码" type="password" variant="outlined" density="compact" />
           <v-alert v-if="formError" type="error" variant="tonal" density="compact">{{ formError }}</v-alert>
@@ -255,7 +255,3 @@ async function revokeSession(row: SessionRow) {
 
 onMounted(loadAll);
 </script>
-
-<style scoped>
-@import "@/styles/moho-pages.css";
-</style>

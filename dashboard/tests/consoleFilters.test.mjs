@@ -144,7 +144,7 @@ test("a pending reconnect cannot open a stream after unmount", async () => {
   let finishRequest;
   const { component, state } = setup({ removeEventListener() {} }, {
     console: { log() {}, warn() {} },
-    getSessionToken: () => null,
+    localStorage: { getItem: () => null },
     logApi: { liveUrl: () => "/logs" },
     setTimeout(callback) { retry = callback; return 1; },
     clearTimeout() {},
