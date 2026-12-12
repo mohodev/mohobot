@@ -89,7 +89,7 @@ npm run dashboard:typecheck # 前端 vue-tsc --noEmit
 npm run dashboard:test      # 前端 node 测试
 npx vitest run              # 后端 vitest（当前非阻塞，见下）
 npm test                    # 后端 vitest run + dashboard:test（串行，任一红则整体红）
-node scripts/gen-domain-barrel.mjs --check  # 生成物新鲜度（当前非阻塞，见下）
+node scripts/gen-domain-barrel.mjs --check  # 生成物新鲜度（CI 阻塞，见下）
 node scripts/gen-degraded-all.mjs --check
 node scripts/gen-openapi.mjs --check
 node scripts/acceptance-check.mjs           # /api/v1 验收爬虫（当前非阻塞，见下）
@@ -97,18 +97,21 @@ node scripts/acceptance-check.mjs           # /api/v1 验收爬虫（当前非�
 
 CI：`.github/workflows/ci.yml`，push/PR 触发，Node 22 + `npm ci`，
 三个 job——backend（typecheck + scan-secrets 阻塞，vitest 非阻塞）、
-dashboard（typecheck + test 阻塞）、contracts（三个 gen `--check` +
-acceptance，非阻塞）。
+dashboard（typecheck + test 阻塞）、contracts（三个 gen `--check` 阻塞、
+acceptance 非阻塞）。
 
-2026-12-12 基线（integration `e152abd`）实测：阻塞集全绿
-（`dashboard:test` 157/157）。非阻塞项当前必红，均为并行接线未收口：
-后端 vitest 190/192 文件、1489/1491 测试过（红：v1-contract 生成物
-stale、webui-contract `d.capabilities` 契约漂移）；三个 gen `--check`
-红（`POST /api/v1/chat` 重复注册、barrel/degraded 生成物 stale）；
-acceptance 87 项失败（340 路由爬过 278）。coordinator 去重并重跑
-gen 脚本、契约收口后，把这些检查转阻塞（删 workflow 里的
-`continue-on-error`、把 vitest 加入 `verify`）并更新本段；在此之前
-不要把这些红当成自己改动引入的，先对照基线，也不要为变绿改断言。
+2026-12-12 基线（integration `5855954`）实测：阻塞集全绿
+（`dashboard:test` 165/165）；三个 gen `--check` 全绿且已转 CI 阻塞
+（barrel/degraded/openapi up to date，注册表 344、棘轮 124、SDK 334
+差集零）。非阻塞项两项，原因与转阻塞条件：
+
+- 后端 vitest：待 coordinator 全量复核后删 `continue-on-error` 并加入
+  `verify`；在此之前红不等于自己改动引入，先对照基线。
+- acceptance 爬虫：本基线爬 344 路由 passed=203 / acceptable=92 /
+  failed=49（fixtures 16/16），失败项收口（爬虫 fixture/分类与个别
+  degraded 形状）后转阻塞。
+
+不要为变绿改断言或删检查。
 
 ## 生产更新
 

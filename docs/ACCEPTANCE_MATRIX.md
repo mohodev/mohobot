@@ -6,35 +6,34 @@
 payload fixture，再爬全部 v1 路由）；本文是它的人工对照表，状态变化时
 两边一起更新。覆盖 12 个入口、122 行可点动作（同状态的批量动作合并一行）。
 
-## 基线（2026-12-12，integration `5d68cc6`，integration-wire 后）
+## 基线（2026-12-12 第二轮刷新，integration `5855954`，wire2 全域接线后）
 
 - 侧边栏 9 入口（`dashboard/src/layouts/full/vertical-sidebar/sidebarItem.ts`）：
   `/welcome`、`/platforms`、`/providers`、`/extension`、`/config`、`/data`、
   `/persona`、`/knowledge-base`、`/tasks`；另加 `/chat`、`/settings`、
   `/auth/login`、`/auth/setup`。旧 moho `/bots` 页仍有路由、无侧边栏入口。
-- 已分发的 v1 注册表（`src/admin/v1/domains/index.ts` barrel）：
-  **340 条路由 = real 97 / degraded 242 / unsupported 1**
-  （json 302、binary 18、multipart 13、sse 4、ws 3；
-  read 158、impact 116、dangerous 38、reversible 28）。
-  degraded 棘轮 `degraded-ratchet.json` 243 条，只许缩小。
-- 已真实接线的 domain：`account`（含 api-keys、TOTP degraded）、`auth`、
-  `bots`（部分）、`config`（config-profiles + system-config）、`files`、
-  `logs`（history/export）、`personas`（含 persona-folders）、`providers`
-  （含 provider-sources）、`stats`（部分）；外加 `degraded-all` 兜底与
-  `legacy` 2 条别名（`GET providers/embedding-dimension` degraded、
-  `POST providers/enabled` unsupported）。
-- 尚未接线、当前仍由 degraded-all 应答的 domain 文件：`chat`、
-  `conversations`、`knowledge`、`mcp`、`misc`、`plugin-install`、
-  `plugins`（见附录 C）。下表按**当前注册表 status** 标注，不按 domain
-  文件的自称状态标注；接线后须逐行翻转并重跑脚本（脚本按 status 动态
-  判定，fixture 对 knowledge/chat 已做 real/degraded 自适应）。
+- 已分发的 v1 注册表（`src/admin/v1/domains/index.ts` barrel，实测）：
+  **344 条路由 = real 220 / degraded 123 / unsupported 1**
+  （json 312、sse 5、multipart 12、ws 3、binary 12）。
+  degraded 棘轮 `degraded-ratchet.json` 124 条，只许缩小。
+- 全部 domain 已接线（chat/conversations/knowledge/mcp/misc/plugins/
+  plugin-install 等不再由 degraded-all 应答；degraded-all 只剩 20 条
+  SDK 兜底）。逐域 real/degraded 清单见
+  [`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md)。
 - 前端生成 SDK（`dashboard/src/api/generated/openapi-v1/sdk.gen.ts`）
-  334 个操作**全部已登记**（334/334），不存在未登记 404；未实现功能走
-  degraded 空态/明确错误，而不是死按钮。
-- MohoBot 专属页（bots/providers/tasks/persona 的 moho tab/data 的
-  logs+sessions/welcome/settings 的 access 区）走 legacy `/api/*`
-  （`dashboard/src/api/moho.ts`），是既有真实后端，下表标 `real (legacy)`；
-  验收脚本只爬 `/api/v1`，legacy 面由既有 server 测试覆盖。
+  334 个操作**全部已登记**（334/334，差集零），不存在未登记 404；
+  未实现功能走 degraded 空态/明确错误，而不是死按钮。
+- acceptance 爬虫本基线实测：爬 344 路由 passed=203 / acceptable=92 /
+  failed=49，payload fixtures 16/16（CI 中暂非阻塞，收口中）。
+- MohoBot 专属页走 legacy `/api/*`（`dashboard/src/api/moho.ts`），
+  是既有真实后端，下表标 `real (legacy)`；验收脚本只爬 `/api/v1`，
+  legacy 面由既有 server 测试覆盖。
+
+> ⚠️ 下表逐行期望状态写于全域接线前（旧基线 `5d68cc6`，注册表
+> 340 = real 97/degraded 242/unsupported 1）：凡标注 degraded 且理由为
+> 「domain 已写未接线」的行，现状多已翻 real，以 ASTRBOT_PARITY 逐域表
+> 与注册表 `status` 为准；逐行翻转待下一轮人工验收时完成。附录 C 同理
+> 为历史记录。
 
 ## 期望状态定义
 

@@ -47,10 +47,10 @@
 
 ## /api/v1 注册表架构（AstrBot 适配层）
 
-核对日期：2026-12-12（基线 `9b6e48b`）。parity 域清单见
-[`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md)；注意该基线下域文件尚未接线进
-注册表（barrel 只含 degraded-all + legacy），下述架构为代码现状，接线步骤
-见 parity 文档文末。
+核对日期：2026-12-12（第二轮刷新，基线 `5855954`）。parity 域清单见
+[`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md)。wire2 全域接线已落地：注册表
+344 条（real 220 / degraded 123 / unsupported 1），SDK 334 操作差集零，
+棘轮 124（均为该基线实测）。
 
 ### 单一事实源：defineRoute 注册表
 
@@ -92,9 +92,11 @@ binary/sse/ws 不包信封。
 - `domains/degraded-all.ts` 是生成文件：前端生成 client
   （`dashboard/src/api/generated/openapi-v1/sdk.gen.ts`，334 操作/249 路径）
   里未被域文件实现的每条路由都在此以 degraded 注册，保证前端调用不 404/403。
-- `src/admin/v1/degraded-ratchet.json` 是棘轮清单（当前 count=322，
-  expires 2027-01-31）：degraded/unsupported 数量**只许缩小**；
-  域实现一条、重跑生成脚本，清单就少一条。
+  基线 `5855954` 时该文件只剩 20 条（其余 degraded 为域文件内显式标注）。
+- `src/admin/v1/degraded-ratchet.json` 是棘轮清单（基线 `5855954`
+  count=124 = degraded 123 + unsupported 1，expires 2027-01-31）：
+  degraded/unsupported 数量**只许缩小**；域实现一条、重跑生成脚本，
+  清单就少一条。
 
 ### 生成脚本（改域后必跑，--check 进契约测试）
 
@@ -125,3 +127,61 @@ openapi.yaml 的 v1 段）。
 旧 `/api/*` 写操作不走自动补齐，仍由页面显式两步确认
 （`dashboard/src/api/moho.ts`）。因此 `POST /api/confirmations` 在
 v1 等价签发口出现前是保留接口，见 parity 文档的旧 /api 退场标准。
+
+### Confirmation 的 API-key 通道
+
+API key（`moho_sk_` 前缀，`src/admin/v1/domains/apikeys-store.ts`）只对
+`/api/v1/*` 有效：认证为 `apikey:{id}` principal（viewer 角色），授权按
+scope 而非角色（`apiKeyScopesFor`），无 scope 映射的管理路由直接 403；
+旧 `/api/*` 一律不认 API key，唯一例外是 confirmation 签发口：
+
+- `POST /api/confirmations` 带 `Authorization: Bearer moho_sk_...` 时走
+  `#issueApiKeyConfirmation`（`src/admin/server.ts`）：目标必须是 v1 路由
+  且 key 的 scope 覆盖该路由（与写请求本身同一判定），否则 403
+  （`api keys may only confirm v1 routes` / `forbidden: api key scope`）；
+  旧 `/api/*` 目标保持 session-only。
+- 签发的 nonce 与 session 版同为单次、绑定 method+path+body，但 TTL 更短
+  （60s）；消费时 scope 已校验的 apikey principal 以 `scopeAuthorized`
+  通过 confirmation 链，不要求 viewer 角色过 `can()`。
+- 每次签发尝试（成功/拒绝）都以 apikey id 写审计。
+
+### Logs live（SSE）
+
+`GET /api/v1/logs/live` 为 real SSE（`transport: 'sse'`，`logs.read`）：
+数据源是进程内 LogBuffer，未接线时显式 501（不假装空流）。事件形状
+`id: <seq>\ndata: <JSON 条目>\n\n`（条目含 time/level/component/message
+等 AstrBot 形状字段）；支持 `?after=<seq>` 或 `Last-Event-ID` 续传、
+`level`/`component` 过滤；buffer 淘汰造成跳号时先发 `: gap:` 注释行，
+空闲发 `: keep-alive` 心跳。`logs/history`（json）与 `logs/export`
+（binary）同为 real。
+
+### Chat 流式 runs 事件形状
+
+`POST /api/v1/chat` 创建 run 并以 SSE 流式返回，断线后可
+`GET /api/v1/chat/runs/{run_id}/stream` 续看（先 `run_snapshot` 快照、
+再后续事件）。事件为 `{ type, data?, chain_type?, message? }` 形状，
+主要 type：`run_started`、`user_message_saved`、`plain`（流式文本增量，
+`chain_type: 'reasoning'` 为推理增量）、`agent_stats`、`break`、
+`follow_up_captured`、`message_saved`、`complete`、`error`
+（`data: { code, message }`，如 provider 不可用显式报错不伪造回复）、
+终结事件 `end`（`data: { run_id, status }`）；工具调用/视图/媒体事件按
+前端形状透传。实现见 `src/admin/v1/domains/chat-runs.ts`。
+
+### Maritime 契约端点（根路径，非 /api）
+
+Maritime 是兼容目标（主部署为本地常驻 Node 进程，见 DEPLOY.md）。
+以下端点挂在 admin 端口根路径、静态 WebUI 与 `/api` 之前
+（`src/admin/maritime.ts`，分发在 `server.ts`）：
+
+| 端点 | 鉴权 | 说明 |
+|---|---|---|
+| `GET /health` | 无 | 最小 `{status:"ok"}`，无副作用（不写审计、不触发 wake） |
+| `GET /readyz` | 同 /chat 门 | 就绪探针 |
+| `POST /chat` | token 或 loopback | 正式 MessagePipeline 入口（非 debug-chat 旁路）；`context` 字段只为契约兼容接收后丢弃，不落盘/不进 prompt；无 runner 时 503 不伪造回复；按 peer 与会话队列限流 |
+| `GET /schedules` | token 或 loopback | 由 FutureTask 派生的调度清单 |
+
+鉴权门：配置了 token（`MOHO_MARITIME_CHAT_TOKEN` 或注入选项）时须带
+`x-maritime-token` 或 `Authorization: Bearer`；未配置时仅 loopback
+peer 放行，非 loopback 返回 503 说明缺配置（不静默开放烧模型额度）。
+已鉴权的 `/chat`、`/schedules` 命中会触发 `onWake`（maritime 调度模式
+下唤醒 FutureTaskRunner.pollOnce）。

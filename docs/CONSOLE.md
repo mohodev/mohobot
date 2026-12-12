@@ -1,12 +1,12 @@
 # MohoBot 控制台状态与交付范围
 
-最后核对：2026-12-12（基线 `9b6e48b`）。
+最后核对：2026-12-12（第二轮刷新，基线 `5855954`）。
 
 ## 当前入口
 
 MohoBot 只有一套管理界面：**移植自 AstrBot 的 Vue 3 + Vuetify Dashboard**
 （`dashboard/`，来源与 AGPL-3.0 许可见 `dashboard/NOTICE`），取代了旧的
-React 控制中心与原生经典控制台。
+React 控制中心与原生经典控制台（均为历史，已退场）。
 
 - 构建：根目录 `npm run build`（或 `npm run dashboard:build`）输出到
   `webui/`（生成产物，已 gitignore），由 AdminServer 在 `/` 静态托管，
@@ -32,4 +32,4 @@ React 控制中心与原生经典控制台。
 
 导航分组、专属页归属、各域 real/degraded 清单与接线状态以
 [`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md) 为准，本文不再维护逐页接口表
-（旧表已随 React 控制台退场而失效）。
+（旧表已随旧 React 控制台退场而失效——历史语境）。

@@ -1,6 +1,8 @@
 # AstrBot parity 现状（Discord 精简版）
 
-核对日期：2026-12-12，基线提交 `9b6e48b`（integration）。
+核对日期：2026-12-12（第二轮刷新），基线提交 `5855954`（integration）。
+数字为该基线实测（tsx import 注册表计数 + 三个 gen `--check` + acceptance 爬虫）；
+并行包落地后数字会变，更新时请连同基线 commit 一起改。
 本文数字均按该提交的代码逐项核对；与代码不一致时以代码为准，并请顺手修本文。
 
 目标：MohoBot 控制台与 AstrBot **外观、交互、导航、路由、API 形状**尽量无差别；
@@ -37,56 +39,86 @@ OpenAPI 与本仓库副本一致的版本，把 tag/commit 写进 `dashboard/NOT
   会话在 `/data/sessions`，日志在 `/data/logs`，用户在 `/settings#access`
   （`/users` 重定向），调试 `/debug`→`/chat`，健康 `/health`→`/welcome`。
   仍有无侧边栏入口的专属路由 `/bots`、`/models`、`/tasks`（cron 入口指向它）。
-- 版本接口：`GET /api/v1/stats/version` 与 `/stats/versions` 已在 legacy 域
-  以 real 注册（返回 MohoBot 自身版本），stats 域有同名 real 实现待接线（见下）。
+- 版本接口：`GET /api/v1/stats/version` 与 `/stats/versions` 为 real
+  （返回 MohoBot 自身版本）。
 
-## /api/v1 域实现清单（域文件 vs 实际注册，务必区分）
+## /api/v1 域实现清单（已全域接线）
 
-⚠️ **接线未完成**：在 `9b6e48b`，`src/admin/v1/domains/index.ts`（生成 barrel）
-只注册了 `degraded-all.ts` + `legacy.ts` 两份，实际注册表共 337 条
-（real 15 / degraded 313 / unsupported 9）。下表各域文件里的实现**尚未进入
-注册表**，运行时仍由 degraded-all 的空状态/显式错误应答。三个生成脚本的
-`--check` 当前全部失败（barrel stale、degraded stale、openapi 因重复路由报错），
-`v1-contract.test.ts` 因此红。接线是协调者合并各域包时的一步，见文末清单。
+wire2 全域接线已落地：生成 barrel `src/admin/v1/domains/index.ts` 注册全部
+域文件 + `degraded-all.ts` 兜底。基线 `5855954` 实测（tsx import
+`domains/index.ts` 的 `routes` 计数）：
 
-下表按域文件导出 `routes` 实测计数（account/auth 因 import 即抛错，为静态计数）：
+- **注册表 344 条 = real 220 / degraded 123 / unsupported 1**
+  （transport：json 312、sse 5、multipart 12、ws 3、binary 12）。
+- **SDK 差集零**：生成 client 334 个操作全部已登记（334/334，
+  acceptance 爬虫 `sdk.missing=0`）；注册表比 SDK 多 10 条为 MohoBot
+  自有/别名路由。其中 20 条 SDK 路由尚无域实现、由生成的
+  `degraded-all.ts` 以 degraded 兜底（`gen-degraded-all --check` 输出
+  `sdk=334 degraded=20 ratchet=124`）。
+- **棘轮 124**（`src/admin/v1/degraded-ratchet.json` count=124，
+  expires 2027-01-31）= 全部 degraded 123 + unsupported 1，只许缩小。
+- 三个生成脚本 `--check` 在本基线全绿（barrel / degraded / openapi，
+  openapi v1 段 344 操作），且已在 CI contracts job 阻塞。
 
-| 域文件 | 路由 | real | degraded | 备注 |
-|---|---:|---:|---:|---|
-| account.ts | 9 | 7 | 2 | 账户+API keys；TOTP 两条 degraded。⚠️ import 抛错：`account.update` confirmation 无 permission |
-| auth.ts | 6 | 6 | 0 | login/logout/setup-status/setup/me/account。⚠️ import 抛错：`v1.auth.setup` dangerous 未设 confirmation；且 `PATCH /api/v1/auth/account` 与 account.ts 重复注册 |
-| bots.ts | 16 | 8 | 8 | Discord-only 平台/网关 |
-| chat.ts | 31 | 18 | 13 | 含 ws；⚠️ 3 处 transport 写成 `websocket`，typecheck 报错（应为 `ws`） |
-| config.ts | 11 | 11 | 0 | system-config/config-profiles/config-routes（+config-store.ts） |
-| conversations.ts | 8 | 8 | 0 | |
-| files.ts | 13 | 13 | 0 | +files-store.ts（分片上传/文件 token） |
-| knowledge.ts | 20 | 15 | 5 | 知识库 CRUD/文档/chunks/retrieve |
-| logs.ts | 3 | 2 | 1 | history/live(SSE)/export |
-| mcp.ts | 11 | 8 | 3 | MCP servers |
-| misc.ts | 84 | 25 | 59 | cron/backups/commands/tools/skills/session-groups/updates/t2i/trace 等收口；degraded 多为市场/联网类 |
-| personas.ts | 15 | 15 | 0 | 人格+文件夹 |
-| plugins.ts | 44 | 18 | 26 | 本地插件 real；市场/远程安装等 degraded |
-| providers.ts | 29 | 29 | 0 | provider/provider-sources |
-| stats.ts | 8 | 7 | 1 | version/versions/storage 等 |
-| legacy.ts | 46 | 15 | 22（+9 unsupported） | 框架前既有 46 条，**已注册**，委托 `astrbot-v1.ts` |
-| degraded-all.ts | 291 | 0 | 291 | 生成文件，**已注册**；域接线后应逐条退出 |
+逐域（按路径首段实测，total = real/degraded/unsupported）：
 
-辅助文件 `apikeys-store.ts`、`chat-store.ts`、`config-store.ts`、`files-store.ts`
-不导出 `routes`——但 `scripts/gen-domain-barrel.mjs` 目前会把它们也写进 barrel
-的 import，接线前需先让生成脚本排除非路由文件（或给它们空 `routes` 导出）。
+| 域（路径首段） | total | real | degraded | unsupported | 备注 |
+|---|---:|---:|---:|---:|---|
+| plugins | 55 | 35 | 20 | 0 | 本地插件列表/详情/配置/上传安装+加载 real；市场/远程 git/url 安装、extensions、config-files 等 degraded |
+| chat | 34 | 23 | 11 | 0 | 会话/threads/projects CRUD + 流式 runs real（见 ADMIN_API）；ws×3、transcriptions、configs、workspace 文件、views/workbench degraded |
+| skills | 24 | 0 | 24 | 0 | 全 degraded |
+| knowledge-bases | 20 | 15 | 5 | 0 | CRUD/文档/retrieve real；chunks 列表/删、import/import-url、PUT 更新 degraded |
+| providers | 17 | 15 | 1 | 1 | embedding-dimension degraded；`POST providers/enabled` 为唯一 unsupported |
+| bots | 14 | 14 | 0 | 0 | Discord-only 平台/网关，写路径真落盘 |
+| backups | 14 | 14 | 0 | 0 | |
+| provider-sources | 14 | 14 | 0 | 0 | |
+| stats | 12 | 7 | 5 | 0 | first-notice、ghproxy/pypi 测速 degraded |
+| files | 11 | 11 | 0 | 0 | 分片上传/文件 token |
+| mcp | 11 | 10 | 1 | 0 | servers CRUD/enable/disable live 生效（免重启）；modelscope sync degraded |
+| personas | 11 | 11 | 0 | 0 | |
+| auth | 10 | 8 | 2 | 0 | TOTP setup/recovery degraded（不在范围） |
+| conversations | 8 | 8 | 0 | 0 | |
+| t2i | 8 | 0 | 8 | 0 | 全 degraded（不在范围） |
+| config-profiles | 7 | 7 | 0 | 0 | |
+| sessions | 6 | 2 | 4 | 0 | overrides/rules degraded |
+| agent-configs | 5 | 0 | 5 | 0 | 全 degraded |
+| cron | 5 | 5 | 0 | 0 | |
+| plugin-sources | 5 | 0 | 5 | 0 | 全 degraded |
+| updates | 5 | 0 | 5 | 0 | 联网更新流全 degraded（不在范围） |
+| api-keys | 4 | 4 | 0 | 0 | |
+| config-routes | 4 | 0 | 4 | 0 | 全 degraded |
+| persona-folders | 4 | 4 | 0 | 0 | |
+| session-groups | 4 | 0 | 4 | 0 | 全 degraded |
+| system-config | 4 | 4 | 0 | 0 | |
+| trace | 4 | 0 | 4 | 0 | 全 degraded |
+| commands | 3 | 2 | 1 | 0 | PATCH degraded |
+| logs | 3 | 3 | 0 | 0 | history/export/live(SSE) 全 real |
+| tools | 3 | 1 | 2 | 0 | enabled/permission PATCH degraded |
+| bot-types | 2 | 1 | 1 | 0 | registration degraded |
+| changelogs | 2 | 0 | 2 | 0 | 全 degraded |
+| file | 2 | 2 | 0 | 0 | |
+| im | 2 | 0 | 2 | 0 | 全 degraded（非 Discord 平台不在范围） |
+| webhooks | 2 | 0 | 2 | 0 | 全 degraded |
+| agent-runtimes / live-chat / pip / system / unified-chat | 各 1 | 0 | 1 | 0 | 全 degraded（system/restart 亦 degraded，不假装重启） |
 
-棘轮：`src/admin/v1/degraded-ratchet.json` 当前 count=322
-（degraded-all 291 + legacy degraded/unsupported 31），expires 2027-01-31；
-规则是只许缩小。域接线并重跑 `scripts/gen-degraded-all.mjs` 后该数字应大幅下降，
-届时更新本文。
+全 real 的域：api-keys、backups、bots、config-profiles、conversations、
+cron、file、files、logs、persona-folders、personas、provider-sources、
+system-config。全 degraded 的域多为明确不在范围项（市场/远程安装、TOTP、
+联网更新、skills、t2i、trace、非 Discord 平台），读返回空状态、写返回
+显式错误，不假装成功。
 
 ## 旧 /api（非 v1）退场标准
 
-现状：`src/admin/route-policy.ts` 手写 BASE 策略约 110 条旧 `/api/*`；
-MohoBot 专属页（`dashboard/src/views/moho/`）仍在用旧接口
-（`/api/admin/users`、`/api/affinity/adjust`、`/api/memory/*`、
-`/api/ops/sessions`、`/api/tasks/*`、`/api/bots/*` 等），
-`POST /api/confirmations` 是 confirmation nonce 的签发口（前端自动补 nonce 依赖它）。
+现状（基线 `5855954` 实测）：`src/admin/route-policy.ts` 手写
+`BASE_ROUTE_POLICIES` 108 条旧 `/api/*`（与从 v1 注册表派生的策略拼接）；
+MohoBot 专属页（`dashboard/src/views/moho/`）与 `dashboard/src/api/moho.ts`
+仍在用旧接口（`/api/admin/users`、`/api/affinity/adjust`、`/api/memory/*`、
+`/api/ops/sessions`、`/api/tasks/*`、`/api/bots/*`、`/api/models*` 等），
+`POST /api/confirmations` 是 confirmation nonce 的签发口（前端自动补 nonce
+与 API-key 通道都依赖它，见 ADMIN_API）。
+进展：v1 侧已全域接线（上表），旧接口退场（old-api-retire）并行推进中；
+本文只记录本基线可核实状态——旧策略仍 108 条、专属页仍走旧接口，
+尚无整域删除落地。退场完成前不要按「已迁移」写文档。
 
 退场标准（满足前不删旧接口）：
 
@@ -100,19 +132,14 @@ MohoBot 专属页（`dashboard/src/views/moho/`）仍在用旧接口
 4. **保留例外**：`POST /api/confirmations`、登录/setup 等 bootstrap 接口
    在 v1 等价物接线并验证前保留；删除时需前端 http 拦截器同步切换。
 
-## 接线清单（协调者合并时执行，本文不代做代码改动）
-
-1. 修 account/auth 的 defineRoute 校验失败与 `PATCH /api/v1/auth/account` 重复；
-   修 chat 的 `websocket`→`ws` 与 misc/auth 的 typecheck 错误
-   （2026-12-12 实测 `npm run typecheck` 6 个错误）。
-2. 让 `gen-domain-barrel.mjs` 排除 `*-store.ts` 等非路由文件，重跑生成 barrel。
-3. 重跑 `scripts/gen-degraded-all.mjs`（棘轮只许缩小）与 `scripts/gen-openapi.mjs`。
-4. 三个 `--check` 全绿、`npm test` 全绿后，更新本文的注册表数字与棘轮 count。
-
 ## 验收
 
 - 每个导航入口点开不报错、无死按钮、无裸 JSON 倾倒。
-- 前端调用的 `/api/v1/*` 无 404/403：必须有 real 实现或显式 degraded 空状态。
-- `npm test`（vitest + dashboard:test）与 `npm run typecheck` 全绿；
-  2026-12-12 基线：dashboard:test 147/147 过；vitest 181/186 文件过
-  （5 文件红，均与未接线/契约漂移有关）；typecheck 6 错误。
+- 前端调用的 `/api/v1/*` 无 404/403：必须有 real 实现或显式 degraded 空状态
+  （SDK 差集零已保证登记面；acceptance 爬虫逐条验证行为面）。
+- 基线 `5855954`（2026-12-12）实测：`dashboard:test` 165/165 过；
+  三个 gen `--check` 全绿（CI contracts 阻塞）；acceptance 爬虫爬 344 路由
+  passed=203 / acceptable=92 / failed=49，payload fixtures 16/16 过
+  （失败项为已知收口中问题，CI 中 acceptance 暂非阻塞）；
+  后端 vitest 在 CI 暂非阻塞（待全量复核后转阻塞），本地 `npm run verify`
+  阻塞集 = typecheck + scan-secrets + dashboard:typecheck + dashboard:test。

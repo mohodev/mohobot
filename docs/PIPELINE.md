@@ -37,6 +37,6 @@ pipeline.ts 是消息生命周期编排器：平台事件进入、权限/隐私�
 
 - Context builder、streaming delivery、rate limiter、context prompt、command token 有独立单元测试。
 - pipeline.test.ts、pipeline-tools.test.ts、pipeline-history-summary、Discord chat-log、ReplyPlan/filter、Console acceptance tests 覆盖端到端行为。
-- 根 npm test 同时执行 Runtime 和 React Dashboard 测试。
+- 根 npm test 同时执行 Runtime vitest 与 Vue Dashboard 测试（`dashboard:test`）；旧 React Dashboard 已退场（历史语境）。
 
 将来继续拆分 Pipeline 时，优先通过依赖注入和 characterization tests 搬迁逻辑；不得同时改变优先级、隐私、记忆 scope、工具授权或 delivery 语义。
