@@ -1,0 +1,334 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
+import {
+  ConfigDomainStore,
+  configHandlers,
+  configRouteDescriptors,
+  mergeSystemConfig,
+  resolveConfigStore,
+  type ConfigHandlerContext,
+  type ConfigKv,
+} from './config-store.js';
+
+/** In-memory stand-in with the same structural shape as the SQLite Storage KV. */
+class FakeKv implements ConfigKv {
+  readonly rows = new Map<string, unknown>();
+  async get<T>(key: string): Promise<T | undefined> {
+    const value = this.rows.get(key);
+    return value === undefined ? undefined : (structuredClone(value) as T);
+  }
+  async save<T>(key: string, value: T): Promise<void> {
+    this.rows.set(key, structuredClone(value));
+  }
+  async delete(key: string): Promise<void> {
+    this.rows.delete(key);
+  }
+  async query<T>(filter: { prefix?: string }): Promise<Array<{ key: string; value: T }>> {
+    return [...this.rows.entries()]
+      .filter(([key]) => !filter.prefix || key.startsWith(filter.prefix))
+      .map(([key, value]) => ({ key, value: structuredClone(value) as T }));
+  }
+}
+
+function ctx(store: ConfigDomainStore, params: Record<string, string> = {}, body?: unknown): ConfigHandlerContext {
+  return { store, params, body, principal: { id: 'admin-1', role: 'admin' } };
+}
+
+function dataOf(result: { body: unknown }): Record<string, any> {
+  const body = result.body as { status: string; data: Record<string, any> };
+  expect(body.status).toBe('ok');
+  return body.data;
+}
+
+const multiProviderGlobal = () => ({
+  logLevel: 'info',
+  admin: { host: '127.0.0.1', port: 3210, token: 'super-secret-token' },
+  ai: {
+    provider: 'openai-compatible',
+    model: 'gpt-4o-mini',
+    temperature: 0.8,
+    apiKey: 'sk-secret',
+    options: {
+      defaultProfile: 'main',
+      profiles: {
+        main: { baseUrl: 'https://a.example/v1', model: 'model-a', apiKey: 'sk-a' },
+        cheap: { baseUrl: 'https://b.example/v1', model: 'model-b' },
+      },
+      taskRoutes: { reply: { primary: 'main', fallback: 'cheap' }, summary: { primary: 'cheap' } },
+      budget: { rpm: 30, reserveRpm: 5, maxConcurrent: 4 },
+    },
+  },
+});
+
+describe('config route table', () => {
+  it('registers exactly the frontend config-profiles + system-config paths', () => {
+    const table = configRouteDescriptors.map((r) => `${r.method} ${r.path}`).sort();
+    expect(table).toEqual([
+      'DELETE /api/v1/config-profiles/{config_id}',
+      'GET /api/v1/config-profiles',
+      'GET /api/v1/config-profiles/schema',
+      'GET /api/v1/config-profiles/{config_id}',
+      'GET /api/v1/system-config',
+      'GET /api/v1/system-config/runtime',
+      'GET /api/v1/system-config/schema',
+      'PATCH /api/v1/config-profiles/{config_id}',
+      'POST /api/v1/config-profiles',
+      'PUT /api/v1/config-profiles/{config_id}',
+      'PUT /api/v1/system-config',
+    ]);
+  });
+
+  it('reads need config.read without confirmation; writes need config.write + confirmation + impact risk', () => {
+    for (const route of configRouteDescriptors) {
+      expect(route.auth).toBe('session');
+      expect(route.status).toBe('real');
+      expect(route.transport).toBe('json');
+      if (route.method === 'GET') {
+        expect(route.permission).toBe('config.read');
+        expect(route.risk).toBe('read');
+        expect(route.confirmation).toBe(false);
+      } else {
+        expect(route.permission).toBe('config.write');
+        expect(route.risk).toBe('impact');
+        expect(route.confirmation).toBe(true);
+      }
+    }
+  });
+});
+
+describe('config-profiles handlers', () => {
+  it('runs the full CRUD chain in AstrBot shapes', async () => {
+    let seq = 0;
+    const store = new ConfigDomainStore(new FakeKv(), { newId: () => `profile-${++seq}`, now: () => 1000 + seq });
+
+    const schema = dataOf(await configHandlers.profileSchema(ctx(store)));
+    expect(schema.config.provider_settings.enable).toBe(true);
+    expect(schema.metadata.ai_group.metadata.agent.items['provider_settings.enable'].type).toBe('bool');
+    expect(schema.metadata.platform_group).toBeDefined();
+    expect(schema.metadata.plugin_group).toBeDefined();
+
+    const initial = dataOf(await configHandlers.listProfiles(ctx(store)));
+    expect(initial.info_list).toHaveLength(1);
+    expect(initial.info_list[0]).toMatchObject({ id: 'default', name: 'default' });
+
+    const created = await configHandlers.createProfile(ctx(store, {}, { name: 'work' }));
+    expect(created.status).toBe(201);
+    const confId = dataOf(created).conf_id as string;
+    expect(confId).toBe('profile-1');
+
+    const listed = dataOf(await configHandlers.listProfiles(ctx(store)));
+    expect(listed.info_list.map((p: any) => p.id)).toEqual(['default', 'profile-1']);
+    expect(listed.info_list[1].name).toBe('work');
+
+    const got = dataOf(await configHandlers.getProfile(ctx(store, { config_id: confId })));
+    expect(got.config.provider_settings.default_provider_id).toBe('');
+    expect(got.metadata.ai_group).toBeDefined();
+
+    const replacement = { provider_settings: { enable: false, default_provider_id: 'p1' }, custom_key: { nested: [1, 2] } };
+    const updated = dataOf(await configHandlers.updateProfile(ctx(store, { config_id: confId }, replacement)));
+    expect(updated.config).toEqual(replacement);
+    const regot = dataOf(await configHandlers.getProfile(ctx(store, { config_id: confId })));
+    expect(regot.config).toEqual(replacement);
+
+    const renamed = dataOf(await configHandlers.renameProfile(ctx(store, { config_id: confId }, { name: 'play' })));
+    expect(renamed.name).toBe('play');
+
+    const deleted = dataOf(await configHandlers.deleteProfile(ctx(store, { config_id: confId })));
+    expect(deleted.deleted).toBe(true);
+    await expect(configHandlers.getProfile(ctx(store, { config_id: confId }))).rejects.toMatchObject({ status: 404 });
+    expect(dataOf(await configHandlers.listProfiles(ctx(store))).info_list).toHaveLength(1);
+  });
+
+  it('creates from a copied config and rejects duplicate names / bad bodies / deleting default', async () => {
+    const store = new ConfigDomainStore(new FakeKv());
+    const source = dataOf(await configHandlers.getProfile(ctx(store, { config_id: 'default' })));
+    const copy = dataOf(await configHandlers.createProfile(ctx(store, {}, { name: 'copy', config: source.config })));
+    expect(copy.conf_id).toBeTruthy();
+    await expect(configHandlers.createProfile(ctx(store, {}, { name: 'copy' }))).rejects.toMatchObject({ status: 409 });
+    await expect(configHandlers.createProfile(ctx(store, {}, { name: 'x', config: 'nope' }))).rejects.toMatchObject({ status: 400 });
+    await expect(configHandlers.renameProfile(ctx(store, { config_id: copy.conf_id }, { name: '  ' }))).rejects.toMatchObject({ status: 400 });
+    await expect(configHandlers.renameProfile(ctx(store, { config_id: copy.conf_id }, { name: 'default' }))).rejects.toMatchObject({ status: 409 });
+    await expect(configHandlers.deleteProfile(ctx(store, { config_id: 'default' }))).rejects.toMatchObject({ status: 409 });
+    await expect(configHandlers.deleteProfile(ctx(store, { config_id: 'missing' }))).rejects.toMatchObject({ status: 404 });
+    await expect(configHandlers.updateProfile(ctx(store, { config_id: 'default' }, [1]))).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('persists default-profile edits instead of resynthesizing them', async () => {
+    const kv = new FakeKv();
+    const store = new ConfigDomainStore(kv);
+    await configHandlers.updateProfile(ctx(store, { config_id: 'default' }, { provider_settings: { enable: true, default_provider_id: 'chosen' } }));
+    const fresh = new ConfigDomainStore(kv);
+    const got = dataOf(await configHandlers.getProfile(ctx(fresh, { config_id: 'default' })));
+    expect(got.config.provider_settings.default_provider_id).toBe('chosen');
+  });
+});
+
+describe('system-config handlers', () => {
+  it('returns AstrBot shape with metadata items Settings.vue groups on', async () => {
+    const store = new ConfigDomainStore(new FakeKv(), { readGlobalConfig: multiProviderGlobal });
+    const schema = dataOf(await configHandlers.systemSchema(ctx(store)));
+    expect(schema.config.dashboard.ssl.enable).toBe(false);
+    expect(schema.metadata.system_group.metadata.system.items.timezone.type).toBe('string');
+
+    const got = dataOf(await configHandlers.getSystem(ctx(store)));
+    expect(got.config.log_level).toBe('info');
+    expect(got.config.mohobot.ai.model).toBe('gpt-4o-mini');
+    expect(typeof got.server_utc_time).toBe('string');
+    expect(typeof got.server_utc_offset_minutes).toBe('number');
+    const items = got.metadata.system_group.metadata.system.items;
+    for (const key of [
+      'timezone', 'callback_api_base', 'http_proxy', 'no_proxy', 'pip_install_arg',
+      'dashboard.trust_proxy_headers', 'dashboard.ssl.enable', 'dashboard.auth_rate_limit.max_burst',
+      'dashboard.totp.enable', 'log_level', 'log_file_enable', 'trace_enable', 'temp_dir_max_size',
+    ]) {
+      expect(items[key], key).toBeDefined();
+    }
+    // Secrets never leave the store.
+    expect(JSON.stringify(got)).not.toContain('super-secret-token');
+    expect(JSON.stringify(got)).not.toContain('sk-secret');
+    expect(JSON.stringify(got)).not.toContain('sk-a');
+  });
+
+  it('merge regression: partial updates never flatten multi-provider routing', async () => {
+    const store = new ConfigDomainStore(new FakeKv(), { readGlobalConfig: multiProviderGlobal });
+
+    // AstrBot Settings autosave shape: only the rendered section changes.
+    const first = dataOf(await configHandlers.updateSystem(ctx(store, {}, { log_level: 'debug', timezone: 'Asia/Shanghai' })));
+    expect(first.config.log_level).toBe('debug');
+    expect(first.config.mohobot.logLevel).toBe('debug');
+    expect(Object.keys(first.config.mohobot.ai.options.profiles)).toEqual(['main', 'cheap']);
+    expect(first.config.mohobot.ai.options.taskRoutes.reply).toEqual({ primary: 'main', fallback: 'cheap' });
+    expect(first.config.mohobot.ai.options.budget).toEqual({ rpm: 30, reserveRpm: 5, maxConcurrent: 4 });
+    expect(first.config.mohobot.ai.options.defaultProfile).toBe('main');
+
+    // A nested mohobot patch merges instead of replacing sibling fields.
+    const second = dataOf(await configHandlers.updateSystem(ctx(store, {}, { mohobot: { ai: { temperature: 0.2 } } })));
+    expect(second.config.mohobot.ai.temperature).toBe(0.2);
+    expect(second.config.mohobot.ai.model).toBe('gpt-4o-mini');
+    expect(Object.keys(second.config.mohobot.ai.options.profiles)).toEqual(['main', 'cheap']);
+    expect(second.config.timezone).toBe('Asia/Shanghai');
+
+    // Patching one provider profile keeps the other and the untouched fields.
+    const third = dataOf(await configHandlers.updateSystem(ctx(store, {}, {
+      mohobot: { ai: { options: { profiles: { main: { model: 'model-a2' } } } } },
+    })));
+    expect(third.config.mohobot.ai.options.profiles.main).toEqual({ baseUrl: 'https://a.example/v1', model: 'model-a2' });
+    expect(third.config.mohobot.ai.options.profiles.cheap.model).toBe('model-b');
+    expect(third.config.mohobot.ai.options.taskRoutes.summary.primary).toBe('cheap');
+
+    // And the merged state is what a later read returns.
+    const reread = dataOf(await configHandlers.getSystem(ctx(store)));
+    expect(reread.config.mohobot.ai.options.profiles.main.model).toBe('model-a2');
+    expect(reread.config.log_level).toBe('debug');
+  });
+
+  it('mergeSystemConfig keeps absent keys and replaces arrays/scalars', () => {
+    const merged = mergeSystemConfig(
+      { a: { profiles: { x: 1, y: 2 }, list: [1, 2] }, keep: true },
+      { a: { list: [3] } },
+    );
+    expect(merged).toEqual({ a: { profiles: { x: 1, y: 2 }, list: [3] }, keep: true });
+  });
+
+  it('rejects invalid log_level and invalid mohobot global config', async () => {
+    const store = new ConfigDomainStore(new FakeKv(), { readGlobalConfig: multiProviderGlobal });
+    await expect(configHandlers.updateSystem(ctx(store, {}, { log_level: 'shouty' }))).rejects.toMatchObject({ status: 400 });
+    await expect(configHandlers.updateSystem(ctx(store, {}, { mohobot: { admin: { port: 99999 } } }))).rejects.toMatchObject({ status: 400 });
+    await expect(configHandlers.updateSystem(ctx(store, {}, 'nope'))).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('runtime reports applied vs stored-only fields', async () => {
+    const store = new ConfigDomainStore(new FakeKv(), { readGlobalConfig: multiProviderGlobal });
+    const runtime = dataOf(await configHandlers.systemRuntime(ctx(store)));
+    expect(runtime.config.log_level).toBe('info');
+    expect(runtime.runtime.profile_count).toBe(1);
+    expect(runtime.runtime.applied_via).toBe('sqlite-overlay-only');
+    expect(runtime.runtime.stored_only_fields).toContain('dashboard.*');
+    expect(runtime.runtime.restart_required).toBe(true);
+  });
+
+  it('publishes through the existing publication adapter without secrets or proxy credentials', async () => {
+    const published: Array<{ input: Record<string, any>; principal: unknown }> = [];
+    const store = new ConfigDomainStore(new FakeKv(), {
+      readGlobalConfig: multiProviderGlobal,
+      publication: {
+        async get() { return { snapshot: { state: { desiredRevision: 7 } } }; },
+        async publish(input, principal) { published.push({ input, principal }); return { ok: true }; },
+      },
+    });
+    const result = dataOf(await configHandlers.updateSystem(ctx(store, {}, { http_proxy: 'http://user:pass@proxy.example:8080' })));
+    expect(result.applied.publication).toBe(true);
+    expect(published).toHaveLength(1);
+    expect(published[0]!.input.expectedRevision).toBe(7);
+    expect(published[0]!.input.scope).toBe('global');
+    expect(JSON.stringify(published[0]!.input.payload)).not.toContain('pass@proxy');
+    expect(JSON.stringify(published[0]!.input.payload)).not.toContain('super-secret-token');
+    expect(published[0]!.input.payload.global.ai.options.profiles.cheap.model).toBe('model-b');
+  });
+});
+
+describe('system-config file write-back', () => {
+  let root: string | undefined;
+  afterEach(async () => {
+    if (root) await fs.rm(root, { recursive: true, force: true });
+    root = undefined;
+  });
+
+  it('writes merged global.local.yaml, leaves global.yaml untouched, preserves routing fields', async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'mohobot-config-domain-'));
+    const dir = path.join(root, 'data', 'config');
+    await fs.mkdir(dir, { recursive: true });
+    const globalYaml = [
+      'logLevel: info',
+      'ai:',
+      '  model: model-a',
+      '  options:',
+      '    defaultProfile: main',
+      '    profiles:',
+      '      main: { baseUrl: "https://a.example/v1", model: model-a }',
+      '      cheap: { baseUrl: "https://b.example/v1", model: model-b }',
+      '    taskRoutes:',
+      '      reply: { primary: main, fallback: cheap }',
+      '    budget: { rpm: 30, reserveRpm: 5, maxConcurrent: 4 }',
+      '',
+    ].join('\n');
+    await fs.writeFile(path.join(dir, 'global.yaml'), globalYaml);
+
+    const kv = new FakeKv();
+    const store = new ConfigDomainStore(kv, { rootDir: root });
+    const result = dataOf(await configHandlers.updateSystem(ctx(store, {}, { log_level: 'warn' })));
+    expect(result.applied.globalLocalYaml).toBe(true);
+    expect(await fs.readFile(path.join(dir, 'global.yaml'), 'utf8')).toBe(globalYaml);
+
+    const local = parseYaml(await fs.readFile(path.join(dir, 'global.local.yaml'), 'utf8')) as any;
+    expect(local.logLevel).toBe('warn');
+    expect(Object.keys(local.ai.options.profiles)).toEqual(['main', 'cheap']);
+    expect(local.ai.options.taskRoutes.reply.fallback).toBe('cheap');
+    expect(local.ai.options.budget.rpm).toBe(30);
+
+    // A fresh store over the same root+KV reads the merged state back.
+    const fresh = new ConfigDomainStore(kv, { rootDir: root });
+    const reread = dataOf(await configHandlers.getSystem(ctx(fresh)));
+    expect(reread.config.log_level).toBe('warn');
+    expect(reread.config.mohobot.ai.options.profiles.cheap.model).toBe('model-b');
+  });
+});
+
+describe('resolveConfigStore', () => {
+  it('accepts the existing AdminApiRouterDeps opts shape and caches per storage', async () => {
+    const kv = new FakeKv();
+    const deps = { opts: { storage: kv, rootDir: '/tmp/example-root' } };
+    const first = resolveConfigStore(deps);
+    expect(resolveConfigStore(deps)).toBe(first);
+    const listed = dataOf(await configHandlers.listProfiles(ctx(first)));
+    expect(listed.info_list[0].id).toBe('default');
+  });
+
+  it('fails closed with 409 when no storage is wired', () => {
+    expect(() => resolveConfigStore({ opts: {} })).toThrowError(expect.objectContaining({ status: 409 }));
+    expect(() => resolveConfigStore(undefined)).toThrowError(expect.objectContaining({ status: 409 }));
+  });
+});
