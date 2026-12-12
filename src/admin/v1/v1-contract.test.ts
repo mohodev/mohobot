@@ -34,7 +34,7 @@ describe('v1 registry contract', () => {
     // remaining legacy providers aliases, providers set-default, and the
     // four knowledge search/bindings mirrors of the old /api surface.
     expect(sdk.size).toBe(334);
-    expect(v1Registry.routes).toHaveLength(361);
+    expect(v1Registry.routes).toHaveLength(362);
     expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
     expect(missing).toEqual([]);
     expect(extra).toEqual([
@@ -65,6 +65,7 @@ describe('v1 registry contract', () => {
       'POST /api/v1/providers/enabled',
       'POST /api/v1/t2i/render',
       'PUT /api/v1/auth/account',
+      'PUT /api/v1/providers/default',
       'PUT /api/v1/providers/default',
     ]);
   });

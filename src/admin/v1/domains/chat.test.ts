@@ -412,7 +412,7 @@ describe('chat projects and threads CRUD', () => {
       body: audioBody('whisper-1'),
     });
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ text: '你好世界', provider_id: 'whisper-1' });
+    expect(res.body.data).toEqual({ text: '你好世界', provider_id: 'whisper-1', model: 'whisper-1' });
     expect(seen).toHaveLength(1);
     expect(seen[0]!.url).toBe('https://api.example.test/v1/audio/transcriptions');
     expect(seen[0]!.init.headers.authorization).toBe('Bearer test-key');
