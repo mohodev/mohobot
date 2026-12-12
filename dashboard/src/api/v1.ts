@@ -622,26 +622,22 @@ export const providerApi = {
   },
 };
 
+// v1 auth 已做真（src/admin/v1/domains/auth.ts）：login 发 token、
+// logout 撤销 session、setup-status/setup 查真实初始化状态、
+// account 改密。以下方法不再 fallback 旧 /api 路径；TOTP 是阉割
+// 功能，保留原 fallback 形状等 degraded 注册表收口。
 export const authApi = {
   login(payload: LoginRequest) {
-    return withLegacyFallback<any>(openApiV1.login({ body: payload }), () =>
-      httpClient.post<ApiEnvelope<any>>('/api/auth/login', payload),
-    );
+    return typed<any>(openApiV1.login({ body: payload }));
   },
   logout() {
-    return withLegacyFallback<OpenConfig>(openApiV1.logout(), () =>
-      httpClient.post<ApiEnvelope<OpenConfig>>('/api/auth/logout'),
-    );
+    return typed<OpenConfig>(openApiV1.logout());
   },
   setupStatus() {
-    return withLegacyFallback<any>(openApiV1.getAuthSetupStatus(), () =>
-      httpClient.get<ApiEnvelope<any>>('/api/auth/setup-status'),
-    );
+    return typed<any>(openApiV1.getAuthSetupStatus());
   },
   setup(payload: SetupAuthRequest) {
-    return withLegacyFallback<OpenConfig>(openApiV1.setupAuth({ body: payload }), () =>
-      httpClient.post<ApiEnvelope<OpenConfig>>('/api/auth/setup', payload),
-    );
+    return typed<OpenConfig>(openApiV1.setupAuth({ body: payload }));
   },
   setupTotp(payload?: TotpSetupRequest) {
     return withLegacyFallback<any>(openApiV1.setupTotp({ body: payload }), () =>
@@ -654,10 +650,7 @@ export const authApi = {
     );
   },
   updateAccount(payload: UpdateAccountRequest) {
-    return withLegacyFallback<OpenConfig>(
-      openApiV1.updateAuthAccount({ body: payload }),
-      () => httpClient.post<ApiEnvelope<OpenConfig>>('/api/auth/account/edit', payload),
-    );
+    return typed<OpenConfig>(openApiV1.updateAuthAccount({ body: payload }));
   },
 };
 
