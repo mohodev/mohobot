@@ -1018,6 +1018,19 @@ export class BotRuntime implements Managed {
     await this.#plugins?.unload(pluginId);
   }
 
+  /**
+   * Dispatch one plugin HTTP extension request
+   * (`/api/v1/plugins/extensions/{pluginId}{path}`) to this bot's plugin
+   * manager. Absent manager = plugin not loaded in this bot.
+   */
+  async dispatchPluginHttp(
+    pluginId: string,
+    request: Omit<import('../plugins/types.js').PluginHttpRequest, 'pluginId' | 'params'>,
+  ): Promise<import('../plugins/types.js').PluginHttpDispatchResult> {
+    if (!this.#plugins) return { kind: 'plugin-not-loaded', pluginId };
+    return this.#plugins.dispatchHttpRoute(pluginId, request);
+  }
+
   /** Drop the live SessionManager cache for one persisted session key. */
   invalidateSession(key: string): boolean {
     return this.#sessions?.invalidate(key) ?? false;

@@ -75,9 +75,18 @@
  * otherwise an ephemeral per-process secret (tokens die on restart and
  * are re-issued when the page is reopened).
  *
- * EXTENSIONS: `PluginContext` has no HTTP route registry, so
- * `/api/v1/plugins/extensions/{plugin_path}` cannot proxy to plugin code.
- * All five methods are degraded with an explicit 409 — never fake data.
+ * EXTENSIONS: plugins register HTTP routes via
+ * `ctx.registerHttpRoute(route, handler, { methods })` (AstrBot
+ * `register_web_api` parity) and `/api/v1/plugins/extensions/
+ * {plugin_id}/{route}` dispatches to them through the host-injected
+ * `dispatchPluginHttp` capability (fan-out across bots). The framework
+ * chain (session -> permission -> confirmation -> audit) runs before
+ * dispatch; credential headers are stripped so plugin code never sees
+ * the admin session. Unknown plugin/route/method and handler failures
+ * are explicit 404/405/500 — never fake data. Bare handler returns are
+ * envelope-wrapped, returned envelopes pass through, `Uint8Array`
+ * bodies are raw downloads, and async iterables stream as SSE (the
+ * plugin-page bridge `subscribeSse` path).
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -85,6 +94,16 @@ import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
+import type {
+  PluginHttpDispatchResult,
+  PluginHttpMethod,
+  PluginHttpRequest,
+} from '../../../plugins/types.js';
+
+export type PluginHttpDispatch = (
+  pluginId: string,
+  request: Omit<PluginHttpRequest, 'pluginId' | 'params'>,
+) => Promise<PluginHttpDispatchResult>;
 
 export interface PluginInstallLimits {
   /** Whole uploaded zip. Transport already caps multipart at 64 MiB. */
@@ -131,6 +150,7 @@ export interface PluginInstallDeps {
     pluginInstallDir?: string;
     pluginViewSecret?: string;
     snapshots?: () => unknown[];
+    dispatchPluginHttp?: PluginHttpDispatch;
   };
   rootDir?: string;
   dataDir?: string;
@@ -141,6 +161,8 @@ export interface PluginInstallDeps {
   pluginViewSecret?: string;
   pluginInstallLimits?: Partial<PluginInstallLimits>;
   snapshots?: () => unknown[];
+  /** Host fan-out to bot plugin managers; absent = extensions unwired. */
+  dispatchPluginHttp?: PluginHttpDispatch;
   [key: string]: unknown;
 }
 
@@ -1230,8 +1252,9 @@ async function getViewAsset(ctx: V1Context): Promise<Result> {
  * Minimal real bridge SDK for plugin pages. Implements the postMessage
  * protocol PluginViewFrame.vue speaks: channel `astrbot-plugin-page`,
  * `ready` -> `context`, `request`/`response` pairs for api/files/sse.
- * Note the extensions backend itself is degraded (no plugin HTTP route
- * registry), so api calls surface that explicit 409 to the page.
+ * Api/files/sse calls land on the plugin's registered HTTP extension
+ * routes (`ctx.registerHttpRoute`); unregistered routes surface the
+ * explicit 404 to the page.
  */
 const PAGE_BRIDGE_SDK = `/* MohoBot plugin page bridge SDK (AstrBot-compatible channel). */
 (function () {
@@ -1325,18 +1348,197 @@ async function getBridgeSdk(): Promise<Result> {
 }
 
 // ---------------------------------------------------------------------------
-// Extensions proxy: no backend capability, explicit degraded error
+// Extensions proxy: dispatch to plugin-registered HTTP routes
 // ---------------------------------------------------------------------------
 
-const EXTENSIONS_UNSUPPORTED =
-  'MohoBot plugins cannot register HTTP extension routes (PluginContext has no route registry); '
-  + 'plugin extension APIs are not supported';
+/** Request headers that must never reach plugin code (admin credentials). */
+const STRIPPED_REQUEST_HEADERS = new Set([
+  'authorization', 'cookie', 'proxy-authorization',
+  'x-admin-confirmation', 'x-api-key', 'api-key', 'x-auth-token',
+]);
+/** Response headers plugin code may not set (hop-by-hop / origin safety). */
+const BLOCKED_RESPONSE_HEADERS = new Set([
+  'set-cookie', 'content-length', 'connection', 'keep-alive',
+  'transfer-encoding', 'content-security-policy', 'authorization',
+]);
+
+function isPlainRecord(value: unknown): value is Rec {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+    && !(value instanceof Uint8Array);
+}
+
+function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
+  return Boolean(value) && typeof value === 'object'
+    && Symbol.asyncIterator in (value as object);
+}
+
+function isSyncIterable(value: unknown): value is Iterable<unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+    && !(value instanceof Uint8Array)
+    && Symbol.iterator in (value as object);
+}
+
+function sanitizeResponseHeaders(raw: unknown, contentType?: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (isPlainRecord(raw)) {
+    for (const [name, value] of Object.entries(raw)) {
+      const lower = name.toLowerCase();
+      if (BLOCKED_RESPONSE_HEADERS.has(lower)) continue;
+      if (typeof value === 'string') headers[lower] = value;
+      else if (typeof value === 'number') headers[lower] = String(value);
+    }
+  }
+  if (contentType) headers['content-type'] = contentType;
+  if (!headers['x-content-type-options']) headers['x-content-type-options'] = 'nosniff';
+  return headers;
+}
+
+/**
+ * Normalize a plugin handler return into a v1 result:
+ * - explicit `{ status?, body?, headers?, contentType? }` (only those keys)
+ * - envelope `{ status: 'ok'|'error', message?, data? }` passthrough
+ * - `Uint8Array` raw download; async/sync iterable SSE stream
+ * - anything else envelope-wrapped as `data`
+ */
+function normalizeExtensionResponse(response: unknown): Result {
+  let status = 200;
+  let body: unknown = response;
+  let headers: Record<string, string> = {};
+  let explicit = false;
+
+  if (isPlainRecord(response)) {
+    const keys = Object.keys(response);
+    const explicitKeys = new Set(['status', 'body', 'headers', 'contentType']);
+    if (
+      keys.every((key) => explicitKeys.has(key))
+      && ('body' in response || 'headers' in response || 'contentType' in response)
+      && (response['status'] === undefined || typeof response['status'] === 'number')
+    ) {
+      explicit = true;
+      status = typeof response['status'] === 'number' ? response['status'] : 200;
+      body = response['body'];
+      headers = sanitizeResponseHeaders(
+        response['headers'],
+        typeof response['contentType'] === 'string' ? response['contentType'] : undefined,
+      );
+    }
+  }
+  if (!Number.isInteger(status) || status < 100 || status > 599) {
+    return err(500, `plugin extension handler returned invalid HTTP status: ${String(status)}`);
+  }
+
+  if (status >= 400 && (isAsyncIterable(body) || isSyncIterable(body) || body instanceof Uint8Array)) {
+    // Error statuses always answer the JSON envelope; a stream/binary
+    // error body cannot be framed by the transport.
+    return { ...err(status, `plugin extension request failed (${status})`), headers };
+  }
+  if (isAsyncIterable(body) || isSyncIterable(body)) {
+    return {
+      status,
+      body,
+      headers: { ...headers, 'content-type': 'text/event-stream; charset=utf-8' },
+    };
+  }
+  if (body instanceof Uint8Array) {
+    return {
+      status,
+      body: Buffer.from(body),
+      headers: { ...headers, 'content-type': headers['content-type'] ?? 'application/octet-stream' },
+    };
+  }
+  if (explicit && typeof body === 'string') {
+    return {
+      status,
+      body: Buffer.from(body, 'utf8'),
+      headers: { ...headers, 'content-type': headers['content-type'] ?? 'text/plain; charset=utf-8' },
+    };
+  }
+  if (isPlainRecord(body) && (body['status'] === 'ok' || body['status'] === 'error')
+    && ('data' in body || 'message' in body)) {
+    return { status, body, headers };
+  }
+  if (status >= 400) {
+    const message = isPlainRecord(body) && typeof body['message'] === 'string'
+      ? body['message']
+      : `plugin extension request failed (${status})`;
+    const data = isPlainRecord(body) && 'data' in body ? body['data'] : (body ?? {});
+    return { ...err(status, message, data), headers };
+  }
+  return { ...ok(body === undefined ? null : body, undefined, status), headers };
+}
 
 async function extensionRoute(ctx: V1Context): Promise<Result> {
   const pluginPath = str(paramsOf(ctx)['plugin_path']);
-  const pluginId = pluginPath.split('/')[0] ?? '';
-  if (pluginId && !VIEW_NAME_RE.test(pluginId)) return err(400, `invalid plugin id in extension path: ${pluginId}`);
-  return err(409, EXTENSIONS_UNSUPPORTED, { plugin_id: pluginId || null, plugin_path: pluginPath });
+  const segments = pluginPath.split('/');
+  const pluginId = segments[0] ?? '';
+  const invalid = pluginIdError(pluginId);
+  if (invalid) return invalid;
+  const routeSegments = segments.slice(1);
+  if (
+    routeSegments.some((segment) => !segment || segment === '.' || segment === '..')
+    || pluginPath.includes('\\')
+    || /[\0-\x1f\x7f]/.test(pluginPath)
+  ) {
+    return err(400, `invalid plugin extension path: ${pluginPath}`);
+  }
+  const deps = depsOf(ctx);
+  const dispatch = deps.dispatchPluginHttp ?? deps.opts?.dispatchPluginHttp;
+  if (typeof dispatch !== 'function') {
+    return err(409, 'plugin HTTP extension dispatch is not wired in this host', {
+      plugin_id: pluginId,
+      plugin_path: pluginPath,
+    });
+  }
+  const headers: Record<string, string | string[] | undefined> = {};
+  for (const [name, value] of Object.entries(ctx.headers ?? {})) {
+    if (!STRIPPED_REQUEST_HEADERS.has(name.toLowerCase())) headers[name] = value;
+  }
+  const query = ctx.query instanceof URLSearchParams
+    ? ctx.query
+    : new URLSearchParams(Object.entries(queryOf(ctx)).map(([k, v]): [string, string] => [k, String(v)]));
+  let result: PluginHttpDispatchResult;
+  try {
+    result = await dispatch(pluginId, {
+      method: ctx.method as PluginHttpMethod,
+      path: `/${routeSegments.join('/')}`,
+      query,
+      headers,
+      body: ctx.body ?? {},
+      ...(ctx.principal ? { principal: { id: ctx.principal.id, role: ctx.principal.role } } : {}),
+      signal: ctx.signal ?? new AbortController().signal,
+    });
+  } catch (error) {
+    return err(500, `plugin extension dispatch failed: ${error instanceof Error ? error.message : String(error)}`, {
+      plugin_id: pluginId,
+    });
+  }
+  switch (result.kind) {
+    case 'handled':
+      return normalizeExtensionResponse(result.response);
+    case 'plugin-not-loaded':
+      return err(404, `plugin '${pluginId}' is not loaded (unknown, disabled, or failed to load)`, {
+        plugin_id: pluginId,
+      });
+    case 'route-not-found':
+      return err(404, `plugin '${pluginId}' has no HTTP extension route for ${ctx.method} /${routeSegments.join('/')}`, {
+        plugin_id: pluginId,
+        available: result.available,
+      });
+    case 'method-not-allowed':
+      return {
+        ...err(405, `plugin '${pluginId}' extension route does not allow ${ctx.method}`, {
+          plugin_id: pluginId,
+          allowed: result.allowed,
+        }),
+        headers: { allow: result.allowed.join(', ') },
+      };
+    case 'handler-error':
+      return err(result.timedOut ? 504 : 500, `plugin '${pluginId}' extension handler failed: ${result.message}`, {
+        plugin_id: pluginId,
+      });
+    default:
+      return err(500, 'plugin extension dispatch returned an unknown result', { plugin_id: pluginId });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1376,31 +1578,31 @@ export const routes: V1Route[] = [
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.get',
-    ...read, status: 'degraded',
+    ...read, status: 'real',
     handler: (ctx: V1Context) => extensionRoute(ctx),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.post',
     permission: 'plugins.write', risk: 'impact', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
+    status: 'real', transport: 'json',
     handler: (ctx: V1Context) => extensionRoute(ctx),
   }),
   defineRoute({
     method: 'PUT', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.put',
     permission: 'plugins.write', risk: 'impact', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
+    status: 'real', transport: 'json',
     handler: (ctx: V1Context) => extensionRoute(ctx),
   }),
   defineRoute({
     method: 'PATCH', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.patch',
     permission: 'plugins.write', risk: 'impact', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
+    status: 'real', transport: 'json',
     handler: (ctx: V1Context) => extensionRoute(ctx),
   }),
   defineRoute({
     method: 'DELETE', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.delete',
     permission: 'plugins.write', risk: 'dangerous', confirmation: true, auth: 'session',
-    status: 'degraded', transport: 'json',
+    status: 'real', transport: 'json',
     handler: (ctx: V1Context) => extensionRoute(ctx),
   }),
   defineRoute({

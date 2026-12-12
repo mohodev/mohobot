@@ -370,7 +370,13 @@ export async function writeV1Result(
   const isErrorEnvelope = Boolean(result.body) && typeof result.body === 'object'
     && (result.body as Record<string, unknown>).status === 'error';
 
-  if ((route.transport === 'sse' || route.transport === 'ws') && !isErrorEnvelope && result.status < 400) {
+  // A handler may also stream SSE from a json-transport route (plugin
+  // HTTP extensions: one route serves JSON, downloads and SSE depending
+  // on the plugin handler) by returning an iterable body with an
+  // explicit text/event-stream content type.
+  const explicitSse = (headers['content-type'] ?? '').includes('text/event-stream')
+    && (isAsyncIterable(result.body) || isIterable(result.body));
+  if ((route.transport === 'sse' || route.transport === 'ws' || explicitSse) && !isErrorEnvelope && result.status < 400) {
     res.writeHead(result.status, {
       ...headers,
       'content-type': 'text/event-stream; charset=utf-8',

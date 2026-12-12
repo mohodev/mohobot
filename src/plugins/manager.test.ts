@@ -613,3 +613,143 @@ describe('PluginManager installed directory (second scan root)', () => {
   });
 });
 
+describe('PluginManager HTTP extension routes', () => {
+  function httpRequest(overrides: Record<string, unknown> = {}) {
+    return {
+      method: 'GET' as const,
+      path: '/items',
+      query: new URLSearchParams(),
+      headers: {},
+      body: {},
+      signal: new AbortController().signal,
+      ...overrides,
+    };
+  }
+
+  it('dispatches exact, param and wildcard routes with method checks', async () => {
+    await writePlugin(
+      'webby',
+      `export default {
+         name: 'webby',
+         onLoad(ctx) {
+           ctx.registerHttpRoute('/items', () => ({ list: true }));
+           ctx.registerHttpRoute('/items/{id}', (req) => ({ id: req.params.id, q: req.query.get('q') }),
+             { methods: ['GET', 'DELETE'] });
+           ctx.registerHttpRoute('/files/*', (req) => ({ rest: req.params['*'] }), { methods: ['POST'] });
+           ctx.registerHttpRoute('/echo', (req) => req.body, { methods: ['POST', 'PUT', 'PATCH'] });
+         },
+       };`,
+    );
+    const pm = makeManager();
+    expect(await pm.load('webby')).toBe(true);
+    expect(pm.httpRoutes()).toHaveLength(4);
+
+    expect(await pm.dispatchHttpRoute('webby', httpRequest()))
+      .toEqual({ kind: 'handled', response: { list: true } });
+    expect(await pm.dispatchHttpRoute('webby', httpRequest({
+      path: '/items/42', query: new URLSearchParams('q=hi'),
+    }))).toEqual({ kind: 'handled', response: { id: '42', q: 'hi' } });
+    expect(await pm.dispatchHttpRoute('webby', httpRequest({
+      method: 'POST', path: '/files/a/b.txt', body: { x: 1 },
+    }))).toEqual({ kind: 'handled', response: { rest: 'a/b.txt' } });
+    expect(await pm.dispatchHttpRoute('webby', httpRequest({
+      method: 'PATCH', path: '/echo', body: { n: 2 },
+    }))).toEqual({ kind: 'handled', response: { n: 2 } });
+
+    const wrongMethod = await pm.dispatchHttpRoute('webby', httpRequest({ method: 'PUT', path: '/items' }));
+    expect(wrongMethod.kind).toBe('method-not-allowed');
+    if (wrongMethod.kind === 'method-not-allowed') expect(wrongMethod.allowed).toEqual(['GET']);
+
+    const missing = await pm.dispatchHttpRoute('webby', httpRequest({ path: '/nope' }));
+    expect(missing.kind).toBe('route-not-found');
+    if (missing.kind === 'route-not-found') expect(missing.available).toContain('GET /items');
+
+    expect(await pm.dispatchHttpRoute('ghost', httpRequest()))
+      .toEqual({ kind: 'plugin-not-loaded', pluginId: 'ghost' });
+
+    // Unload reaps routes exactly like commands.
+    await pm.unload('webby');
+    expect(pm.httpRoutes()).toEqual([]);
+    expect((await pm.dispatchHttpRoute('webby', httpRequest())).kind).toBe('plugin-not-loaded');
+  });
+
+  it('exact pattern wins over param and wildcard patterns', async () => {
+    await writePlugin(
+      'prec',
+      `export default {
+         name: 'prec',
+         onLoad(ctx) {
+           ctx.registerHttpRoute('/things/*', () => 'wild');
+           ctx.registerHttpRoute('/things/{id}', () => 'param');
+           ctx.registerHttpRoute('/things/special', () => 'exact');
+         },
+       };`,
+    );
+    const pm = makeManager();
+    await pm.load('prec');
+    expect(await pm.dispatchHttpRoute('prec', httpRequest({ path: '/things/special' })))
+      .toEqual({ kind: 'handled', response: 'exact' });
+    expect(await pm.dispatchHttpRoute('prec', httpRequest({ path: '/things/9' })))
+      .toEqual({ kind: 'handled', response: 'param' });
+    expect(await pm.dispatchHttpRoute('prec', httpRequest({ path: '/things/a/b' })))
+      .toEqual({ kind: 'handled', response: 'wild' });
+  });
+
+  it('invalid or duplicate route registration fails the load explicitly', async () => {
+    await writePlugin(
+      'dup',
+      `export default { name: 'dup', onLoad(ctx) {
+         ctx.registerHttpRoute('/a', () => 1);
+         ctx.registerHttpRoute('/a', () => 2);
+       } };`,
+    );
+    await writePlugin(
+      'badpat',
+      `export default { name: 'badpat', onLoad(ctx) {
+         ctx.registerHttpRoute('/x/*/y', () => 1);
+       } };`,
+    );
+    const pm = makeManager();
+    expect(await pm.load('dup')).toBe(false);
+    expect(await pm.load('badpat')).toBe(false);
+    expect(pm.httpRoutes()).toEqual([]);
+  });
+
+  it('handler errors are isolated, counted, and disable at the threshold', async () => {
+    await writePlugin(
+      'crashy',
+      `export default { name: 'crashy', onLoad(ctx) {
+         ctx.registerHttpRoute('/boom', () => { throw new Error('http boom'); });
+       } };`,
+    );
+    const pm = makeManager({ maxErrors: 2 });
+    await pm.load('crashy');
+    const first = await pm.dispatchHttpRoute('crashy', httpRequest({ path: '/boom' }));
+    expect(first).toMatchObject({ kind: 'handler-error', message: 'http boom' });
+    const second = await pm.dispatchHttpRoute('crashy', httpRequest({ path: '/boom' }));
+    expect(second.kind).toBe('handler-error');
+    // Disabled at threshold: further dispatch reports not-loaded.
+    expect(pm.list()[0]?.state).toBe('disabled');
+    expect((await pm.dispatchHttpRoute('crashy', httpRequest({ path: '/boom' }))).kind)
+      .toBe('plugin-not-loaded');
+  });
+
+  it('handler timeout aborts only the request, not the plugin lifecycle', async () => {
+    await writePlugin(
+      'slow',
+      `export default { name: 'slow', onLoad(ctx) {
+         ctx.registerHttpRoute('/hang', (req) => new Promise((resolve) => {
+           req.signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+         }));
+         ctx.registerHttpRoute('/fast', () => 'ok');
+       } };`,
+    );
+    const pm = makeManager({ httpRouteTimeoutMs: 30 });
+    await pm.load('slow');
+    const timed = await pm.dispatchHttpRoute('slow', httpRequest({ path: '/hang' }));
+    expect(timed).toMatchObject({ kind: 'handler-error', timedOut: true });
+    // Plugin still loaded and serving other routes afterwards.
+    expect(await pm.dispatchHttpRoute('slow', httpRequest({ path: '/fast' })))
+      .toEqual({ kind: 'handled', response: 'ok' });
+  });
+});
