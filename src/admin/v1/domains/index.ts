@@ -26,6 +26,7 @@ import { routes as personasRoutes } from './personas.js';
 import { routes as pluginInstallRoutes } from './plugin-install.js';
 import { routes as pluginsRoutes } from './plugins.js';
 import { routes as providersRoutes } from './providers.js';
+import { routes as skillsRoutes } from './skills.js';
 import { routes as statsRoutes } from './stats.js';
 import { routes as webhooksRoutes } from './webhooks.js';
 
@@ -52,6 +53,7 @@ export const routes: V1Route[] = [
   ...pluginInstallRoutes,
   ...pluginsRoutes,
   ...providersRoutes,
+  ...skillsRoutes,
   ...statsRoutes,
   ...webhooksRoutes,
 ];
