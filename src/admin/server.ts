@@ -34,6 +34,7 @@ import { RuleDayPlanner } from './day-planner.js';
 import { DeviceStore } from './device.js';
 import { can, permissionsFor, type AdminPrincipal, type AdminRole } from './rbac.js';
 import { BotControlError, type BotControlFacade } from './bot-control.js';
+import type { ImSendCapability } from './im-send.js';
 import { routePolicy, type RoutePolicy } from './route-policy.js';
 import { OpsControlError, type OpsControlFacade } from './ops-control.js';
 import { listOperatorToolDescriptors } from '../operator/tools.js';
@@ -116,6 +117,11 @@ export interface AdminServerOptions {
   applyToolCommandPolicy?: (
     policy: ToolCommandPolicy,
   ) => Promise<{ applied: boolean; bots: Array<{ botId: string; refreshed: boolean; error?: string }> }>;
+  /**
+   * Live IM send through a bot gateway (v1 im/messages). Absent =
+   * the route reports IM_SEND_UNAVAILABLE instead of faking delivery.
+   */
+  sendImMessage?: ImSendCapability;
   /** Guild planner; absent when no gateway supports guild administration. */
   guildPlanner?: GuildPlanner;
   /** Auth-domain hooks for public v1 routes (login/setup/...); see v1/auth.ts. */
@@ -621,6 +627,7 @@ export class AdminServer {
       mcp: this.#opts.mcp,
       applyMcpServers: this.#opts.applyMcpServers,
       applyToolCommandPolicy: this.#opts.applyToolCommandPolicy,
+      sendImMessage: this.#opts.sendImMessage,
       taskControl: this.#opts.taskControl,
       // Moho 专属域（models）：与旧 /api/models* 同一批实例。
       catalog: this.#catalog,

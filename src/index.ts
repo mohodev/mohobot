@@ -45,6 +45,7 @@ import{ProviderControlFacade}from'./admin/provider-control.js';
 import{McpManager,type McpLiveApplyResult,type McpServerConfig}from'./mcp/manager.js';
 import{ExtensionsControlFacade}from'./admin/extensions-control.js';
 import { BotControlFacade } from './admin/bot-control.js';
+import { createImSendCapability } from './admin/im-send.js';
 import{OpsControlFacade}from'./admin/ops-control.js';
 import{TaskControlFacade}from'./admin/task-control.js';
 import{GuildPlanner,type GuildPlanAdapter}from'./admin/guild-plan.js';
@@ -449,6 +450,7 @@ export class Runtime {
         mcp: this.#mcp,
         applyMcpServers: (servers) => this.#applyMcpServers(servers),
         applyToolCommandPolicy: (policy) => this.#applyToolCommandPolicy(policy),
+        sendImMessage: createImSendCapability(() => this.#bots.values()),
         guildPlanner,
         maritime: {
           schedulerMode: schedulerModeFromEnv(),

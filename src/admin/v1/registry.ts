@@ -124,6 +124,8 @@ export interface V1Deps {
   pluginCommands?: unknown;
   /** Live commands/tools policy fan-out (misc tools domain). */
   applyToolCommandPolicy?: unknown;
+  /** Live IM send capability (im domain); absent = IM_SEND_UNAVAILABLE. */
+  sendImMessage?: unknown;
   /** Live plugin (re)load across bots (plugins domain). */
   reloadPlugin?: (pluginId: string) => Promise<boolean>;
   /** Live plugin enable/disable across bots (plugins domain). */
