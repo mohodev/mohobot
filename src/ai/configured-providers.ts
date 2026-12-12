@@ -80,12 +80,12 @@ export const PROVIDER_RUNTIME_SUPPORT: Record<string, ProviderRuntimeSupport> = 
   speech_to_text: {
     support: 'runtime',
     detail:
-      'Consumed by POST /api/v1/chat/transcriptions: the requested provider_id (or the first enabled speech_to_text entry) is called at {api_base}/audio/transcriptions.',
+      'Consumed by POST /api/v1/chat/transcriptions and live voice turns on /api/v1/live-chat/ws: the requested provider_id (or the first enabled speech_to_text entry) is called at {api_base}/audio/transcriptions.',
   },
   text_to_speech: {
     support: 'runtime',
     detail:
-      'Consumed by POST /api/v1/chat/tts: the requested provider_id (or the first enabled text_to_speech entry) is called at {api_base}/audio/speech and the synthesized audio is stored via the files domain (attachment_id + download url). Discord voice-channel playback is not wired.',
+      'Consumed by POST /api/v1/chat/tts (audio stored via the files domain, attachment_id + download url) and live voice replies on /api/v1/live-chat/ws (chunked base64 audio frames): the requested provider_id (or the first enabled text_to_speech entry) is called at {api_base}/audio/speech. Discord voice-channel playback is not wired.',
   },
   rerank: {
     support: 'runtime',

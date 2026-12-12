@@ -214,10 +214,18 @@ describe('v1 framework dispatch (AdminServer)', () => {
     });
     expect(viaProtocol.status).toBe(101);
     expect(viaProtocol.protocol).toBe(`mohobot.bearer.${token}`);
-    // live-chat has no wsHandler (no realtime voice pipeline): explicit
-    // 501 envelope after auth, never a fake upgrade.
+    // live-chat/ws is a real voice socket now (chat-live-ws.ts):
+    // same auth chain -- no credentials and query tokens are 401
+    // (asserted above on chat/ws), header/subprotocol auth upgrades.
+    expect((await upgrade({ pathname: '/api/v1/live-chat/ws' })).status).toBe(401);
+    expect((await upgrade({ queryToken: token, pathname: '/api/v1/live-chat/ws' })).status).toBe(401);
     const live = await upgrade({ token, pathname: '/api/v1/live-chat/ws' });
-    expect(live.status).toBe(501);
-    expect(JSON.parse(live.body)).toMatchObject({ status: 'error', data: {} });
+    expect(live.status).toBe(101);
+    const liveProtocol = await upgrade({
+      pathname: '/api/v1/live-chat/ws',
+      protocol: `mohobot.bearer.${token}`,
+    });
+    expect(liveProtocol.status).toBe(101);
+    expect(liveProtocol.protocol).toBe(`mohobot.bearer.${token}`);
   });
 });
