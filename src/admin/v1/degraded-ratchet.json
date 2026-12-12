@@ -1,7 +1,7 @@
 {
   "description": "Degraded/unsupported /api/v1 routes. Count may only shrink; regenerate with scripts/gen-degraded-all.mjs.",
   "expires": "2027-01-31",
-  "count": 32,
+  "count": 31,
   "routes": [
     "DELETE /api/v1/plugin-sources/by-id",
     "DELETE /api/v1/plugin-sources/{source_id}",
@@ -17,7 +17,6 @@
     "POST /api/v1/auth/totp/setup",
     "POST /api/v1/bot-types/{bot_type}/registration",
     "POST /api/v1/chat/views/{view_id}/actions",
-    "POST /api/v1/mcp/providers/modelscope/sync",
     "POST /api/v1/pip/install",
     "POST /api/v1/plugin-sources",
     "POST /api/v1/plugins/extensions/{plugin_path}",
