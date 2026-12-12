@@ -9,6 +9,7 @@ import {
   MOHO_SESSION_USER_KEY,
 } from '@/api/http';
 import {
+  hasPendingMasterToken,
   LOGIN_ROUTE,
   parseSetupStatus,
   POST_LOGIN_ROUTE,
@@ -56,6 +57,8 @@ export const useAuthStore = defineStore("auth", {
     username: '',
     returnUrl: null as string | null,
     // Shown once after first-run setup; the server only issues it at init.
+    // Memory only: never persisted to local/session storage, never put in
+    // the URL. A refresh loses it; acknowledge/discard clears it for good.
     masterToken: '',
     // Cached first-run state: true/false once known, null = unknown.
     setupInitialized: null as boolean | null,
@@ -64,12 +67,13 @@ export const useAuthStore = defineStore("auth", {
   actions: {
     async finishAuthenticatedSession(data: MohoSessionData): Promise<void> {
       this.username = data.username;
+      // Set before (and outside) the storage try block: showing the
+      // one-time token must not depend on session storage succeeding,
+      // and the token itself is never written to any storage.
+      this.masterToken = data.masterToken ? String(data.masterToken) : '';
       try {
         sessionStorage.setItem(MOHO_SESSION_KEY, data.token);
         sessionStorage.setItem(MOHO_SESSION_USER_KEY, data.username);
-        if (data.masterToken) {
-          this.masterToken = data.masterToken;
-        }
       } catch {
         // Storage failure surfaces on the next authenticated request.
       }
@@ -80,9 +84,30 @@ export const useAuthStore = defineStore("auth", {
       // guard does not bounce us back to /auth/setup.
       this.setupInitialized = true;
       this.setupStatusChecked = true;
+      if (hasPendingMasterToken(this.masterToken)) {
+        // First-run setup issued the one-time master token: stay on the
+        // setup page so it can be shown and saved. Navigation happens
+        // from acknowledgeMasterToken() once the user confirms.
+        return;
+      }
+      this.navigateAfterAuth();
+    },
+    navigateAfterAuth() {
       const target = safeReturnUrl(this.returnUrl) ?? POST_LOGIN_ROUTE;
       this.returnUrl = null;
       router.push(target);
+    },
+    /**
+     * User confirmed the one-time master token is saved: drop it from
+     * memory and continue to the landing page (or the stored returnUrl).
+     */
+    acknowledgeMasterToken() {
+      this.masterToken = '';
+      this.navigateAfterAuth();
+    },
+    /** Leaving the one-time panel without acknowledging clears the token. */
+    discardMasterToken() {
+      this.masterToken = '';
     },
     async login(username: string, password: string): Promise<void> {
       try {

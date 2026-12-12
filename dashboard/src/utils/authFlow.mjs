@@ -137,3 +137,43 @@ export function degradedTotpMessage(errorOrPayload) {
     (data?.supported === false && data?.feature === 'totp');
   return degraded ? TOTP_UNSUPPORTED_MESSAGE : null;
 }
+
+/**
+ * One-time master token (deployment token issued only by first-run setup).
+ *
+ * Security contract: the token lives in memory only (auth store state) --
+ * never in localStorage/sessionStorage and never in the URL. Setup success
+ * stays on the setup page showing it once; navigation away is blocked
+ * until the user acknowledges saving it, and a refresh/close loses it for
+ * good (it can be viewed/reset via the server-side .env.local config).
+ */
+export function hasPendingMasterToken(masterToken) {
+  return typeof masterToken === 'string' && masterToken.length > 0;
+}
+
+/**
+ * While the one-time token is pending acknowledgement, leaving the setup
+ * page is blocked so the user cannot navigate past it unsaved. The
+ * acknowledge action clears the token before navigating, so it passes.
+ */
+export function masterTokenGateBlocks(path, masterToken) {
+  return hasPendingMasterToken(masterToken) && path !== SETUP_ROUTE;
+}
+
+/**
+ * Copy the token via the injected writer (the dashboard clipboard helper,
+ * which itself falls back to execCommand on non-secure contexts).
+ * Returns 'copied', or 'manual' when copying is unavailable/failed so the
+ * UI can select the token text for manual copying instead.
+ */
+export async function attemptMasterTokenCopy(masterToken, writeText) {
+  if (!hasPendingMasterToken(masterToken) || typeof writeText !== 'function') {
+    return 'manual';
+  }
+  try {
+    const ok = await writeText(masterToken);
+    return ok === false ? 'manual' : 'copied';
+  } catch {
+    return 'manual';
+  }
+}
