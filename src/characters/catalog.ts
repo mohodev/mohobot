@@ -60,4 +60,29 @@ export class CharacterCatalog {
     await fs.writeFile(path.join(this.#dir, file), body, 'utf8');
     return (await this.get(safe))!;
   }
+
+  /**
+   * 真删除人格：移除所有映射到该 id 的 prompt 文件（alice.md 与 alice.txt
+   * 同名时一并删，避免删完后列表里又冒出来）。不存在返回 false；
+   * 默认人格（id=default）拒绝删除并抛错。旧 list/get/save 行为不变。
+   */
+  async delete(id: string): Promise<boolean> {
+    const record = await this.get(id);
+    if (!record) return false;
+    if (record.id === 'default') throw new Error('default character cannot be deleted');
+    await fs.mkdir(this.#dir, { recursive: true });
+    const files = (await fs.readdir(this.#dir)).filter(
+      (f) => /\.(md|txt)$/i.test(f) && idFromFile(f) === record.id,
+    );
+    let removed = 0;
+    for (const file of files) {
+      try {
+        await fs.unlink(path.join(this.#dir, file));
+        removed += 1;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    return removed > 0;
+  }
 }
