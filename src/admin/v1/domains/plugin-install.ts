@@ -1,0 +1,1118 @@
+/**
+ * AstrBot plugin upload install + plugin views/pages/extensions surface
+ * (second wave, package 22). Companion to `plugins.ts`, which deliberately
+ * does not register these routes.
+ *
+ * SECURITY MODEL — plugin upload is an arbitrary-code-execution surface:
+ * - `POST /api/v1/plugins/install/upload` is `dangerous` + confirmation +
+ *   `plugins.write` (framework chain: session -> permission -> confirmation
+ *   nonce bound to the exact multipart bytes -> audit). This handler adds
+ *   no bypass and never executes, imports, or spawns anything from the zip
+ *   (no `npm install`, no lifecycle scripts, no entry-point evaluation).
+ * - The zip is parsed in-house (no new dependency) from the central
+ *   directory with hard limits, and every entry is rejected — never
+ *   sanitized into acceptance — when it has a traversing/absolute/drive/
+ *   backslash path, is a symlink or any non-regular file, is encrypted,
+ *   uses an unsupported method, duplicates another entry, or blows the
+ *   entry-count / per-file / total-uncompressed / compression-ratio caps
+ *   (zip-bomb defence; inflation itself is output-capped via zlib).
+ *   CRC-32 and declared sizes are verified against the inflated bytes.
+ * - `plugin.json` must sit at the zip root or inside a single top-level
+ *   wrapper directory. Required manifest fields follow the real loader
+ *   contract (`src/plugins/types.ts` PluginManifest): `name` (the plugin
+ *   id, strict charset, not a reserved route segment, not colliding with
+ *   a bundled/loaded/already-installed plugin) and `version`; `main`
+ *   (default `index.ts`) must exist inside the zip and stay inside the
+ *   plugin directory, mirroring PluginManager's entry containment check.
+ * - Files land in a controlled directory, `<dataDir>/plugins-installed/
+ *   <id>/`, extracted to a staging sibling and atomically renamed into
+ *   place. The bundled `plugins/` tree is never written or overwritten,
+ *   and an existing install is never replaced (409; no silent update).
+ *   Extracted modes are forced to 0644/0755 regardless of zip metadata.
+ * - Install does NOT load the plugin. The response says so explicitly
+ *   (`loaded: false`, `restart_required: true`): the code only runs after
+ *   an operator restart/reload once the loader is wired to the installed
+ *   directory (see wiring note below), at which point it runs with the
+ *   full in-process PluginContext privileges of any bundled plugin.
+ *
+ * LOADER WIRING (coordinator/runtime, not done here): PluginManager scans
+ * exactly one directory (`mohobot.plugins.dir`, default `./plugins`, or
+ * `dist/plugins` when MOHO_COMPILED=1). `<dataDir>/plugins-installed` is
+ * not scanned today, so an uploaded plugin is inert until the runtime
+ * either (a) scans it as a second plugin directory (preferred; bundled
+ * ids already win because install rejects collisions), or (b) an operator
+ * points `mohobot.plugins.dir` at it (losing bundled plugins). A `.ts`
+ * entry also needs the tsx dev runtime or a build step; the compiled
+ * runtime only resolves a sibling `.js`. The install response surfaces
+ * both facts as warnings instead of pretending the plugin is live.
+ *
+ * VIEWS/PAGES: MohoBot plugins have no page registry, but a plugin may
+ * ship static pages as `pages/<view>/index.html` (or `views/<view>/…`)
+ * inside its plugin directory (bundled or installed). Listing/entry are
+ * real filesystem reads; no plugin code runs. The entry endpoint (session
+ * + `plugin.read`) issues a short-lived HMAC token scoped to one
+ * plugin+view, and assets are served under `…/views/{view}/_t/{token}/…`.
+ * That asset route and `page-bridge-sdk.js` are deliberately
+ * `auth: 'public'`: the dashboard loads them as an iframe `src` / script
+ * tag, which cannot send the bearer session header — the scoped token
+ * (assets) or the non-sensitive static SDK is the credential. Assets are
+ * containment-checked by realpath, size-capped, and served with
+ * `content-security-policy: sandbox` + `nosniff` so direct navigation
+ * cannot become script execution in the dashboard origin; the dashboard
+ * iframe additionally sandboxes without `allow-same-origin`.
+ * Token secret: `deps.pluginViewSecret` when the host injects one,
+ * otherwise an ephemeral per-process secret (tokens die on restart and
+ * are re-issued when the page is reopened).
+ *
+ * EXTENSIONS: `PluginContext` has no HTTP route registry, so
+ * `/api/v1/plugins/extensions/{plugin_path}` cannot proxy to plugin code.
+ * All five methods are degraded with an explicit 409 — never fake data.
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { inflateRawSync } from 'node:zlib';
+import { defineRoute, type V1Context, type V1Route } from '../registry.js';
+
+export interface PluginInstallLimits {
+  /** Whole uploaded zip. Transport already caps multipart at 64 MiB. */
+  maxArchiveBytes: number;
+  maxEntries: number;
+  maxFileBytes: number;
+  maxTotalBytes: number;
+  /** Reject entries inflating more than this many times (bomb heuristic). */
+  maxCompressionRatio: number;
+  maxManifestBytes: number;
+}
+
+export const PLUGIN_INSTALL_LIMITS: PluginInstallLimits = {
+  maxArchiveBytes: 32 * 1024 * 1024,
+  maxEntries: 512,
+  maxFileBytes: 16 * 1024 * 1024,
+  maxTotalBytes: 64 * 1024 * 1024,
+  maxCompressionRatio: 100,
+  maxManifestBytes: 64 * 1024,
+};
+
+const MAX_ASSET_BYTES = 16 * 1024 * 1024;
+const VIEW_TOKEN_TTL_MS = 60 * 60 * 1000;
+const RECEIPT_NAME = '.mohobot-install.json';
+
+/** Route literal segments a plugin id must never shadow. */
+const RESERVED_PLUGIN_IDS = new Set([
+  'by-id', 'config', 'config-files', 'readme', 'changelog', 'reload',
+  'enabled', 'failed', 'install', 'market', 'update', 'validate',
+  'version-support', 'views', 'pages', 'view', 'page',
+  'page-bridge-sdk.js', 'extensions', 'plugin-sources',
+]);
+
+const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const VIEW_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+const ENTRY_EXTENSIONS = new Set(['.ts', '.mts', '.js', '.mjs', '.cjs']);
+
+export interface PluginInstallDeps {
+  opts?: {
+    rootDir?: string;
+    dataDir?: string;
+    pluginsDir?: string;
+    pluginInstallDir?: string;
+    pluginViewSecret?: string;
+    snapshots?: () => unknown[];
+  };
+  rootDir?: string;
+  dataDir?: string;
+  /** Bundled plugins directory override (conflict checks + views). */
+  pluginsDir?: string;
+  /** Installed-plugins directory override; default `<dataDir>/plugins-installed`. */
+  pluginInstallDir?: string;
+  pluginViewSecret?: string;
+  pluginInstallLimits?: Partial<PluginInstallLimits>;
+  snapshots?: () => unknown[];
+  [key: string]: unknown;
+}
+
+type Result = { status: number; body: unknown; headers?: Record<string, string> };
+type Rec = Record<string, unknown>;
+
+function ok(data: unknown, message?: string, status = 200): Result {
+  return { status, body: { status: 'ok', ...(message ? { message } : {}), data } };
+}
+function err(status: number, message: string, data: unknown = {}): Result {
+  return { status, body: { status: 'error', message, data } };
+}
+function rec(value: unknown): Rec {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Rec) : {};
+}
+function queryOf(ctx: V1Context): Rec {
+  const q = (ctx as { query?: unknown }).query;
+  if (q instanceof URLSearchParams) return Object.fromEntries(q.entries());
+  return rec(q);
+}
+function paramsOf(ctx: V1Context): Rec {
+  return rec((ctx as { params?: unknown }).params);
+}
+function depsOf(ctx: V1Context): PluginInstallDeps {
+  return rec((ctx as { deps?: unknown }).deps) as PluginInstallDeps;
+}
+function str(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function rootDirOf(deps: PluginInstallDeps): string {
+  return deps.opts?.rootDir ?? deps.rootDir ?? process.cwd();
+}
+function dataDirOf(deps: PluginInstallDeps): string {
+  return path.resolve(deps.dataDir ?? deps.opts?.dataDir ?? path.join(rootDirOf(deps), 'data'));
+}
+function installRootOf(deps: PluginInstallDeps): string {
+  const explicit = deps.pluginInstallDir ?? deps.opts?.pluginInstallDir;
+  return explicit ? path.resolve(explicit) : path.join(dataDirOf(deps), 'plugins-installed');
+}
+function bundledDirsOf(deps: PluginInstallDeps): string[] {
+  const root = rootDirOf(deps);
+  const dirs: string[] = [];
+  const explicit = deps.pluginsDir ?? deps.opts?.pluginsDir;
+  if (explicit) dirs.push(path.isAbsolute(explicit) ? explicit : path.join(root, explicit));
+  dirs.push(path.join(root, 'plugins'), path.join(root, 'dist', 'plugins'));
+  return [...new Set(dirs)];
+}
+function limitsOf(deps: PluginInstallDeps): PluginInstallLimits {
+  return { ...PLUGIN_INSTALL_LIMITS, ...(deps.pluginInstallLimits ?? {}) };
+}
+
+class InstallError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+function reject(status: number, message: string): never {
+  throw new InstallError(status, message);
+}
+
+// ---------------------------------------------------------------------------
+// Zip parsing (central directory is authoritative; nothing is trusted)
+// ---------------------------------------------------------------------------
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(data: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = CRC_TABLE[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+interface ZipEntry {
+  /** Normalized name (leading "./" stripped); rawName is as stored. */
+  name: string;
+  rawName: string;
+  isDirectory: boolean;
+  method: number;
+  crc: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localOffset: number;
+}
+
+/** Validate one entry name; returns its segments (directory flag separate). */
+function validateEntryName(name: string): string[] {
+  if (!name || name.length > 512) reject(400, `invalid zip entry name: ${JSON.stringify(name.slice(0, 80))}`);
+  if (name.includes('\\')) reject(400, `zip entry uses backslash path separators: ${name}`);
+  if (/[\0-\x1f\x7f]/.test(name)) reject(400, 'zip entry name contains control characters');
+  if (name.startsWith('/') || /^[a-zA-Z]:/.test(name)) reject(400, `zip entry has an absolute path: ${name}`);
+  const isDirectory = name.endsWith('/');
+  const segments = (isDirectory ? name.slice(0, -1) : name).split('/');
+  if (segments.length > 16) reject(400, `zip entry path is too deep: ${name}`);
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..') {
+      reject(400, `zip entry path traverses or is malformed: ${name}`);
+    }
+    if (segment.length > 255) reject(400, `zip entry path segment is too long: ${name}`);
+    if (segment === '.git' || segment === '__MACOSX') {
+      reject(400, `zip entry is not allowed in a plugin package: ${name}`);
+    }
+  }
+  return segments;
+}
+
+function parseCentralDirectory(zip: Buffer, limits: PluginInstallLimits): { entries: ZipEntry[]; cdOffset: number } {
+  if (zip.length < 22) reject(400, 'uploaded file is not a zip archive');
+  // End of central directory: scan the tail (comment up to 64 KiB).
+  let eocd = -1;
+  const scanFloor = Math.max(0, zip.length - 22 - 0xffff);
+  for (let i = zip.length - 22; i >= scanFloor; i -= 1) {
+    if (zip.readUInt32LE(i) === 0x06054b50 && i + 22 + zip.readUInt16LE(i + 20) === zip.length) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd === -1) reject(400, 'uploaded file is not a zip archive (no end of central directory)');
+  const disk = zip.readUInt16LE(eocd + 4);
+  const cdDisk = zip.readUInt16LE(eocd + 6);
+  const entriesThisDisk = zip.readUInt16LE(eocd + 8);
+  const entryCount = zip.readUInt16LE(eocd + 10);
+  const cdSize = zip.readUInt32LE(eocd + 12);
+  const cdOffset = zip.readUInt32LE(eocd + 16);
+  if (disk !== 0 || cdDisk !== 0 || entriesThisDisk !== entryCount) {
+    reject(400, 'multi-disk zip archives are not supported');
+  }
+  if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+    reject(400, 'zip64 archives are not supported');
+  }
+  if (entryCount === 0) reject(400, 'zip archive is empty');
+  if (entryCount > limits.maxEntries) {
+    reject(413, `zip archive has too many entries (${entryCount} > ${limits.maxEntries})`);
+  }
+  if (cdOffset > eocd || cdSize > eocd - cdOffset) reject(400, 'zip central directory is out of bounds');
+
+  const entries: ZipEntry[] = [];
+  const seenNames = new Set<string>();
+  let totalUncompressed = 0;
+  let cursor = cdOffset;
+  for (let index = 0; index < entryCount; index += 1) {
+    if (cursor + 46 > cdOffset + cdSize || zip.readUInt32LE(cursor) !== 0x02014b50) {
+      reject(400, 'zip central directory is corrupt');
+    }
+    const flags = zip.readUInt16LE(cursor + 8);
+    const method = zip.readUInt16LE(cursor + 10);
+    const crc = zip.readUInt32LE(cursor + 16);
+    const compressedSize = zip.readUInt32LE(cursor + 20);
+    const uncompressedSize = zip.readUInt32LE(cursor + 24);
+    const nameLength = zip.readUInt16LE(cursor + 28);
+    const extraLength = zip.readUInt16LE(cursor + 30);
+    const commentLength = zip.readUInt16LE(cursor + 32);
+    const externalAttrs = zip.readUInt32LE(cursor + 38);
+    const localOffset = zip.readUInt32LE(cursor + 42);
+    const nameStart = cursor + 46;
+    const nameEnd = nameStart + nameLength;
+    if (nameEnd + extraLength + commentLength > cdOffset + cdSize) {
+      reject(400, 'zip central directory is corrupt');
+    }
+    const rawName = zip.subarray(nameStart, nameEnd).toString('utf8');
+    // Some zip tools prefix every entry with "./"; normalize that one
+    // benign form, reject everything else malformed below.
+    const name = rawName.replace(/^(\.\/)+/, '');
+    cursor = nameEnd + extraLength + commentLength;
+
+    if (flags & 0x0001 || flags & 0x0040) reject(400, `zip entry is encrypted: ${name}`);
+    if (method !== 0 && method !== 8) reject(400, `zip entry uses unsupported compression method ${method}: ${name}`);
+    if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localOffset === 0xffffffff) {
+      reject(400, 'zip64 archives are not supported');
+    }
+    validateEntryName(name);
+    const isDirectory = name.endsWith('/');
+    // Unix file type from external attributes; 0 means "unspecified"
+    // (e.g. created on Windows) and is judged by the trailing slash only.
+    const unixMode = externalAttrs >>> 16;
+    const fileType = unixMode & 0o170000;
+    if (fileType !== 0 && fileType !== 0o100000 && fileType !== 0o040000) {
+      reject(400, `zip entry is not a regular file (symlinks and special files are rejected): ${name}`);
+    }
+    if (isDirectory && fileType === 0o100000) reject(400, `zip entry type conflicts with its name: ${name}`);
+    if (!isDirectory && fileType === 0o040000) reject(400, `zip entry type conflicts with its name: ${name}`);
+
+    const folded = name.toLowerCase();
+    if (seenNames.has(folded)) reject(400, `zip archive contains a duplicate entry: ${name}`);
+    seenNames.add(folded);
+
+    if (!isDirectory) {
+      if (uncompressedSize > limits.maxFileBytes) {
+        reject(413, `zip entry is too large when extracted: ${name} (${uncompressedSize} > ${limits.maxFileBytes} bytes)`);
+      }
+      totalUncompressed += uncompressedSize;
+      if (totalUncompressed > limits.maxTotalBytes) {
+        reject(413, `zip archive extracts to more than ${limits.maxTotalBytes} bytes (possible zip bomb)`);
+      }
+      if (
+        uncompressedSize > 1024 * 1024
+        && compressedSize > 0
+        && uncompressedSize > compressedSize * limits.maxCompressionRatio
+      ) {
+        reject(413, `zip entry compression ratio is implausible (possible zip bomb): ${name}`);
+      }
+    } else if (uncompressedSize !== 0) {
+      reject(400, `zip directory entry carries data: ${name}`);
+    }
+    if (localOffset >= cdOffset) reject(400, `zip entry data is out of bounds: ${name}`);
+    entries.push({ name, rawName, isDirectory, method, crc, compressedSize, uncompressedSize, localOffset });
+  }
+  if (cursor !== cdOffset + cdSize) reject(400, 'zip central directory size mismatch');
+
+  // A file entry must not also be a directory prefix of another entry.
+  const fileNames = new Set(entries.filter((e) => !e.isDirectory).map((e) => e.name.toLowerCase()));
+  for (const entry of entries) {
+    const segments = entry.name.replace(/\/$/, '').split('/');
+    for (let depth = 1; depth < segments.length; depth += 1) {
+      if (fileNames.has(segments.slice(0, depth).join('/').toLowerCase())) {
+        reject(400, `zip entry conflicts with a file entry of the same path: ${entry.name}`);
+      }
+    }
+  }
+  return { entries, cdOffset };
+}
+
+function extractEntry(zip: Buffer, entry: ZipEntry, cdFloor: number): Buffer {
+  const offset = entry.localOffset;
+  if (offset + 30 > zip.length || zip.readUInt32LE(offset) !== 0x04034b50) {
+    reject(400, `zip local header is corrupt: ${entry.name}`);
+  }
+  const localNameLength = zip.readUInt16LE(offset + 26);
+  const localExtraLength = zip.readUInt16LE(offset + 28);
+  const localName = zip.subarray(offset + 30, offset + 30 + localNameLength).toString('utf8');
+  if (localName !== entry.rawName) reject(400, `zip local/central name mismatch: ${entry.name}`);
+  const dataStart = offset + 30 + localNameLength + localExtraLength;
+  const dataEnd = dataStart + entry.compressedSize;
+  if (dataEnd > cdFloor || dataEnd > zip.length) reject(400, `zip entry data is out of bounds: ${entry.name}`);
+  const compressed = zip.subarray(dataStart, dataEnd);
+  let data: Buffer;
+  try {
+    data = entry.method === 0
+      ? Buffer.from(compressed)
+      // Output-capped inflation: a lying central directory cannot expand
+      // past the declared (already limit-checked) size in memory.
+      : inflateRawSync(compressed, { maxOutputLength: Math.max(entry.uncompressedSize, 1) });
+  } catch {
+    reject(400, `zip entry cannot be decompressed: ${entry.name}`);
+  }
+  if (data!.length !== entry.uncompressedSize) {
+    reject(400, `zip entry extracted size does not match its header: ${entry.name}`);
+  }
+  if (crc32(data!) !== entry.crc) reject(400, `zip entry CRC mismatch: ${entry.name}`);
+  return data!;
+}
+
+// ---------------------------------------------------------------------------
+// Manifest validation
+// ---------------------------------------------------------------------------
+
+interface ValidatedManifest {
+  id: string;
+  version: string;
+  main: string;
+  manifest: Rec;
+  warnings: string[];
+}
+
+function validateManifest(raw: Buffer, limits: PluginInstallLimits, fileNames: Set<string>): ValidatedManifest {
+  if (raw.length > limits.maxManifestBytes) reject(400, 'plugin.json is too large');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.toString('utf8'));
+  } catch {
+    reject(400, 'plugin.json is not valid JSON');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    reject(400, 'plugin.json must be a JSON object');
+  }
+  const manifest = parsed as Rec;
+  const warnings: string[] = [];
+
+  const id = str(manifest['name']);
+  if (!id) reject(400, 'plugin.json is missing required field: name');
+  if (!PLUGIN_ID_RE.test(id)) {
+    reject(400, `plugin.json name is not a valid plugin id (lowercase letters, digits, ".", "_", "-"): ${id}`);
+  }
+  if (RESERVED_PLUGIN_IDS.has(id)) reject(400, `plugin id is reserved: ${id}`);
+
+  const version = str(manifest['version']);
+  if (!version) reject(400, 'plugin.json is missing required field: version');
+  if (!VERSION_RE.test(version)) reject(400, `plugin.json version is not a valid version: ${version}`);
+
+  for (const field of ['description', 'author', 'display_name'] as const) {
+    if (manifest[field] !== undefined && typeof manifest[field] !== 'string') {
+      reject(400, `plugin.json field ${field} must be a string`);
+    }
+  }
+  if (manifest['enabled'] !== undefined && typeof manifest['enabled'] !== 'boolean') {
+    reject(400, 'plugin.json field enabled must be a boolean');
+  }
+  if (manifest['priority'] !== undefined
+    && (typeof manifest['priority'] !== 'number' || !Number.isFinite(manifest['priority']))) {
+    reject(400, 'plugin.json field priority must be a number');
+  }
+  if (manifest['config'] !== undefined
+    && (!manifest['config'] || typeof manifest['config'] !== 'object' || Array.isArray(manifest['config']))) {
+    reject(400, 'plugin.json field config must be an object');
+  }
+  if (manifest['enabled'] === false) {
+    warnings.push('manifest sets "enabled": false; the plugin will not load until that is changed in plugin.json');
+  }
+
+  const main = (manifest['main'] === undefined ? 'index.ts' : str(manifest['main'])).replace(/^(\.\/)+/, '');
+  if (!main) reject(400, 'plugin.json field main must be a non-empty string');
+  if (main.includes('\\') || main.startsWith('/') || /^[a-zA-Z]:/.test(main)) {
+    reject(400, `plugin.json main must be a relative path inside the plugin: ${main}`);
+  }
+  const mainSegments = main.split('/');
+  if (mainSegments.some((s) => !s || s === '.' || s === '..')) {
+    reject(400, `plugin.json main escapes the plugin directory: ${main}`);
+  }
+  if (!ENTRY_EXTENSIONS.has(path.posix.extname(main).toLowerCase())) {
+    reject(400, `plugin.json main must be a .ts/.mts/.js/.mjs/.cjs entry file: ${main}`);
+  }
+  if (!fileNames.has(main)) reject(400, `plugin entry file declared in plugin.json is missing from the zip: ${main}`);
+  if (main.endsWith('.ts') || main.endsWith('.mts')) {
+    const compiledSibling = `${main.slice(0, main.lastIndexOf('.'))}.js`;
+    if (!fileNames.has(compiledSibling)) {
+      warnings.push(
+        `entry ${main} is TypeScript with no compiled ${compiledSibling}; `
+        + 'the compiled runtime (MOHO_COMPILED=1) cannot load it until it is built',
+      );
+    }
+  }
+  return { id, version, main, manifest, warnings };
+}
+
+// ---------------------------------------------------------------------------
+// Install
+// ---------------------------------------------------------------------------
+
+async function listSubdirs(dir: string): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    return entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await fs.lstat(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadedPluginIds(deps: PluginInstallDeps): Set<string> {
+  const ids = new Set<string>();
+  const fn = deps.snapshots ?? deps.opts?.snapshots;
+  try {
+    for (const bot of fn ? fn() : []) {
+      for (const plugin of (rec(bot)['plugins'] as unknown[] | undefined) ?? []) {
+        const id = str(rec(plugin)['id']);
+        if (id) ids.add(id.toLowerCase());
+      }
+    }
+  } catch {
+    // Snapshots are advisory for conflict detection; disk checks still run.
+  }
+  return ids;
+}
+
+/** Serialize installs so two uploads cannot race the same target directory. */
+let installChain: Promise<unknown> = Promise.resolve();
+function withInstallLock<T>(work: () => Promise<T>): Promise<T> {
+  const run = installChain.then(work, work);
+  installChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+interface MultipartFile {
+  name: string;
+  filename: string;
+  contentType: string;
+  data: Buffer;
+}
+
+async function installUpload(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const limits = limitsOf(deps);
+  const body = rec((ctx as { body?: unknown }).body);
+  const files = (Array.isArray(body['files']) ? body['files'] : []) as MultipartFile[];
+  if (files.length === 0) return err(400, 'multipart file upload required (form field "file")');
+  if (files.length > 1) return err(400, 'upload exactly one plugin zip file');
+  const file = files.find((f) => f.name === 'file') ?? files[0]!;
+  const zip = Buffer.isBuffer(file.data) ? file.data : Buffer.from(file.data ?? []);
+  if (zip.length === 0) return err(400, 'uploaded plugin file is empty');
+  if (zip.length > limits.maxArchiveBytes) {
+    return err(413, `plugin zip is too large (${zip.length} > ${limits.maxArchiveBytes} bytes)`);
+  }
+  if (file.filename && !file.filename.toLowerCase().endsWith('.zip')) {
+    return err(400, 'plugin upload must be a .zip file');
+  }
+
+  try {
+    return await withInstallLock(async () => {
+      const { entries, cdOffset } = parseCentralDirectory(zip, limits);
+
+      const fileEntries = entries.filter((e) => !e.isDirectory);
+      // Plugin root: zip root, or one wrapper directory (GitHub archives).
+      let prefix = '';
+      if (!fileEntries.some((e) => e.name === 'plugin.json')) {
+        const wrappers = fileEntries
+          .map((e) => e.name.match(/^([^/]+)\/plugin\.json$/)?.[1])
+          .filter((name): name is string => Boolean(name));
+        if (wrappers.length !== 1 || !entries.every((e) => e.name.startsWith(`${wrappers[0]}/`))) {
+          reject(400, 'plugin.json must be at the zip root or inside a single top-level folder');
+        }
+        prefix = `${wrappers[0]}/`;
+      }
+      const relative = new Map<string, ZipEntry>();
+      for (const entry of fileEntries) {
+        const rel = entry.name.slice(prefix.length);
+        if (!rel) reject(400, `zip entry has no path inside the plugin: ${entry.name}`);
+        if (rel === RECEIPT_NAME) reject(400, `zip must not contain the reserved file ${RECEIPT_NAME}`);
+        relative.set(rel, entry);
+      }
+
+      const manifestEntry = relative.get('plugin.json')!;
+      const manifestRaw = extractEntry(zip, manifestEntry, cdOffset);
+      const validated = validateManifest(manifestRaw, limits, new Set(relative.keys()));
+      const { id, version } = validated;
+      const warnings = [...validated.warnings];
+
+      // Conflicts: bundled, already installed, or currently loaded. An
+      // upload never overwrites any of them.
+      for (const dir of bundledDirsOf(deps)) {
+        const bundled = await listSubdirs(dir);
+        if (bundled.some((name) => name.toLowerCase() === id)) {
+          reject(409, `plugin id '${id}' conflicts with a bundled plugin; upload install never overwrites bundled plugins`);
+        }
+      }
+      if (loadedPluginIds(deps).has(id)) {
+        reject(409, `plugin id '${id}' is already loaded; upload install never replaces a loaded plugin`);
+      }
+      const installRoot = installRootOf(deps);
+      const target = path.join(installRoot, id);
+      if (await pathExists(target)) {
+        reject(409, `plugin '${id}' is already installed; remove it before uploading a new version (no in-place update)`);
+      }
+
+      const packageJson = relative.get('package.json');
+      if (packageJson) {
+        try {
+          const pkg = rec(JSON.parse(extractEntry(zip, packageJson, cdOffset).toString('utf8')));
+          const depsField = rec(pkg['dependencies']);
+          if (Object.keys(depsField).length > 0) {
+            warnings.push('package.json declares dependencies; they are NOT installed (no npm install is run) — vendor them in the zip');
+          }
+        } catch (error) {
+          if (error instanceof InstallError) throw error;
+          warnings.push('package.json is not valid JSON');
+        }
+      }
+
+      // Extract everything in memory first (bounded by the limits above):
+      // a corrupt entry late in the archive must not leave a half-written
+      // plugin on disk.
+      const extracted = new Map<string, Buffer>();
+      let totalBytes = 0;
+      for (const [rel, entry] of relative) {
+        const data = extractEntry(zip, entry, cdOffset);
+        extracted.set(rel, data);
+        totalBytes += data.length;
+      }
+
+      await fs.mkdir(installRoot, { recursive: true, mode: 0o755 });
+      const rootStat = await fs.lstat(installRoot);
+      if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+        reject(500, 'plugin install directory is not a real directory');
+      }
+      const staging = path.join(installRoot, `.staging-${id}-${crypto.randomBytes(6).toString('hex')}`);
+      try {
+        await fs.mkdir(staging, { mode: 0o755 });
+        for (const rel of [...extracted.keys()].sort()) {
+          const destination = path.join(staging, ...rel.split('/'));
+          // rel segments were validated; assert containment anyway.
+          if (!destination.startsWith(`${staging}${path.sep}`)) {
+            reject(400, `zip entry escapes the install directory: ${rel}`);
+          }
+          await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o755 });
+          await fs.writeFile(destination, extracted.get(rel)!, { flag: 'wx', mode: 0o644 });
+          await fs.chmod(destination, 0o644);
+        }
+        const receipt = {
+          plugin_id: id,
+          version,
+          source_filename: file.filename || null,
+          zip_sha256: crypto.createHash('sha256').update(zip).digest('hex'),
+          zip_bytes: zip.length,
+          file_count: extracted.size,
+          total_bytes: totalBytes,
+          installed_at: new Date().toISOString(),
+          loaded: false,
+        };
+        await fs.writeFile(path.join(staging, RECEIPT_NAME), `${JSON.stringify(receipt, null, 2)}\n`, {
+          flag: 'wx',
+          mode: 0o644,
+        });
+        if (await pathExists(target)) {
+          reject(409, `plugin '${id}' is already installed; remove it before uploading a new version (no in-place update)`);
+        }
+        await fs.rename(staging, target);
+      } catch (error) {
+        await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        throw error;
+      }
+
+      const root = rootDirOf(deps);
+      const relativeTarget = path.relative(root, target);
+      const installDir = relativeTarget && !relativeTarget.startsWith('..') ? relativeTarget : target;
+      warnings.push(
+        'the installed directory is not scanned by the plugin loader yet; '
+        + 'wire the runtime to scan it (or point mohobot.plugins.dir at it) and restart to load this plugin',
+      );
+      return ok(
+        {
+          name: id,
+          plugin_id: id,
+          version,
+          repo: '',
+          installed: true,
+          loaded: false,
+          restart_required: true,
+          requires_restart: true,
+          install_dir: installDir,
+          file_count: extracted.size,
+          total_bytes: totalBytes,
+          zip_sha256: crypto.createHash('sha256').update(zip).digest('hex'),
+          warnings,
+        },
+        `plugin '${id}' installed but NOT loaded; no plugin code was executed. `
+        + 'Restart (after loader wiring to the installed directory) to load it — '
+        + 'on load it will run in-process with full plugin privileges.',
+        201,
+      );
+    });
+  } catch (error) {
+    if (error instanceof InstallError) return err(error.status, error.message);
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Views / pages (static files shipped inside a plugin directory)
+// ---------------------------------------------------------------------------
+
+async function resolvePluginDir(deps: PluginInstallDeps, id: string): Promise<string | undefined> {
+  if (!PLUGIN_ID_RE.test(id) && !VIEW_NAME_RE.test(id)) return undefined;
+  if (id !== path.basename(id)) return undefined;
+  const candidates = [
+    ...bundledDirsOf(deps).map((dir) => path.join(dir, id)),
+    path.join(installRootOf(deps), id),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const stat = await fs.stat(candidate);
+      if (stat.isDirectory()) return candidate;
+    } catch {
+      // try next candidate
+    }
+  }
+  return undefined;
+}
+
+interface PluginViewInfo {
+  name: string;
+  title: string;
+  dir: string;
+}
+
+async function listPluginViews(pluginDir: string): Promise<PluginViewInfo[]> {
+  const titles = new Map<string, string>();
+  try {
+    const manifest = rec(JSON.parse(await fs.readFile(path.join(pluginDir, 'plugin.json'), 'utf8')));
+    const declared = Array.isArray(manifest['pages']) ? manifest['pages'] : [];
+    for (const item of declared) {
+      if (typeof item === 'string') titles.set(item, item);
+      else if (item && typeof item === 'object') {
+        const name = str(rec(item)['name']);
+        if (name) titles.set(name, str(rec(item)['title']) || name);
+      }
+    }
+  } catch {
+    // Manifest is optional for view discovery; titles fall back to names.
+  }
+  const views = new Map<string, PluginViewInfo>();
+  for (const container of ['pages', 'views']) {
+    for (const name of await listSubdirs(path.join(pluginDir, container))) {
+      if (views.has(name) || !VIEW_NAME_RE.test(name)) continue;
+      const dir = path.join(pluginDir, container, name);
+      try {
+        const stat = await fs.lstat(path.join(dir, 'index.html'));
+        if (!stat.isFile() || stat.isSymbolicLink()) continue;
+      } catch {
+        continue;
+      }
+      views.set(name, { name, title: titles.get(name) ?? name, dir });
+    }
+  }
+  return [...views.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function pluginIdError(id: string): Result | undefined {
+  if (!id) return err(400, 'plugin_id required');
+  if (!VIEW_NAME_RE.test(id) || id !== path.basename(id)) return err(400, `invalid plugin_id: ${id}`);
+  return undefined;
+}
+
+async function listViews(ctx: V1Context, id: string): Promise<Result> {
+  const invalid = pluginIdError(id);
+  if (invalid) return invalid;
+  const pluginDir = await resolvePluginDir(depsOf(ctx), id);
+  if (!pluginDir) return err(404, 'plugin not found');
+  const views = await listPluginViews(pluginDir);
+  return ok(views.map((view) => ({
+    name: view.name,
+    title: view.title,
+    plugin_id: id,
+    plugin_name: id,
+  })));
+}
+
+// Ephemeral fallback secret; hosts may inject a stable one via deps.
+const ephemeralViewSecret = crypto.randomBytes(32);
+function viewSecretOf(deps: PluginInstallDeps): Buffer {
+  const injected = deps.pluginViewSecret ?? deps.opts?.pluginViewSecret;
+  return injected ? crypto.createHash('sha256').update(injected).digest() : ephemeralViewSecret;
+}
+
+function issueViewToken(deps: PluginInstallDeps, pluginId: string, viewName: string): string {
+  const payload = Buffer.from(JSON.stringify({
+    p: pluginId,
+    v: viewName,
+    exp: Date.now() + VIEW_TOKEN_TTL_MS,
+  })).toString('base64url');
+  const signature = crypto.createHmac('sha256', viewSecretOf(deps)).update(payload).digest('base64url');
+  return `${payload}.${signature}`;
+}
+
+function verifyViewToken(deps: PluginInstallDeps, token: string, pluginId: string, viewName: string): boolean {
+  const [payload, signature, extra] = token.split('.');
+  if (!payload || !signature || extra !== undefined) return false;
+  const expected = crypto.createHmac('sha256', viewSecretOf(deps)).update(payload).digest();
+  let presented: Buffer;
+  try {
+    presented = Buffer.from(signature, 'base64url');
+  } catch {
+    return false;
+  }
+  if (presented.length !== expected.length || !crypto.timingSafeEqual(presented, expected)) return false;
+  try {
+    const claims = rec(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')));
+    return claims['p'] === pluginId
+      && claims['v'] === viewName
+      && typeof claims['exp'] === 'number'
+      && claims['exp'] > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+async function getViewEntry(ctx: V1Context, id: string, viewName: string): Promise<Result> {
+  const invalid = pluginIdError(id);
+  if (invalid) return invalid;
+  if (!viewName) return err(400, 'page_name required');
+  if (!VIEW_NAME_RE.test(viewName)) return err(400, `invalid view name: ${viewName}`);
+  const deps = depsOf(ctx);
+  const pluginDir = await resolvePluginDir(deps, id);
+  if (!pluginDir) return err(404, 'plugin not found');
+  const views = await listPluginViews(pluginDir);
+  const view = views.find((candidate) => candidate.name === viewName);
+  if (!view) {
+    return err(404, `plugin '${id}' has no page/view '${viewName}'`, {
+      available: views.map((candidate) => candidate.name),
+    });
+  }
+  const token = issueViewToken(deps, id, viewName);
+  return ok({
+    name: view.name,
+    title: view.title,
+    plugin_id: id,
+    plugin_name: id,
+    content_path: `/api/v1/plugins/${encodeURIComponent(id)}/views/${encodeURIComponent(viewName)}/_t/${token}/index.html`,
+  });
+}
+
+const ASSET_CONTENT_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.wasm': 'application/wasm',
+};
+
+async function getViewAsset(ctx: V1Context): Promise<Result> {
+  const params = paramsOf(ctx);
+  const id = str(params['plugin_id']);
+  const viewName = str(params['view_name']);
+  const token = str(params['token']);
+  const assetPath = str(params['asset_path']) || 'index.html';
+  const invalid = pluginIdError(id);
+  if (invalid) return invalid;
+  if (!VIEW_NAME_RE.test(viewName)) return err(400, `invalid view name: ${viewName}`);
+  const deps = depsOf(ctx);
+  if (!verifyViewToken(deps, token, id, viewName)) {
+    return err(403, 'invalid or expired plugin view token');
+  }
+  if (assetPath.includes('\\') || assetPath.startsWith('/') || /[\0-\x1f\x7f]/.test(assetPath)) {
+    return err(400, 'invalid asset path');
+  }
+  const segments = assetPath.split('/').filter((segment) => segment.length > 0);
+  if (segments.length === 0 || segments.some((s) => s === '.' || s === '..')) {
+    return err(400, 'invalid asset path');
+  }
+  const pluginDir = await resolvePluginDir(deps, id);
+  if (!pluginDir) return err(404, 'plugin not found');
+  const view = (await listPluginViews(pluginDir)).find((candidate) => candidate.name === viewName);
+  if (!view) return err(404, 'plugin view not found');
+  const target = path.join(view.dir, ...segments);
+  let realViewDir: string;
+  let realTarget: string;
+  try {
+    [realViewDir, realTarget] = await Promise.all([fs.realpath(view.dir), fs.realpath(target)]);
+  } catch {
+    return err(404, 'plugin view asset not found');
+  }
+  if (realTarget !== realViewDir && !realTarget.startsWith(`${realViewDir}${path.sep}`)) {
+    return err(400, 'asset path escapes the plugin view directory');
+  }
+  const stat = await fs.stat(realTarget).catch(() => undefined);
+  if (!stat?.isFile()) return err(404, 'plugin view asset not found');
+  if (stat.size > MAX_ASSET_BYTES) return err(413, 'plugin view asset is too large');
+  const data = await fs.readFile(realTarget);
+  const filename = segments[segments.length - 1]!;
+  return {
+    status: 200,
+    body: data,
+    headers: {
+      'content-type': ASSET_CONTENT_TYPES[path.extname(filename).toLowerCase()] ?? 'application/octet-stream',
+      'content-length': String(data.length),
+      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      'x-content-type-options': 'nosniff',
+      // Plugin-supplied HTML must never execute in the dashboard origin
+      // on direct navigation; the dashboard iframe is sandboxed as well.
+      'content-security-policy': 'sandbox allow-scripts allow-forms allow-downloads',
+      'cache-control': 'private, no-store',
+    },
+  };
+}
+
+/**
+ * Minimal real bridge SDK for plugin pages. Implements the postMessage
+ * protocol PluginViewFrame.vue speaks: channel `astrbot-plugin-page`,
+ * `ready` -> `context`, `request`/`response` pairs for api/files/sse.
+ * Note the extensions backend itself is degraded (no plugin HTTP route
+ * registry), so api calls surface that explicit 409 to the page.
+ */
+const PAGE_BRIDGE_SDK = `/* MohoBot plugin page bridge SDK (AstrBot-compatible channel). */
+(function () {
+  var CHANNEL = 'astrbot-plugin-page';
+  var sequence = 0;
+  var pending = new Map();
+  var contextWaiters = [];
+  var context = null;
+  var sseHandlers = new Map();
+  function send(payload) {
+    window.parent.postMessage(Object.assign({ channel: CHANNEL }, payload), '*');
+  }
+  window.addEventListener('message', function (event) {
+    var message = event.data;
+    if (!message || message.channel !== CHANNEL) return;
+    if (message.kind === 'context') {
+      context = message.context;
+      contextWaiters.splice(0).forEach(function (resolve) { resolve(context); });
+    } else if (message.kind === 'response') {
+      var entry = pending.get(message.requestId);
+      if (!entry) return;
+      pending.delete(message.requestId);
+      if (message.ok) entry.resolve(message.data);
+      else entry.reject(new Error(message.error || 'plugin bridge request failed'));
+    } else if (message.kind === 'sse_message' || message.kind === 'sse_state') {
+      var handler = sseHandlers.get(message.subscriptionId);
+      if (handler) handler(message);
+    }
+  });
+  function request(action, fields) {
+    return new Promise(function (resolve, reject) {
+      var requestId = 'req-' + (++sequence) + '-' + Date.now();
+      pending.set(requestId, { resolve: resolve, reject: reject });
+      send(Object.assign({ kind: 'request', requestId: requestId, action: action }, fields || {}));
+    });
+  }
+  var api = {
+    ready: function () {
+      send({ kind: 'ready' });
+      if (context) return Promise.resolve(context);
+      return new Promise(function (resolve) { contextWaiters.push(resolve); });
+    },
+    getContext: function () { return context; },
+    apiGet: function (endpoint, params) { return request('api:get', { endpoint: endpoint, params: params || {} }); },
+    apiPost: function (endpoint, body) { return request('api:post', { endpoint: endpoint, body: body || {} }); },
+    upload: function (endpoint, file, fileName) {
+      return file.arrayBuffer().then(function (buffer) {
+        return request('files:upload', {
+          endpoint: endpoint,
+          fileBuffer: buffer,
+          fileName: fileName || file.name || 'upload.bin',
+          fileType: file.type || 'application/octet-stream',
+          fileLastModified: file.lastModified || Date.now(),
+        });
+      });
+    },
+    download: function (endpoint, filename, params) {
+      return request('files:download', { endpoint: endpoint, filename: filename, params: params || {} });
+    },
+    subscribeSse: function (endpoint, params, handler) {
+      var subscriptionId = 'sse-' + (++sequence) + '-' + Date.now();
+      sseHandlers.set(subscriptionId, handler);
+      return request('sse:subscribe', { endpoint: endpoint, params: params || {}, subscriptionId: subscriptionId })
+        .then(function () {
+          return {
+            subscriptionId: subscriptionId,
+            unsubscribe: function () {
+              sseHandlers.delete(subscriptionId);
+              return request('sse:unsubscribe', { subscriptionId: subscriptionId });
+            },
+          };
+        });
+    },
+  };
+  window.AstrBotPluginPage = api;
+  window.MohoPluginPage = api;
+  send({ kind: 'ready' });
+})();
+`;
+
+async function getBridgeSdk(): Promise<Result> {
+  return {
+    status: 200,
+    body: PAGE_BRIDGE_SDK,
+    headers: {
+      'content-type': 'text/javascript; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'public, max-age=3600',
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Extensions proxy: no backend capability, explicit degraded error
+// ---------------------------------------------------------------------------
+
+const EXTENSIONS_UNSUPPORTED =
+  'MohoBot plugins cannot register HTTP extension routes (PluginContext has no route registry); '
+  + 'plugin extension APIs are not supported';
+
+async function extensionRoute(ctx: V1Context): Promise<Result> {
+  const pluginPath = str(paramsOf(ctx)['plugin_path']);
+  const pluginId = pluginPath.split('/')[0] ?? '';
+  if (pluginId && !VIEW_NAME_RE.test(pluginId)) return err(400, `invalid plugin id in extension path: ${pluginId}`);
+  return err(409, EXTENSIONS_UNSUPPORTED, { plugin_id: pluginId || null, plugin_path: pluginPath });
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+
+const read = { permission: 'plugin.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' } as const;
+
+export const routes: V1Route[] = [
+  defineRoute({
+    method: 'POST', path: '/api/v1/plugins/install/upload', action: 'v1.plugins.install.upload',
+    permission: 'plugins.write', risk: 'dangerous', confirmation: true, auth: 'session',
+    status: 'real', transport: 'multipart',
+    handler: (ctx: V1Context) => installUpload(ctx),
+  }),
+  // Literal segments must win over {plugin_id} in the framework router.
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/views', action: 'v1.plugins.views.list-by-id', ...read, status: 'real',
+    handler: (ctx: V1Context) => listViews(ctx, str(queryOf(ctx)['plugin_id'])),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/pages', action: 'v1.plugins.pages.list-by-id', ...read, status: 'real',
+    handler: (ctx: V1Context) => listViews(ctx, str(queryOf(ctx)['plugin_id'])),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/view', action: 'v1.plugins.view.get-by-id', ...read, status: 'real',
+    handler: (ctx: V1Context) => getViewEntry(ctx, str(queryOf(ctx)['plugin_id']), str(queryOf(ctx)['page_name'])),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/page', action: 'v1.plugins.page.get-by-id', ...read, status: 'real',
+    handler: (ctx: V1Context) => getViewEntry(ctx, str(queryOf(ctx)['plugin_id']), str(queryOf(ctx)['page_name'])),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/page-bridge-sdk.js', action: 'v1.plugins.page-bridge-sdk',
+    risk: 'read', confirmation: false, auth: 'public', status: 'real', transport: 'binary',
+    handler: () => getBridgeSdk(),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.get',
+    ...read, status: 'degraded',
+    handler: (ctx: V1Context) => extensionRoute(ctx),
+  }),
+  defineRoute({
+    method: 'POST', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.post',
+    permission: 'plugins.write', risk: 'impact', confirmation: true, auth: 'session',
+    status: 'degraded', transport: 'json',
+    handler: (ctx: V1Context) => extensionRoute(ctx),
+  }),
+  defineRoute({
+    method: 'PUT', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.put',
+    permission: 'plugins.write', risk: 'impact', confirmation: true, auth: 'session',
+    status: 'degraded', transport: 'json',
+    handler: (ctx: V1Context) => extensionRoute(ctx),
+  }),
+  defineRoute({
+    method: 'PATCH', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.patch',
+    permission: 'plugins.write', risk: 'impact', confirmation: true, auth: 'session',
+    status: 'degraded', transport: 'json',
+    handler: (ctx: V1Context) => extensionRoute(ctx),
+  }),
+  defineRoute({
+    method: 'DELETE', path: '/api/v1/plugins/extensions/{plugin_path}', action: 'v1.plugins.extensions.delete',
+    permission: 'plugins.write', risk: 'dangerous', confirmation: true, auth: 'session',
+    status: 'degraded', transport: 'json',
+    handler: (ctx: V1Context) => extensionRoute(ctx),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/{plugin_id}/views', action: 'v1.plugins.views.list', ...read, status: 'real',
+    handler: (ctx: V1Context) => listViews(ctx, str(paramsOf(ctx)['plugin_id'])),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/{plugin_id}/pages', action: 'v1.plugins.pages.list', ...read, status: 'real',
+    handler: (ctx: V1Context) => listViews(ctx, str(paramsOf(ctx)['plugin_id'])),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/{plugin_id}/views/{view_name}', action: 'v1.plugins.view.get', ...read, status: 'real',
+    handler: (ctx: V1Context) => getViewEntry(ctx, str(paramsOf(ctx)['plugin_id']), str(paramsOf(ctx)['view_name'])),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/{plugin_id}/pages/{view_name}', action: 'v1.plugins.page.get', ...read, status: 'real',
+    handler: (ctx: V1Context) => getViewEntry(ctx, str(paramsOf(ctx)['plugin_id']), str(paramsOf(ctx)['view_name'])),
+  }),
+  defineRoute({
+    // Public by design: iframe asset loads cannot send the bearer session;
+    // the HMAC token in the path (scoped to plugin+view, 1h) is the credential.
+    method: 'GET', path: '/api/v1/plugins/{plugin_id}/views/{view_name}/_t/{token}/{asset_path}',
+    action: 'v1.plugins.view.asset',
+    risk: 'read', confirmation: false, auth: 'public', status: 'real', transport: 'binary',
+    handler: (ctx: V1Context) => getViewAsset(ctx),
+  }),
+];
