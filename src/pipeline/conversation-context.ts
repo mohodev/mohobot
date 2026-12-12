@@ -12,6 +12,7 @@ import type { WorldStore } from '../admin/world.js';
 import { markUntrusted, formatUntrustedData } from '../security/untrusted-data.js';
 import { buildContextAnchor, buildHistorySummaryBlock } from './context-prompts.js';
 import { retrieveKnowledgeContext, type KnowledgeSearchStore } from '../knowledge/retrieve.js';
+import type { SkillsStore } from '../skills/store.js';
 
 export interface ConversationContextDeps {
   config: ResolvedBotConfig;
@@ -28,6 +29,12 @@ export interface ConversationContextDeps {
    * `config.knowledge.enabled`; omitted or disabled = no retrieval at all.
    */
   knowledge?: KnowledgeSearchStore;
+  /**
+   * Installed skill packs. Only consulted when `config.skills.enabled`
+   * (default off); the enabled skills' SKILL.md summaries are injected as
+   * untrusted data. Skill scripts are never executed.
+   */
+  skills?: Pick<SkillsStore, 'contextBlock'>;
   plugins?: Pick<PluginManager, 'runBeforeAI'>;
 }
 
@@ -182,6 +189,17 @@ export async function buildConversationContext(
     }
   }
 
+  // Skill-pack summaries are opt-in (config flag) and per-skill enabled;
+  // any failure degrades to no block and never blocks the reply.
+  let skillsBlock: string | undefined;
+  if (cfg.skills.enabled && deps.skills) {
+    try {
+      skillsBlock = await deps.skills.contextBlock(cfg.skills.maxChars);
+    } catch (error) {
+      log.warn({ err: error instanceof Error ? error.message : String(error) }, 'skills context build failed; continuing without it');
+    }
+  }
+
   let messages: ChatMessage[] = [
     { role: 'system', content: personaText },
     { role: 'system', content: anchor },
@@ -191,6 +209,9 @@ export async function buildConversationContext(
     ...recalledMemories,
     ...(knowledgeBlock
       ? [{ role: 'system' as const, content: formatUntrustedData(markUntrusted('knowledge', knowledgeBlock)) }]
+      : []),
+    ...(skillsBlock
+      ? [{ role: 'system' as const, content: formatUntrustedData(markUntrusted('skill', skillsBlock)) }]
       : []),
     ...(mediaContext ? [{ role: 'system' as const, content: mediaContext }] : []),
     ...(emotionBlock ? [{ role: 'system' as const, content: emotionBlock }] : []),

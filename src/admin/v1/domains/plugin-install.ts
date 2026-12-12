@@ -189,7 +189,7 @@ function limitsOf(deps: PluginInstallDeps): PluginInstallLimits {
   return { ...PLUGIN_INSTALL_LIMITS, ...(deps.pluginInstallLimits ?? {}) };
 }
 
-class InstallError extends Error {
+export class InstallError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
     super(message);
@@ -397,6 +397,79 @@ function extractEntry(zip: Buffer, entry: ZipEntry, cdFloor: number): Buffer {
   }
   if (crc32(data!) !== entry.crc) reject(400, `zip entry CRC mismatch: ${entry.name}`);
   return data!;
+}
+
+// ---------------------------------------------------------------------------
+// Shared zip extraction / building (skills subsystem reuse)
+// ---------------------------------------------------------------------------
+
+export interface ExtractedZipArchive {
+  /** Regular files by normalized entry name, fully inflated + CRC-verified. */
+  files: Map<string, Buffer>;
+  /** Directory entry names (trailing slash stripped). */
+  directories: string[];
+}
+
+/**
+ * Validate + inflate a whole zip archive under caller-supplied limits.
+ * This is the exact validator plugin install uses (traversal / absolute /
+ * backslash paths, symlinks and special files, duplicates, entry / per-file
+ * / total / compression-ratio bomb caps, output-capped inflation, CRC and
+ * declared-size verification); the skills store reuses it with tighter
+ * limits instead of growing a second zip parser. Throws InstallError.
+ */
+export function extractZipArchive(zip: Buffer, limits: PluginInstallLimits): ExtractedZipArchive {
+  const { entries, cdOffset } = parseCentralDirectory(zip, limits);
+  const files = new Map<string, Buffer>();
+  const directories: string[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory) directories.push(entry.name.replace(/\/$/, ''));
+    else files.set(entry.name, extractEntry(zip, entry, cdOffset));
+  }
+  return { files, directories };
+}
+
+/** Build a store-method (uncompressed) zip; inverse of extractZipArchive. */
+export function buildZipArchive(entries: Array<{ name: string; data: Buffer }>): Buffer {
+  const chunks: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const crc = crc32(entry.data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6); // UTF-8 names
+    local.writeUInt16LE(0, 8); // store
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(entry.data.length, 18);
+    local.writeUInt32LE(entry.data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    chunks.push(local, nameBuf, entry.data);
+    const header = Buffer.alloc(46);
+    header.writeUInt32LE(0x02014b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(20, 6);
+    header.writeUInt16LE(0x0800, 8);
+    header.writeUInt16LE(0, 10);
+    header.writeUInt32LE(crc, 16);
+    header.writeUInt32LE(entry.data.length, 20);
+    header.writeUInt32LE(entry.data.length, 24);
+    header.writeUInt16LE(nameBuf.length, 28);
+    header.writeUInt32LE((0o100644 << 16) >>> 0, 38);
+    header.writeUInt32LE(offset, 42);
+    central.push(header, nameBuf);
+    offset += local.length + nameBuf.length + entry.data.length;
+  }
+  const centralBuf = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...chunks, centralBuf, end]);
 }
 
 // ---------------------------------------------------------------------------
