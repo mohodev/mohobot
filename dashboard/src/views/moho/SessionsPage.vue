@@ -126,10 +126,10 @@ async function loadAll() {
     const results = await Promise.allSettled([
       mohoV1.opsSessionsRead({ query: { limit: 50 } }),
       mohoApi.opsChatLogRead({ query: { limit: 50 } as never }),
-      mohoApi.opsDiscordChatLogRead({ query: { limit: 50 } }),
-      mohoApi.auditRead({ query: { limit: 50 } as never }),
-      mohoApi.socialDisclosureAuditRead({ query: { limit: 50 } }),
-      mohoApi.opsOperatorAuditRead({ query: { limit: 50 } as never }),
+      mohoV1.opsDiscordChatLogRead({ query: { limit: 50 } }),
+      mohoV1.auditRead({ query: { limit: 50 } }),
+      mohoV1.socialDisclosureAuditRead({ query: { limit: 50 } }),
+      mohoV1.opsOperatorAuditRead({ query: { limit: 50 } }),
     ]);
     const dataOf = (i: number): Record<string, unknown> => {
       const r = results[i];

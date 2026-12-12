@@ -220,9 +220,9 @@ async function reconcile(task: FutureRow) {
     await confirmed(
       `对账未来任务 ${task.id}`,
       'POST',
-      `/api/tasks/future/${encodeURIComponent(task.id)}/reconcile`,
+      `/api/v1/moho/tasks/future/${encodeURIComponent(task.id)}/reconcile`,
       {},
-      (h) => mohoApi.futureTasksReconcile({ path: { taskId: task.id }, headers: h }),
+      (h) => mohoV1.futureTasksReconcile({ path: { taskId: task.id }, headers: h }),
     );
     notice.value = '对账完成。';
     await loadAll();

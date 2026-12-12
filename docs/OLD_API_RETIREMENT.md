@@ -56,6 +56,12 @@
   operator 档）。顺带修复：ConsolePage 旧读法把 after 当
   ts 且把分页对象当数组，日志实际读不到；SessionsPage
   各 tab 改独立加载，单个来源失败不再拖垮整页。
+- **第三批（C 类补域，2026-12-12）**：moho 域再增 29 条 real 路由
+  （models/metrics/users/sessions/tokens/audit 类/discord-chat-log/
+  guild/gateway+per-bot plugins/tasks pause+resume+reconcile，见下表），
+  前端迁移 24 个 `mohoApi.*` 调用点（42 → 18，剩余全为 B 类 + D 类
+  confirmation 发行）+ 5 处手写旧字面量（Users 4 + Tasks reconcile 1）；
+  Models / Users 两页零旧 `/api` 调用。旧后端路由仍**一条未删**。
 - 旧后端路由**一条未删**：删除门槛（无前端调用 + 有 v1 等价 +
   确认无外部调用方 + policy/OpenAPI/契约同步）尚未满足，见文末。
 
@@ -99,6 +105,53 @@ extra：协调者重生成 barrel / degraded / openapi 时，注册表预计
 | GET /api/v1/moho/memory/{memory_key} | GET /api/memory/{key} | memory.read / read / - |
 | DELETE /api/v1/moho/memory/{memory_key} | DELETE /api/memory/{key} | memory.delete / dangerous / ✓ |
 
+### 第三批新增 v1 路由（C 类补域，29 条 real）
+
+同域续补，permission / risk / confirmation 与旧 policy 逐条对齐
+（`moho.test.ts` 对照表 45 条）。注册表预计 362 → 391 条、extra
+26 → 55 条，棘轮不变（全 real）；barrel/degraded/openapi 与
+v1-contract pin 由协调者统一重生成（regen 前 pin 红属预期）。
+catalog / modelDashboard 由 `AdminServer.#v1Deps` 注入与旧路由
+同一实例；其余 facade（auth/ops/botControl/guildPlanner/
+taskControl/futureTasks/discordChatLog）本就在 deps/opts 内。
+
+| v1 路由 | 旧路由 | permission / risk / conf |
+|---|---|---|
+| GET /api/v1/moho/models | GET /api/models | models.read / read / - |
+| GET /api/v1/moho/models/health | GET /api/models/health | models.read / read / - |
+| GET /api/v1/moho/models/dashboard | GET /api/models/dashboard | models.read / read / - |
+| GET /api/v1/moho/models/usage/{bot_id} | GET /api/models/usage/{botId} | models.read / read / - |
+| GET /api/v1/moho/models/health/{provider_id} | GET /api/models/health/{providerId} | models.read / read / - |
+| GET /api/v1/moho/metrics | GET /api/metrics | metrics.read / read / - |
+| GET /api/v1/moho/users | GET /api/admin/users | users.read / read / - |
+| POST /api/v1/moho/users | POST /api/admin/users | users.create / impact / ✓ |
+| PATCH /api/v1/moho/users/{user_id} | PATCH /api/admin/users/{id} | users.update / impact / ✓ |
+| POST /api/v1/moho/users/{user_id}/password | POST /api/admin/users/{id}/password | users.credentials.rotate / dangerous / ✓ |
+| GET /api/v1/moho/auth/sessions | GET /api/auth/sessions | sessions.read / read / - |
+| DELETE /api/v1/moho/auth/sessions/{session_id} | DELETE /api/auth/sessions/{id} | sessions.revoke / reversible / - |
+| GET /api/v1/moho/auth/temporary-tokens | GET /api/auth/temporary-tokens | tokens.read / read / - |
+| POST /api/v1/moho/auth/temporary-tokens | POST /api/auth/temporary-tokens | tokens.create / dangerous / ✓ |
+| DELETE /api/v1/moho/auth/temporary-tokens/{token_id} | DELETE /api/auth/temporary-tokens/{id} | tokens.revoke / impact / ✓ |
+| GET /api/v1/moho/admin/actions | GET /api/admin/actions | admin.actions.read / read / - |
+| GET /api/v1/moho/admin/audit | GET /api/admin/audit | audit.read / read / - |
+| GET /api/v1/moho/ops/operator-audit | GET /api/ops/operator-audit | audit.read / read / - |
+| GET /api/v1/moho/ops/operator-tools | GET /api/ops/operator-tools | audit.read / read / - |
+| GET /api/v1/moho/social/disclosure-audit | GET /api/social/disclosure-audit | audit.read / read / - |
+| GET /api/v1/moho/ops/discord-chat-log | GET /api/ops/discord-chat-log | chats.log.read / read / - |
+| GET /api/v1/moho/bots/{bot_id}/gateway | GET /api/bots/{id}/gateway | gateway.read / read / - |
+| GET /api/v1/moho/bots/{bot_id}/plugins | GET /api/bots/{id}/plugins | plugin.read / read / - |
+| GET /api/v1/moho/guild/inventory | GET /api/guild/inventory | guild.read / read / - |
+| POST /api/v1/moho/guild/plan | POST /api/guild/plan | guild.read / read / - |
+| POST /api/v1/moho/guild/apply | POST /api/guild/apply | guild.manage / impact / ✓ |
+| POST /api/v1/moho/tasks/{task_id}/pause | POST /api/tasks/{id}/pause | tasks.control / impact / ✓ |
+| POST /api/v1/moho/tasks/{task_id}/resume | POST /api/tasks/{id}/resume | tasks.control / impact / ✓ |
+| POST /api/v1/moho/tasks/future/{task_id}/reconcile | POST /api/tasks/future/{id}/reconcile | tasks.control / impact / ✓ |
+
+第三批顺带修复的潜伏问题：UsersPage 撤销会话原走 `confirmed()`
+发 nonce，但旧 policy 该路由 confirmation:false，发行口必回 403
+「target is not confirmable」，撤销实际必失败。v1 保持 parity
+（reversible / 无 confirmation），前端保留人工 prompt、不再发 nonce。
+
 顺带修复的潜伏问题（只在 v1 侧，旧路由冻结不动）：
 
 - AffinityPage 一直发送 `reason` 字段，旧 `parseAffinityAdjust`
@@ -129,6 +182,11 @@ Moho 专属页（`dashboard/src/views/moho/`）：
 | SessionsPage | opsChatLogRead / opsDiscordChatLogRead / auditRead / socialDisclosureAuditRead / opsOperatorAuditRead（~~opsSessionsRead / opsSessionsDelete + 1 字面量~~ 第二批已迁 conversations） | B 部分（chat-log，见下）+ C（audit 类需补） |
 | TasksPage | futureTasksReconcile + 1 字面量（~~tasksRead / tasksControl{Pause,Resume,Run} / futureTasks{List,Schedule} + 2 字面量~~ 第二批已迁 cron/jobs） | C（future reconcile 需补） |
 | UsersPage | users{List,Create,Update,PasswordRotate} / sessions{List,Revoke} / tokensList + 4 字面量 | C 需补 moho 域（account/api-keys 不是等价物） |
+| BotsPage | botsList / pluginReload / runtimeRestart + 2 字面量（gatewayRead / pluginsList / guildInventory / guildPlan 已迁 v1 moho 域） | B 剩余 |
+| ModelsPage | ~~5~~ → 0 | A 第三批已迁 |
+| SessionsPage | opsSessionsRead / opsChatLogRead / opsSessionsDelete + 1 字面量（discord-chat-log / audit / disclosure / operator-audit 已迁 v1 moho 域） | B 剩余 |
+| TasksPage | tasksRead / tasksControlRun / futureTasks{List,Schedule} + 2 字面量（pause/resume/reconcile 已迁 v1 moho 域） | B 剩余 |
+| UsersPage | ~~7+4 字面量~~ → 0 | A 第三批已迁 |
 
 非专属页：
 
@@ -140,6 +198,12 @@ Moho 专属页（`dashboard/src/views/moho/`）：
 | components/shared/WaitingForRestart.vue | ~~runtimeStatus~~ → 0 | A 第二批已迁 |
 | layouts/.../VerticalHeader.vue | ~~runtimeStatus~~ → 0 | A 第二批已迁 |
 | components/chat/.../PluginViewCard.vue | ~~GET /api/plugin/page/bridge-sdk.js~~ → v1 | A 第二批已迁（旧路径无后端必失败） |
+| views/ConsolePage.vue | logsRead ×2（GET /api/logs） | B：GET /api/v1/logs/history real，after 语义 seq vs ts 需适配 |
+| views/WelcomePage.vue | runtimeStatus（metricsRead 已迁 v1 moho 域） | B 剩余：stats/bots-stats |
+| components/overview/OverviewStatus.vue | runtimeStatus | B 部分同上 |
+| components/shared/WaitingForRestart.vue | runtimeStatus | B 部分同上 |
+| layouts/.../VerticalHeader.vue | runtimeStatus | B 部分同上 |
+| components/chat/.../PluginViewCard.vue | GET /api/plugin/page/bridge-sdk.js（无后端，必失败） | B：GET /api/v1/plugins/page-bridge-sdk.js real；chat 区域并行包在改，本包未碰 |
 | api/http.ts | POST /api/confirmations | D 保留例外 |
 | api/moho.ts | confirmationIssue + confirmed() 注释示例 | D 保留例外 |
 | utils/authFlow.mjs | /api/auth/{login,session,bootstrap/session} 字面量（401 豁免清单，非调用） | D 保留例外（bootstrap） |
@@ -164,6 +228,15 @@ taskControl.pause/resume，由 C 改判 B 并已迁；bridge-sdk 旧
 （脚本/插件/文档）。
 
 ### B 已有 v1 等价（前端使用列标第二批已迁者归 A）
+第三批新增 A（前端零调用，29 条的旧孪生）：models 5 条、metrics、
+admin/users 4 条、auth/sessions 2 条、auth/temporary-tokens 3 条
+（前端只用 list，create/revoke 无页面但已补面）、admin/actions、
+admin/audit、ops/operator-audit、ops/operator-tools、
+social/disclosure-audit、ops/discord-chat-log、bots/{id}/gateway、
+bots/{id}/plugins、guild inventory/plan/apply（apply 无页面）、
+tasks/{id}/pause、tasks/{id}/resume、tasks/future/{id}/reconcile。
+
+### B 已有 v1 等价、前端未迁
 
 | 旧路由 | 前端使用 | v1 等价（real） | 备注 |
 |---|---|---|---|
@@ -199,6 +272,14 @@ taskControl.pause/resume，由 C 改判 B 并已迁；bridge-sdk 旧
 | GET /api/admin/audit、/ops/operator-audit、/ops/operator-tools、/social/disclosure-audit、GET /api/admin/actions | SessionsPage（前三类） | 审计面无 v1 等价（trace 域是 degraded 且语义不同） |
 | GET /api/ops/discord-chat-log | SessionsPage | Discord 原始日志缓冲无 v1 等价 |
 | POST /api/tasks/future/{id}/reconcile | TasksPage | reconcile 是 Moho 专属（pause/resume 已核实等价并第二批迁走） |
+| ~~GET /api/models 等 5 条~~ | ~~ModelsPage 全页~~ | A 第三批已补面并迁页（/api/v1/moho/models*） |
+| ~~GET /api/metrics~~ | ~~WelcomePage~~ | A 第三批已补面并迁调用（/api/v1/moho/metrics） |
+| ~~GET /api/bots/{id}/gateway、/plugins~~ | ~~BotsPage~~ | A 第三批已补面并迁调用（/api/v1/moho/bots/{bot_id}/*） |
+| ~~GET /api/guild/inventory、POST /api/guild/plan、/apply~~ | ~~BotsPage（前两）~~ | A 第三批已补面（apply 无页面）；前两已迁调用 |
+| ~~admin/users CRUD + password、auth/sessions、auth/temporary-tokens 全套~~ | ~~UsersPage~~ | A 第三批已补面并迁页；permission/conf 原样搬（含 role.assign/disable/tokens 角色上限细粒度校验） |
+| ~~GET /api/admin/audit、/ops/operator-audit、/ops/operator-tools、/social/disclosure-audit、/api/admin/actions~~ | ~~SessionsPage（前三类）~~ | A 第三批已补面；SessionsPage 审计类已迁，operator-tools/actions 无页面 |
+| ~~GET /api/ops/discord-chat-log~~ | ~~SessionsPage~~ | A 第三批已补面并迁调用 |
+| ~~POST /api/tasks/{id}/pause、/resume；/tasks/future/{id}/reconcile~~ | ~~TasksPage~~ | A 第三批已补面并迁调用 |
 | POST /api/world/schedule、/world/schedule/dry-run、GET /api/world/trace | 无 | 与本包 world 路由同域续补即可 |
 | memory/expressions 全套 7 条、memory/semantic 治理 5 条 | 无 | 表达/语义记忆治理，无页面但有业务；补 moho 域或确认废弃 |
 | POST /api/behavior/dry-run | 无 | 行为干跑 |
@@ -250,5 +331,15 @@ mcp、config 发布、expressions/semantic 治理、setup/auth 旧入口等，
    sessions/tokens、audit 类、guild、gateway/per-bot plugins，
    迁完 Models/Users/Sessions/Bots 四页；Tasks 剩余 reconcile
    同批。
+2. **第二批（B 类前端迁移）**：ConsolePage logs、BotsPage
+   bots/restart/reload、runtimeStatus 4 处、PluginViewCard
+   bridge-sdk（chat 包协调）、TasksPage cron 部分。
+3. **第三批（C 类补域）已完成**：moho 域续补 29 条（见上表），
+   Models/Users 两页零旧调用，Sessions/Bots/Tasks/Welcome 的 C 类
+   调用已迁（剩余为 B 类）。C 类剩余（均无前端页面）：world
+   schedule 写/dry-run/trace、memory expressions 7 条 + semantic
+   治理 5 条、behavior dry-run、characters import/cross-chat、
+   mcp policy/audit/call、config 发布流水线 6 条、extensions、
+   debug/chat/capabilities。
 4. **删除批**：A 类 16 条先行（外部确认后），随后按域推进；
    confirmation/bootstrap 最后，待 v1 发行口与拦截器同步切换。

@@ -152,7 +152,7 @@ async function loadOverview() {
   try {
     const [status, metricsRes] = await Promise.all([
       mohoV1.runtimeStatus(),
-      mohoApi.metricsRead(),
+      mohoV1.metricsRead(),
     ]);
     const sd = (status.data ?? {}) as Record<string, unknown>;
     const md = (metricsRes.data ?? {}) as Record<string, unknown>;

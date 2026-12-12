@@ -287,7 +287,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { mohoApi } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 import { pageErrorMessage } from '@/utils/mohoPages.mjs';
 import {
   availabilityMeta,
@@ -355,9 +355,9 @@ async function loadAll() {
   loading.value = true;
   error.value = '';
   const [catalogRes, dashboardRes, healthRes] = await Promise.allSettled([
-    mohoApi.modelsRead(),
-    mohoApi.modelsDashboard(),
-    mohoApi.modelsHealth(),
+    mohoV1.modelsRead(),
+    mohoV1.modelsDashboard(),
+    mohoV1.modelsHealth(),
   ]);
   const failures: string[] = [];
   if (catalogRes.status === 'fulfilled') {
@@ -383,7 +383,7 @@ async function showProviderHealth(providerId: string) {
   if (!providerId) { error.value = '该行没有供应商信息。'; return; }
   error.value = '';
   try {
-    const res = await mohoApi.modelsProviderHealth({ path: { providerId } });
+    const res = await mohoV1.modelsProviderHealth({ path: { providerId } });
     providerDetail.value = normalizeProviderHealth(res.data ?? {});
     detailKind.value = 'provider';
   } catch (e) {
@@ -395,7 +395,7 @@ async function showUsage(botId: string) {
   if (!botId) { error.value = '无法确定用量查询的 Bot。'; return; }
   error.value = '';
   try {
-    const res = await mohoApi.modelsUsage({ path: { botId } });
+    const res = await mohoV1.modelsUsage({ path: { botId } });
     usageDetail.value = normalizeBotUsage(res.data ?? {});
     detailKind.value = 'usage';
   } catch (e) {

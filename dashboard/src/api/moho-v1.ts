@@ -1,6 +1,7 @@
-// MohoBot 专属页的 v1 客户端（旧 /api 退场第一、二批，见
+// MohoBot 专属页的 v1 客户端（旧 /api 退场第一、二、三批，见
 // docs/OLD_API_RETIREMENT.md）：第一批 /api/v1/moho/* 专属域，
-// 第二批 B 类已有 v1 等价（logs/bots/plugins/cron/conversations）。
+// 第二批 B 类已有 v1 等价（logs/bots/plugins/cron/conversations），
+// 第三批 C 类补域 /api/v1/moho/*（models/users/sessions/audit/guild/tasks）。
 //
 // 形状适配只在本层做：后端返回 v1 envelope { status:'ok', data:{...} }，
 // 这里摊平成旧 generated client 的 { data: { ok:true, ...payload } }，
@@ -197,6 +198,54 @@ export const mohoV1 = {
   // body 须为 { user_id }（后端 requireRef 读 body，nonce 同绑此 body）
   opsSessionsDelete: (options: MohoV1CallOptions) =>
     call('DELETE', `/api/v1/conversations/${enc(options.path?.sessionKey ?? '')}`, options),
+  // ModelsPage（第三批 C 类）
+  modelsRead: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/models', options),
+  modelsHealth: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/models/health', options),
+  modelsDashboard: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/models/dashboard', options),
+  modelsProviderHealth: (options: MohoV1CallOptions) =>
+    call('GET', `/api/v1/moho/models/health/${enc(options.path?.providerId ?? '')}`, options),
+  modelsUsage: (options: MohoV1CallOptions) =>
+    call('GET', `/api/v1/moho/models/usage/${enc(options.path?.botId ?? '')}`, options),
+  // WelcomePage metrics（runtimeStatus 属 B 类，仍走旧 client）
+  metricsRead: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/metrics', options),
+  // UsersPage（第三批 C 类）
+  usersList: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/users', options),
+  usersCreate: (options?: MohoV1CallOptions) => call('POST', '/api/v1/moho/users', options),
+  usersUpdate: (options: MohoV1CallOptions) =>
+    call('PATCH', `/api/v1/moho/users/${enc(options.path?.userId ?? '')}`, options),
+  usersPasswordRotate: (options: MohoV1CallOptions) =>
+    call('POST', `/api/v1/moho/users/${enc(options.path?.userId ?? '')}/password`, options),
+  sessionsList: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/auth/sessions', options),
+  sessionsRevoke: (options: MohoV1CallOptions) =>
+    call('DELETE', `/api/v1/moho/auth/sessions/${enc(options.path?.sessionId ?? '')}`, options),
+  tokensList: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/auth/temporary-tokens', options),
+  // SessionsPage 审计类（ops sessions/chat-log 属 B 类，仍走旧 client）
+  opsDiscordChatLogRead: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/ops/discord-chat-log', options),
+  auditRead: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/admin/audit', options),
+  socialDisclosureAuditRead: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/social/disclosure-audit', options),
+  opsOperatorAuditRead: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/ops/operator-audit', options),
+  // BotsPage gateway/plugins/guild（bots/restart/reload 属 B 类，仍走旧 client）
+  gatewayRead: (options: MohoV1CallOptions) =>
+    call('GET', `/api/v1/moho/bots/${enc(options.path?.botId ?? '')}/gateway`, options),
+  pluginsList: (options: MohoV1CallOptions) =>
+    call('GET', `/api/v1/moho/bots/${enc(options.path?.botId ?? '')}/plugins`, options),
+  guildInventory: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/guild/inventory', options),
+  guildPlan: (options?: MohoV1CallOptions) => call('POST', '/api/v1/moho/guild/plan', options),
+  // TasksPage pause/resume/reconcile（tasks/future 列表与 schedule/run 属 B 类）
+  mohoTasksPause: (options: MohoV1CallOptions) =>
+    call('POST', `/api/v1/moho/tasks/${enc(options.path?.taskId ?? '')}/pause`, options),
+  mohoTasksResume: (options: MohoV1CallOptions) =>
+    call('POST', `/api/v1/moho/tasks/${enc(options.path?.taskId ?? '')}/resume`, options),
+  futureTasksReconcile: (options: MohoV1CallOptions) =>
+    call('POST', `/api/v1/moho/tasks/future/${enc(options.path?.taskId ?? '')}/reconcile`, options),
 };
 
 export interface MohoLogEntry {

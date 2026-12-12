@@ -242,7 +242,7 @@ async function load() {
 async function showGateway(bot: BotRow) {
   error.value = '';
   try {
-    const res = await mohoApi.gatewayRead({ path: { botId: bot.id } });
+    const res = await mohoV1.gatewayRead({ path: { botId: bot.id } });
     gateway.value = normalizeGateway(res.data ?? {});
     gatewayBotId.value = bot.id;
   } catch (e) {
@@ -253,7 +253,7 @@ async function showGateway(bot: BotRow) {
 async function showPlugins(bot: BotRow) {
   error.value = '';
   try {
-    const res = await mohoApi.pluginsList({ path: { botId: bot.id } });
+    const res = await mohoV1.pluginsList({ path: { botId: bot.id } });
     const d = (res.data ?? {}) as Record<string, unknown>;
     plugins.value = Array.isArray(d.plugins) ? (d.plugins as Record<string, unknown>[]) : [];
     pluginsBotId.value = bot.id;
@@ -304,7 +304,7 @@ async function loadGuild() {
   guildLoading.value = true;
   error.value = '';
   try {
-    const res = await mohoApi.guildInventory({ query: { botId: guildBotId.value.trim(), guildId: guildId.value.trim() } as never });
+    const res = await mohoV1.guildInventory({ query: { botId: guildBotId.value.trim(), guildId: guildId.value.trim() } });
     guildInventory.value = normalizeGuildInventory(res.data ?? {});
     guildPlan.value = null;
   } catch (e) {
@@ -319,7 +319,7 @@ async function loadGuildPlan() {
   guildLoading.value = true;
   error.value = '';
   try {
-    const res = await mohoApi.guildPlan({ body: { botId: guildBotId.value.trim(), guildId: guildId.value.trim() } });
+    const res = await mohoV1.guildPlan({ body: { botId: guildBotId.value.trim(), guildId: guildId.value.trim() } });
     guildPlan.value = normalizeGuildPlan(res.data ?? {});
     guildInventory.value = null;
   } catch (e) {

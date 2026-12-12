@@ -85,7 +85,8 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import { confirmed, mohoApi } from '@/api/moho';
+import { confirmed } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 
 interface UserRow { username: string; role?: string; enabled?: boolean; createdAt?: number; [key: string]: unknown; }
 interface SessionRow { id: string; username?: string; role?: string; createdAt?: number; lastSeenAt?: number; current?: boolean; [key: string]: unknown; }
@@ -141,9 +142,9 @@ async function loadAll() {
   error.value = '';
   try {
     const [u, s, t] = await Promise.all([
-      mohoApi.usersList(),
-      mohoApi.sessionsList(),
-      mohoApi.tokensList(),
+      mohoV1.usersList(),
+      mohoV1.sessionsList(),
+      mohoV1.tokensList(),
     ]);
     const ud = (u.data ?? {}) as Record<string, unknown>;
     const sd = (s.data ?? {}) as Record<string, unknown>;
@@ -167,9 +168,9 @@ async function submitCreate() {
     await confirmed(
       `创建管理员账号 ${payload.username}`,
       'POST',
-      '/api/admin/users',
+      '/api/v1/moho/users',
       payload,
-      (h) => mohoApi.usersCreate({ body: payload, headers: h }),
+      (h) => mohoV1.usersCreate({ body: payload, headers: h }),
     );
     notice.value = '管理员账号已创建。';
     createDialog.value = false;
@@ -190,9 +191,9 @@ async function toggleUser(row: UserRow) {
     await confirmed(
       `${row.enabled ? '停用' : '启用'}管理员账号 ${row.username}`,
       'PATCH',
-      `/api/admin/users/${encodeURIComponent(row.username)}`,
+      `/api/v1/moho/users/${encodeURIComponent(row.username)}`,
       payload,
-      (h) => mohoApi.usersUpdate({ path: { userId: row.username }, body: payload, headers: h }),
+      (h) => mohoV1.usersUpdate({ path: { userId: row.username }, body: payload, headers: h }),
     );
     notice.value = '已更新。';
     await loadAll();
@@ -220,9 +221,9 @@ async function submitRotate() {
     await confirmed(
       `重置管理员账号 ${target.username} 的密码`,
       'POST',
-      `/api/admin/users/${encodeURIComponent(target.username)}/password`,
+      `/api/v1/moho/users/${encodeURIComponent(target.username)}/password`,
       payload,
-      (h) => mohoApi.usersPasswordRotate({ path: { userId: target.username }, body: payload, headers: h }),
+      (h) => mohoV1.usersPasswordRotate({ path: { userId: target.username }, body: payload, headers: h }),
     );
     notice.value = '密码已重置。';
     rotateDialog.value = false;
@@ -237,13 +238,13 @@ async function submitRotate() {
 
 async function revokeSession(row: SessionRow) {
   try {
-    await confirmed(
-      `撤销登录会话 ${row.id}`,
-      'DELETE',
-      `/api/auth/sessions/${encodeURIComponent(row.id)}`,
-      {},
-      (h) => mohoApi.sessionsRevoke({ path: { sessionId: row.id }, headers: h }),
+    // 该路由 confirmation:false（与旧 policy 一致），不发 nonce；
+    // 仅保留人工确认 prompt（旧 confirmed() 流程在此必失败，见退场文档）。
+    const phrase = window.prompt(
+      `撤销登录会话 ${row.id}\n\n这是受保护的管理操作。输入“确认”继续：`,
     );
+    if (phrase !== '确认') throw new Error('操作已取消');
+    await mohoV1.sessionsRevoke({ path: { sessionId: row.id } });
     notice.value = '会话已撤销。';
     await loadAll();
   } catch (e) {
