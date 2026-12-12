@@ -1,7 +1,7 @@
 {
   "description": "Degraded/unsupported /api/v1 routes. Count may only shrink; regenerate with scripts/gen-degraded-all.mjs.",
   "expires": "2027-01-31",
-  "count": 44,
+  "count": 40,
   "routes": [
     "DELETE /api/v1/plugin-sources/by-id",
     "DELETE /api/v1/plugin-sources/{source_id}",
@@ -37,10 +37,6 @@
     "POST /api/v1/skills/neo/releases/delete",
     "POST /api/v1/skills/neo/rollback",
     "POST /api/v1/skills/neo/sync",
-    "POST /api/v1/stats/ghproxy/speed",
-    "POST /api/v1/stats/ghproxy/test",
-    "POST /api/v1/stats/pypi-index/speed",
-    "POST /api/v1/stats/pypi-index/test",
     "POST /api/v1/system/restart",
     "POST /api/v1/updates/core",
     "POST /api/v1/updates/dashboard",
