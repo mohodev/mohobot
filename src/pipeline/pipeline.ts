@@ -54,6 +54,7 @@ import { buildConversationContext } from './conversation-context.js';
 import { chatWithTools } from './chat-with-tools.js';
 import { deliverReply, deliverReplyPlan } from './reply-delivery.js';
 import type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAbBridge } from './bridges.js';
+import type { KnowledgeSearchStore } from '../knowledge/retrieve.js';
 export type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAbBridge } from './bridges.js';
 export { buildContextAnchor, buildHistorySummaryBlock } from './context-prompts.js';
 export { ADMIN_COMMAND_ALIASES, normalizeAbVote } from './command-tokens.js';
@@ -79,6 +80,12 @@ export interface PipelineDeps {
   stateRoot?: string;
   storage?: Storage;
   jargonMemory?: JargonMemory;
+  /**
+   * Knowledge-base store for chat-context retrieval. Only consulted when
+   * `config.knowledge.enabled` and a base is bound to this bot/character;
+   * omitted = feature off. Retrieval logic lives in src/knowledge/retrieve.ts.
+   */
+  knowledge?: KnowledgeSearchStore;
   /** Explicit public-only relation facts; never derived from affinity or DMs. */
   publicRelationships?: PublicRelationshipStore;
   reflection?: Pick<ProfileReflectionWorker, 'reflect'>;
@@ -494,6 +501,7 @@ export class MessagePipeline {
         songs: this.#deps.songs,
         personaAb: this.#deps.personaAb,
         jargonMemory: this.#deps.jargonMemory,
+        knowledge: this.#deps.knowledge,
         plugins: this.#deps.plugins,
       },
     );

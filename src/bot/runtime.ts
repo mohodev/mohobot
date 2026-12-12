@@ -51,6 +51,7 @@ import { ExpressionDeletionSink } from '../memory/expression-deletion-sink.js';
 import { SemanticDeletionSink } from '../memory/semantic-deletion-sink.js';
 import { SqliteTalkGovernorStateStore } from '../pipeline/talk-governor-sqlite-store.js';
 import { JargonMemory } from '../memory/jargon-memory.js';
+import { KnowledgeBaseStore } from '../knowledge/store.js';
 import { LaneProvider } from '../ai/lane-provider.js';
 
 export interface BotRuntimeDeps {
@@ -437,12 +438,17 @@ export class BotRuntime implements Managed {
       await talkGovernorStore.init();
     }
     const jargonMemory = this.#deps.storage && cfg.jargonMemory.enabled ? new JargonMemory({ storage: this.#deps.storage, logger: this.#logger }) : undefined;
+    // Knowledge retrieval shares the admin plane's storage (same key space as
+    // the admin KnowledgeBaseStore), so bases/bindings created in the admin UI
+    // are the ones searched here. Constructed only when opted in.
+    const knowledge = this.#deps.storage && cfg.knowledge.enabled ? new KnowledgeBaseStore(this.#deps.storage) : undefined;
     this.#pipeline = new MessagePipeline({
       config: cfg,
       provider: this.#provider,
       sessions: this.#sessions,
       storage: this.#deps.storage,
       jargonMemory,
+      knowledge,
       plugins: this.#plugins,
       events: this.#deps.events,
       logger: this.#logger,

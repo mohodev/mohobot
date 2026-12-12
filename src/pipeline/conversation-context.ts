@@ -11,6 +11,7 @@ import type { EmotionBridge, PersonaAbBridge, SongBridge } from './bridges.js';
 import type { WorldStore } from '../admin/world.js';
 import { markUntrusted, formatUntrustedData } from '../security/untrusted-data.js';
 import { buildContextAnchor, buildHistorySummaryBlock } from './context-prompts.js';
+import { retrieveKnowledgeContext, type KnowledgeSearchStore } from '../knowledge/retrieve.js';
 
 export interface ConversationContextDeps {
   config: ResolvedBotConfig;
@@ -22,6 +23,11 @@ export interface ConversationContextDeps {
   songs?: Pick<SongBridge, 'match'>;
   personaAb?: Pick<PersonaAbBridge, 'preference' | 'snapshot'>;
   jargonMemory?: JargonMemory;
+  /**
+   * Knowledge-base store for retrieval into context. Only consulted when
+   * `config.knowledge.enabled`; omitted or disabled = no retrieval at all.
+   */
+  knowledge?: KnowledgeSearchStore;
   plugins?: Pick<PluginManager, 'runBeforeAI'>;
 }
 
@@ -157,6 +163,25 @@ export async function buildConversationContext(
     ? buildJargonBlock(await deps.jargonMemory.recall(message.channel.id, message.channel.guildId, cfg.jargonMemory.recallLimit))
     : undefined;
 
+  // Knowledge retrieval is opt-in (config flag) and binding-gated (only bases
+  // an admin bound to this bot/character are searched). Any failure or
+  // timeout degrades to no block; it must never block the reply.
+  let knowledgeBlock: string | undefined;
+  if (cfg.knowledge.enabled && deps.knowledge && rawContent.trim()) {
+    try {
+      knowledgeBlock = await retrieveKnowledgeContext(deps.knowledge, {
+        botId: cfg.id,
+        characterId: cfg.knowledge.characterId,
+        query: rawContent,
+        topK: cfg.knowledge.topK,
+        maxChars: cfg.knowledge.maxChars,
+        timeoutMs: cfg.knowledge.timeoutMs,
+      });
+    } catch (error) {
+      log.warn({ err: error instanceof Error ? error.message : String(error) }, 'knowledge retrieval failed; continuing without it');
+    }
+  }
+
   let messages: ChatMessage[] = [
     { role: 'system', content: personaText },
     { role: 'system', content: anchor },
@@ -164,6 +189,9 @@ export async function buildConversationContext(
     ...(jargonBlock ? [{ ...jargonBlock, content: formatUntrustedData(markUntrusted('memory', jargonBlock.content)) }] : []),
     ...(historySummary ? [{ role: 'system' as const, content: buildHistorySummaryBlock(historySummary) }] : []),
     ...recalledMemories,
+    ...(knowledgeBlock
+      ? [{ role: 'system' as const, content: formatUntrustedData(markUntrusted('knowledge', knowledgeBlock)) }]
+      : []),
     ...(mediaContext ? [{ role: 'system' as const, content: mediaContext }] : []),
     ...(emotionBlock ? [{ role: 'system' as const, content: emotionBlock }] : []),
     ...(songBlock ? [{ role: 'system' as const, content: songBlock }] : []),
