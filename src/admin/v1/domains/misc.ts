@@ -2119,8 +2119,5 @@ export const routes: V1Route[] = [
   route('GET', '/api/v1/t2i/templates/{name}', 'v1.t2i.templates.get', read('t2i.read', 'degraded'), getT2iTemplate),
   route('PUT', '/api/v1/t2i/templates/{name}', 'v1.t2i.templates.update', write('t2i.write', 'degraded'), updateT2iTemplate),
   route('DELETE', '/api/v1/t2i/templates/{name}', 'v1.t2i.templates.delete', danger('t2i.write', 'degraded'), deleteT2iTemplate),
-  // plugin page bridge SDK（dashboard/public/plugin_page_bridge.js 原文）
-  route('GET', '/api/v1/plugins/page-bridge-sdk.js', 'v1.plugins.page-bridge-sdk',
-    { permission: 'plugin.read', risk: 'read', confirmation: false, status: 'real', transport: 'binary' },
-    pluginPageBridgeSdk),
+  // page-bridge-sdk.js 由 plugin-install 域注册（public，插件页 iframe 需免登录加载）
 ];

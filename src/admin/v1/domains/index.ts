@@ -7,6 +7,7 @@ import { createV1Registry, type V1Route } from '../registry.js';
 import { routes as accountRoutes } from './account.js';
 import { routes as authRoutes } from './auth.js';
 import { routes as botsRoutes } from './bots.js';
+import { routes as chatRunsRoutes } from './chat-runs.js';
 import { routes as chatRoutes } from './chat.js';
 import { routes as configRoutes } from './config.js';
 import { routes as conversationsRoutes } from './conversations.js';
@@ -18,6 +19,7 @@ import { routes as logsRoutes } from './logs.js';
 import { routes as mcpRoutes } from './mcp.js';
 import { routes as miscRoutes } from './misc.js';
 import { routes as personasRoutes } from './personas.js';
+import { routes as pluginInstallRoutes } from './plugin-install.js';
 import { routes as pluginsRoutes } from './plugins.js';
 import { routes as providersRoutes } from './providers.js';
 import { routes as statsRoutes } from './stats.js';
@@ -26,6 +28,7 @@ export const routes: V1Route[] = [
   ...accountRoutes,
   ...authRoutes,
   ...botsRoutes,
+  ...chatRunsRoutes,
   ...chatRoutes,
   ...configRoutes,
   ...conversationsRoutes,
@@ -37,6 +40,7 @@ export const routes: V1Route[] = [
   ...mcpRoutes,
   ...miscRoutes,
   ...personasRoutes,
+  ...pluginInstallRoutes,
   ...pluginsRoutes,
   ...providersRoutes,
   ...statsRoutes,

@@ -7682,7 +7682,7 @@ paths:
       x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: sse
       responses:
         '200':
@@ -8310,7 +8310,7 @@ paths:
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: sse
       parameters:
       - name: run_id
@@ -8607,7 +8607,7 @@ paths:
       x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: sse
       parameters:
       - name: session_id
@@ -8662,7 +8662,7 @@ paths:
       x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: session_id
@@ -8943,7 +8943,7 @@ paths:
       x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: sse
       parameters:
       - name: thread_id
@@ -14513,14 +14513,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-plugin-pages
-      operationId: v1.plugins.list-plugin-pages
-      x-moho-action: v1.plugins.list-plugin-pages
+      summary: v1.plugins.pages.list
+      operationId: v1.plugins.pages.list
+      x-moho-action: v1.plugins.pages.list
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -14563,14 +14563,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-page
-      operationId: v1.plugins.get-plugin-page
-      x-moho-action: v1.plugins.get-plugin-page
+      summary: v1.plugins.page.get
+      operationId: v1.plugins.page.get
+      x-moho-action: v1.plugins.page.get
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -14818,14 +14818,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-plugin-views
-      operationId: v1.plugins.list-plugin-views
-      x-moho-action: v1.plugins.list-plugin-views
+      summary: v1.plugins.views.list
+      operationId: v1.plugins.views.list
+      x-moho-action: v1.plugins.views.list
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -14868,14 +14868,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-view
-      operationId: v1.plugins.get-plugin-view
-      x-moho-action: v1.plugins.get-plugin-view
+      summary: v1.plugins.view.get
+      operationId: v1.plugins.view.get
+      x-moho-action: v1.plugins.view.get
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: plugin_id
@@ -14923,15 +14923,16 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-view-token-asset
-      operationId: v1.plugins.get-plugin-view-token-asset
-      x-moho-action: v1.plugins.get-plugin-view-token-asset
-      x-moho-permission: plugin.read
+      summary: v1.plugins.view.asset
+      operationId: v1.plugins.view.asset
+      x-moho-action: v1.plugins.view.asset
+      x-moho-permission: null
       x-moho-risk: read
       x-moho-confirmation: false
-      x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-auth: public
+      x-moho-status: real
       x-moho-transport: binary
+      security: []
       parameters:
       - name: plugin_id
         in: path
@@ -15424,9 +15425,9 @@ paths:
     delete:
       tags:
       - AstrBotV1
-      summary: v1.plugins.delete-plugin-extension-route
-      operationId: v1.plugins.delete-plugin-extension-route
-      x-moho-action: v1.plugins.delete-plugin-extension-route
+      summary: v1.plugins.extensions.delete
+      operationId: v1.plugins.extensions.delete
+      x-moho-action: v1.plugins.extensions.delete
       x-moho-permission: plugins.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
@@ -15473,9 +15474,9 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-extension-route
-      operationId: v1.plugins.get-plugin-extension-route
-      x-moho-action: v1.plugins.get-plugin-extension-route
+      summary: v1.plugins.extensions.get
+      operationId: v1.plugins.extensions.get
+      x-moho-action: v1.plugins.extensions.get
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
@@ -15522,9 +15523,9 @@ paths:
     patch:
       tags:
       - AstrBotV1
-      summary: v1.plugins.patch-plugin-extension-route
-      operationId: v1.plugins.patch-plugin-extension-route
-      x-moho-action: v1.plugins.patch-plugin-extension-route
+      summary: v1.plugins.extensions.patch
+      operationId: v1.plugins.extensions.patch
+      x-moho-action: v1.plugins.extensions.patch
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -15571,9 +15572,9 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.post-plugin-extension-route
-      operationId: v1.plugins.post-plugin-extension-route
-      x-moho-action: v1.plugins.post-plugin-extension-route
+      summary: v1.plugins.extensions.post
+      operationId: v1.plugins.extensions.post
+      x-moho-action: v1.plugins.extensions.post
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -15620,9 +15621,9 @@ paths:
     put:
       tags:
       - AstrBotV1
-      summary: v1.plugins.put-plugin-extension-route
-      operationId: v1.plugins.put-plugin-extension-route
-      x-moho-action: v1.plugins.put-plugin-extension-route
+      summary: v1.plugins.extensions.put
+      operationId: v1.plugins.extensions.put
+      x-moho-action: v1.plugins.extensions.put
       x-moho-permission: plugins.write
       x-moho-risk: impact
       x-moho-confirmation: true
@@ -15902,14 +15903,14 @@ paths:
     post:
       tags:
       - AstrBotV1
-      summary: v1.plugins.install-plugin-from-upload
-      operationId: v1.plugins.install-plugin-from-upload
-      x-moho-action: v1.plugins.install-plugin-from-upload
+      summary: v1.plugins.install.upload
+      operationId: v1.plugins.install.upload
+      x-moho-action: v1.plugins.install.upload
       x-moho-permission: plugins.write
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: multipart
       responses:
         '200':
@@ -16078,14 +16079,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-page-by-id
-      operationId: v1.plugins.get-plugin-page-by-id
-      x-moho-action: v1.plugins.get-plugin-page-by-id
+      summary: v1.plugins.page.get-by-id
+      operationId: v1.plugins.page.get-by-id
+      x-moho-action: v1.plugins.page.get-by-id
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -16125,12 +16126,13 @@ paths:
       summary: v1.plugins.page-bridge-sdk
       operationId: v1.plugins.page-bridge-sdk
       x-moho-action: v1.plugins.page-bridge-sdk
-      x-moho-permission: plugin.read
+      x-moho-permission: null
       x-moho-risk: read
       x-moho-confirmation: false
-      x-moho-auth: session
+      x-moho-auth: public
       x-moho-status: real
       x-moho-transport: binary
+      security: []
       responses:
         '200':
           description: Success (AstrBot envelope)
@@ -16166,14 +16168,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-plugin-pages-by-id
-      operationId: v1.plugins.list-plugin-pages-by-id
-      x-moho-action: v1.plugins.list-plugin-pages-by-id
+      summary: v1.plugins.pages.list-by-id
+      operationId: v1.plugins.pages.list-by-id
+      x-moho-action: v1.plugins.pages.list-by-id
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -16430,14 +16432,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.get-plugin-view-by-id
-      operationId: v1.plugins.get-plugin-view-by-id
-      x-moho-action: v1.plugins.get-plugin-view-by-id
+      summary: v1.plugins.view.get-by-id
+      operationId: v1.plugins.view.get-by-id
+      x-moho-action: v1.plugins.view.get-by-id
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -16474,14 +16476,14 @@ paths:
     get:
       tags:
       - AstrBotV1
-      summary: v1.plugins.list-plugin-views-by-id
-      operationId: v1.plugins.list-plugin-views-by-id
-      x-moho-action: v1.plugins.list-plugin-views-by-id
+      summary: v1.plugins.views.list-by-id
+      operationId: v1.plugins.views.list-by-id
+      x-moho-action: v1.plugins.views.list-by-id
       x-moho-permission: plugin.read
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':

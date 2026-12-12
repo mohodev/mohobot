@@ -66,7 +66,7 @@ describe('v1 misc route table', () => {
       'GET /api/v1/commands', 'GET /api/v1/tools', 'GET /api/v1/skills',
       'GET /api/v1/session-groups', 'GET /api/v1/sessions/rules',
       'GET /api/v1/updates/check', 'GET /api/v1/t2i/templates',
-      'GET /api/v1/trace/history', 'GET /api/v1/plugins/page-bridge-sdk.js',
+      'GET /api/v1/trace/history',
     ]) expect(keys).toContain(key);
     for (const r of routes as unknown as Rec[]) {
       expect(r.permission, `${r.method} ${r.path}`).toBeTruthy();
@@ -469,17 +469,5 @@ describe('updates / trace / t2i / bridge degraded surface', () => {
     expect(del.body.data.deleted).toBe(true);
     const activeAfter = await call('GET', '/api/v1/t2i/templates/active', { deps });
     expect(activeAfter.body.data.active_template).toBe('base');
-  });
-
-  it('serves the vendored plugin page bridge SDK as javascript', async () => {
-    const rootDir = tmpRoot();
-    fs.mkdirSync(path.join(rootDir, 'dashboard', 'public'), { recursive: true });
-    fs.writeFileSync(path.join(rootDir, 'dashboard', 'public', 'plugin_page_bridge.js'), 'window.AstrBotPluginView={};');
-    const res = await call('GET', '/api/v1/plugins/page-bridge-sdk.js', {
-      deps: { opts: { rootDir } },
-    });
-    expect(res.status).toBe(200);
-    expect(res.headers['content-type']).toContain('text/javascript');
-    expect((res.body as Buffer).toString()).toContain('AstrBotPluginView');
   });
 });

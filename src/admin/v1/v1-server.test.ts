@@ -157,14 +157,12 @@ describe('v1 framework dispatch (AdminServer)', () => {
     expect(download.text).toBe('file-bytes');
   });
 
-  it('serves degraded binary downloads as empty octet-stream', async () => {
+  it('rejects plugin view assets without a valid HMAC token', async () => {
     const token = await adminToken();
-    // Plugin view token assets are still degraded-all (binary transport);
-    // backups downloads are real now and 404 unknown filenames.
+    // Plugin view assets are real now (plugin-install domain, public +
+    // HMAC token); a forged token must not serve files.
     const r = await req('GET', '/api/v1/plugins/demo/views/main/_t/tok/asset.js', { token });
-    expect(r.status).toBe(200);
-    expect(r.headers.get('content-type')).toContain('application/octet-stream');
-    expect(r.text).toBe('');
+    expect(r.status).toBe(403);
   });
 
   it('refuses websocket upgrades without a handler (auth first)', async () => {

@@ -57,8 +57,8 @@ describe('v1 registry contract', () => {
     ) as { expires: string; count: number; routes: string[] };
     expect(ratchet.expires).toBe('2027-01-31');
     // Ratchet history: 322 (framework) -> 243 (integration wire 1)
-    // -> 155 (wire 2: knowledge/chat/conversations/plugins/mcp/misc).
-    expect(ratchet.count).toBe(155);
+    // -> 140 (wire 2: knowledge/chat/conversations/plugins/mcp/misc).
+    expect(ratchet.count).toBe(140);
     expect(ratchet.count).toBe(ratchet.routes.length);
     const degraded = v1Registry.routes
       .filter((route) => route.status === 'degraded' || route.status === 'unsupported')
