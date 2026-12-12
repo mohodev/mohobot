@@ -199,8 +199,149 @@ export async function handleV1Logs(req: Req, ctx: Ctx): Promise<V1Result | undef
 }
 
 /** 分域调度：按路径前缀依次尝试，命中即返回。 */
+/** AstrBot personas 域：Discord-only，映射 CharacterCatalog 到 AstrBot envelope 形状。 */
+export async function handleV1Persona(req: Req, ctx: Ctx): Promise<V1Result | undefined> {
+  const { method, pathname, url, input } = req;
+  const characters = ctx.deps.characters;
+
+  if (method === 'GET' && pathname === '/api/v1/personas') {
+    const folderId = url.searchParams.get('folder_id');
+    const rows = await characters.list();
+    const filtered = folderId ? rows.filter((r) => (r as { folderId?: string }).folderId === folderId) : rows;
+    return v1Ok({ personas: filtered.map((r) => ({ ...r, promptLength: r.prompt.length })) });
+  }
+  if (method === 'GET' && pathname === '/api/v1/personas/tree') {
+    const rows = await characters.list();
+    return v1Ok({ tree: rows.map((r) => ({ id: r.id, name: r.name, promptLength: r.prompt.length, updatedAt: r.updatedAt, revision: r.revision })) });
+  }
+  if (method === 'GET' && pathname === '/api/v1/personas/by-id') {
+    const id = url.searchParams.get('persona_id');
+    if (!id) throw new HttpError(400, 'persona_id required');
+    const row = await characters.get(id);
+    if (!row) throw new HttpError(404, 'persona not found');
+    return v1Ok({ persona: { ...row, promptLength: row.prompt.length } });
+  }
+  if (method === 'GET' && pathname === '/api/v1/persona-folders') {
+    // MohoBot has no folder hierarchy; return empty collection (AstrBot shape).
+    return v1Ok({ folders: [] });
+  }
+  if (method === 'POST' && pathname === '/api/v1/personas') {
+    const saved = await characters.save({
+      id: typeof input.id === 'string' ? input.id : undefined,
+      name: String(input.name ?? '').trim(),
+      prompt: String(input.prompt ?? ''),
+      source: typeof input.source === 'string' ? input.source : undefined,
+    });
+    return { status: 201, body: { status: 'ok', data: { persona: { ...saved, promptLength: saved.prompt.length } } } };
+  }
+  if (method === 'POST' && pathname === '/api/v1/personas/move') {
+    // MohoBot has no folder hierarchy; accept as no-op.
+    return v1Ok({});
+  }
+  if (method === 'POST' && pathname === '/api/v1/personas/reorder') {
+    return v1Ok({});
+  }
+  if (method === 'POST' && pathname === '/api/v1/persona-folders') {
+    return { status: 201, body: { status: 'ok', data: { folder: { id: 'default', name: String(input.name ?? '') } } } };
+  }
+  const personaMatch = pathname.match(/^\/api\/v1\/personas\/by-id$/);
+  if (method === 'PUT' && personaMatch) {
+    const id = String(input.persona_id ?? '');
+    if (!id) throw new HttpError(400, 'persona_id required');
+    const expectedRevision = typeof input.expectedRevision === 'string' ? input.expectedRevision : undefined;
+    const saved = await characters.save({
+      id,
+      name: String(input.name ?? '').trim(),
+      prompt: String(input.prompt ?? ''),
+      source: typeof input.source === 'string' ? input.source : undefined,
+      expectedRevision,
+    });
+    return v1Ok({ persona: { ...saved, promptLength: saved.prompt.length } });
+  }
+  const folderMatch = pathname.match(/^\/api\/v1\/persona-folders\/([^/]+)$/);
+  if (method === 'PUT' && folderMatch) {
+    return v1Ok({ folder: { id: decodeURIComponent(folderMatch[1]!), name: String(input.name ?? '') } });
+  }
+  if (method === 'DELETE' && pathname === '/api/v1/personas/by-id') {
+    // MohoBot CharacterCatalog has no delete; return 409 to signal unsupported.
+    throw new HttpError(409, 'persona deletion is not supported by MohoBot backend');
+  }
+  if (method === 'DELETE' && pathname.match(/^\/api\/v1\/persona-folders\/[^/]+$/)) {
+    return v1Ok({ deleted: true });
+  }
+  return undefined;
+}
+
+/** AstrBot providers 域：Discord-only，映射 ProviderControl 到 AstrBot envelope 形状。 */
+export async function handleV1Provider(req: Req, ctx: Ctx): Promise<V1Result | undefined> {
+  const { method, pathname, url } = req;
+  const providers = ctx.providers();
+
+  if (method === 'GET' && pathname === '/api/v1/providers') {
+    const list = providers.list();
+    return v1Ok({ providers: list, model_metadata: {} });
+  }
+  if (method === 'GET' && pathname === '/api/v1/providers/schema') {
+    return v1Ok({ config_schema: {}, providers: [], provider_sources: [], model_metadata: {} });
+  }
+  if (method === 'GET' && pathname === '/api/v1/provider-sources') {
+    return v1Ok({ provider_sources: [] });
+  }
+  if (method === 'GET' && pathname === '/api/v1/providers/by-id') {
+    const id = url.searchParams.get('provider_id');
+    if (!id) throw new HttpError(400, 'provider_id required');
+    const found = providers.list().find((p) => p.botId === id);
+    if (!found) throw new HttpError(404, 'provider not found');
+    return v1Ok({ provider: found });
+  }
+  if (method === 'GET' && pathname === '/api/v1/provider-sources/models') {
+    const sourceId = url.searchParams.get('source_id');
+    return v1Ok({ models: [], model_metadata: {} });
+  }
+  if (method === 'GET' && pathname === '/api/v1/providers/embedding-dimension') {
+    return v1Ok({ embedding_dimensions: 0 });
+  }
+  if (method === 'GET' && pathname === '/api/v1/provider-sources/by-id') {
+    return v1Ok({ source: null });
+  }
+  if (method === 'POST' && pathname === '/api/v1/providers/test') {
+    const id = (req.input as Record<string, unknown>).provider_id ?? (req.input as Record<string, unknown>).id;
+    const probe = await providers.probe(String(id ?? ''));
+    return v1Ok({ id: probe.botId, model: null, type: null, name: probe.botId, status: probe.ok ? 'ok' : 'error', error: probe.detail ?? null });
+  }
+  // Write operations not supported by MohoBot (config-file based, read-only)
+  if (method === 'POST' && pathname === '/api/v1/providers') {
+    throw new HttpError(409, 'provider creation is managed via config files');
+  }
+  if (method === 'PUT' && pathname === '/api/v1/providers/by-id') {
+    throw new HttpError(409, 'provider update is managed via config files');
+  }
+  if (method === 'DELETE' && pathname === '/api/v1/providers/by-id') {
+    throw new HttpError(409, 'provider deletion is managed via config files');
+  }
+  if (method === 'POST' && pathname === '/api/v1/providers/enabled') {
+    throw new HttpError(409, 'provider enable/disable is managed via config files');
+  }
+  if (method === 'POST' && pathname === '/api/v1/provider-sources') {
+    throw new HttpError(409, 'provider source management is not supported');
+  }
+  if (method === 'DELETE' && pathname === '/api/v1/provider-sources/by-id') {
+    return v1Ok({ deleted: true });
+  }
+  if (method === 'PUT' && pathname === '/api/v1/provider-sources/by-id') {
+    throw new HttpError(409, 'provider source management is not supported');
+  }
+  if (method === 'POST' && pathname === '/api/v1/provider-sources/providers') {
+    throw new HttpError(409, 'provider creation in source is not supported');
+  }
+  if (method === 'GET' && pathname === '/api/v1/provider-sources/providers') {
+    return v1Ok({ providers: [] });
+  }
+  return undefined;
+}
+
 export async function handleV1(req: Req, ctx: Ctx): Promise<V1Result | undefined> {
-  const handlers = [handleV1Auth, handleV1Bots, handleV1Stats, handleV1Logs];
+  const handlers = [handleV1Auth, handleV1Bots, handleV1Stats, handleV1Logs, handleV1Persona, handleV1Provider];
   for (const h of handlers) {
     const r = await h(req, ctx);
     if (r) return r;
