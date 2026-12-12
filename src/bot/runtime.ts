@@ -181,6 +181,8 @@ export class BotRuntime implements Managed {
           logger: this.#logger,
           storage: this.#deps.storage,
           options: memoryCfg.options,
+          rootDir: this.#deps.rootDir,
+          dataDir: this.#deps.dataDir,
         });
       } catch (error) {
         this.#logger.warn(

@@ -52,6 +52,12 @@ export interface MemoryFactoryDeps {
   storage?: Storage;
   /** Free-form options from config `memory.options`. */
   options: Record<string, unknown>;
+  /** Project state root, so an adapter can resolve configured providers. */
+  rootDir?: string;
+  /** Resolved DATA_DIR; absent = env / `<rootDir>/data`. */
+  dataDir?: string;
+  /** Test seam for provider HTTP calls; defaults to global fetch. */
+  fetchImpl?: typeof fetch;
 }
 export type MemoryFactory = (deps: MemoryFactoryDeps) => MemoryAdapter;
 

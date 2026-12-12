@@ -86,6 +86,7 @@ const BASE_ROUTE_POLICIES:readonly RoutePolicy[]=[
 {method:'GET',pattern:/^\/api\/memory\/expressions\/recycle-bin$/,permission:'memory.read',action:'expressions.recycle-bin',risk:'read',confirmation:false},
 {method:'POST',pattern:/^\/api\/memory\/expressions\/restore$/,permission:'memory.write',action:'expressions.restore',risk:'impact',confirmation:true},
 {method:'GET',pattern:/^\/api\/memory\/expressions\/export$/,permission:'memory.read',action:'expressions.export',risk:'read',confirmation:false},
+{method:'POST',pattern:/^\/api\/memory\/semantic\/index$/,permission:'memory.write',action:'semantic-memory.index',risk:'reversible',confirmation:false},
 {method:'POST',pattern:/^\/api\/memory\/semantic\/bulk-delete$/,permission:'memory.delete',action:'semantic-memory.bulk-delete',risk:'dangerous',confirmation:true},
 {method:'GET',pattern:/^\/api\/memory\/semantic\/recycle-bin$/,permission:'memory.read',action:'semantic-memory.recycle-bin',risk:'read',confirmation:false},
 {method:'POST',pattern:/^\/api\/memory\/semantic\/restore$/,permission:'memory.write',action:'semantic-memory.restore',risk:'impact',confirmation:true},

@@ -2,6 +2,8 @@ import type { ApiResult } from '../api-types.js';
 import type { AdminApiRouteContext, AdminApiRouteRequest } from '../api-router.js';
 import { HttpError } from '../api-errors.js';
 import type { ExpressionStatus } from '../../memory/expression-memory.js';
+import { SemanticMemoryAdapter } from '../../memory/semantic-memory.js';
+import { createConfiguredMemoryEmbedding } from '../../memory/semantic-embedding.js';
 import { intParam, stringParam } from './helpers.js';
 
 export async function handleMemoryRoutes(ctx: AdminApiRouteContext, route: AdminApiRouteRequest): Promise<ApiResult | undefined> {
@@ -13,6 +15,18 @@ export async function handleMemoryRoutes(ctx: AdminApiRouteContext, route: Admin
       if(statusRaw&&!['pending','approved','rejected','superseded'].includes(statusRaw))throw new HttpError(400,'invalid status');
       const records=await ctx.deps.expressionGov.list(botId,userId??undefined,statusRaw as ExpressionStatus|undefined);
       return ctx.ok({records});
+    }
+    if(method==='POST'&&pathname==='/api/memory/semantic/index'){
+      const botId=String(input.botId??'');if(!botId)throw new HttpError(400,'botId required');
+      if(input.userId!==undefined&&(typeof input.userId!=='string'||!input.userId))throw new HttpError(400,'userId must be a non-empty string');
+      if(input.limit!==undefined&&(!Number.isSafeInteger(input.limit)||(input.limit as number)<1||(input.limit as number)>5000))throw new HttpError(400,'limit must be an integer between 1 and 5000');
+      if(input.embeddingProviderId!==undefined&&(typeof input.embeddingProviderId!=='string'||!input.embeddingProviderId))throw new HttpError(400,'embeddingProviderId must be a non-empty string');
+      // Backfill/rebuild derived vectors from the configured embedding
+      // provider. Failure never fails the request or hides records: the
+      // report states keyword-only degradation explicitly.
+      const adapter=new SemanticMemoryAdapter({storage:ctx.deps.opts.storage,logger:ctx.deps.opts.logger,embedding:createConfiguredMemoryEmbedding({rootDir:ctx.deps.opts.rootDir,dataDir:ctx.deps.dataDir,providerId:input.embeddingProviderId as string|undefined,logger:ctx.deps.opts.logger})});
+      const index=await adapter.indexMissing({botId,userId:input.userId as string|undefined,limit:input.limit as number|undefined});
+      return ctx.ok({index});
     }
     if(method==='POST'&&pathname==='/api/memory/semantic/bulk-delete'){
       const botId=String(input.botId??'');if(!botId)throw new HttpError(400,'botId required');
