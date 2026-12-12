@@ -8,14 +8,15 @@
 
 ## 1. 盘点结果（已核对，不是估计）
 
-> 现状注记（2026-12-13 docs-refresh2 终刷，基线 `f811940` 实测）：
+> 现状注记（2026-12-13 docs-final2 终刷，最终基线 `b7b5108` 实测）：
 > 下文为 2026-11-22 旧 `/api` 面盘点（当时 116 操作；现旧面
 > 117 操作 / 106 路径，多出 semantic index 操作）。现
 > `docs/openapi.yaml` 共 538 个 operationId / 433 路径 = 旧面
 > 117 + `/api/v1` 段 421（v1 段由 `scripts/gen-openapi.mjs` 从
 > v1 注册表生成、CI `--check` 阻塞，旧段逐字节保留）；
-> v1 注册表 421 条（real 390 / degraded 30 / unsupported 1）、
-> SDK 334 差集零、extra 87、棘轮 31、degraded-all 0，
+> v1 注册表 421 条（real 415 / degraded 6 / unsupported 0）、
+> SDK 334 差集零、extra 87（moho 域 74 + 别名 13）、棘轮 6
+> （历史 322→6）、degraded-all 0，
 > 见 `docs/ASTRBOT_PARITY.md`。Route Policy 现为手写 BASE 108 条
 > （展开 112 操作）+ 从 v1 注册表派生的 421 条策略拼接。
 

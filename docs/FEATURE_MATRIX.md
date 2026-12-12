@@ -1,6 +1,6 @@
 # MohoBot 功能现状矩阵
 
-最后核对：2026-12-13（docs-refresh2 终刷，基线 `f811940`）
+最后核对：2026-12-13（docs-final2 终刷，最终基线 `b7b5108`）
 核对对象：当前重建分支代码、API 路由策略、WebUI 导航与自动化测试。
 用途：这是当前功能状态的事实来源；历史审计文档保留历史上下文，不再代表当前代码状态。
 
@@ -50,7 +50,7 @@
 | Operator Agent | 已实现 | 受控诊断/写操作暂存/确认，独立权限平面 | 增加工具执行 trace UI 和更细能力范围 |
 | 本地插件 | 已实现 | `plugins/<id>/plugin.json`、热加载、生命周期回收 | SDK 文档、manifest schema、兼容性契约 |
 | 扩展注册表 | 已实现 | Provider/Gateway/Storage/Memory 四类 registry | 更多适配器契约测试 |
-| 插件市场/远程安装升级 | 基础已实现 | `/api/v1/plugins/market` 为 real 空集（无市场、AstrBot 市场插件为 Python 与 Node 插件不兼容）；github/url/zip 上传安装真落地并加载，install/git 与 plugin-sources 写 degraded | 完整市场/分发服务仍无；签名/来源/版本/权限/依赖/回滚设计未做，不能直接执行任意下载代码 |
+| 插件市场/远程安装升级 | 基础已实现 | `/api/v1/plugins/market` 为 real 空集（无市场、AstrBot 市场插件为 Python 与 Node 插件不兼容）；github/url/zip 上传安装真落地并加载，install/git 受控 clone（https-only、SSRF 守卫、默认 disabled）真实现，plugin-sources 写面 4 条 degraded（无市场/index 消费者） | 完整市场/分发服务仍无；签名/来源/版本/权限/依赖/回滚设计未做，不能直接执行任意下载代码 |
 
 ## 平台与消息能力
 
@@ -78,18 +78,18 @@
 
 | 能力 | 状态 | 当前实现 | 差距 / 后续 |
 |---|---|---|---|
-| Admin Auth / Setup | 已实现 | 首次部署、账号/口令、会话、临时令牌 | 增加登录限流与 E2E |
+| Admin Auth / Setup | 已实现 | 首次部署、账号/口令、会话、临时令牌；TOTP setup/recovery real（RFC 6238 + 恢复码 + 登录第二因子） | 增加登录限流与 E2E |
 | RBAC / Route Policy | 已实现 | `src/admin/rbac.ts`、`route-policy.ts`、审计、确认 nonce | 建立从路由到前端权限的自动契约校验 |
-| Admin API | 已实现 | `server.ts` 统一处理 HTTP/auth/RBAC/Route Policy/nonce/audit；`api-router.ts` 协调；`api-routes/` 按 Models/Ops/Config-Users/Characters-MCP/Memory/Knowledge/World 拆分；OpenAPI 规范见 `docs/openapi.yaml`（全 spec 538 操作/433 路径，含 `/api/v1` 段 421 操作，由 `scripts/gen-openapi.mjs` 从注册表生成、CI `--check` 阻塞；旧 `/api` 段 117 操作逐字节保留），运行时经 `GET /api/openapi.json`（需登录）输出；v1 注册表 421 条（real 390/degraded 30/unsupported 1）、SDK 334 差集零、extra 87（moho 域 74 + 别名 13）、棘轮 31、degraded-all 兜底清零（基线 `f811940` 实测）；legacy `astrbot-v1.ts` 已删除 | 后续生成 TypeScript client、补逐个 response schema contract |
+| Admin API | 已实现 | `server.ts` 统一处理 HTTP/auth/RBAC/Route Policy/nonce/audit；`api-router.ts` 协调；`api-routes/` 按 Models/Ops/Config-Users/Characters-MCP/Memory/Knowledge/World 拆分；OpenAPI 规范见 `docs/openapi.yaml`（全 spec 538 操作/433 路径，含 `/api/v1` 段 421 操作，由 `scripts/gen-openapi.mjs` 从注册表生成、CI `--check` 阻塞；旧 `/api` 段 117 操作逐字节保留），运行时经 `GET /api/openapi.json`（需登录）输出；v1 注册表 421 条（real 415/degraded 6/unsupported 0）、SDK 334 差集零、extra 87（moho 域 74 + 别名 13）、棘轮 6、degraded-all 兜底清零（最终基线 `b7b5108` 实测）；legacy `astrbot-v1.ts` 已删除、legacy 域清空 | 后续生成 TypeScript client、补逐个 response schema contract |
 | 经典管理 WebUI | 已退场（历史） | 原生经典控制台与旧 React 控制台均已退场，`/` 由 Vue Dashboard 托管（见 CONSOLE.md） | 无回退入口；MohoBot 专属页已迁 v1（残余旧调用 1 处 + confirmation 发行），旧后端路由未删，退场标准见 ASTRBOT_PARITY.md |
 | Debug Chat | 已实现 | 单次模型调试、权限门控 | 不能当作面向用户的本地聊天产品 |
 | Model Operations UI | 已实现 | 模型健康、用量、fallback/circuit 事件等 | 增加筛选、时间区间和路由解释 |
-| 插件管理 UI | 已实现 | Vue Dashboard 显示本地插件状态，`/api/v1/plugins*` 48/55 real（上传/github/url 安装+加载真、市场空集明示、log-level 真生效）；重载由 `plugin.reload` + nonce + 审计保护 | 缺完整市场、签名、git 安装、source 绑定与回滚（对应路由 degraded，见 ASTRBOT_PARITY 归类） |
+| 插件管理 UI | 已实现 | Vue Dashboard 显示本地插件状态，`/api/v1/plugins*` 55/55 real（上传/github/url/git 受控 clone 安装+加载真、市场空集明示、extensions `registerHttpRoute`、source 绑定、log-level 真生效）；重载由 `plugin.reload` + nonce + 审计保护 | 缺完整市场、签名与回滚；git clone 真实远程仓库未实测（见 ASTRBOT_PARITY 未验证清单） |
 | WebUI 新前端 | 已实现 | `dashboard/`：Vue 3 + Vuetify（AstrBot 移植版，2026-11-22 起取代旧 React 控制台——历史语境，React 版仅存于备份分支）；复用现有 Session Token（sessionStorage）、Admin API 与 RBAC；12 个 MohoBot 专属页面（世界、设备、记忆、表达/黑话、好感度、Bot、模型、会话、任务、用户、服务健康、调试聊天）+ AstrBot 基础页面；API client 由 OpenAPI 生成（`dashboard/src/api/generated/moho`）；确认流程经 `api/moho.ts` 的 `confirmed()`（输入“确认”→ 发 nonce → 带 `X-Admin-Confirmation` 头重放）；含首次部署向导；专属页已迁 v1（moho 域 74 条） | 补浏览器 E2E 与逐页 response schema；旧 `/api/*` 后端路由待外部调用方确认后分批删除 |
 | 生成式 API Client | 已实现 | `dashboard/src/api/generated/moho` 由 `docs/openapi.yaml` 经 `@hey-api/openapi-ts` 生成并提交入库；`npm run generate:api` 可重生成 | 后续补逐个 response schema 与契约测试 |
-| Skills（本地包） | 基础已实现 | `/api/v1/skills*` 15/24 real：SKILL.md/zip 包落 `<DATA_DIR>/skills/`、文件读写、启停、opt-in prompt 注入（默认关、按不可信数据包裹，脚本不执行） | Shipyard Neo candidates/releases 9 条 degraded（无对应子系统） |
+| Skills（本地包 + Neo） | 已实现 | `/api/v1/skills*` 24/24 real：SKILL.md/zip 包落 `<DATA_DIR>/skills/`、文件读写、启停、opt-in prompt 注入（默认关、按不可信数据包裹，脚本不执行）；Neo 9 条为本地候选/发布流水线（手动提交/inbox sync、evaluate/promote/rollback 真落盘，无远程 Neo 源） | 无远程 Neo 市场/自动生成 |
 | Trace / Webhooks / Commands-Tools | 已实现 | trace 摘要历史（独立 SQLite、保留期设置、正文不落盘）；webhooks HMAC 签名回调；commands/tools 列表与 PATCH 真生效 | trace 仅摘要非 span 树；discord/admin 来源待接线 |
-| Chat WS / IM 投递 | 已实现 | `chat/ws` + `unified-chat/ws` 真 WebSocket（与 SSE runs 同 dispatch/stop 语义）；`POST /api/v1/im/messages` 经 Discord gateway 真投递（仅 Discord/文本）；ghproxy/pypi 测速真探测（只测量） | live-chat 实时语音 degraded（无管线）；Discord 真网关未实测 |
+| Chat WS / IM 投递 | 已实现 | `chat/ws` + `unified-chat/ws` + `live-chat/ws`（语音管线：utterance 缓冲 STT→pipeline→TTS）真 WebSocket（与 SSE runs 同 dispatch/stop 语义，爬虫 101×3 真握手）；`POST /api/v1/im/messages` 经 Discord gateway 真投递（仅 Discord/文本）；ghproxy/pypi 测速真探测（只测量） | Discord 真网关、真实 STT/TTS provider 未实测 |
 | Files 配额 | 已实现 | per-owner/全局字节配额（默认 2GiB/8GiB，`MOHO_FILES_QUOTA_*_BYTES` 可调，0=不限），超限 413 `quota_exceeded` | 配额按 finished+reserved 计，无 per-file 类型策略 |
 | Provider runtime 消费 | 已实现 | chat/embedding/tts/stt/rerank/decision 均已 runtime 消费（embedding 为 knowledge chunk 向量索引+混合检索，decision 为 opt-in message planner 且 probe 真探活）；无 stored-only 类型 | 真 provider（TTS/embedding/decision 等）未用真实凭据实测 |
 | 浏览器 E2E | 未实现 | 主要是 API/contract/单元测试 + Dashboard jsdom 组件测试 | Playwright 覆盖登录、配置、聊天、角色、插件和危险确认 |
@@ -105,28 +105,30 @@
 
 ## 当前质量基线
 
-2026-12-13 基线 `f811940` 实测（docs-refresh2 终刷）：
+2026-12-13 最终基线 `b7b5108` 实测（docs-final2 终刷）：
 
-- `dashboard:test` 180/180 过（Vue Dashboard node 测试，本包复跑）；
-- 三个生成脚本 `--check` 全绿（barrel/degraded/openapi，注册表 421、
-  棘轮 31、degraded-all 0、SDK 334 差集零、extra 87），
-  `v1-contract.test.ts` 4/4 过；CI 三 job 全部阻塞、无
+- 三个生成脚本 `--check` 全绿（barrel/degraded/openapi，注册表 421
+  = real 415 / degraded 6 / unsupported 0、棘轮 6、degraded-all 0、
+  SDK 334 差集零、extra 87）；CI 三 job 全部阻塞、无
   continue-on-error，`npm run verify` = typecheck + scan-secrets +
   dashboard:typecheck + dashboard:test + vitest 全量；
-- acceptance 爬虫（`scripts/acceptance-check.mjs`）爬 421 路由复跑：
-  passed=211 / acceptable=200 / **failedRoutes=10，退出码 1**，
-  payload fixtures 21/21（失败分类见 ASTRBOT_PARITY 验收节：
-  ws 101 误判×2、moho memory 集合读缺 botId×5、爬虫宿主 facade
-  未注入 409×3）；392 路由基线曾 PASS（210/182/0），421 基线
-  尚未复现，CI contracts job 会因此红，待协调者收口；
-- 后端 vitest 全量：392 路由基线 217 文件 / 1858 用例全绿
-  （acceptance-final，2026-12-12）；421 基线未在本包复跑。
-  （历史：363 基线 vitest 1844 用例 4 红、爬虫 failedRoutes=5，
-  已过期。）
+- acceptance 爬虫（`scripts/acceptance-check.mjs --json`）爬 421
+  路由复跑 **PASS**：passed=209 / acceptable=212 /
+  **failedRoutes=0**，real 415 条 success 205 / acceptable 210，
+  payload fixtures 22/22，WS 101×3（chat/unified-chat/live-chat
+  真握手验证）；
+- 后端 vitest 全量与 `dashboard:test` 未在本包复跑。历史数字：
+  392 路由基线 vitest 217 文件 / 1858 用例全绿
+  （acceptance-final，2026-12-12）、`f811940` 基线
+  `dashboard:test` 180/180，均不代表最终基线实测。
+  （更早历史：363 基线 vitest 1844 用例 4 红、爬虫
+  failedRoutes=5，已过期。）
 - 未验证/待决策：docker build 未实测、Maritime 平台待确认、
   t2i PNG 光栅化决策、AstrBot 参考版本未 pin、人格 prompt 许可、
-  真实外部服务（Discord/TTS/embedding/ModelScope/镜像站）未实测、
-  TOTP 是否做、push 待用户指令（详见 ASTRBOT_PARITY 未验证清单）。
+  真实外部服务（Discord/TTS/STT/embedding/decision/ModelScope/
+  镜像站/插件远程安装/git clone）未实测、bridge multipart 上传
+  confirmation 限制、push 待用户指令（详见 ASTRBOT_PARITY
+  未验证清单）。
 
 （历史：2026-11-14 曾验证旧 React Dashboard 2 个测试文件 8 用例等，
 该前端已退场，数字不再代表现状。）
