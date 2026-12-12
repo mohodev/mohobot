@@ -40,6 +40,9 @@ import {
 } from '../../auth-service.js';
 import { SetupError, type SetupControl } from '../../setup-control.js';
 import { permissionsFor, type AdminPrincipal } from '../../rbac.js';
+import {
+  totpStoreFor, verifyLoginSecondFactor, type TotpStore,
+} from './totp-store.js';
 
 export interface AuthAuditEntry {
   action: string;
@@ -53,6 +56,11 @@ export interface AuthAuditEntry {
 export interface AuthDomainDeps {
   auth: AdminAuthService;
   setup: SetupControl;
+  /** TOTP store for the login second factor; or dataDir/rootDir below. */
+  totpStore?: TotpStore;
+  dataDir?: string;
+  rootDir?: string;
+  now?: () => number;
   /** setup 成功后热交换 deployment master token（见文件头说明）。 */
   onSetupInitialized?: (masterToken: string) => void;
   /** 可选审计钩子（见文件头说明）；框架统一审计时不要注入。 */
@@ -151,14 +159,47 @@ export async function loginHandler(
   const body = bodyOf(ctx);
   const username = String(body.username ?? '');
   const password = String(body.password ?? '');
-  // AstrBot LoginRequest 的 code / trust_device_flag 是 TOTP 字段；
-  // MohoBot 无 TOTP（阉割功能），忽略而非拒绝，保持无感切换。
+  // AstrBot LoginRequest.code carries the TOTP or recovery code.
+  // trust_device_flag is accepted and ignored: trusted-device bypass is
+  // not implemented, every login of a TOTP user needs the second factor.
   try {
     const result = await deps.auth.login(username, password);
+    // Second factor, checked only after the password verified (so the
+    // totp_required signal never enumerates accounts). The session
+    // login() just minted is revoked unless the factor passes.
+    const factor = verifyLoginSecondFactor(
+      deps, result.auth.user.id, body.code ?? body.totp_code ?? body.recovery_code,
+    );
+    if (factor.required && !factor.ok) {
+      await deps.auth.revokeSession(result.token);
+      await audit(deps, {
+        action: 'v1.auth.login',
+        outcome: 'denied',
+        detail: `totp ${factor.reason}`,
+        actor: result.auth.user.normalizedUsername,
+      });
+      const locked = factor.reason === 'locked';
+      return {
+        status: locked ? 409 : 401,
+        body: {
+          status: 'error',
+          message: locked
+            ? 'account locked'
+            : factor.reason === 'missing' ? 'totp_required' : 'invalid totp code',
+          data: {
+            totp_required: true,
+            two_factor_required: true,
+            supported: true,
+            feature: 'totp',
+            ...(factor.reason !== 'missing' ? { totp_invalid: true } : {}),
+          },
+        },
+      };
+    }
     await audit(deps, {
       action: 'v1.auth.login',
       outcome: 'allowed',
-      detail: 'password login',
+      detail: factor.required ? `password+${factor.method} login` : 'password login',
       actor: result.auth.user.normalizedUsername,
     });
     return { status: 201, body: sessionPayload(result.token, result.auth) };
@@ -269,10 +310,15 @@ export async function meHandler(ctx: V1Context): Promise<Body> {
   const user =
     authenticatedUserOf(ctx) ??
     (await deps.auth.resolveUserIdentifier(principal.id));
+  const totpEnabled = user
+    ? totpStoreFor(deps)?.isEnabled(user.id) ?? false
+    : false;
   return {
     username: user?.username ?? principal.id,
     role: principal.role,
     permissions: permissionsFor(principal.role),
+    totp_enabled: totpEnabled,
+    two_factor_enabled: totpEnabled,
     ...(user ? { user } : {}),
     principal,
   };

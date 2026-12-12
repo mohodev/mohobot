@@ -11,6 +11,7 @@ import { OpsControlFacade } from './ops-control.js';
 import { DebugChatFacade } from './debug-chat.js';
 import {TaskManager}from'../core/task-manager.js';import{TaskControlFacade}from'./task-control.js';
 import { McpManager } from '../mcp/manager.js';
+import { base32Decode, totpCode } from './v1/domains/totp-store.js';
 
 interface Reply { status: number; headers: Headers; data: Record<string, any> }
 
@@ -312,5 +313,60 @@ describe('AdminServer production authorization chain', () => {
     expect(audit.status).toBe(200);
     expect(audit.data.entries.some((e: any) => e.outcome === 'allowed')).toBe(true);
     expect(audit.data.entries.some((e: any) => e.outcome === 'denied')).toBe(true);
+  });
+
+  it('TOTP enrollment gates both v1 and legacy login', async () => {
+    const admin = await bootstrap();
+    const create = { username: 'totp-user', password: 'long totp password', role: 'viewer', enabled: true };
+    const nonce = await confirmation(admin, 'POST', '/api/admin/users', create);
+    expect((await request('POST', '/api/admin/users', { token: admin, confirmation: nonce, body: create })).status).toBe(201);
+
+    const login = await request('POST', '/api/v1/auth/login', {
+      body: { username: 'totp-user', password: 'long totp password' },
+    });
+    expect(login.status).toBe(201);
+    const token = login.data.data.token as string;
+
+    const begin = await request('POST', '/api/v1/auth/totp/setup', {
+      token, body: { password: 'long totp password' },
+    });
+    expect(begin.status).toBe(200);
+    const secret = begin.data.data.secret as string;
+    expect(begin.data.data.otpauth_uri).toContain('otpauth://totp/');
+    const confirm = await request('POST', '/api/v1/auth/totp/setup', {
+      token,
+      body: { password: 'long totp password', code: totpCode(base32Decode(secret), Date.now()) },
+    });
+    expect(confirm.status).toBe(200);
+    expect(confirm.data.data.totp_enabled).toBe(true);
+    const recoveryCodes = confirm.data.data.recovery_codes as string[];
+    expect(recoveryCodes).toHaveLength(8);
+
+    // v1 login: password alone prompts, wrong code fails.
+    const prompt = await request('POST', '/api/v1/auth/login', {
+      body: { username: 'totp-user', password: 'long totp password' },
+    });
+    expect(prompt.status).toBe(401);
+    expect(prompt.data.data.totp_required).toBe(true);
+    const wrong = await request('POST', '/api/v1/auth/login', {
+      body: { username: 'totp-user', password: 'long totp password', code: '000000' },
+    });
+    expect(wrong.status).toBe(401);
+
+    // Legacy login is not a bypass; a recovery code works exactly once.
+    const legacyPrompt = await request('POST', '/api/auth/login', {
+      body: { username: 'totp-user', password: 'long totp password' },
+    });
+    expect(legacyPrompt.status).toBe(401);
+    expect(legacyPrompt.data.totp_required).toBe(true);
+    const legacyOk = await request('POST', '/api/auth/login', {
+      body: { username: 'totp-user', password: 'long totp password', code: recoveryCodes[0] },
+    });
+    expect(legacyOk.status).toBe(201);
+    expect(legacyOk.data.token).toBeTruthy();
+    const legacyReuse = await request('POST', '/api/auth/login', {
+      body: { username: 'totp-user', password: 'long totp password', code: recoveryCodes[0] },
+    });
+    expect(legacyReuse.status).toBe(401);
   });
 });

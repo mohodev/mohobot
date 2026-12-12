@@ -62,6 +62,7 @@ import { createV1RequestSignal, parseV1Body, writeV1Result, wsBearerToken } from
 import { v1AuthHookFor, type V1AuthHooks } from './v1/auth.js';
 import { createDefaultFacades, type V1Facades } from './v1/facades.js';
 import { verifyApiKey } from './v1/domains/account.js';
+import { verifyLoginSecondFactor } from './v1/domains/totp-store.js';
 import { ApiKeysStore, API_KEY_PREFIX } from './v1/domains/apikeys-store.js';
 import { FilesStore } from './v1/domains/files-store.js';
 import { resolveDataDir, resolveWebuiDir } from '../core/data-dir.js';
@@ -926,7 +927,27 @@ export class AdminServer {
   async #login(res: ServerResponse, input: Record<string, unknown>, method: string, pathname: string): Promise<void> {
     try {
       const result = await this.#auth.login(String(input.username ?? ''), String(input.password ?? ''));
-      await this.#audit(result.auth, method, pathname, 201, 'allowed', 'password login');
+      // Same TOTP second-factor gate as v1 login; the legacy path must
+      // not be a bypass for users who enabled two-factor auth.
+      const factor = verifyLoginSecondFactor(
+        { dataDir: this.#dataDir, rootDir: this.#opts.rootDir },
+        result.auth.user.id,
+        input.code ?? input.totp_code ?? input.recovery_code,
+      );
+      if (factor.required && !factor.ok) {
+        await this.#auth.revokeSession(result.token);
+        await this.#audit(result.auth, method, pathname, factor.reason === 'locked' ? 409 : 401, 'denied', `totp ${factor.reason}`);
+        json(res, factor.reason === 'locked' ? 409 : 401, {
+          ok: false,
+          error: factor.reason === 'locked'
+            ? 'account locked'
+            : factor.reason === 'missing' ? 'totp_required' : 'invalid totp code',
+          totp_required: true,
+          two_factor_required: true,
+        });
+        return;
+      }
+      await this.#audit(result.auth, method, pathname, 201, 'allowed', factor.required ? `password+${factor.method} login` : 'password login');
       json(res, 201, { ok: true, token: result.token, auth: result.auth });
     } catch (error) {
       const status = error instanceof AdminAuthError && error.code === 'locked' ? 409 : 401;

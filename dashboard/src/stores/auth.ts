@@ -15,6 +15,7 @@ import {
   POST_LOGIN_ROUTE,
   safeReturnUrl,
   SETUP_STATUS_PATH,
+  totpLoginOutcome,
 } from '@/utils/authFlow.mjs';
 
 // MohoBot v1 auth (src/admin/v1/domains/auth.ts), AstrBot envelope
@@ -26,8 +27,8 @@ import {
 //   GET  /api/v1/auth/setup-status -> data { initialized, setup_required, users }
 //   POST /api/v1/auth/logout       -> data { loggedOut }（真撤销 session）
 // 旧 /api/auth/login 等 legacy 路径不再是前端登录通道（无 fallback）。
-// There is no TOTP and no password-upgrade flow in MohoBot, so the
-// AstrBot-specific branches were removed.
+// TOTP 已启用账户：密码通过后后端回 totp_required，login() 返回
+// 'totp_required' 让登录页进入验证码阶段，再带 code 重登。
 
 interface MohoSessionData {
   username: string;
@@ -109,16 +110,29 @@ export const useAuthStore = defineStore("auth", {
     discardMasterToken() {
       this.masterToken = '';
     },
-    async login(username: string, password: string): Promise<void> {
+    async login(
+      username: string,
+      password: string,
+      code?: string,
+    ): Promise<'ok' | 'totp_required'> {
       try {
         const res = await httpClient.post(
           '/api/v1/auth/login',
-          { username, password },
+          { username, password, ...(code ? { code } : {}) },
           { validateStatus: () => true },
         );
         const data = envelopeData(res);
         if (res.status === 409) {
           return Promise.reject('account locked');
+        }
+        const totp = totpLoginOutcome(res.data);
+        if (totp.required && !totp.invalid) {
+          // Password verified, second factor still needed: no session
+          // was issued; the login page collects the code and retries.
+          return 'totp_required';
+        }
+        if (totp.invalid) {
+          return Promise.reject('invalid totp code');
         }
         if (
           (res.status !== 200 && res.status !== 201) ||
@@ -134,6 +148,7 @@ export const useAuthStore = defineStore("auth", {
           username: sessionUsername,
           token: String(data.token),
         });
+        return 'ok';
       } catch (error: any) {
         return Promise.reject(
           error?.response?.data?.message || error?.response?.data?.error || error,

@@ -25,6 +25,7 @@ import type { Locale } from "@/i18n/types";
 import { authApi } from "@/api/v1";
 import { accountUpdateOutcome } from "@/utils/authFlow.mjs";
 import { mohoV1 } from "@/api/moho-v1";
+import TotpSettings from "./TotpSettings.vue";
 
 enableKatex();
 enableMermaid();
@@ -885,6 +886,10 @@ const changeLanguage = async (langCode: string) => {
           <div class="text-caption text-medium-emphasis mt-2">
             {{ t("core.header.accountDialog.form.defaultCredentials") }}
           </div>
+
+          <TotpSettings
+            @disabled="dialog = false; authStore.forceRelogin()"
+          />
         </v-card-text>
 
         <v-card-actions class="pa-4">
