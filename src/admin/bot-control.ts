@@ -28,9 +28,16 @@ export interface BotControlFacadeOptions {
   snapshots: () => BotSnapshot[];
   restart: (botId: string) => Promise<boolean>;
   reloadPlugin: (botId: string, pluginId: string) => Promise<boolean>;
+  /**
+   * Optional supervisor stop/start for one loaded bot (disable/enable).
+   * The host wires this to Supervisor.stopComponent/startComponent;
+   * without it `setEnabled` fails explicitly instead of faking a stop.
+   * Persisting the enabled flag in bot config is the caller's job.
+   */
+  setEnabled?: (botId: string, enabled: boolean) => Promise<boolean>;
 }
 
-export type BotControlErrorCode = 'bot_not_found'|'plugin_not_found'|'busy'|'restart_failed'|'plugin_reload_failed';
+export type BotControlErrorCode = 'bot_not_found'|'plugin_not_found'|'busy'|'restart_failed'|'plugin_reload_failed'|'set_enabled_failed';
 
 export class BotControlError extends Error {
   constructor(readonly code: BotControlErrorCode, message = code) {
@@ -106,6 +113,28 @@ export class BotControlFacade {
       } catch (error) {
         if (error instanceof BotControlError) throw error;
         throw new BotControlError('restart_failed');
+      }
+    });
+  }
+
+  /** True when the host wired supervisor stop/start (see options). */
+  get canSetEnabled(): boolean {
+    return this.#opts.setEnabled !== undefined;
+  }
+
+  /**
+   * Stop (enabled=false) or start (enabled=true) one loaded bot through
+   * the supervisor. Serialized with restart/plugin-reload per bot.
+   */
+  async setEnabled(botId: string, enabled: boolean): Promise<BotControlView> {
+    return this.#exclusive(botId, async () => {
+      if (!this.#opts.setEnabled) throw new BotControlError('set_enabled_failed');
+      try {
+        if (!await this.#opts.setEnabled(botId, enabled)) throw new BotControlError('set_enabled_failed');
+        return this.get(botId);
+      } catch (error) {
+        if (error instanceof BotControlError) throw error;
+        throw new BotControlError('set_enabled_failed');
       }
     });
   }

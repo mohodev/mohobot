@@ -301,6 +301,13 @@ export class Runtime {
           return bot ? this.#supervisor.restartComponent(bot.name) : false;
         },
         reloadPlugin: async (botId, pluginId) => this.#bots.get(botId)?.reloadPlugin(pluginId) ?? false,
+        setEnabled: async (botId, enabled) => {
+          const bot = this.#bots.get(botId);
+          if (!bot) return false;
+          if (enabled) return this.#supervisor.startComponent(bot.name);
+          await this.#supervisor.stopComponent(bot.name);
+          return !bot.running;
+        },
       });
       const debugChat=new DebugChatFacade({providers:()=>[...this.#bots.entries()].map(([id,bot])=>({id,provider:bot.debugProvider()})),logger:this.#logger});
       // Webchat streaming runs go through the formal per-bot pipeline
