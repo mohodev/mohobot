@@ -9,6 +9,7 @@ import { handleOperationsRoutes } from './api-routes/ops.js';
 import { handleConfigUserRoutes } from './api-routes/config-users.js';
 import { handleCharacterMcpRoutes } from './api-routes/characters-mcp.js';
 import { handleKnowledgeRoutes } from './api-routes/knowledge.js';
+import { handleV1 } from './astrbot-v1.js';
 import { AdminAuthService, type AuthenticatedAdmin } from './auth-service.js';
 import { can, permissionsFor, type AdminPrincipal, type AdminRole } from './rbac.js';
 import { routePolicy, type RoutePolicy } from './route-policy.js';
@@ -188,6 +189,7 @@ export class AdminApiRouter {
       return this.#ok({logs:this.#deps.opts.logs.query({after,limit,level:level as LogLevel|undefined,component})});
     }
     if (method === 'GET' && pathname === '/api/status') return this.#ok({ now: new Date().toISOString(), bots: this.#deps.opts.snapshots() });
+    if (pathname.startsWith('/api/v1/')) { const v1 = await handleV1(routeRequest, routeContext); if (v1) return v1; }
     if(method==='GET'&&pathname==='/api/debug/chat/capabilities'){if(!this.#deps.opts.debugChat)throw new HttpError(409,'debug chat unavailable');return this.#ok({capabilities:this.#deps.opts.debugChat.capabilities()});}
     if(method==='POST'&&pathname==='/api/debug/chat'){if(!this.#deps.opts.debugChat)throw new HttpError(409,'debug chat unavailable');const botId=typeof input.botId==='string'?input.botId:'';const content=typeof input.content==='string'?input.content:'';const result=await this.#deps.opts.debugChat.chat({actorId:auth.principal.id,botId,content,task:'admin'});return this.#ok({reply:result});}
     const modelsRoute = await handleModelBotRoutes(routeContext, routeRequest);

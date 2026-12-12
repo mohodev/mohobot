@@ -28,6 +28,7 @@ tags:
 - name: Ops
 - name: Guild
 - name: Debug
+- name: AstrBotV1
 security:
 - BearerAuth: []
 paths:
@@ -5278,6 +5279,703 @@ paths:
         required: false
         schema:
           type: integer
+  /api/v1/auth/setup-status:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.auth.setup-status
+      operationId: v1.auth.setup-status
+      x-moho-action: v1.auth.setup-status
+      x-moho-permission: null
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/auth/me:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.auth.me
+      operationId: v1.auth.me
+      x-moho-action: v1.auth.me
+      x-moho-permission: null
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/auth/logout:
+    post:
+      tags:
+      - AstrBotV1
+      summary: v1.auth.logout
+      operationId: v1.auth.logout
+      x-moho-action: v1.auth.logout
+      x-moho-permission: null
+      x-moho-risk: reversible
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/auth/login:
+    post:
+      tags:
+      - AstrBotV1
+      summary: v1.auth.login
+      operationId: v1.auth.login
+      x-moho-action: v1.auth.login
+      x-moho-permission: null
+      x-moho-risk: reversible
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/bots:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.bots.list
+      operationId: v1.bots.list
+      x-moho-action: v1.bots.list
+      x-moho-permission: gateway.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/bots/stats:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.bots.stats
+      operationId: v1.bots.stats
+      x-moho-action: v1.bots.stats
+      x-moho-permission: gateway.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/bot-types:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.bot-types
+      operationId: v1.bot-types
+      x-moho-action: v1.bot-types
+      x-moho-permission: gateway.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/stats/version:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.stats.version
+      operationId: v1.stats.version
+      x-moho-action: v1.stats.version
+      x-moho-permission: status.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/stats/versions:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.stats.versions
+      operationId: v1.stats.versions
+      x-moho-action: v1.stats.versions
+      x-moho-permission: status.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/stats/start-time:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.stats.start-time
+      operationId: v1.stats.start-time
+      x-moho-action: v1.stats.start-time
+      x-moho-permission: status.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/stats:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.stats
+      operationId: v1.stats
+      x-moho-action: v1.stats
+      x-moho-permission: status.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/stats/provider-tokens:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.stats.provider-tokens
+      operationId: v1.stats.provider-tokens
+      x-moho-action: v1.stats.provider-tokens
+      x-moho-permission: metrics.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/stats/storage:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.stats.storage
+      operationId: v1.stats.storage
+      x-moho-action: v1.stats.storage
+      x-moho-permission: status.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/stats/storage/cleanup:
+    post:
+      tags:
+      - AstrBotV1
+      summary: v1.stats.storage.cleanup
+      operationId: v1.stats.storage.cleanup
+      x-moho-action: v1.stats.storage.cleanup
+      x-moho-permission: status.read
+      x-moho-risk: reversible
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/system/restart:
+    post:
+      tags:
+      - AstrBotV1
+      summary: v1.system.restart
+      operationId: v1.system.restart
+      x-moho-action: v1.system.restart
+      x-moho-permission: runtime.restart
+      x-moho-risk: dangerous
+      x-moho-confirmation: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/logs/history:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.logs.history
+      operationId: v1.logs.history
+      x-moho-action: v1.logs.history
+      x-moho-permission: logs.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+  /api/v1/logs/export:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.logs.export
+      operationId: v1.logs.export
+      x-moho-action: v1.logs.export
+      x-moho-permission: logs.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                : '#/components/schemas/ApiError'
 components:
   securitySchemes:
     BearerAuth:
