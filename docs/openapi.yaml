@@ -9180,7 +9180,7 @@ paths:
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: view_id
@@ -9230,7 +9230,7 @@ paths:
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       parameters:
       - name: view_id
