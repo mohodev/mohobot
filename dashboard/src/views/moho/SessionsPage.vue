@@ -1,7 +1,6 @@
 <template>
-  <v-container fluid class="pa-4">
+  <v-container fluid class="pa-0">
     <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">会话</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="loadAll">刷新</v-btn>
     </div>

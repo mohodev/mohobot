@@ -34,7 +34,7 @@
         </template>
       </v-card-text>
       <v-card-actions class="px-6 pb-4 flex-wrap">
-        <v-btn variant="text" color="primary" to="/bots">{{ tm('health.manageBots') }}</v-btn>
+        <v-btn variant="text" color="primary" to="/platforms">{{ tm('health.manageBots') }}</v-btn>
         <v-spacer />
         <v-btn variant="text" :loading="loading" @click="refresh">{{ tm('health.refresh') }}</v-btn>
         <v-btn variant="tonal" color="primary" @click="showDialog = false">{{ tm('onboard.step3HelpClose') }}</v-btn>

@@ -3,18 +3,12 @@ import {
   BookSearch,
   Bot,
   Box,
-  Brain,
-  Bug,
   Clock3,
   Database,
-  Globe,
   Heart,
-  HeartPulse,
   House,
-  MessagesSquare,
   Puzzle,
   SlidersHorizontal,
-  Smartphone,
   Users,
 } from '@lucide/vue';
 
@@ -46,7 +40,6 @@ export interface menu {
 
 export const SYSTEM_GROUP_KEY = 'core.navigation.groups.system';
 export const EXTENSION_GROUP_KEY = 'core.navigation.groups.extension';
-export const MOHO_GROUP_KEY = 'core.navigation.groups.moho';
 
 // 注意：这个文件现在包含i18n键值而不是直接的文本
 // 在组件中使用时需要通过t()函数进行翻译
@@ -105,59 +98,7 @@ const sidebarItem: menu[] = [
     icon: markRaw(Clock3),
     to: '/tasks'
   },
-  {
-    header: MOHO_GROUP_KEY,
-  },
-  {
-    title: 'core.navigation.world',
-    icon: markRaw(Globe),
-    to: '/world',
-  },
-  {
-    title: 'core.navigation.device',
-    icon: markRaw(Smartphone),
-    to: '/device',
-  },
-  {
-    title: 'core.navigation.affinity',
-    icon: markRaw(Heart),
-    to: '/affinity',
-  },
-  {
-    title: 'core.navigation.memory',
-    icon: markRaw(Brain),
-    to: '/memory',
-  },
-  {
-    title: 'core.navigation.jargon',
-    icon: markRaw(MessagesSquare),
-    to: '/jargon',
-  },
-  {
-    title: 'core.navigation.sessions',
-    icon: markRaw(Users),
-    to: '/sessions',
-  },
-  {
-    title: 'core.navigation.users',
-    icon: markRaw(Users),
-    to: '/users',
-  },
-  {
-    title: 'core.navigation.models',
-    icon: markRaw(Box),
-    to: '/models',
-  },
-  {
-    title: 'core.navigation.debug',
-    icon: markRaw(Bug),
-    to: '/debug',
-  },
-  {
-    title: 'core.navigation.health',
-    icon: markRaw(HeartPulse),
-    to: '/health',
-  },
+
 ];
 
 export default sidebarItem;

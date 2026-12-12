@@ -218,6 +218,15 @@
                     </div>
                 </section>
 
+                <section id="settings-access" class="settings-section" v-show="activeSettingsSection === 'access'">
+                    <div class="settings-section__heading">
+                        <div class="settings-section__title">{{ tm('sections.access.title') }}</div>
+                    </div>
+                    <div class="settings-section__content">
+                        <MohoUsersPage />
+                    </div>
+                </section>
+
                 <section id="settings-openapi" class="settings-section" v-show="activeSettingsSection === 'openapi'">
                     <div class="settings-section__heading">
                         <div class="settings-section__title">{{ tm('sections.openapi.title') }}</div>
@@ -458,6 +467,7 @@
 </template>
 
 <script setup>
+import MohoUsersPage from '@/views/moho/UsersPage.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { apiKeyApi, systemConfigApi } from '@/api/v1';
 import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';
@@ -599,6 +609,7 @@ const settingsNavItems = computed(() => [
     { id: 'security', label: tm('sections.security.title'), icon: 'mdi mdi-shield-lock-outline' },
     { id: 'maintenance', label: tm('sections.maintenance.title'), icon: 'mdi mdi-tools' },
     { id: 'openapi', label: tm('sections.openapi.title'), icon: 'mdi mdi-api' },
+    { id: 'access', label: tm('sections.access.title'), icon: 'mdi mdi-account-key-outline' },
     { id: 'resources', label: tm('sections.resources.title'), icon: 'mdi mdi-information-outline', dividerBefore: true }
 ]);
 
@@ -1020,6 +1031,8 @@ onMounted(async () => {
         activeSettingsSection.value = 'openapi';
     } else if (hash.includes('settings-resources')) {
         activeSettingsSection.value = 'resources';
+    } else if (hash.includes('settings-access') || hash === '#access') {
+        activeSettingsSection.value = 'access';
     }
 });
 

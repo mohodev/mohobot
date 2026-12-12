@@ -53,8 +53,7 @@
         </v-table>
         <p v-else class="text-medium-emphasis">{{ tm('bots.empty') }}</p>
         <div class="mt-4">
-          <v-btn variant="tonal" to="/bots">{{ tm('bots.manage') }}</v-btn>
-          <v-btn variant="tonal" class="ml-2" to="/health">{{ tm('bots.health') }}</v-btn>
+          <v-btn variant="tonal" to="/platforms">{{ tm('bots.manage') }}</v-btn>
         </div>
       </section>
 

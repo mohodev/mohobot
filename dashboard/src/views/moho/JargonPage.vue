@@ -1,7 +1,6 @@
 <template>
-  <v-container fluid class="pa-4">
+  <v-container fluid class="pa-0">
     <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">黑话</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="load">刷新</v-btn>
     </div>

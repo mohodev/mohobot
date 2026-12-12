@@ -5,6 +5,7 @@ import {
   ChartNoAxesColumnIncreasing,
   Logs,
   MessageSquareText,
+  Users,
   Waypoints,
 } from "@lucide/vue";
 import { useI18n } from "@/i18n/composables";
@@ -24,6 +25,12 @@ const tabs = computed(() => [
     label: t("core.navigation.dataTabs.logs"),
     routeName: "Console",
     icon: Logs,
+  },
+  {
+    value: "sessions",
+    label: t("core.navigation.sessions"),
+    routeName: "DataSessions",
+    icon: Users,
   },
 ]);
 

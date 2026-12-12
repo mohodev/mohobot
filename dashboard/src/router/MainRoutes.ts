@@ -109,7 +109,47 @@ const MainRoutes = {
     {
       name: 'Persona',
       path: '/persona',
-      component: () => import('@/views/PersonaPage.vue')
+      redirect: { name: 'PersonaList' },
+      component: () => import('@/views/PersonaPage.vue'),
+      children: [
+        {
+          name: 'PersonaList',
+          path: '',
+          component: () => import('@/views/persona/PersonaManager.vue')
+        },
+        // MohoBot persona-domain views live under the Persona workspace
+        // (AstrBot has one Persona entry; no separate top-level routes).
+        {
+          name: 'PersonaWorld',
+          path: 'world',
+          component: () => import('@/views/moho/WorldPage.vue'),
+          meta: { personaTab: 'world' }
+        },
+        {
+          name: 'PersonaDevice',
+          path: 'device',
+          component: () => import('@/views/moho/DevicePage.vue'),
+          meta: { personaTab: 'device' }
+        },
+        {
+          name: 'PersonaAffinity',
+          path: 'affinity',
+          component: () => import('@/views/moho/AffinityPage.vue'),
+          meta: { personaTab: 'affinity' }
+        },
+        {
+          name: 'PersonaMemory',
+          path: 'memory',
+          component: () => import('@/views/moho/MemoryPage.vue'),
+          meta: { personaTab: 'memory' }
+        },
+        {
+          name: 'PersonaJargon',
+          path: 'jargon',
+          component: () => import('@/views/moho/JargonPage.vue'),
+          meta: { personaTab: 'jargon' }
+        }
+      ]
     },
     {
       name: 'Data',
@@ -119,7 +159,7 @@ const MainRoutes = {
       redirect: (to: RouteLocationNormalized) => {
         const lastTab = localStorage.getItem('data_last_tab');
         return redirectToDataTab(
-          lastTab && ['Conversation', 'Console'].includes(lastTab) ? lastTab : 'Conversation'
+          lastTab && ['Conversation', 'Console', 'DataSessions'].includes(lastTab) ? lastTab : 'Conversation'
         )(to);
       },
       children: [
@@ -134,6 +174,12 @@ const MainRoutes = {
           path: 'logs',
           component: () => import('@/views/ConsolePage.vue'),
           meta: { dataTab: 'logs' }
+        },
+        {
+          name: 'DataSessions',
+          path: 'sessions',
+          component: () => import('@/views/moho/SessionsPage.vue'),
+          meta: { dataTab: 'sessions' }
         },
       ]
     },
@@ -150,46 +196,18 @@ const MainRoutes = {
       path: '/cron',
       redirect: '/tasks'
     },
-    {
-      name: 'MohoWorld',
-      path: '/world',
-      component: () => import('@/views/moho/WorldPage.vue')
-    },
-    {
-      name: 'MohoDevice',
-      path: '/device',
-      component: () => import('@/views/moho/DevicePage.vue')
-    },
-    {
-      name: 'MohoAffinity',
-      path: '/affinity',
-      component: () => import('@/views/moho/AffinityPage.vue')
-    },
-    {
-      name: 'MohoMemory',
-      path: '/memory',
-      component: () => import('@/views/moho/MemoryPage.vue')
-    },
-    {
-      name: 'MohoJargon',
-      path: '/jargon',
-      component: () => import('@/views/moho/JargonPage.vue')
-    },
+    { path: '/world', redirect: { name: 'PersonaWorld' } },
+    { path: '/device', redirect: { name: 'PersonaDevice' } },
+    { path: '/affinity', redirect: { name: 'PersonaAffinity' } },
+    { path: '/memory', redirect: { name: 'PersonaMemory' } },
+    { path: '/jargon', redirect: { name: 'PersonaJargon' } },
     {
       name: 'MohoTasks',
       path: '/tasks',
       component: () => import('@/views/moho/TasksPage.vue')
     },
-    {
-      name: 'MohoSessions',
-      path: '/sessions',
-      component: () => import('@/views/moho/SessionsPage.vue')
-    },
-    {
-      name: 'MohoUsers',
-      path: '/users',
-      component: () => import('@/views/moho/UsersPage.vue')
-    },
+    { path: '/sessions', redirect: { name: 'DataSessions' } },
+    { path: '/users', redirect: '/settings#access' },
     {
       name: 'MohoBots',
       path: '/bots',
@@ -200,16 +218,8 @@ const MainRoutes = {
       path: '/models',
       component: () => import('@/views/moho/ModelsPage.vue')
     },
-    {
-      name: 'MohoDebug',
-      path: '/debug',
-      component: () => import('@/views/moho/DebugPage.vue')
-    },
-    {
-      name: 'MohoHealth',
-      path: '/health',
-      component: () => import('@/views/moho/HealthPage.vue')
-    },
+    { path: '/debug', redirect: '/chat' },
+    { path: '/health', redirect: '/welcome' },
     {
       name: 'NativeKnowledgeBase',
       path: '/knowledge-base',

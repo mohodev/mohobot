@@ -1,10 +1,9 @@
 <template>
-  <v-container fluid class="pa-4">
+  <v-container fluid class="pa-0">
     <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">用户与访问</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="loadAll">刷新</v-btn>
-      <v-btn class="ml-2" color="primary" @click="createDialog = true">创建管理员账号</v-btn>
+      <v-btn class="ml-2" color="primary" variant="tonal" @click="createDialog = true">创建管理员账号</v-btn>
     </div>
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
     <v-alert v-if="notice" type="success" variant="tonal" class="mb-4">{{ notice }}</v-alert>

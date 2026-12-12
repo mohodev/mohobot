@@ -1,7 +1,6 @@
 <template>
-  <v-container fluid class="pa-4">
+  <v-container fluid class="pa-0">
     <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">记忆</h1>
       <v-spacer />
       <v-text-field v-model="botId" label="Bot ID" variant="outlined" density="compact" hide-details class="mr-2" style="max-width: 180px" />
       <v-text-field v-model="userId" label="用户 ID" variant="outlined" density="compact" hide-details class="mr-2" style="max-width: 180px" />
