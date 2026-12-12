@@ -1099,7 +1099,12 @@ export function useMessages(options: UseMessagesOptions) {
     }
 
     const token = getSessionToken() || "";
-    const ws = new WebSocket(chatApi.unifiedWebSocketUrl(token));
+    // Framework WS auth: session token as subprotocol, never ?token=
+    // in the URL (query strings land in logs; the server refuses them).
+    const ws = new WebSocket(
+      chatApi.unifiedWebSocketUrl(),
+      token ? [`mohobot.bearer.${token}`] : undefined,
+    );
     chatWebSockets[sessionId] = ws;
 
     ws.onmessage = (event) => {

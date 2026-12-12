@@ -65,7 +65,9 @@ describe('v1 chat runs registration', () => {
       .toMatchObject({ status: 'real', transport: 'sse' });
     expect(route('POST', '/api/v1/chat/transcriptions')).toMatchObject({ status: 'real' });
     expect(route('GET', '/api/v1/chat/configs')).toMatchObject({ status: 'real' });
-    expect(route('GET', '/api/v1/chat/ws')).toMatchObject({ status: 'degraded', transport: 'ws' });
+    expect(route('GET', '/api/v1/chat/ws')).toMatchObject({ status: 'real', transport: 'ws' });
+    expect(route('GET', '/api/v1/unified-chat/ws')).toMatchObject({ status: 'real', transport: 'ws' });
+    expect(route('GET', '/api/v1/chat/ws').wsHandler).toBeTypeOf('function');
   });
 });
 

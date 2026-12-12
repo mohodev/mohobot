@@ -731,13 +731,16 @@ export const chatApi = {
   resumeRunStreamUrl(runId: string) {
     return `/api/v1/chat/runs/${encodeURIComponent(runId)}/stream`;
   },
-  liveWebSocketUrl(token: string, host = window.location.host) {
+  // WebSocket auth never travels in the query string (it would land
+  // in logs): callers pass the session token as the
+  // `mohobot.bearer.<token>` subprotocol instead (see useMessages).
+  liveWebSocketUrl(host = window.location.host) {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${protocol}//${host}/api/v1/live-chat/ws?token=${encodeURIComponent(token)}`;
+    return `${protocol}//${host}/api/v1/live-chat/ws`;
   },
-  unifiedWebSocketUrl(token: string, host = window.location.host) {
+  unifiedWebSocketUrl(host = window.location.host) {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${protocol}//${host}/api/v1/unified-chat/ws?token=${encodeURIComponent(token)}`;
+    return `${protocol}//${host}/api/v1/unified-chat/ws`;
   },
   listSessions(params?: ChatSessionListParams) {
     return typed<any>(
