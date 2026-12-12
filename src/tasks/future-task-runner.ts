@@ -16,6 +16,16 @@ export type FutureTaskHandler = (task: FutureTask, signal: AbortSignal) => Promi
 export interface FutureTaskRunnerOptions {
   store: FutureTaskStore;
   logger: Logger;
+  /**
+   * Recurring cron chain advancement (src/tasks/cron-schedule.ts).
+   * afterSettled runs when a task reaches a terminal state; reconcile
+   * runs at the head of every poll cycle. Both scheduler modes share
+   * this path: in-process timers and Maritime pollOnce wakes.
+   */
+  cronRescheduler?: {
+    afterSettled(task: FutureTask): Promise<void>;
+    reconcile(): Promise<void>;
+  };
   /** Unique identity for this worker. Defaults to a random UUID. */
   workerId?: string;
   /** How often to poll for pending tasks (ms). Default 5000. */
@@ -36,6 +46,7 @@ export class FutureTaskRunner {
   readonly #concurrency: number;
   readonly #leaseTimeoutMs: number;
   readonly #recoveryMs: number;
+  readonly #cronRescheduler: FutureTaskRunnerOptions['cronRescheduler'];
   readonly #handlers = new Map<string, FutureTaskHandler>();
   readonly #inflight = new Set<Promise<void>>();
   #pollTimer?: NodeJS.Timeout;
@@ -45,6 +56,7 @@ export class FutureTaskRunner {
 
   constructor(opts: FutureTaskRunnerOptions) {
     this.#store = opts.store;
+    this.#cronRescheduler = opts.cronRescheduler;
     this.#log = opts.logger.child({ component: 'future-task-runner' });
     this.#workerId = opts.workerId ?? randomUUID();
     this.#pollMs = opts.pollIntervalMs ?? 5_000;
@@ -104,6 +116,13 @@ export class FutureTaskRunner {
   async #poll(): Promise<void> {
     if (this.#stopped) return;
     try {
+      if (this.#cronRescheduler) {
+        try {
+          await this.#cronRescheduler.reconcile();
+        } catch (error) {
+          this.#log.warn({ err: error instanceof Error ? error.message : String(error) }, 'cron reconcile failed');
+        }
+      }
       const available = this.#concurrency - this.#inflight.size;
       if (available <= 0) return;
       const tasks = await this.#store.pending(available);
@@ -139,25 +158,36 @@ export class FutureTaskRunner {
       const deliveryStatus = result && typeof result === 'object' && 'status' in result ? (result as { status?: unknown }).status : undefined;
       if (deliveryStatus === 'unknown') {
         const error = result as { error?: unknown };
-        await this.#store.uncertain(task.id, typeof error.error === 'string' ? error.error : 'delivery result unknown');
+        await this.#settled(await this.#store.uncertain(task.id, typeof error.error === 'string' ? error.error : 'delivery result unknown'));
         this.#log.warn({ taskId: task.id, type: task.type, durationMs: Date.now() - started }, 'task delivery uncertain');
       } else if (deliveryStatus === 'rejected') {
         const error = result as { error?: unknown };
-        await this.#store.fail(task.id, typeof error.error === 'string' ? error.error : 'delivery rejected');
+        await this.#settled(await this.#store.fail(task.id, typeof error.error === 'string' ? error.error : 'delivery rejected'));
         this.#log.warn({ taskId: task.id, type: task.type, durationMs: Date.now() - started }, 'task delivery rejected');
       } else {
-        await this.#store.complete(task.id, result);
+        await this.#settled(await this.#store.complete(task.id, result));
         this.#log.debug({ taskId: task.id, type: task.type, durationMs: Date.now() - started }, 'task completed');
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       try {
-        if (message.includes('timed out') || this.#controller.signal.aborted) await this.#store.uncertain(task.id, message);
-        else await this.#store.fail(task.id, message);
+        if (message.includes('timed out') || this.#controller.signal.aborted) await this.#settled(await this.#store.uncertain(task.id, message));
+        else await this.#settled(await this.#store.fail(task.id, message));
       } catch (failError) {
         this.#log.error({ taskId: task.id, err: failError instanceof Error ? failError.message : String(failError) }, 'failed to record task failure');
       }
       this.#log.warn({ taskId: task.id, type: task.type, err: message, durationMs: Date.now() - started }, 'task failed');
+    }
+  }
+
+  /** Advance a recurring cron chain after terminal settle; never throws. */
+  async #settled(task: FutureTask): Promise<void> {
+    if (!this.#cronRescheduler || !task.cronJobId) return;
+    if (task.status === 'pending' || task.status === 'claimed') return; // retry pending: chain waits
+    try {
+      await this.#cronRescheduler.afterSettled(task);
+    } catch (error) {
+      this.#log.warn({ taskId: task.id, err: error instanceof Error ? error.message : String(error) }, 'cron reschedule failed; reconcile will retry');
     }
   }
 

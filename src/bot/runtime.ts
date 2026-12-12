@@ -52,6 +52,7 @@ import { MemoryDeletionCoordinator } from '../memory/deletion-coordinator.js';
 import { ExpressionDeletionSink } from '../memory/expression-deletion-sink.js';
 import { SemanticDeletionSink } from '../memory/semantic-deletion-sink.js';
 import { SqliteTalkGovernorStateStore } from '../pipeline/talk-governor-sqlite-store.js';
+import { SessionPolicyResolver } from '../pipeline/session-policy.js';
 import { JargonMemory } from '../memory/jargon-memory.js';
 import { KnowledgeBaseStore } from '../knowledge/store.js';
 import { LaneProvider } from '../ai/lane-provider.js';
@@ -485,6 +486,11 @@ export class BotRuntime implements Managed {
       reflection,
       contextArchiver: this.#archiver,
       bans: BanStore.for(this.#deps.storage, this.#logger),
+      // AstrBot session governance: config-routes / session rules /
+      // session-groups resolved per message from the shared KV.
+      sessionPolicy: this.#deps.storage
+        ? (() => { const resolver = new SessionPolicyResolver(this.#deps.storage!); return (message: MohoMessage) => resolver.resolve(message); })()
+        : undefined,
       talkGovernorStore,
       typing: async (channelId) => {
         await this.#gateway?.typing(channelId);
@@ -832,6 +838,36 @@ export class BotRuntime implements Managed {
       if (this.#maritimeCollectors.get(channelId) === parts) this.#maritimeCollectors.delete(channelId);
     }
     return parts.join("\n");
+  }
+
+  /**
+   * Cron prompt job execution: the stored prompt travels the formal
+   * pipeline as a direct summon in the target channel, so plugin hooks,
+   * session policy, rate limiting, memory and ReplyPlan delivery all
+   * apply exactly as for a gateway message. The synthetic author is
+   * never a bot manager, so `?` admin commands stay closed; per-job
+   * persona/provider selection is not available (bot-fixed) and the
+   * admin API reports those fields as stored-only.
+   */
+  async runCronPrompt(input: { jobId: string; channelId: string; prompt: string }): Promise<PipelineRunOutcome> {
+    if (!this.#running || !this.#pipeline || !this.#provider) {
+      throw new Error(`bot ${this.#config.id} is not running`);
+    }
+    const outcome = await this.#pipeline.handle({
+      id: `cron-${input.jobId}-${Date.now()}`,
+      platform: this.#config.adapter,
+      botId: this.#config.id,
+      channel: { id: input.channelId, dm: false },
+      author: { id: `cron:${input.jobId}`, username: 'cron', bot: false },
+      content: input.prompt,
+      mentionsBot: true,
+      attachments: [],
+      createdAt: Date.now(),
+    });
+    if (outcome.outcome !== 'replied') {
+      throw new Error(`cron prompt not delivered: ${outcome.outcome}${outcome.reason ? ` (${outcome.reason})` : ''}`);
+    }
+    return outcome;
   }
 
   snapshot(): BotSnapshot {

@@ -34,6 +34,9 @@ export interface FutureTask {
   maxRetries: number;
   timeoutMs: number;
   owner: string;
+  /** Set when this task is one materialised occurrence of a cron job;
+   * the runner advances the job's chain when the task settles. */
+  cronJobId?: string;
   result?: unknown;
   error?: string;
 }
@@ -46,6 +49,7 @@ export interface ScheduleInput {
   maxRetries?: number;
   timeoutMs?: number;
   owner: string;
+  cronJobId?: string;
 }
 
 export interface FutureTaskFilter {
@@ -89,6 +93,7 @@ export class FutureTaskStore {
     assertId(id, 'task id');
     if (!/^[a-z][a-z0-9._-]{0,119}$/.test(input.type)) throw new Error('invalid task type');
     if (!input.owner || input.owner.length > 120) throw new Error('invalid owner');
+    if (input.cronJobId !== undefined && !/^[a-zA-Z0-9_-]{1,96}$/.test(input.cronJobId)) throw new Error('invalid cronJobId');
     if (!input.payload || typeof input.payload !== 'object' || Array.isArray(input.payload)) throw new Error('payload must be an object');
     if (input.scheduledAt !== undefined && (!Number.isFinite(input.scheduledAt) || input.scheduledAt < 0)) throw new Error('invalid scheduledAt');
     if (input.maxRetries !== undefined && (!Number.isInteger(input.maxRetries) || input.maxRetries < 0 || input.maxRetries > 20)) throw new Error('invalid maxRetries');
@@ -111,6 +116,7 @@ export class FutureTaskStore {
       maxRetries: input.maxRetries ?? 3,
       timeoutMs: input.timeoutMs ?? 30_000,
       owner: input.owner,
+      ...(input.cronJobId ? { cronJobId: input.cronJobId } : {}),
     };
     if (!await this.storage.compareAndSet(taskKey(id), undefined, task)) throw new Error('task already exists');
     return task;
