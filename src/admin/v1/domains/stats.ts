@@ -15,14 +15,27 @@
  * （DATA_DIR 拆分落地后接线层传真实值）。
  */
 import { createHash } from 'node:crypto';
+import { promises as dns } from 'node:dns';
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statfsSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import { isIP } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import { runtimeMetrics } from '../../../core/runtime-metrics.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
+import { isPublicIp, type ImportUrlDeps, type ImportUrlResponse, type ResolvedAddress } from '../../../knowledge/import.js';
 import type { BotSnapshot } from '../../../bot/runtime.js';
+
+/** Probe seams: same shape as knowledge-import, plus batch limits. */
+export interface MirrorProbeDeps extends ImportUrlDeps {
+  /** Whole-batch deadline; default 20s (test) / 30s (speed). */
+  totalTimeoutMs?: number;
+  /** Parallel candidates; clamped to 1..4. */
+  concurrency?: number;
+}
 
 export interface StatsDeps {
   opts?: {
@@ -30,12 +43,15 @@ export interface StatsDeps {
     rootDir?: string;
     dataDir?: string;
     storage?: unknown;
+    mirrorProbe?: MirrorProbeDeps;
   };
   snapshots?: () => BotSnapshot[];
   rootDir?: string;
   dataDir?: string;
   /** SQLite KV (first-notice read state). */
   storage?: unknown;
+  /** ghproxy/pypi probe seams (tests); defaults are real DNS + pinned request. */
+  mirrorProbe?: MirrorProbeDeps;
   /** Files-domain store, for quota/usage reporting in storage status. */
   filesStore?: FilesQuotaLike;
   files?: FilesQuotaLike;
@@ -364,7 +380,7 @@ async function statsOverview(ctx: V1Context): Promise<Result> {
 
 
 // ---------------------------------------------------------------------------
-// first-notice (real) + ghproxy/pypi probes (degraded) — degraded-sweep 包。
+// first-notice (real) + ghproxy/pypi probes (real) — ghproxy-pypi 包。
 //
 // first-notice: 前端只有 ReadmeDialog 的 first-notice 模式与 i18n 文案
 // （FIRST_NOTICE.md 不存在/为空时显示 empty），没有页面真调用。做真
@@ -373,12 +389,32 @@ async function statsOverview(ctx: V1Context): Promise<Result> {
 // 已读状态按内容哈希持久化到 SQLite KV，同一内容第二次起 read=true，
 // 内容变更后重新 read=false。无 KV 时 read=null 并注明，不假装已读。
 //
-// ghproxy/pypi speed/test 保持 degraded：请求体是调用方给的任意
-// proxy_url/index_url，做真等于在本地常驻进程里开一个任意 URL 出站
-// 探测面（SSRF/DNS rebinding/内网扫描），而 MohoBot 是 Node 运行时：
-// 没有 pip 依赖安装、没有 ghproxy 消费者，测速结果无处使用。只测
-// 固定官方端点则与「测这个代理/镜像」的语义不符、结果误导。先校验
-// URL 形状（400），再明确 409，不发出任何出站请求。
+// ghproxy/pypi test/speed 做真探测。摸底结论：generated client 契约是
+// 单候选 {proxy_url}/{index_url}，dashboard 非 generated 代码无调用方、
+// 无镜像候选列表、无 ghproxy/pypi 配置字段（只有 config 域
+// pip_install_arg，标注 unused）；MohoBot 无 pip/ghproxy 消费者。故
+// 本包只做测量：结果不缓存、不持久化、不 applied（响应明示
+// cached/applied/persisted=false），不假装选了镜像就生效。另接受可选
+// proxy_urls/index_urls 数组（<=8）做批量对比，逐个如实报
+// ok/latency_ms/error，部分失败仍 200；缺字段/类型错/>8 才 400。
+//
+// 探测目标：pypi 对 <index>/simple/pip/（index 已含 /simple 时补 pip/，
+// 已是 /simple/<pkg> 或其它路径则原样）；speed 再从 simple 页解析
+// wheel 链接下载测吞吐（与 SDK "download a wheel" 一致，解析不到
+// wheel 如实报 NO_WHEEL）。ghproxy 对 <proxy>/https://raw.
+// githubusercontent.com/github/gitignore/main/README.md（test）与
+// <proxy>/https://github.com/github/gitignore/archive/refs/heads/
+// main.zip（speed）；proxy_url 已含 github 路径/压缩包后缀则原样探。
+//
+// SSRF 策略（仿 knowledge-import/plugins-market，复用 isPublicIp）：
+// http/https 均可（镜像有 http 的；明示不强制 https），但仅默认端口
+// （80/443）、禁内嵌凭据、候选 URL 禁 query/fragment；主机名解析后
+// 每个地址都必须是公网（内网/环回/链路本地含云元数据/CGNAT 等全
+// 拒），连接 pin 住已校验地址防 DNS rebinding（Host/SNI 仍用主机
+// 名）；重定向最多 3 跳、逐跳复检、https->http 降级拒绝。并发上限
+// 4；单候选超时 test 8s / speed 15s，总时限 test 20s / speed 30s；
+// body 读取上限 test 64KiB / speed 512KiB（simple 页解析上限
+// 2MiB），超限截断并明示 truncated。无关闭 SSRF 校验的开关。
 // ---------------------------------------------------------------------------
 
 const FIRST_NOTICE_KEY = 'v1-stats:first-notice:read';
@@ -463,29 +499,467 @@ async function firstNotice(ctx: V1Context): Promise<Result> {
   });
 }
 
-function probeDegraded(ctx: V1Context, field: 'proxy_url' | 'index_url', kind: string): Result {
-  const raw = bodyOf(ctx)[field];
-  const value = typeof raw === 'string' ? raw.trim() : '';
-  if (!value) return err(400, `${field} is required`);
+// --- ghproxy/pypi mirror probing (see section comment above) ---
+
+const PROBE_MAX_CANDIDATES = 8;
+const PROBE_MAX_CONCURRENCY = 4;
+const PROBE_MAX_REDIRECTS = 3;
+const PROBE_TEST_TIMEOUT_MS = 8_000;
+const PROBE_SPEED_TIMEOUT_MS = 15_000;
+const PROBE_TEST_TOTAL_MS = 20_000;
+const PROBE_SPEED_TOTAL_MS = 30_000;
+const PROBE_TEST_MAX_BYTES = 64 * 1024;
+const PROBE_SPEED_MAX_BYTES = 512 * 1024;
+const PROBE_SIMPLE_MAX_BYTES = 2 * 1024 * 1024;
+
+type ProbeKind = 'ghproxy' | 'pypi-index';
+type ProbeMode = 'test' | 'speed';
+
+class ProbeError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+interface ProbeResult {
+  url: string;
+  probed_url: string | null;
+  ok: boolean;
+  status_code: number | null;
+  latency_ms: number | null;
+  duration_ms: number;
+  bytes_read: number;
+  truncated: boolean;
+  speed_bytes_per_sec: number | null;
+  speed_mbps: number | null;
+  redirects: number;
+  measured_at: string;
+  error: string | null;
+  error_code: string | null;
+  simple_url?: string;
+}
+
+function probeSeamsOf(deps: StatsDeps): MirrorProbeDeps {
+  return deps.mirrorProbe ?? deps.opts?.mirrorProbe ?? {};
+}
+
+/** Origin+path only: never echo a query string back (may carry a token). */
+function displayUrl(url: URL): string {
+  return `${url.origin}${url.pathname}`;
+}
+
+function parseProbeUrl(raw: string, field: string, candidate: boolean): URL {
   let url: URL;
   try {
-    url = new URL(value);
+    url = new URL(raw);
   } catch {
-    return err(400, `${field} must be a valid URL`);
+    throw new ProbeError('INVALID_URL', `${field} must be a valid URL: ${raw}`);
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    return err(400, `${field} must be an http(s) URL`);
+    throw new ProbeError('INVALID_URL', `${field} must be an http(s) URL (got ${url.protocol})`);
   }
-  return {
-    status: 409,
-    body: {
-      status: 'error',
-      message: `degraded: ${kind} probing is not supported by MohoBot `
-        + '(Node.js runtime with no pip/ghproxy consumer; arbitrary-URL '
-        + 'outbound probing from a local resident process is an SSRF surface)',
-      data: { degraded: true, code: 'PROBE_UNAVAILABLE', probed: false },
-    },
+  if (url.username || url.password) {
+    throw new ProbeError('INVALID_URL', `${field} must not contain credentials`);
+  }
+  if (!url.hostname) throw new ProbeError('INVALID_URL', `${field} has no host`);
+  const defaultPort = url.protocol === 'https:' ? '443' : '80';
+  if (url.port && url.port !== defaultPort) {
+    throw new ProbeError('INVALID_URL', `${field} port is not allowed: ${url.port} (default ${defaultPort} only)`);
+  }
+  if (candidate && (url.search || url.hash)) {
+    throw new ProbeError('INVALID_URL', `${field} must not contain a query string or fragment`);
+  }
+  return url;
+}
+
+async function validatedProbeAddresses(
+  url: URL,
+  lookup: (hostname: string) => Promise<ResolvedAddress[]>,
+): Promise<ResolvedAddress[]> {
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  let addresses: ResolvedAddress[];
+  if (isIP(hostname)) {
+    addresses = [{ address: hostname, family: isIP(hostname) }];
+  } else {
+    try {
+      addresses = await lookup(hostname);
+    } catch (error) {
+      throw new ProbeError('DNS_FAILED', `cannot resolve ${hostname}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (addresses.length === 0) {
+    throw new ProbeError('DNS_FAILED', `cannot resolve ${hostname}: no addresses`);
+  }
+  for (const { address } of addresses) {
+    if (!isPublicIp(address)) {
+      throw new ProbeError(
+        'SSRF_BLOCKED',
+        `${hostname} resolves to a non-public address (${address}); refusing to probe`,
+      );
+    }
+  }
+  return addresses;
+}
+
+/** Default fetcher: http/https GET pinned to the pre-validated addresses. */
+function pinnedProbeRequest(
+  url: URL,
+  addresses: ResolvedAddress[],
+  signal: AbortSignal,
+): Promise<ImportUrlResponse> {
+  return new Promise((resolve, reject) => {
+    const transport = url.protocol === 'https:' ? https : http;
+    const req = transport.request(
+      url,
+      {
+        method: 'GET',
+        signal,
+        headers: {
+          accept: '*/*',
+          'accept-encoding': 'identity',
+          'user-agent': 'MohoBot mirror probe',
+        },
+        lookup: (_hostname, options, callback) => {
+          const wanted = typeof options === 'object' && options !== null ? options.family : undefined;
+          const usable = wanted ? addresses.filter((a) => a.family === wanted) : addresses;
+          const chosen = usable.length > 0 ? usable : addresses;
+          if (typeof options === 'object' && options !== null && options.all) {
+            callback(null, chosen.map((a) => ({ address: a.address, family: a.family })));
+          } else {
+            callback(null, chosen[0]!.address, chosen[0]!.family);
+          }
+        },
+      },
+      (res) => {
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, body: res as AsyncIterable<Uint8Array> });
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+interface ProbeFetch {
+  status: number;
+  finalUrl: URL;
+  bytes: number;
+  text: string;
+  truncated: boolean;
+  /** Time from fetch start to first response headers. */
+  latencyMs: number;
+  /** Time from final response headers to body cap/EOF (throughput window). */
+  bodyMs: number;
+  redirects: number;
+}
+
+async function fetchProbeTarget(
+  initial: URL,
+  seams: MirrorProbeDeps,
+  signal: AbortSignal,
+  maxBytes: number,
+  collectText: boolean,
+): Promise<ProbeFetch> {
+  const lookup = seams.lookup ?? (async (hostname: string) => {
+    const rows = await dns.lookup(hostname, { all: true, verbatim: true });
+    return rows.map((row) => ({ address: row.address, family: row.family }));
+  });
+  const request = seams.request ?? pinnedProbeRequest;
+  const maxRedirects = Math.min(seams.maxRedirects ?? PROBE_MAX_REDIRECTS, PROBE_MAX_REDIRECTS);
+  const started = Date.now();
+  let latencyMs: number | null = null;
+  let url = initial;
+  for (let hop = 0; ; hop += 1) {
+    const addresses = await validatedProbeAddresses(url, lookup);
+    const response = await request(url, addresses, signal);
+    if (latencyMs === null) latencyMs = Date.now() - started;
+    if (response.status >= 300 && response.status < 400) {
+      // Bounded drain so the socket is released before the next hop.
+      try {
+        let drained = 0;
+        for await (const chunk of response.body) {
+          drained += chunk.byteLength;
+          if (drained > 64 * 1024) break;
+        }
+      } catch { /* ignore */ }
+      const location = response.headers['location'];
+      const target = Array.isArray(location) ? location[0] : location;
+      if (!target) {
+        throw new ProbeError('HTTP_ERROR', `${displayUrl(url)} returned ${response.status} without a Location header`);
+      }
+      if (hop >= maxRedirects) {
+        throw new ProbeError('REDIRECT_LIMIT', `probe exceeded ${maxRedirects} redirects from ${displayUrl(initial)}`);
+      }
+      const next = parseProbeUrl(new URL(target, url).href, 'redirect target', false);
+      if (url.protocol === 'https:' && next.protocol === 'http:') {
+        throw new ProbeError('SSRF_BLOCKED', `redirect downgrades https to http: ${displayUrl(next)}; refusing`);
+      }
+      url = next; // re-validated (public addresses) at the top of the loop
+      continue;
+    }
+    const headersAt = Date.now();
+    let bytes = 0;
+    let truncated = false;
+    const chunks: Buffer[] = [];
+    for await (const chunk of response.body) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (bytes + buffer.byteLength > maxBytes) {
+        if (collectText) chunks.push(buffer.subarray(0, maxBytes - bytes));
+        bytes = maxBytes;
+        truncated = true;
+        break; // destroys the stream; we have our measurement window
+      }
+      bytes += buffer.byteLength;
+      if (collectText) chunks.push(buffer);
+      if (bytes >= maxBytes) { truncated = true; break; }
+    }
+    return {
+      status: response.status,
+      finalUrl: url,
+      bytes,
+      text: collectText ? Buffer.concat(chunks).toString('utf8') : '',
+      truncated,
+      latencyMs: latencyMs ?? Date.now() - started,
+      bodyMs: Math.max(1, Date.now() - headersAt),
+      redirects: hop,
+    };
+  }
+}
+
+function pypiSimpleUrl(candidate: URL): URL {
+  const pathName = candidate.pathname.replace(/\/+$/, '');
+  if (pathName === '') return new URL(`${candidate.origin}/simple/pip/`);
+  if (pathName.endsWith('/simple')) return new URL(`${candidate.origin}${pathName}/pip/`);
+  // /simple/<pkg> or any other explicit path: probe exactly what was given.
+  return new URL(`${candidate.origin}${pathName}/`);
+}
+
+function ghproxyTargetUrl(candidate: URL, mode: ProbeMode): URL {
+  const pathName = candidate.pathname;
+  if (
+    pathName.includes('github.com/')
+    || pathName.includes('raw.githubusercontent.com')
+    || /\.(zip|tar\.gz|tgz)$/.test(pathName)
+  ) {
+    return candidate;
+  }
+  const base = `${candidate.origin}${pathName.replace(/\/+$/, '')}`;
+  const upstream = mode === 'test'
+    ? 'https://raw.githubusercontent.com/github/gitignore/main/README.md'
+    : 'https://github.com/github/gitignore/archive/refs/heads/main.zip';
+  return new URL(`${base}/${upstream}`);
+}
+
+/** Last .whl href on a simple-index page (prefer py3-none-any), or null. */
+function wheelUrlFromSimplePage(html: string, pageUrl: URL): URL | null {
+  const hrefs: string[] = [];
+  for (const match of html.matchAll(/href\s*=\s*"([^"]+)"/gi)) {
+    const href = match[1]!.replace(/&amp;/g, '&');
+    if (/\.whl([?#]|$)/.test(href)) hrefs.push(href);
+  }
+  if (hrefs.length === 0) return null;
+  const preferred = hrefs.filter((href) => href.includes('py3-none-any'));
+  const chosen = (preferred.length > 0 ? preferred : hrefs).at(-1)!;
+  try {
+    const wheel = new URL(chosen, pageUrl);
+    wheel.hash = ''; // simple-index #sha256= fragment is not sent to the server
+    return parseProbeUrl(wheel.href, 'wheel url', false);
+  } catch {
+    return null;
+  }
+}
+
+async function probeCandidate(
+  kind: ProbeKind,
+  mode: ProbeMode,
+  field: string,
+  raw: string,
+  seams: MirrorProbeDeps,
+  totalSignal: AbortSignal,
+): Promise<ProbeResult> {
+  const started = Date.now();
+  const result: ProbeResult = {
+    url: raw,
+    probed_url: null,
+    ok: false,
+    status_code: null,
+    latency_ms: null,
+    duration_ms: 0,
+    bytes_read: 0,
+    truncated: false,
+    speed_bytes_per_sec: null,
+    speed_mbps: null,
+    redirects: 0,
+    measured_at: new Date(started).toISOString(),
+    error: null,
+    error_code: null,
   };
+  const timeoutMs = seams.timeoutMs ?? (mode === 'test' ? PROBE_TEST_TIMEOUT_MS : PROBE_SPEED_TIMEOUT_MS);
+  const controller = new AbortController();
+  let timedOut = false;
+  const onTotalAbort = () => { timedOut = true; controller.abort(totalSignal.reason); };
+  if (totalSignal.aborted) onTotalAbort();
+  else totalSignal.addEventListener('abort', onTotalAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error(`timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+  timer.unref?.();
+  try {
+    if (controller.signal.aborted) {
+      throw new ProbeError('TIMEOUT', 'probe total time limit reached before this candidate started');
+    }
+    const candidate = parseProbeUrl(raw, field, true);
+    result.url = displayUrl(candidate);
+    const maxBytes = Math.min(
+      seams.maxBytes ?? (mode === 'test' ? PROBE_TEST_MAX_BYTES : PROBE_SPEED_MAX_BYTES),
+      PROBE_SPEED_MAX_BYTES,
+    );
+    if (kind === 'pypi-index' && mode === 'speed') {
+      const simpleUrl = pypiSimpleUrl(candidate);
+      result.simple_url = displayUrl(simpleUrl);
+      const page = await fetchProbeTarget(simpleUrl, seams, controller.signal, PROBE_SIMPLE_MAX_BYTES, true);
+      result.latency_ms = page.latencyMs;
+      result.redirects = page.redirects;
+      result.status_code = page.status;
+      result.probed_url = displayUrl(page.finalUrl);
+      if (page.status < 200 || page.status >= 300) {
+        throw new ProbeError('HTTP_ERROR', `simple index returned HTTP ${page.status}: ${displayUrl(page.finalUrl)}`);
+      }
+      const wheel = wheelUrlFromSimplePage(page.text, page.finalUrl);
+      if (!wheel) {
+        throw new ProbeError('NO_WHEEL', `no wheel link found on simple index page: ${displayUrl(page.finalUrl)}`);
+      }
+      result.probed_url = displayUrl(wheel);
+      const download = await fetchProbeTarget(wheel, seams, controller.signal, maxBytes, false);
+      result.status_code = download.status;
+      result.bytes_read = download.bytes;
+      result.truncated = download.truncated;
+      result.redirects += download.redirects;
+      if (download.status < 200 || download.status >= 300) {
+        throw new ProbeError('HTTP_ERROR', `wheel download returned HTTP ${download.status}: ${displayUrl(download.finalUrl)}`);
+      }
+      result.speed_bytes_per_sec = Math.round(download.bytes / (download.bodyMs / 1000));
+      result.speed_mbps = Math.round((result.speed_bytes_per_sec * 8) / 10_000) / 100;
+      result.ok = true;
+    } else {
+      const target = kind === 'pypi-index' ? pypiSimpleUrl(candidate) : ghproxyTargetUrl(candidate, mode);
+      result.probed_url = displayUrl(target);
+      const fetched = await fetchProbeTarget(target, seams, controller.signal, maxBytes, false);
+      result.status_code = fetched.status;
+      result.latency_ms = fetched.latencyMs;
+      result.bytes_read = fetched.bytes;
+      result.truncated = fetched.truncated;
+      result.redirects = fetched.redirects;
+      result.probed_url = displayUrl(fetched.finalUrl);
+      if (fetched.status < 200 || fetched.status >= 300) {
+        throw new ProbeError('HTTP_ERROR', `probe returned HTTP ${fetched.status}: ${displayUrl(fetched.finalUrl)}`);
+      }
+      if (mode === 'speed') {
+        result.speed_bytes_per_sec = Math.round(fetched.bytes / (fetched.bodyMs / 1000));
+        result.speed_mbps = Math.round((result.speed_bytes_per_sec * 8) / 10_000) / 100;
+      }
+      result.ok = true;
+    }
+  } catch (error) {
+    result.ok = false;
+    if (timedOut || controller.signal.aborted) {
+      result.error_code = 'TIMEOUT';
+      result.error = `probe timed out (per-candidate limit ${timeoutMs}ms or batch total limit)`;
+    } else if (error instanceof ProbeError) {
+      result.error_code = error.code;
+      result.error = error.message;
+    } else {
+      result.error_code = 'NETWORK_ERROR';
+      result.error = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    clearTimeout(timer);
+    totalSignal.removeEventListener('abort', onTotalAbort);
+    result.duration_ms = Date.now() - started;
+  }
+  return result;
+}
+
+async function probeMirror(
+  ctx: V1Context,
+  field: 'proxy_url' | 'index_url',
+  kind: ProbeKind,
+  mode: ProbeMode,
+): Promise<Result> {
+  const body = bodyOf(ctx);
+  const plural = field === 'proxy_url' ? 'proxy_urls' : 'index_urls';
+  const candidates: string[] = [];
+  const single = body[field];
+  if (single !== undefined) {
+    if (typeof single !== 'string' || !single.trim()) return err(400, `${field} must be a non-empty string`);
+    candidates.push(single.trim());
+  }
+  const batch = body[plural];
+  if (batch !== undefined) {
+    if (!Array.isArray(batch) || batch.some((item) => typeof item !== 'string' || !item.trim())) {
+      return err(400, `${plural} must be an array of non-empty strings`);
+    }
+    candidates.push(...batch.map((item) => (item as string).trim()));
+  }
+  const unique = [...new Set(candidates)];
+  if (unique.length === 0) return err(400, `${field} is required`);
+  if (unique.length > PROBE_MAX_CANDIDATES) {
+    return err(400, `at most ${PROBE_MAX_CANDIDATES} candidates per probe (got ${unique.length})`);
+  }
+  const seams = probeSeamsOf(depsOf(ctx));
+  const concurrency = Math.max(1, Math.min(seams.concurrency ?? PROBE_MAX_CONCURRENCY, PROBE_MAX_CONCURRENCY));
+  const totalMs = seams.totalTimeoutMs ?? (mode === 'test' ? PROBE_TEST_TOTAL_MS : PROBE_SPEED_TOTAL_MS);
+  const total = new AbortController();
+  const totalTimer = setTimeout(() => total.abort(new Error(`probe batch timed out after ${totalMs}ms`)), totalMs);
+  totalTimer.unref?.();
+  const results: ProbeResult[] = new Array(unique.length) as ProbeResult[];
+  let next = 0;
+  try {
+    const workers = Array.from({ length: Math.min(concurrency, unique.length) }, async () => {
+      while (next < unique.length) {
+        const index = next;
+        next += 1;
+        results[index] = await probeCandidate(kind, mode, field, unique[index]!, seams, total.signal);
+      }
+    });
+    await Promise.all(workers);
+  } finally {
+    clearTimeout(totalTimer);
+  }
+  const okCount = results.filter((r) => r.ok).length;
+  const first = results[0]!;
+  return ok({
+    kind,
+    mode,
+    measured_at: new Date().toISOString(),
+    cached: false,
+    applied: false,
+    persisted: false,
+    note: 'measurement only: MohoBot has no pip/ghproxy consumer, so the result is not stored or applied',
+    candidate_count: results.length,
+    ok_count: okCount,
+    ok: okCount === results.length,
+    any_ok: okCount > 0,
+    results,
+    // Single-candidate mirror fields (the generated-client contract shape).
+    ...(results.length === 1
+      ? {
+          url: first.url,
+          probed_url: first.probed_url,
+          status_code: first.status_code,
+          latency_ms: first.latency_ms,
+          duration_ms: first.duration_ms,
+          bytes_read: first.bytes_read,
+          truncated: first.truncated,
+          speed_bytes_per_sec: first.speed_bytes_per_sec,
+          speed_mbps: first.speed_mbps,
+          error: first.error,
+          error_code: first.error_code,
+        }
+      : {}),
+  });
 }
 
 const readStatus = { permission: 'status.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json' } as const;
@@ -585,19 +1059,19 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => firstNotice(ctx),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/stats/ghproxy/test', action: 'v1.stats.test-ghproxy-connection', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
-    handler: (ctx: V1Context) => probeDegraded(ctx, 'proxy_url', 'ghproxy'),
+    method: 'POST', path: '/api/v1/stats/ghproxy/test', action: 'v1.stats.test-ghproxy-connection', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => probeMirror(ctx, 'proxy_url', 'ghproxy', 'test'),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/stats/ghproxy/speed', action: 'v1.stats.measure-ghproxy-speed', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
-    handler: (ctx: V1Context) => probeDegraded(ctx, 'proxy_url', 'ghproxy'),
+    method: 'POST', path: '/api/v1/stats/ghproxy/speed', action: 'v1.stats.measure-ghproxy-speed', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => probeMirror(ctx, 'proxy_url', 'ghproxy', 'speed'),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/stats/pypi-index/test', action: 'v1.stats.test-pypi-index-connection', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
-    handler: (ctx: V1Context) => probeDegraded(ctx, 'index_url', 'pypi-index'),
+    method: 'POST', path: '/api/v1/stats/pypi-index/test', action: 'v1.stats.test-pypi-index-connection', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => probeMirror(ctx, 'index_url', 'pypi-index', 'test'),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/stats/pypi-index/speed', action: 'v1.stats.measure-pypi-index-speed', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
-    handler: (ctx: V1Context) => probeDegraded(ctx, 'index_url', 'pypi-index'),
+    method: 'POST', path: '/api/v1/stats/pypi-index/speed', action: 'v1.stats.measure-pypi-index-speed', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => probeMirror(ctx, 'index_url', 'pypi-index', 'speed'),
   }),
 ];
