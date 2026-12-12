@@ -1,7 +1,7 @@
 import{createHash,randomUUID}from'node:crypto';import type{Storage}from'../storage/types.js';
 const P='knowledge:';const V=1;const MAX_NAME=120,MAX_DOC=512*1024,MAX_CHUNKS=512,CHUNK=1200,OVERLAP=160;
 type Kind='knowledge-base'|'knowledge-document'|'knowledge-chunk'|'knowledge-binding';interface Envelope{kind:Kind;recordVersion:number;updatedAt:number;}
-export interface KnowledgeBase extends Envelope{id:string;name:string;description:string;createdAt:number;documentCount:number}
+export interface KnowledgeBase extends Envelope{id:string;name:string;description:string;createdAt:number;documentCount:number;emoji?:string;embeddingProviderId?:string|null;rerankProviderId?:string|null;topKDense?:number|null;topKSparse?:number|null;topMFinal?:number|null}
 export interface KnowledgeDocument extends Envelope{id:string;baseId:string;name:string;text:string;textHash:string;createdAt:number;chunkCount:number}
 interface KnowledgeChunk extends Envelope{id:string;baseId:string;documentId:string;index:number;text:string;textHash:string}
 export interface KnowledgeBinding extends Envelope{baseId:string;targetType:'bot'|'character';targetId:string;createdAt:number}
@@ -11,7 +11,7 @@ function env<T extends Envelope>(x:unknown,kind:Kind):T|undefined{if(!x||typeof 
 function page<T>(items:T[],offset=0,limit=50):KnowledgePage<T>{if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>200)throw Error('invalid pagination');return{items:items.slice(offset,offset+limit),offset,limit,total:items.length}}
 function chunks(text:string){const out:string[]=[];for(let at=0;at<text.length;){let end=Math.min(text.length,at+CHUNK);if(end<text.length){const split=Math.max(text.lastIndexOf('\n',end),text.lastIndexOf(' ',end));if(split>at+Math.floor(CHUNK*.55))end=split;}out.push(text.slice(at,end).trim());if(end>=text.length)break;at=Math.max(end-OVERLAP,at+1);}return out.filter(Boolean)}
 export class KnowledgeBaseStore{constructor(private readonly storage:Storage){}
- async create(input:{id?:string;name:string;description?:string}){const id=input.id??randomUUID();assertId(id,'base id');const name=norm(input.name);if(!name||name.length>MAX_NAME)throw Error('invalid knowledge base name');if(await this.storage.get(key(`base:${id}`)))throw Error('knowledge base exists');const now=Date.now(),row:KnowledgeBase={kind:'knowledge-base',recordVersion:V,id,name,description:norm(input.description??'').slice(0,2000),createdAt:now,updatedAt:now,documentCount:0};await this.storage.save(key(`base:${id}`),row);return row}
+ async create(input:{id?:string;name:string;description?:string;emoji?:string;embeddingProviderId?:string|null;rerankProviderId?:string|null;topKDense?:number|null;topKSparse?:number|null;topMFinal?:number|null}){const id=input.id??randomUUID();assertId(id,'base id');const name=norm(input.name);if(!name||name.length>MAX_NAME)throw Error('invalid knowledge base name');if(await this.storage.get(key(`base:${id}`)))throw Error('knowledge base exists');const now=Date.now(),row:KnowledgeBase={kind:'knowledge-base',recordVersion:V,id,name,description:norm(input.description??'').slice(0,2000),createdAt:now,updatedAt:now,documentCount:0,emoji:input.emoji?.slice(0,16)||undefined,embeddingProviderId:input.embeddingProviderId??undefined,rerankProviderId:input.rerankProviderId??undefined,topKDense:input.topKDense??undefined,topKSparse:input.topKSparse??undefined,topMFinal:input.topMFinal??undefined};await this.storage.save(key(`base:${id}`),row);return row}
  async list(offset=0,limit=50){const rows=await this.storage.query<unknown>({prefix:key('base:'),limit:1000});return page(rows.map(r=>env<KnowledgeBase>(r.value,'knowledge-base')).filter((x):x is KnowledgeBase=>Boolean(x)).sort((a,b)=>b.updatedAt-a.updatedAt),offset,limit)}
  async get(id:string){assertId(id,'base id');return env<KnowledgeBase>(await this.storage.get(key(`base:${id}`)),'knowledge-base')}
  async delete(id:string){assertId(id,'base id');if(!await this.get(id))return false;for(const prefix of [`document:${id}:`,`chunk:${id}:`,`binding:${id}:`])for(const row of await this.storage.query({prefix:key(prefix),limit:10000}))await this.storage.delete(row.key);await this.storage.delete(key(`base:${id}`));return true}
@@ -23,4 +23,31 @@ export class KnowledgeBaseStore{constructor(private readonly storage:Storage){}
  async bind(input:{baseId:string;targetType:'bot'|'character';targetId:string}){assertId(input.baseId,'base id');assertId(input.targetId,'target id');if(!['bot','character'].includes(input.targetType))throw Error('invalid binding target');if(!await this.get(input.baseId))throw Error('knowledge base not found');const now=Date.now(),row:KnowledgeBinding={kind:'knowledge-binding',recordVersion:V,baseId:input.baseId,targetType:input.targetType,targetId:input.targetId,createdAt:now,updatedAt:now};await this.storage.save(key(`binding:${input.baseId}:${input.targetType}:${input.targetId}`),row);return row}
  async bindings(baseId:string){assertId(baseId,'base id');const rows=await this.storage.query<unknown>({prefix:key(`binding:${baseId}:`),limit:1000});return rows.map(r=>env<KnowledgeBinding>(r.value,'knowledge-binding')).filter((x):x is KnowledgeBinding=>Boolean(x))}
  async unbind(baseId:string,targetType:'bot'|'character',targetId:string){assertId(baseId,'base id');assertId(targetId,'target id');const k=key(`binding:${baseId}:${targetType}:${targetId}`);if(!env<KnowledgeBinding>(await this.storage.get(k),'knowledge-binding'))return false;await this.storage.delete(k);return true}
+
+ async update(id:string,patch:{name?:string;description?:string;emoji?:string;embeddingProviderId?:string|null;rerankProviderId?:string|null;topKDense?:number|null;topKSparse?:number|null;topMFinal?:number|null}){
+  assertId(id,'base id');const base=await this.get(id);if(!base)return undefined;
+  if(patch.name!==undefined){const name=norm(patch.name);if(!name||name.length>MAX_NAME)throw Error('invalid knowledge base name');base.name=name}
+  if(patch.description!==undefined)base.description=norm(patch.description).slice(0,2000);
+  if(patch.emoji!==undefined)base.emoji=patch.emoji.slice(0,16)||undefined;
+  if(patch.embeddingProviderId!==undefined)base.embeddingProviderId=patch.embeddingProviderId;
+  if(patch.rerankProviderId!==undefined)base.rerankProviderId=patch.rerankProviderId;
+  for(const k of['topKDense','topKSparse','topMFinal']as const){const v=patch[k];if(v!==undefined){if(v!==null&&(!Number.isSafeInteger(v)||v<1||v>1000))throw Error(`invalid ${k}`);base[k]=v}}
+  base.updatedAt=Date.now();await this.storage.save(key(`base:${id}`),base);return base}
+ async listChunks(baseId:string,opts:{documentId?:string;offset?:number;limit?:number}={}){
+  assertId(baseId,'base id');if(opts.documentId!==undefined)assertId(opts.documentId,'document id');
+  const prefix=opts.documentId?`chunk:${baseId}:${opts.documentId}:`:`chunk:${baseId}:`;
+  const rows=await this.storage.query<unknown>({prefix:key(prefix),limit:MAX_CHUNKS*200});
+  const items=rows.map(r=>env<KnowledgeChunk>(r.value,'knowledge-chunk')).filter((x):x is KnowledgeChunk=>Boolean(x))
+   .sort((a,b)=>a.documentId.localeCompare(b.documentId)||a.index-b.index)
+   .map(c=>({chunkId:c.id,documentId:c.documentId,index:c.index,text:c.text}));
+  return page(items,opts.offset??0,opts.limit??50)}
+ async deleteChunk(baseId:string,documentId:string,chunkId:string){
+  assertId(baseId,'base id');assertId(documentId,'document id');assertId(chunkId,'chunk id');
+  const rows=await this.storage.query<unknown>({prefix:key(`chunk:${baseId}:${documentId}:`),limit:MAX_CHUNKS+1});
+  const row=rows.find(r=>env<KnowledgeChunk>(r.value,'knowledge-chunk')?.id===chunkId);
+  if(!row)return false;await this.storage.delete(row.key);
+  const doc=await this.getDocument(baseId,documentId);
+  if(doc){doc.chunkCount=Math.max(0,doc.chunkCount-1);doc.updatedAt=Date.now();await this.storage.save(key(`document:${baseId}:${documentId}`),doc)}
+  const base=await this.get(baseId);if(base){base.updatedAt=Date.now();await this.storage.save(key(`base:${baseId}`),base)}
+  return true}
 }

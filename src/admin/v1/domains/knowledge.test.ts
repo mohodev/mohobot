@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The framework package owns ../registry.js and lands in parallel; until it
 // is merged, defineRoute is the identity function the contract describes.
@@ -116,7 +120,7 @@ describe('knowledge base CRUD', () => {
       doc_count: 0,
       chunk_count: 0,
       init_error: null,
-      embedding_provider_id: null,
+      embedding_provider_id: 'emb-1',
     });
     expect(kb.kb_id).toBeTruthy();
     expect(kb.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -151,16 +155,49 @@ describe('knowledge base CRUD', () => {
     expect(missing.status).toBe(404);
   });
 
-  it('update is explicitly degraded until the store grows an update method', async () => {
+  it('update persists name/description/metadata and refuses fixed chunk settings', async () => {
     const kb = await createKb();
     const res = await call('PUT', '/api/v1/knowledge-bases/{kb_id}', {
       params: { kb_id: kb.kb_id },
-      body: { kb_name: '新名字' },
+      body: {
+        kb_name: '新名字',
+        description: 'new desc',
+        emoji: '🧠',
+        embedding_provider_id: 'emb-2',
+        rerank_provider_id: null,
+        chunk_size: 1200,
+        chunk_overlap: 160,
+        top_m_final: 3,
+      },
     });
-    expect(res.status).toBe(409);
-    expect(res.body.status).toBe('error');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      kb_name: '新名字',
+      description: 'new desc',
+      emoji: '🧠',
+      embedding_provider_id: 'emb-2',
+      rerank_provider_id: null,
+      chunk_size: 1200,
+      top_m_final: 3,
+    });
     const route = routes.find((r: any) => r.method === 'PUT') as any;
-    expect(route.status).toBe('degraded');
+    expect(route.status).toBe('real');
+
+    const got = await call('GET', '/api/v1/knowledge-bases/{kb_id}', { params: { kb_id: kb.kb_id } });
+    expect(got.body.data.kb_name).toBe('新名字');
+    expect(got.body.data.embedding_provider_id).toBe('emb-2');
+
+    const fixed = await call('PUT', '/api/v1/knowledge-bases/{kb_id}', {
+      params: { kb_id: kb.kb_id },
+      body: { chunk_size: 999 },
+    });
+    expect(fixed.status).toBe(409);
+
+    const missing = await call('PUT', '/api/v1/knowledge-bases/{kb_id}', {
+      params: { kb_id: 'nope' },
+      body: { kb_name: 'x' },
+    });
+    expect(missing.status).toBe(404);
   });
 });
 
@@ -248,22 +285,44 @@ describe('documents', () => {
     expect(noKb.status).toBe(404);
   });
 
-  it('import and import-url are explicitly degraded, chunks too', async () => {
+  it('import/import-url/chunks are real routes with explicit guard errors', async () => {
     const kb = await createKb();
-    for (const [method, path, ctx] of [
-      ['POST', '/api/v1/knowledge-bases/{kb_id}/documents/import', { body: { paths: ['/tmp/a.txt'] } }],
-      ['POST', '/api/v1/knowledge-bases/{kb_id}/documents/import-url', { body: { url: 'https://example.com/a.txt' } }],
-      ['GET', '/api/v1/knowledge-bases/{kb_id}/chunks', {}],
-    ] as const) {
-      const res = await call(method, path, { params: { kb_id: kb.kb_id }, ...ctx });
-      expect(res.status, path).toBe(409);
-      expect(res.body.status).toBe('error');
+    for (const path of [
+      '/api/v1/knowledge-bases/{kb_id}/documents/import',
+      '/api/v1/knowledge-bases/{kb_id}/documents/import-url',
+    ]) {
+      const route = routes.find((r: any) => r.method === 'POST' && r.path === path) as any;
+      expect(route.status, path).toBe('real');
     }
+    // No dataDir wired in this harness: import root unconfigured -> 503.
+    const noRoot = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import', {
+      params: { kb_id: kb.kb_id },
+      body: { paths: ['a.txt'] },
+    });
+    expect(noRoot.status).toBe(503);
+
+    // Loopback URL is refused by the SSRF guard, nothing imported.
+    const ssrf = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import-url', {
+      params: { kb_id: kb.kb_id },
+      body: { url: 'http://127.0.0.1/secret.txt' },
+    });
+    expect(ssrf.status).toBe(400);
+    const docs = await call('GET', '/api/v1/knowledge-bases/{kb_id}/documents', { params: { kb_id: kb.kb_id } });
+    expect(docs.body.data.total).toBe(0);
+
+    const chunks = await call('GET', '/api/v1/knowledge-bases/{kb_id}/chunks', { params: { kb_id: kb.kb_id } });
+    expect(chunks.status).toBe(200);
+    expect(chunks.body.data).toMatchObject({ total: 0, items: [] });
+
+    const noDocId = await call('DELETE', '/api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}', {
+      params: { kb_id: kb.kb_id, chunk_id: 'c1' },
+    });
+    expect(noDocId.status).toBe(400);
     const delChunk = await call('DELETE', '/api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}', {
       params: { kb_id: kb.kb_id, chunk_id: 'c1' },
       query: { document_id: 'd1' },
     });
-    expect(delChunk.status).toBe(409);
+    expect(delChunk.status).toBe(404);
   });
 });
 
@@ -351,5 +410,198 @@ describe('retrieve / search / bindings', () => {
     const wired = await route.handler({ deps: { opts: { storage } }, params: {}, query: {}, body: {} });
     expect(wired.status).toBe(200);
     expect(wired.body.data.total).toBe(0);
+  });
+});
+
+describe('document import / import-url / chunks', () => {
+  let dataDir: string;
+  let importRoot: string;
+
+  beforeEach(async () => {
+    dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-domain-'));
+    importRoot = path.join(dataDir, 'knowledge-import');
+    await fs.mkdir(path.join(importRoot, 'sub'), { recursive: true });
+    await fs.writeFile(path.join(importRoot, 'a.md'), 'imported alpha handbook');
+    await fs.writeFile(path.join(importRoot, 'sub', 'b.txt'), 'imported beta notes');
+    await fs.writeFile(path.join(importRoot, 'scan.pdf'), '%PDF-1.4');
+    await fs.writeFile(path.join(dataDir, 'secret.txt'), 'outside secret');
+    await fs.symlink(path.join(dataDir, 'secret.txt'), path.join(importRoot, 'escape.txt'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+
+  function withDataDir(ctx: Record<string, unknown> = {}) {
+    return { deps: { knowledge: store, dataDir }, ...ctx };
+  }
+
+  it('imports allowlisted files with per-file failures in the task shape', async () => {
+    const kb = await createKb();
+    const res = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import', withDataDir({
+      params: { kb_id: kb.kb_id },
+      body: { paths: ['a.md', 'sub/b.txt', 'missing.txt', 'scan.pdf'] },
+    }));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ file_count: 4, success_count: 2, failed_count: 2 });
+    expect(res.body.data.documents.map((d: any) => d.doc_name).sort()).toEqual(['a.md', 'b.txt']);
+
+    const task = await call('GET', '/api/v1/knowledge-bases/tasks/{task_id}', {
+      params: { task_id: res.body.data.task_id },
+    });
+    expect(task.body.data.result).toMatchObject({ success_count: 2, failed_count: 2 });
+
+    const hit = await call('POST', '/api/v1/knowledge-bases/{kb_id}/retrieve', {
+      params: { kb_id: kb.kb_id },
+      body: { query: 'handbook' },
+    });
+    expect(hit.body.data.results).toHaveLength(1);
+    expect(hit.body.data.results[0].doc_name).toBe('a.md');
+  });
+
+  it('rejects the whole batch with 403 when any path escapes the import root', async () => {
+    const kb = await createKb();
+    for (const paths of [
+      ['a.md', '../secret.txt'],
+      [path.join(dataDir, 'secret.txt')],
+      ['escape.txt'],
+      ['/etc/passwd'],
+    ]) {
+      const res = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import', withDataDir({
+        params: { kb_id: kb.kb_id },
+        body: { paths },
+      }));
+      expect(res.status, JSON.stringify(paths)).toBe(403);
+      expect(res.body.status).toBe('error');
+    }
+    // Nothing was imported by the rejected batches, a.md included.
+    const docs = await call('GET', '/api/v1/knowledge-bases/{kb_id}/documents', { params: { kb_id: kb.kb_id } });
+    expect(docs.body.data.total).toBe(0);
+
+    const badParser = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import', withDataDir({
+      params: { kb_id: kb.kb_id },
+      body: { paths: ['a.md'], parser: 'pdf' },
+    }));
+    expect(badParser.status).toBe(400);
+  });
+
+  it('import-url fetches through injected seams and refuses private DNS', async () => {
+    const kb = await createKb();
+    const okDeps = {
+      knowledge: store,
+      knowledgeImport: {
+        urlDeps: {
+          lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+          request: async () => ({
+            status: 200,
+            headers: { 'content-type': 'text/plain' },
+            body: (async function* () { yield Buffer.from('remote gamma document'); })(),
+          }),
+        },
+      },
+    };
+    const res = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import-url', {
+      deps: okDeps,
+      params: { kb_id: kb.kb_id },
+      body: { url: 'https://example.com/remote.txt' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ file_count: 1, success_count: 1, failed_count: 0 });
+    expect(res.body.data.document.doc_name).toBe('remote.txt');
+
+    const hit = await call('POST', '/api/v1/knowledge-bases/{kb_id}/retrieve', {
+      params: { kb_id: kb.kb_id },
+      body: { query: 'gamma' },
+    });
+    expect(hit.body.data.results).toHaveLength(1);
+
+    const privateDeps = {
+      knowledge: store,
+      knowledgeImport: {
+        urlDeps: {
+          lookup: async () => [{ address: '10.0.0.9', family: 4 }],
+          request: async () => { throw new Error('must not be called'); },
+        },
+      },
+    };
+    const refused = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import-url', {
+      deps: privateDeps,
+      params: { kb_id: kb.kb_id },
+      body: { url: 'https://internal.example/secret.txt' },
+    });
+    expect(refused.status).toBe(400);
+    const docs = await call('GET', '/api/v1/knowledge-bases/{kb_id}/documents', { params: { kb_id: kb.kb_id } });
+    expect(docs.body.data.total).toBe(1);
+  });
+
+  it('lists chunks with pagination/filter and deleted chunks stop matching retrieve', async () => {
+    const kb = await createKb();
+    const long = `longmarker ${'filler '.repeat(500)}`;
+    await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents', {
+      params: { kb_id: kb.kb_id },
+      body: { name: 'long', text: long },
+    });
+    await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents', {
+      params: { kb_id: kb.kb_id },
+      body: { name: 'short', text: 'shortmarker single chunk' },
+    });
+
+    const all = await call('GET', '/api/v1/knowledge-bases/{kb_id}/chunks', {
+      params: { kb_id: kb.kb_id },
+      query: { page: '1', page_size: '50' },
+    });
+    expect(all.status).toBe(200);
+    expect(all.body.data.total).toBeGreaterThan(2);
+    const stats = await call('GET', '/api/v1/knowledge-bases/{kb_id}/stats', { params: { kb_id: kb.kb_id } });
+    expect(all.body.data.total).toBe(stats.body.data.chunk_count);
+    expect(all.body.data.items[0]).toMatchObject({ kb_id: kb.kb_id });
+    expect(all.body.data.items[0].chunk_id).toBeTruthy();
+    expect(all.body.data.items[0].char_count).toBeGreaterThan(0);
+
+    const page = await call('GET', '/api/v1/knowledge-bases/{kb_id}/chunks', {
+      params: { kb_id: kb.kb_id },
+      query: { page: '2', page_size: '2' },
+    });
+    expect(page.body.data.items).toHaveLength(2);
+    expect(page.body.data.items[0].chunk_id).not.toBe(all.body.data.items[0].chunk_id);
+
+    const shortChunk = all.body.data.items.find((c: any) => c.content.includes('shortmarker'));
+    expect(shortChunk).toBeDefined();
+    const filtered = await call('GET', '/api/v1/knowledge-bases/{kb_id}/chunks', {
+      params: { kb_id: kb.kb_id },
+      query: { document_id: shortChunk.doc_id },
+    });
+    expect(filtered.body.data.total).toBe(1);
+
+    const before = await call('POST', '/api/v1/knowledge-bases/{kb_id}/retrieve', {
+      params: { kb_id: kb.kb_id },
+      body: { query: 'shortmarker' },
+    });
+    expect(before.body.data.results).toHaveLength(1);
+
+    const deleted = await call('DELETE', '/api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}', {
+      params: { kb_id: kb.kb_id, chunk_id: shortChunk.chunk_id },
+      query: { document_id: shortChunk.doc_id },
+    });
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.data).toMatchObject({ chunk_id: shortChunk.chunk_id, deleted: true });
+
+    const after = await call('POST', '/api/v1/knowledge-bases/{kb_id}/retrieve', {
+      params: { kb_id: kb.kb_id },
+      body: { query: 'shortmarker' },
+    });
+    expect(after.body.data.results).toHaveLength(0);
+
+    const remaining = await call('GET', '/api/v1/knowledge-bases/{kb_id}/chunks', {
+      params: { kb_id: kb.kb_id },
+      query: { document_id: shortChunk.doc_id },
+    });
+    expect(remaining.body.data.total).toBe(0);
+
+    const again = await call('DELETE', '/api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}', {
+      params: { kb_id: kb.kb_id, chunk_id: shortChunk.chunk_id },
+      query: { document_id: shortChunk.doc_id },
+    });
+    expect(again.status).toBe(404);
   });
 });
