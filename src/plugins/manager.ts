@@ -34,6 +34,11 @@ import type {
   Plugin,
   PluginCommand,
   PluginContext,
+  PluginHttpDispatchResult,
+  PluginHttpHandler,
+  PluginHttpMethod,
+  PluginHttpRequest,
+  PluginHttpRouteOptions,
   PluginManifest,
   PluginRecord,
   PluginSource,
@@ -82,6 +87,73 @@ export interface PluginManagerOptions {
   sessions?: SessionManagerLike;
   /** Lazy provider accessor. */
   getProvider?: () => import('../ai/types.js').AIProvider | undefined;
+  /**
+   * Cap on one HTTP extension handler producing its response (an SSE
+   * handler only has to return its iterable within the cap; iteration
+   * itself is bounded by the client connection). Default 30s — far above
+   * the message-hook timeout, because uploads/downloads legitimately run
+   * longer, and a timeout here must not abort the plugin lifecycle.
+   */
+  httpRouteTimeoutMs?: number;
+}
+
+interface LoadedHttpRoute {
+  /** Normalized pattern, e.g. `/items/{id}` or `/files/*`. */
+  pattern: string;
+  segments: string[];
+  methods: Set<PluginHttpMethod>;
+  handler: PluginHttpHandler;
+  description?: string;
+}
+
+const HTTP_METHODS = new Set<string>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+const MAX_HTTP_ROUTES_PER_PLUGIN = 128;
+
+/** Normalize + validate a plugin HTTP route pattern; throws on invalid. */
+function normalizeHttpRoute(route: unknown): { pattern: string; segments: string[] } {
+  if (typeof route !== 'string' || !route.trim()) {
+    throw new Error('registerHttpRoute: route must be a non-empty string');
+  }
+  const trimmed = route.trim();
+  if (trimmed.includes('\\') || trimmed.includes('?') || trimmed.includes('#') || /[\0-\x1f\x7f]/.test(trimmed)) {
+    throw new Error(`registerHttpRoute: invalid route ${JSON.stringify(route)}`);
+  }
+  const segments = trimmed.split('/').filter((segment) => segment.length > 0);
+  segments.forEach((segment, index) => {
+    if (segment === '.' || segment === '..') {
+      throw new Error(`registerHttpRoute: invalid route segment in ${JSON.stringify(route)}`);
+    }
+    if (segment === '*' && index !== segments.length - 1) {
+      throw new Error(`registerHttpRoute: wildcard must be the last segment in ${JSON.stringify(route)}`);
+    }
+    if ((segment.includes('{') || segment.includes('}')) && !/^\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(segment)) {
+      throw new Error(`registerHttpRoute: invalid parameter segment ${JSON.stringify(segment)}`);
+    }
+  });
+  return { pattern: `/${segments.join('/')}`, segments };
+}
+
+/** Match request segments against a route pattern; params or undefined. */
+function matchHttpRoute(
+  patternSegments: string[],
+  requestSegments: string[],
+): Record<string, string> | undefined {
+  const params: Record<string, string> = {};
+  for (let i = 0; i < patternSegments.length; i += 1) {
+    const segment = patternSegments[i]!;
+    if (segment === '*') {
+      params['*'] = requestSegments.slice(i).join('/');
+      return params;
+    }
+    const actual = requestSegments[i];
+    if (actual === undefined) return undefined;
+    if (segment.startsWith('{') && segment.endsWith('}')) {
+      params[segment.slice(1, -1)] = actual;
+    } else if (segment !== actual) {
+      return undefined;
+    }
+  }
+  return requestSegments.length === patternSegments.length ? params : undefined;
 }
 
 interface LoadedPlugin {
@@ -89,6 +161,7 @@ interface LoadedPlugin {
   plugin: Plugin;
   context: PluginContext;
   commands: Map<string, PluginCommand>;
+  httpRoutes: LoadedHttpRoute[];
   lifecycle: { controller: AbortController; token: symbol; active: boolean };
 }
 
@@ -351,6 +424,7 @@ export class PluginManager {
     }
 
     const commands = new Map<string, PluginCommand>();
+    const httpRoutes: LoadedHttpRoute[] = [];
     const stagedEntry: LoadedPlugin = {
       record: {
         id,
@@ -364,9 +438,10 @@ export class PluginManager {
       plugin: staged,
       context: undefined as never,
       commands,
+      httpRoutes,
       lifecycle: { controller: new AbortController(), token: Symbol(id), active: true },
     };
-    stagedEntry.context = this.#makeContext(id, commands, manifest, stagedEntry.lifecycle);
+    stagedEntry.context = this.#makeContext(id, commands, httpRoutes, manifest, stagedEntry.lifecycle);
 
     try {
       await this.#withTimeout(
@@ -390,7 +465,7 @@ export class PluginManager {
     this.#plugins.set(id, stagedEntry);
 
     this.#logger.info(
-      { plugin: id, version: manifest.version, commands: commands.size, source },
+      { plugin: id, version: manifest.version, commands: commands.size, httpRoutes: httpRoutes.length, source },
       'plugin loaded',
     );
     this.#opts.events.emit('plugin:loaded', { pluginId: id });
@@ -435,6 +510,112 @@ export class PluginManager {
       }
     }
     return out;
+  }
+
+  /** HTTP extension routes of loaded plugins (admin listing/diagnostics). */
+  httpRoutes(): Array<{ pluginId: string; pattern: string; methods: PluginHttpMethod[]; description?: string }> {
+    const out: Array<{ pluginId: string; pattern: string; methods: PluginHttpMethod[]; description?: string }> = [];
+    for (const entry of this.#active()) {
+      for (const route of entry.httpRoutes) {
+        out.push({
+          pluginId: entry.record.id,
+          pattern: route.pattern,
+          methods: [...route.methods],
+          ...(route.description ? { description: route.description } : {}),
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Dispatch one `/api/v1/plugins/extensions/{pluginId}{path}` request to
+   * the route the plugin registered via `ctx.registerHttpRoute`.
+   *
+   * Isolation mirrors the hook contract with HTTP-specific tuning: the
+   * handler gets its own timeout (default 30s, `httpRouteTimeoutMs`) that
+   * aborts only this request's signal — never the plugin lifecycle — and
+   * failures count toward the same consecutive-error disable threshold as
+   * hooks. Exact patterns win over `{param}` patterns, which win over a
+   * trailing `*` wildcard.
+   */
+  async dispatchHttpRoute(
+    pluginId: string,
+    request: Omit<PluginHttpRequest, 'pluginId' | 'params'>,
+  ): Promise<PluginHttpDispatchResult> {
+    const entry = this.#plugins.get(pluginId);
+    if (!entry || entry.record.state !== 'loaded' || !entry.lifecycle.active) {
+      return { kind: 'plugin-not-loaded', pluginId };
+    }
+    const requestSegments = request.path.split('/').filter((segment) => segment.length > 0);
+    const specificity = (route: LoadedHttpRoute): number => route.segments.reduce(
+      (score, segment) => score + (segment === '*' ? 0 : segment.startsWith('{') ? 1 : 2),
+      0,
+    );
+    const matches = entry.httpRoutes
+      .map((route) => ({ route, params: matchHttpRoute(route.segments, requestSegments) }))
+      .filter((match): match is { route: LoadedHttpRoute; params: Record<string, string> } => match.params !== undefined)
+      .sort((a, b) => specificity(b.route) - specificity(a.route));
+    if (matches.length === 0) {
+      return {
+        kind: 'route-not-found',
+        pluginId,
+        available: entry.httpRoutes.flatMap((route) => [...route.methods].map((m) => `${m} ${route.pattern}`)),
+      };
+    }
+    const match = matches.find((candidate) => candidate.route.methods.has(request.method));
+    if (!match) {
+      const allowed = [...new Set(matches.flatMap((candidate) => [...candidate.route.methods]))];
+      return { kind: 'method-not-allowed', pluginId, allowed };
+    }
+
+    const timeoutMs = this.#opts.httpRouteTimeoutMs ?? 30_000;
+    const controller = new AbortController();
+    const onClientAbort = (): void => controller.abort();
+    if (request.signal.aborted) controller.abort();
+    else request.signal.addEventListener('abort', onClientAbort, { once: true });
+    let timedOut = false;
+    try {
+      const response = await this.#withTimeout(
+        Promise.resolve(match.route.handler({
+          ...request,
+          pluginId,
+          params: match.params,
+          signal: controller.signal,
+        })),
+        timeoutMs,
+        `${pluginId}.http ${request.method} ${match.route.pattern}`,
+        () => {
+          timedOut = true;
+          controller.abort();
+        },
+      );
+      if (timedOut) {
+        // A cooperative handler may resolve from its abort listener;
+        // the timeout outcome still wins over that late response.
+        throw new Error(`${pluginId}.http ${request.method} ${match.route.pattern} timed out after ${timeoutMs}ms`);
+      }
+      if (!entry.lifecycle.active) {
+        return { kind: 'plugin-not-loaded', pluginId };
+      }
+      entry.record.errors = 0;
+      return { kind: 'handled', response };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      entry.record.errors += 1;
+      entry.record.lastError = message;
+      this.#logger.error(
+        { plugin: pluginId, method: request.method, route: match.route.pattern, err: message, errors: entry.record.errors },
+        'plugin HTTP route failed (isolated)',
+      );
+      this.#opts.events.emit('plugin:error', { pluginId, error: message, phase: 'http' });
+      if (entry.record.errors >= this.#opts.maxErrors) {
+        this.disable(pluginId, `exceeded ${this.#opts.maxErrors} consecutive errors`);
+      }
+      return { kind: 'handler-error', pluginId, message, ...(timedOut ? { timedOut: true } : {}) };
+    } finally {
+      request.signal.removeEventListener('abort', onClientAbort);
+    }
   }
 
   /**
@@ -565,6 +746,7 @@ export class PluginManager {
       );
     }
     entry.commands.clear();
+    entry.httpRoutes.length = 0;
 
     // Reap anything this plugin registered, otherwise a hot reload would hit
     // "already registered" on the next load and leak dead factories.
@@ -580,7 +762,13 @@ export class PluginManager {
     entry.record.state = 'unloaded';
   }
 
-  #makeContext(id: string, commands: Map<string, PluginCommand>, manifest: PluginManifest, lifecycle: LoadedPlugin['lifecycle']): PluginContext {
+  #makeContext(
+    id: string,
+    commands: Map<string, PluginCommand>,
+    httpRoutes: LoadedHttpRoute[],
+    manifest: PluginManifest,
+    lifecycle: LoadedPlugin['lifecycle'],
+  ): PluginContext {
     const isActive = () => lifecycle.active && !lifecycle.controller.signal.aborted;
     return {
       pluginId: id,
@@ -596,6 +784,39 @@ export class PluginManager {
         if (!isActive()) return;
         if (!command?.name) return;
         commands.set(command.name.toLowerCase(), command);
+      },
+      registerHttpRoute: (route, handler, options) => {
+        if (!isActive()) return;
+        if (typeof handler !== 'function') {
+          throw new Error('registerHttpRoute: handler must be a function');
+        }
+        const { pattern, segments } = normalizeHttpRoute(route);
+        const methods = new Set<PluginHttpMethod>();
+        for (const method of options?.methods ?? ['GET']) {
+          const upper = String(method).toUpperCase();
+          if (!HTTP_METHODS.has(upper)) {
+            throw new Error(`registerHttpRoute: invalid method ${JSON.stringify(method)}`);
+          }
+          methods.add(upper as PluginHttpMethod);
+        }
+        if (methods.size === 0) throw new Error('registerHttpRoute: at least one method is required');
+        if (httpRoutes.length >= MAX_HTTP_ROUTES_PER_PLUGIN) {
+          throw new Error(`registerHttpRoute: plugin ${id} exceeds ${MAX_HTTP_ROUTES_PER_PLUGIN} HTTP routes`);
+        }
+        const duplicate = httpRoutes.some(
+          (existing) => existing.pattern === pattern
+            && [...methods].some((method) => existing.methods.has(method)),
+        );
+        if (duplicate) {
+          throw new Error(`registerHttpRoute: duplicate route ${[...methods].join(',')} ${pattern} for plugin ${id}`);
+        }
+        httpRoutes.push({
+          pattern,
+          segments,
+          methods,
+          handler,
+          ...(options?.description ? { description: options.description } : {}),
+        });
       },
       // Real settings from plugin.json "config", frozen so a plugin cannot
       // mutate what the next reload will read.

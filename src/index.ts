@@ -26,6 +26,7 @@ import { registries } from './core/registries.js';
 import { Supervisor } from './core/supervisor.js';
 import { TaskManager } from './core/task-manager.js';
 import { BotRuntime } from './bot/runtime.js';
+import type { PluginHttpDispatchResult } from './plugins/types.js';
 import { createStorage } from './storage/index.js';
 import { resolveAppRoot, resolveDataDir, seedDataDir } from './core/data-dir.js';
 import type { Storage } from './storage/types.js';
@@ -420,6 +421,26 @@ export class Runtime {
         unloadPlugin: async (pluginId) => {
           for (const bot of this.#bots.values()) await bot.unloadPlugin(pluginId);
           return this.#bots.size > 0;
+        },
+        // Plugin HTTP extensions: the same plugin may be loaded under
+        // several bots; the first bot that actually handles the route
+        // wins. Non-handled outcomes never invoke plugin code, so trying
+        // the next bot is side-effect free; precedence keeps the most
+        // specific failure (405 > 404 route > not loaded).
+        dispatchPluginHttp: async (pluginId, request) => {
+          let fallback: PluginHttpDispatchResult = {
+            kind: 'plugin-not-loaded',
+            pluginId,
+          };
+          const rank = (kind: string): number => (
+            kind === 'method-not-allowed' ? 3 : kind === 'route-not-found' ? 2 : 1
+          );
+          for (const bot of this.#bots.values()) {
+            const result = await bot.dispatchPluginHttp(pluginId, request);
+            if (result.kind === 'handled' || result.kind === 'handler-error') return result;
+            if (rank(result.kind) > rank(fallback.kind)) fallback = result;
+          }
+          return fallback;
         },
         modelHealth: async () => botControl.modelHealth(),
         configPublication:publicationAdmin,

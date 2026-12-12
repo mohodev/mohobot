@@ -134,6 +134,8 @@ export interface V1Deps {
   reloadPlugin?: (pluginId: string) => Promise<boolean>;
   /** Live plugin enable/disable across bots (plugins domain). */
   setPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<boolean>;
+  /** Plugin HTTP extension dispatch across bots (plugins/extensions domain). */
+  dispatchPluginHttp?: unknown;
   [key: string]: unknown;
 }
 

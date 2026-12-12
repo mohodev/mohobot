@@ -144,6 +144,48 @@ onLoad(ctx) {
 }
 ```
 
+## Plugin HTTP extension routes
+
+A plugin may serve HTTP endpoints under
+`/api/v1/plugins/extensions/{pluginId}{route}` — the AstrBot
+`register_web_api` equivalent, and the backend plugin dashboard pages
+(`pages/<view>/index.html`) reach through the page bridge
+(`apiGet` / `apiPost` / `upload` / `download` / `subscribeSse`):
+
+```ts
+export default {
+  name: 'my-plugin',
+  onLoad(ctx) {
+    ctx.registerHttpRoute('/items', () => ({ items: [] }));
+    ctx.registerHttpRoute('/items/{id}', (req) => ({ id: req.params.id }),
+      { methods: ['GET', 'DELETE'] });
+    ctx.registerHttpRoute('/files/*', (req) => ({ rest: req.params['*'] }),
+      { methods: ['POST'] }); // multipart body: { fields, files }
+    ctx.registerHttpRoute('/events', async function* () {
+      yield { tick: 1 }; // async iterable -> server-sent events
+    });
+  },
+};
+```
+
+Rules of the surface:
+
+- Routes exist only while the plugin is loaded; unload/reload/disable
+  reaps them like commands. Invalid or duplicate patterns throw and
+  fail the load explicitly. Exact patterns beat `{param}`, which beats
+  a trailing `*`.
+- The dashboard session/permission/confirmation/audit chain runs
+  before dispatch (GET needs `plugin.read`; writes need
+  `plugins.write` + confirmation). Credential headers are stripped —
+  handlers receive `principal: { id, role }`, never a token.
+- Return a bare value for the `{ status: 'ok', data }` envelope, an
+  envelope to pass through, `{ status, body, headers, contentType }`
+  for explicit control, a `Uint8Array` body for downloads, or an
+  async iterable for SSE.
+- Handler failures are isolated (500/504, counted toward the plugin
+  error threshold); the per-request timeout (30s default) aborts only
+  that request's `signal`, never the plugin lifecycle.
+
 ## What still requires core changes
 
 Honest boundaries - these are *not* covered by the four registries:
@@ -151,7 +193,8 @@ Honest boundaries - these are *not* covered by the four registries:
 - **New pipeline stages.** Plugins hook `onMessage` / `onBeforeAI` / `onAfterAI`.
   A genuinely new stage means editing `src/pipeline/pipeline.ts`.
 - **New event types.** Adding a Moho event kind touches `src/core/types.ts`.
-- **HTTP API / WebUI routes.** *Not* a plugin surface: the admin API, its
+- **Core HTTP API / WebUI routes.** Plugins get their own namespaced
+  extension routes (above), but the admin API itself, its
   permission matrix (`src/admin/rbac.ts`), route policy
   (`src/admin/route-policy.ts`) and the SPA (`webui/`) are core. (Earlier
   versions of this doc called them "out of MVP scope" - that is no longer true;

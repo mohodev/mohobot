@@ -220,6 +220,28 @@ describe('writeV1Result disconnect handling', () => {
     expect(JSON.parse(res.chunks.join(''))).toEqual({ status: 'ok', data: { a: 1 } });
   });
 
+  it('explicit SSE content-type streams from a json-transport route', async () => {
+    const res = new MockRes();
+    async function* gen(): AsyncGenerator<unknown> {
+      yield { n: 1 };
+      yield 'data: raw\n\n';
+    }
+    await writeV1Result(
+      res as unknown as ServerResponse,
+      route('json'),
+      {
+        status: 200,
+        body: gen(),
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      },
+      {},
+      new AbortController().signal,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/event-stream');
+    expect(res.chunks.join('')).toBe('data: {"n":1}\n\ndata: raw\n\n');
+  });
+
   it('binary stream: abort stops iteration and cleans up', async () => {
     const res = new MockRes();
     const controller = new AbortController();

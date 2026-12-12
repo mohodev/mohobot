@@ -183,7 +183,13 @@ describe('v1 plugin-install domain', () => {
     expect(route('GET', '/api/v1/plugins/page-bridge-sdk.js'))
       .toMatchObject({ auth: 'public', status: 'real', transport: 'binary' });
     for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
-      expect(route(method, '/api/v1/plugins/extensions/{plugin_path}').status).toBe('degraded');
+      expect(route(method, '/api/v1/plugins/extensions/{plugin_path}').status).toBe('real');
+    }
+    expect(route('GET', '/api/v1/plugins/extensions/{plugin_path}'))
+      .toMatchObject({ permission: 'plugin.read', risk: 'read', confirmation: false });
+    for (const method of ['POST', 'PUT', 'PATCH']) {
+      expect(route(method, '/api/v1/plugins/extensions/{plugin_path}'))
+        .toMatchObject({ permission: 'plugins.write', risk: 'impact', confirmation: true });
     }
     expect(route('DELETE', '/api/v1/plugins/extensions/{plugin_path}'))
       .toMatchObject({ permission: 'plugins.write', risk: 'dangerous', confirmation: true });
@@ -395,12 +401,13 @@ describe('v1 plugin-install domain', () => {
     expect(missingView.body.data.available).toEqual([]);
   });
 
-  it('serves a real bridge SDK and degrades extensions explicitly', async () => {
+  it('serves a real bridge SDK; extensions without host wiring are explicit 409', async () => {
     const sdk = await call('GET', '/api/v1/plugins/page-bridge-sdk.js');
     expect(sdk.status).toBe(200);
     expect(String(sdk.body)).toContain('astrbot-plugin-page');
     expect(sdk.headers['content-type']).toContain('text/javascript');
 
+    // No dispatchPluginHttp capability in this harness: never fake data.
     for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
       const result = await call(method, '/api/v1/plugins/extensions/{plugin_path}', {
         params: { plugin_path: 'demo-plugin/api/items' },
@@ -408,8 +415,140 @@ describe('v1 plugin-install domain', () => {
       });
       expect(result.status).toBe(409);
       expect(result.body.status).toBe('error');
-      expect(result.body.message).toContain('cannot register HTTP extension routes');
+      expect(result.body.message).toContain('not wired');
     }
+  });
+
+  it('dispatches extensions to the host capability and normalizes responses', async () => {
+    const seen: Rec[] = [];
+    const dispatchPluginHttp = async (pluginId: string, request: Rec) => {
+      seen.push({ pluginId, ...request });
+      if (pluginId !== 'demo-plugin') return { kind: 'plugin-not-loaded', pluginId };
+      if (request.path === '/items') return { kind: 'handled', response: { items: [1, 2] } };
+      if (request.path === '/envelope') {
+        return { kind: 'handled', response: { status: 'ok', message: 'hi', data: { a: 1 } } };
+      }
+      if (request.path === '/created') {
+        return {
+          kind: 'handled',
+          response: {
+            status: 201,
+            body: { id: 7 },
+            headers: { 'x-plugin': 'yes', 'set-cookie': 'evil=1', 'content-length': '999' },
+          },
+        };
+      }
+      if (request.path === '/download') {
+        return {
+          kind: 'handled',
+          response: {
+            body: new TextEncoder().encode('file-bytes'),
+            contentType: 'text/plain',
+            headers: { 'content-disposition': 'attachment; filename="a.txt"' },
+          },
+        };
+      }
+      if (request.path === '/stream') {
+        async function* gen() { yield { n: 1 }; }
+        return { kind: 'handled', response: gen() };
+      }
+      if (request.path === '/missing-route') {
+        return { kind: 'route-not-found', pluginId, available: ['GET /items'] };
+      }
+      if (request.path === '/wrong-method') {
+        return { kind: 'method-not-allowed', pluginId, allowed: ['GET'] };
+      }
+      if (request.path === '/boom') {
+        return { kind: 'handler-error', pluginId, message: 'kaboom' };
+      }
+      return { kind: 'plugin-not-loaded', pluginId };
+    };
+    const wired = { deps: deps({ dispatchPluginHttp }) };
+
+    const list = await call('GET', '/api/v1/plugins/extensions/{plugin_path}', {
+      ...wired,
+      params: { plugin_path: 'demo-plugin/items' },
+      query: new URLSearchParams('page=2'),
+      headers: {
+        authorization: 'Bearer secret-token',
+        cookie: 'session=abc',
+        'x-admin-confirmation': 'nonce-value',
+        'x-custom': 'kept',
+      },
+      principal: { id: 'admin-1', role: 'admin', enabled: true },
+    });
+    expect(list.status).toBe(200);
+    expect(list.body).toEqual({ status: 'ok', data: { items: [1, 2] } });
+    // Credentials stripped; principal is id+role only; path/query forwarded.
+    expect(seen[0]!.pluginId).toBe('demo-plugin');
+    expect(seen[0]!.path).toBe('/items');
+    expect(seen[0]!.query.get('page')).toBe('2');
+    expect(seen[0]!.headers).toEqual({ 'x-custom': 'kept' });
+    expect(seen[0]!.principal).toEqual({ id: 'admin-1', role: 'admin' });
+
+    const envelope = await call('GET', '/api/v1/plugins/extensions/{plugin_path}', {
+      ...wired, params: { plugin_path: 'demo-plugin/envelope' },
+    });
+    expect(envelope.body).toEqual({ status: 'ok', message: 'hi', data: { a: 1 } });
+
+    const created = await call('POST', '/api/v1/plugins/extensions/{plugin_path}', {
+      ...wired, params: { plugin_path: 'demo-plugin/created' }, body: { name: 'x' },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toEqual({ id: 7 });
+    expect(created.headers['x-plugin']).toBe('yes');
+    expect(created.headers['set-cookie']).toBeUndefined();
+    expect(created.headers['content-length']).toBeUndefined();
+
+    const download = await call('GET', '/api/v1/plugins/extensions/{plugin_path}', {
+      ...wired, params: { plugin_path: 'demo-plugin/download' },
+    });
+    expect(Buffer.isBuffer(download.body)).toBe(true);
+    expect(download.body.toString()).toBe('file-bytes');
+    expect(download.headers['content-type']).toBe('text/plain');
+    expect(download.headers['content-disposition']).toContain('a.txt');
+
+    const stream = await call('GET', '/api/v1/plugins/extensions/{plugin_path}', {
+      ...wired, params: { plugin_path: 'demo-plugin/stream' },
+    });
+    expect(stream.headers['content-type']).toContain('text/event-stream');
+    const chunks: unknown[] = [];
+    for await (const chunk of stream.body) chunks.push(chunk);
+    expect(chunks).toEqual([{ n: 1 }]);
+
+    const missingRoute = await call('GET', '/api/v1/plugins/extensions/{plugin_path}', {
+      ...wired, params: { plugin_path: 'demo-plugin/missing-route' },
+    });
+    expect(missingRoute.status).toBe(404);
+    expect(missingRoute.body.data.available).toEqual(['GET /items']);
+
+    const wrongMethod = await call('DELETE', '/api/v1/plugins/extensions/{plugin_path}', {
+      ...wired, params: { plugin_path: 'demo-plugin/wrong-method' },
+    });
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.allow).toBe('GET');
+
+    const boom = await call('GET', '/api/v1/plugins/extensions/{plugin_path}', {
+      ...wired, params: { plugin_path: 'demo-plugin/boom' },
+    });
+    expect(boom.status).toBe(500);
+    expect(boom.body.message).toContain('kaboom');
+
+    const notLoaded = await call('GET', '/api/v1/plugins/extensions/{plugin_path}', {
+      ...wired, params: { plugin_path: 'ghost/items' },
+    });
+    expect(notLoaded.status).toBe(404);
+    expect(notLoaded.body.message).toContain('not loaded');
+
+    // Traversal / malformed paths never reach the capability.
+    const before = seen.length;
+    for (const bad of ['demo-plugin/../secret', 'demo-plugin//items', '../items', 'demo-plugin/items\\x']) {
+      const result = await call('GET', '/api/v1/plugins/extensions/{plugin_path}', {
+        ...wired, params: { plugin_path: bad },
+      });
+      expect(result.status).toBe(400);
+    }
+    expect(seen.length).toBe(before);
   });
 });
 

@@ -164,6 +164,15 @@ export interface AdminServerOptions {
   setPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<boolean>;
   /** Live plugin unload across bots (v1 plugins uninstall). */
   unloadPlugin?: (pluginId: string) => Promise<boolean>;
+  /**
+   * Plugin HTTP extension dispatch across bots
+   * (v1 plugins/extensions/{plugin_path}). Absent = the domain reports
+   * the capability as not wired instead of faking a plugin response.
+   */
+  dispatchPluginHttp?: (
+    pluginId: string,
+    request: Omit<import('../plugins/types.js').PluginHttpRequest, 'pluginId' | 'params'>,
+  ) => Promise<import('../plugins/types.js').PluginHttpDispatchResult>;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -692,6 +701,7 @@ export class AdminServer {
         : undefined,
       invalidateSession: this.#opts.invalidateSession,
       pluginCommands: this.#opts.pluginCommands,
+      dispatchPluginHttp: this.#opts.dispatchPluginHttp,
       config: {
         storage: this.#opts.storage,
         rootDir: this.#opts.rootDir,

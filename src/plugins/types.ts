@@ -53,6 +53,68 @@ export interface CommandContext {
   reply(content: string | EmbedCard): Promise<void>;
 }
 
+/** HTTP methods a plugin extension route may serve (AstrBot web-API parity). */
+export type PluginHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/**
+ * One HTTP request dispatched to a plugin-registered extension route
+ * (`/api/v1/plugins/extensions/{plugin_id}/{route}`).
+ *
+ * Credential headers (authorization, cookie, confirmation nonce, api keys)
+ * are stripped before dispatch: a plugin never receives the admin session.
+ * `body` is the framework-parsed body: a JSON value, a multipart
+ * `{ fields, files }` object, a raw `Buffer`, or `{}` when absent.
+ */
+export interface PluginHttpRequest {
+  pluginId: string;
+  method: PluginHttpMethod;
+  /** Sub-path after the plugin id, leading slash, e.g. `/items/42`. */
+  path: string;
+  /** `{name}` captures plus `*` for a trailing wildcard capture. */
+  params: Record<string, string>;
+  query: URLSearchParams;
+  headers: Record<string, string | string[] | undefined>;
+  body: unknown;
+  /** Authenticated dashboard principal (id + role only, never a token). */
+  principal?: { id: string; role: string };
+  /** Aborts on client disconnect or dispatch timeout. */
+  signal: AbortSignal;
+}
+
+/**
+ * Explicit HTTP response a plugin handler may return. A bare return value
+ * (object/array/string/number/boolean/null) is wrapped in the standard
+ * `{ status: 'ok', data }` envelope instead; a returned envelope
+ * (`{ status: 'ok' | 'error', ... }`) passes through unchanged; a
+ * `Uint8Array` body is served raw (download); an async iterable is served
+ * as server-sent events.
+ */
+export interface PluginHttpResponse {
+  status?: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+  /** Convenience for `headers['content-type']`. */
+  contentType?: string;
+}
+
+export type PluginHttpHandler = (
+  request: PluginHttpRequest,
+) => unknown | PluginHttpResponse | Promise<unknown | PluginHttpResponse>;
+
+export interface PluginHttpRouteOptions {
+  /** Methods served; default `['GET']`. */
+  methods?: PluginHttpMethod[];
+  description?: string;
+}
+
+/** Outcome of dispatching one extension request to a plugin manager. */
+export type PluginHttpDispatchResult =
+  | { kind: 'handled'; response: unknown }
+  | { kind: 'plugin-not-loaded'; pluginId: string }
+  | { kind: 'route-not-found'; pluginId: string; available: string[] }
+  | { kind: 'method-not-allowed'; pluginId: string; allowed: PluginHttpMethod[] }
+  | { kind: 'handler-error'; pluginId: string; message: string; timedOut?: boolean };
+
 /** Everything a plugin is allowed to touch. No raw discord.js, no raw DB. */
 export interface PluginContext {
   readonly pluginId: string;
@@ -65,6 +127,19 @@ export interface PluginContext {
   send(out: OutboundMessage): Promise<void>;
   /** Register a text command (prefix handled by the pipeline). */
   registerCommand(command: PluginCommand): void;
+  /**
+   * Register an HTTP extension route served under
+   * `/api/v1/plugins/extensions/{pluginId}{route}` (AstrBot
+   * `register_web_api` parity; plugin dashboard pages reach it through
+   * the page bridge `apiGet`/`apiPost`/`upload`/`download`/`subscribeSse`).
+   *
+   * `route` is a sub-path such as `/items`, `/items/{id}` (single-segment
+   * capture) or `/files/*` (trailing wildcard capture as `params['*']`).
+   * Registration is only effective while the plugin is loaded: routes are
+   * reaped on unload/reload/disable exactly like commands. Invalid or
+   * duplicate routes throw, failing the load explicitly.
+   */
+  registerHttpRoute(route: string, handler: PluginHttpHandler, options?: PluginHttpRouteOptions): void;
   /** Read-only view of plugin config from plugin.json "config" key. */
   readonly config: Record<string, unknown>;
   /** Resolved config of the bot this plugin is running under (secrets stripped). */
