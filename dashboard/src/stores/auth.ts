@@ -2,15 +2,24 @@ import { defineStore } from 'pinia';
 import { useCustomizerStore } from '@/stores/customizer';
 import { chatPreferences } from '@/utils/chatPreferences';
 import { router } from '@/router';
-import { httpClient, MOHO_SESSION_KEY, MOHO_SESSION_USER_KEY } from '@/api/http';
+import {
+  getSessionToken,
+  httpClient,
+  MOHO_SESSION_KEY,
+  MOHO_SESSION_USER_KEY,
+} from '@/api/http';
 
-// MohoBot auth (see docs/openapi.yaml):
-//   POST /api/auth/login  { username, password } -> 201 { ok, token, auth }
-//   POST /api/setup/init  { username, password } -> { ok, token, masterToken }
-//   GET  /api/setup/status -> { initialized, users }
-//   POST /api/auth/logout -> { ok }
-// There is no TOTP, no password-upgrade flow and no legacy token fallback
-// in MohoBot, so the AstrBot-specific branches were removed.
+// MohoBot v1 auth (src/admin/v1/domains/auth.ts), AstrBot envelope
+// { status: 'ok' | 'error', message?, data }:
+//   POST /api/v1/auth/login        { username, password }
+//     -> 201 data { token, username, role, auth }
+//   POST /api/v1/auth/setup        { username, password, confirm_password }
+//     -> 201 data { token, username, masterToken, auth }
+//   GET  /api/v1/auth/setup-status -> data { initialized, setup_required, users }
+//   POST /api/v1/auth/logout       -> data { loggedOut }（真撤销 session）
+// 旧 /api/auth/login 等 legacy 路径不再是前端登录通道（无 fallback）。
+// There is no TOTP and no password-upgrade flow in MohoBot, so the
+// AstrBot-specific branches were removed.
 
 interface MohoSessionData {
   username: string;
@@ -18,13 +27,27 @@ interface MohoSessionData {
   masterToken?: string;
 }
 
+/** v1 envelope 的 data 载荷；容忍过渡期平铺形状。 */
+function envelopeData(res: { data?: unknown }): Record<string, any> {
+  const data = (res.data ?? {}) as Record<string, any>;
+  return (data.data ?? data) as Record<string, any>;
+}
+
+function envelopeError(res: { data?: unknown }, fallback: string): string {
+  const data = (res.data ?? {}) as Record<string, any>;
+  return String(data.message || data.error || fallback);
+}
+
 function setupStatus(): Promise<{ initialized: boolean; users: number }> {
   return httpClient
-    .get('/api/setup/status', { validateStatus: () => true })
-    .then((res) => ({
-      initialized: res.data?.initialized === true,
-      users: Number(res.data?.users ?? 0),
-    }));
+    .get('/api/v1/auth/setup-status', { validateStatus: () => true })
+    .then((res) => {
+      const data = envelopeData(res);
+      return {
+        initialized: data.initialized === true,
+        users: Number(data.users ?? 0),
+      };
+    });
 }
 
 export const useAuthStore = defineStore("auth", {
@@ -59,52 +82,62 @@ export const useAuthStore = defineStore("auth", {
     async login(username: string, password: string): Promise<void> {
       try {
         const res = await httpClient.post(
-          '/api/auth/login',
+          '/api/v1/auth/login',
           { username, password },
           { validateStatus: () => true },
         );
-        const data = res.data ?? {};
+        const data = envelopeData(res);
         if (res.status === 409) {
           return Promise.reject('account locked');
         }
-        if (res.status !== 201 || data.ok === false || !data.token) {
-          return Promise.reject(String(data.error || '登录失败'));
+        if (
+          (res.status !== 200 && res.status !== 201) ||
+          res.data?.status === 'error' ||
+          !data.token
+        ) {
+          return Promise.reject(envelopeError(res, '登录失败'));
         }
-        const sessionUsername =
-          String(data.auth?.user?.username || data.auth?.username || username);
+        const sessionUsername = String(
+          data.username || data.auth?.user?.username || username,
+        );
         await this.finishAuthenticatedSession({
           username: sessionUsername,
           token: String(data.token),
         });
       } catch (error: any) {
         return Promise.reject(
-          error?.response?.data?.error || error?.response?.data?.message || error,
+          error?.response?.data?.message || error?.response?.data?.error || error,
         );
       }
     },
     async setup(
       username: string,
       password: string,
-      _confirmPassword: string,
+      confirmPassword: string,
     ): Promise<void> {
       try {
         const res = await httpClient.post(
-          '/api/setup/init',
-          { username, password },
+          '/api/v1/auth/setup',
+          { username, password, confirm_password: confirmPassword },
           { validateStatus: () => true },
         );
-        const data = res.data ?? {};
-        if (!res.status || res.status >= 400 || data.ok === false || !data.token) {
-          return Promise.reject(String(data.error || data.message || '初始化失败'));
+        const data = envelopeData(res);
+        if (
+          !res.status ||
+          res.status >= 400 ||
+          res.data?.status === 'error' ||
+          !data.token
+        ) {
+          return Promise.reject(envelopeError(res, '初始化失败'));
         }
         await this.finishAuthenticatedSession({
-          username,
+          username: String(data.username || username),
           token: String(data.token),
           masterToken: data.masterToken ? String(data.masterToken) : undefined,
         });
       } catch (error: any) {
         return Promise.reject(
-          error?.response?.data?.error || error?.response?.data?.message || error,
+          error?.response?.data?.message || error?.response?.data?.error || error,
         );
       }
     },
@@ -123,13 +156,22 @@ export const useAuthStore = defineStore("auth", {
       this.username = '';
       this.masterToken = '';
       useCustomizerStore().chatNavigationInSidebar = false;
+      // 先抓住 token 并显式带头再清 storage：旧实现先清后发，
+      // 拦截器读不到 token，服务端 session 从未被撤销。
+      const token = getSessionToken();
       try {
         sessionStorage.removeItem(MOHO_SESSION_KEY);
         sessionStorage.removeItem(MOHO_SESSION_USER_KEY);
       } catch {
         // Storage availability must not prevent logout or the in-memory reset.
       }
-      void httpClient.post('/api/auth/logout').catch(() => undefined);
+      void httpClient
+        .post(
+          '/api/v1/auth/logout',
+          {},
+          token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+        )
+        .catch(() => undefined);
       router.push('/auth/login');
     },
     has_token(): boolean {
