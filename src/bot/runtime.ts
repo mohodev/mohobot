@@ -34,6 +34,7 @@ import { SongStore } from '../songs/database.js';
 import { formatSongBlock, matchSong } from '../songs/matcher.js';
 import { DEFAULT_VCPEDIA_CONFIG, syncVcpedia } from '../songs/vcpedia.js';
 import { ChatToolRegistry } from '../ai/tools.js';
+import { workspaceChatTools } from '../ai/workspace-tools.js';
 import { syncMcpTools } from '../ai/mcp-tools.js';
 import { PublicRelationshipStore } from '../pipeline/public-relationships.js';
 import { BanStore } from '../pipeline/ban-store.js';
@@ -481,6 +482,10 @@ export class BotRuntime implements Managed {
         },
       });
     }
+    // Workspace file tools: registered always but only offered to a
+    // run carrying a managed workspace (webchat session in a project);
+    // gateway and project-less runs never see them.
+    for (const tool of workspaceChatTools()) chatTools.register(tool);
     // Bridge configured MCP servers' tools into the same registry; each call is
     // attributed to a low-privilege role and still passes the MCP permission
     // gate + audit (src/ai/mcp-tools.ts).

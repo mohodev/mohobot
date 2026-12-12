@@ -2483,6 +2483,27 @@ function toolItems(ctx: V1Context, policy: ToolCommandPolicy): ToolItem[] {
       required: ['query'],
     },
   });
+  for (const [name, description, readonly, properties, required] of [
+    ['workspace_write_file', '把文本写入当前项目工作区（chat tool，仅关联项目的 webchat 会话可用）', false,
+      { path: { type: 'string' }, content: { type: 'string' } }, ['path', 'content']],
+    ['workspace_read_file', '读取当前项目工作区文本文件（chat tool，仅关联项目的 webchat 会话可用）', true,
+      { path: { type: 'string' } }, ['path']],
+    ['workspace_list_files', '列出当前项目工作区目录（chat tool，仅关联项目的 webchat 会话可用）', true,
+      { path: { type: 'string' } }, []],
+  ] as const) {
+    push({
+      id: toolPolicyKey('builtin', 'MohoBot Builtin', name),
+      name,
+      description,
+      active: true,
+      readonly,
+      origin: 'builtin',
+      origin_name: 'MohoBot Builtin',
+      permission: 'member',
+      permission_configured: false,
+      parameters: { type: 'object', properties, required },
+    });
+  }
   const deps = depsOf(ctx);
   const mcp = deps.opts?.mcp ?? deps.mcp;
   if (mcp) {

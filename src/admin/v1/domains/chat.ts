@@ -73,6 +73,7 @@ import {
   TtsError, isTtsResponseFormat,
 } from '../../../ai/tts.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
+import { logicalWorkspacePath } from '../../../core/chat-workspace.js';
 import { FilesStore, FilesStoreError, fileKind } from './files-store.js';
 
 export type { ChatDeps } from './chat-store.js';
@@ -102,9 +103,17 @@ function ownedProject(store: ChatStore, ctx: V1Context, projectId: string):
 function sessionView(session: ChatSessionRow): Rec {
   return { ...session };
 }
-function projectView(project: ChatProjectRow): Rec {
+function projectView(ctx: V1Context, project: ChatProjectRow): Rec {
   const { ...rest } = project as ChatProjectRow & { creator?: string };
   delete (rest as Rec).creator;
+  const deps = depsOf(ctx);
+  rest.resolved_workspace_path = logicalWorkspacePath(
+    resolveDataDir({
+      dataDir: deps.dataDir ?? deps.opts?.dataDir,
+      rootDir: deps.rootDir ?? deps.opts?.rootDir,
+    }),
+    project,
+  );
   return { ...rest };
 }
 
@@ -306,7 +315,7 @@ function projectInput(body: Rec, partial: boolean):
 
 async function listProjects(ctx: V1Context): Promise<Result> {
   const projects = storeFor(ctx).listProjects(creatorOf(ctx));
-  return ok(projects.map(projectView));
+  return ok(projects.map((project) => projectView(ctx, project)));
 }
 
 async function createProject(ctx: V1Context): Promise<Result> {
@@ -319,13 +328,13 @@ async function createProject(ctx: V1Context): Promise<Result> {
     workspaceType: input.workspaceType,
     workspacePath: input.workspacePath ?? null,
   });
-  return ok(projectView(project), 201);
+  return ok(projectView(ctx, project), 201);
 }
 
 async function getProject(ctx: V1Context): Promise<Result> {
   const project = ownedProject(storeFor(ctx), ctx, str(paramsOf(ctx).project_id));
   if (!project) return err(404, 'project not found');
-  return ok(projectView(project));
+  return ok(projectView(ctx, project));
 }
 
 async function updateProject(ctx: V1Context): Promise<Result> {
@@ -342,7 +351,7 @@ async function updateProject(ctx: V1Context): Promise<Result> {
   }
   if (effectiveType !== 'custom') input.workspacePath = null;
   const updated = store.updateProject(project.project_id, input);
-  return ok(projectView(updated ?? project));
+  return ok(projectView(ctx, updated ?? project));
 }
 
 async function deleteProject(ctx: V1Context): Promise<Result> {

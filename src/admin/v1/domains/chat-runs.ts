@@ -87,6 +87,9 @@
 import { randomUUID } from 'node:crypto';
 
 import { resolveDataDir } from '../../../core/data-dir.js';
+import {
+  resolveChatWorkspace, type ResolvedChatWorkspace,
+} from '../../../core/chat-workspace.js';
 import type { MohoAttachment, MohoMessage, OutboundMessage } from '../../../core/types.js';
 import type { AIProvider } from '../../../ai/types.js';
 import type { PipelineRunOptions, PipelineRunOutcome } from '../../../pipeline/pipeline.js';
@@ -128,6 +131,13 @@ export interface ChatRunnerInput {
   attachments?: MohoAttachment[];
   selectedProvider?: string;
   selectedModel?: string;
+  /**
+   * Managed workspace for this run, present only when the session is
+   * attached to a project the creator owns and its root passes the
+   * managed-tree rules (core/chat-workspace.ts). Scopes the agent
+   * file tools; absent keeps the run exactly as before.
+   */
+  workspace?: ResolvedChatWorkspace;
   locale?: string;
   flags?: Rec;
   thread?: { threadId: string; parentMessageId: number; selectedText: string };
@@ -319,6 +329,7 @@ export function createPipelineChatRunner(deps: {
     const outcome = await bot.handle(message, {
       signal: input.signal,
       ...(providerOverride ? { providerOverride } : {}),
+      ...(input.workspace ? { workspace: input.workspace } : {}),
       send: async (out) => {
         const text = outboundText(out);
         if (text) {
@@ -988,6 +999,33 @@ async function executeRun(run: ChatRun, input: StartRunInput, body: Rec): Promis
       return;
     }
 
+    // Workspace cwd wiring: a session attached to a project the
+    // creator owns gets that project's managed workspace (session
+    // type roots at this session; custom only inside its own managed
+    // subtree -- the read surface's rules, same core resolver). A
+    // missing/foreign project or a refused root simply means no
+    // workspace tools this run; the chat reply itself is never
+    // failed by workspace configuration.
+    let workspace: ResolvedChatWorkspace | undefined;
+    if (session.project_id) {
+      const project = store.getProject(session.project_id);
+      if (project && project.creator === run.creator) {
+        const deps = depsOf(ctx);
+        try {
+          workspace = await resolveChatWorkspace({
+            dataDir: resolveDataDir({
+              dataDir: deps.dataDir ?? deps.opts?.dataDir,
+              rootDir: deps.rootDir ?? deps.opts?.rootDir,
+            }),
+            project,
+            sessionId: session.session_id,
+          });
+        } catch {
+          workspace = undefined;
+        }
+      }
+    }
+
     const runnerInput: ChatRunnerInput = {
       runId: run.runId,
       sessionId: run.sessionId,
@@ -997,6 +1035,7 @@ async function executeRun(run: ChatRun, input: StartRunInput, body: Rec): Promis
       text: input.text,
       parts: input.parts,
       attachments: input.attachments ?? [],
+      ...(workspace ? { workspace } : {}),
       selectedProvider: str(body.selected_provider) || undefined,
       selectedModel: str(body.selected_model) || undefined,
       locale: str(body.locale) || undefined,

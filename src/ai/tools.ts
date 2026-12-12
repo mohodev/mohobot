@@ -9,6 +9,7 @@
  */
 
 import type { ChatToolCall } from '../core/types.js';
+import type { ResolvedChatWorkspace } from '../core/chat-workspace.js';
 import type { ChatToolDefinition } from './types.js';
 import { markUntrusted, formatUntrustedData } from '../security/untrusted-data.js';
 
@@ -18,6 +19,14 @@ export interface ChatToolContext {
   userId: string;
   /** Gateway-verified bot-manager identity of the message author. */
   isAdmin?: boolean;
+  /**
+   * Managed chat workspace for this run (webchat session attached to
+   * a project the author owns), resolved by the chat-runs domain.
+   * Absent for gateway/Discord runs and project-less webchat runs:
+   * workspace file tools are then neither offered nor callable.
+   * `root` is internal only and must never reach the model.
+   */
+  workspace?: ResolvedChatWorkspace;
 }
 
 export interface ChatTool {
@@ -34,6 +43,11 @@ export interface ChatTool {
   policyKey?: string;
   /** Caller level required to see/call this tool; default `member`. */
   permission?: 'admin' | 'member';
+  /**
+   * Only offered (and only callable) when the run carries a managed
+   * workspace in its context; see ChatToolContext.workspace.
+   */
+  requiresWorkspace?: boolean;
 }
 
 const TOOL_NAME = /^[a-zA-Z0-9_]+$/;
@@ -121,9 +135,10 @@ export class ChatToolRegistry {
    * Definitions offered to the model. Admin-permission tools are only
    * offered to bot-manager authors; disabled tools are absent entirely.
    */
-  definitions(isAdmin = false): ChatToolDefinition[] {
+  definitions(isAdmin = false, options: { workspace?: boolean } = {}): ChatToolDefinition[] {
     return [...this.#tools.values()]
       .filter((tool) => tool.permission !== 'admin' || isAdmin)
+      .filter((tool) => tool.requiresWorkspace !== true || options.workspace === true)
       .map((tool) => tool.definition);
   }
 
@@ -150,6 +165,9 @@ export async function executeToolCall(
   if (!tool) return JSON.stringify({ error: `未知工具: ${call.name}` });
   if (tool.permission === 'admin' && context.isAdmin !== true) {
     return JSON.stringify({ error: `工具 ${call.name} 需要管理员权限` });
+  }
+  if (tool.requiresWorkspace === true && !context.workspace) {
+    return JSON.stringify({ error: `工具 ${call.name} 需要项目工作区（当前会话未关联项目）` });
   }
 
   let args: unknown;
