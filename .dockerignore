@@ -4,6 +4,7 @@
 
 # VCS / tooling
 .git
+.maritime
 .github
 .vscode
 .idea
@@ -36,7 +37,8 @@ config/global.local.yaml
 config/bots/*.local.yaml
 config/bots/*.local.yml
 
-# Mutable runtime state (belongs on the /data volume, not in the image)
+# Mutable runtime state (belongs in MOHO_DATA_DIR on the /data volume,
+# not in the image; only tracked seed templates under data/ are shipped)
 data/*.db
 data/*.db-shm
 data/*.db-wal

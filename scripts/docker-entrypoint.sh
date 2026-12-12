@@ -1,72 +1,165 @@
 #!/bin/sh
 # MohoBot container entrypoint.
 #
-# Jobs (all idempotent, none change app behaviour beyond deployment wiring):
+# Persistence is native now: the app resolves every mutable path through
+# MOHO_DATA_DIR (src/core/data-dir.ts), so this script no longer symlinks
+# /app/data onto the volume. Its jobs (all idempotent, none change app
+# behaviour beyond deployment wiring):
+#
 #   1. Ensure `localhost` resolves (some microVM/container images ship an
 #      /etc/hosts without it, which breaks loopback tooling and healthchecks).
-#   2. Point TMPDIR under /data (persistent volume) when writable.
-#   3. Wire the persistent data directory: the app still reads/writes
-#      $MOHO_ROOT/data (DATA_DIR is not split out yet), so seed
-#      /data/mohobot-data from the image's data-seed/ on first boot and
-#      symlink /app/data to it. A volume mounted directly on /app/data is
-#      respected as-is (seeded only if empty).
+#   2. Resolve the data directory (default /data/mohobot-data on the
+#      persistent volume; see "layout" below), create it, and seed it from
+#      the image's data-seed/ on first boot only. The app itself then does
+#      fill-missing seeding of its allowlisted templates from /app/data on
+#      every boot (seedDataDir), so upgrades add new templates without
+#      ever overwriting user files.
+#   3. Point TMPDIR under /data (persistent volume) when writable.
 #   4. Map an injected $PORT (Maritime) onto the admin server:
 #      MOHO_ADMIN_PORT=$PORT and MOHO_ADMIN_HOST=0.0.0.0, unless already set.
 #      Binding non-loopback additionally requires the explicit
 #      MOHO_ADMIN_ALLOW_NON_LOOPBACK=1 opt-in checked by the admin server;
 #      setting a non-loopback host here is that opt-in, so default it on.
+#   5. Drop privileges: when started as root, chown the data/tmp dirs to
+#      the unprivileged `node` user and exec the command via gosu. The
+#      image deliberately has no USER directive so this root phase can
+#      migrate a legacy root-owned volume; `docker run --user node` also
+#      works when the volume is already node-owned (steps that need root
+#      are skipped, and an unwritable data dir is a hard error instead of
+#      a silent fallback to ephemeral storage).
 #
-# Opt-outs: MOHO_DATA_LINK=0 disables step 3's /data symlink (data then lives
-# in /app/data, seeded if empty); MOHO_PERSIST_DATA_DIR overrides the target.
+# Layout: MOHO_DATA_DIR defaults to /data/mohobot-data, NOT /data itself.
+# The legacy symlink deployment already kept state in /data/mohobot-data,
+# so existing volumes need zero migration; /data/tmp (TMPDIR) and the
+# platform's HOME=/data stay outside the app state tree, and backing up
+# the app is backing up one directory. Set MOHO_DATA_DIR explicitly to
+# override (relative values resolve against MOHO_ROOT, mirroring the app).
+#
+# Legacy compatibility (never lose state):
+#   - /app/data is a symlink (old entrypoint) pointing at a non-empty dir,
+#     or a real directory holding user state (a volume mounted there, or
+#     the old read-only-root fallback): if the resolved data dir is still
+#     empty, the legacy location is adopted as MOHO_DATA_DIR and a warning
+#     explains how to switch deliberately. If both hold state, the
+#     resolved dir wins and the legacy dir is left untouched.
+#   - MOHO_PERSIST_DATA_DIR (old override) and MOHO_DATA_LINK=0 (old
+#     opt-out, in-tree /app/data) are still honoured when MOHO_DATA_DIR
+#     is unset or still at the image default.
+#   - No new symlink is ever created; an existing one is left in place so
+#     any residual <root>/data readers keep seeing the same state.
+#
+# Escape hatch: MOHO_RUN_AS_USER=root keeps the process as root (warned).
+# Tests: scripts/docker-entrypoint.test.sh simulates the scenarios above
+# with MOHO_ROOT / MOHO_ENTRYPOINT_HOSTS_FILE pointing at temp dirs.
 set -eu
 
 APP_ROOT="${MOHO_ROOT:-/app}"
 SEED_DIR="$APP_ROOT/data-seed"
-DATA_DIR="$APP_ROOT/data"
-PERSIST_DIR="${MOHO_PERSIST_DATA_DIR:-/data/mohobot-data}"
+APP_DATA="$APP_ROOT/data"
+DEFAULT_DATA_DIR="/data/mohobot-data"
+HOSTS_FILE="${MOHO_ENTRYPOINT_HOSTS_FILE:-/etc/hosts}"
+RUN_AS_USER="${MOHO_RUN_AS_USER:-node}"
+
+log() { echo "[entrypoint] $*"; }
+warn() { echo "[entrypoint] WARNING: $*" >&2; }
+
+# Relative paths resolve against APP_ROOT, exactly like resolveDataDir.
+abs_path() {
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "$APP_ROOT" "$1" ;;
+  esac
+}
+
+dir_nonempty() {
+  [ -d "$1" ] && [ -n "$(ls -A "$1" 2>/dev/null)" ]
+}
+
+# A real /app/data directory in the image holds only seed templates, so
+# "user state" is detected by state markers, not mere non-emptiness.
+has_user_state() {
+  for marker in .env .env.local config.json mohobot.db api-keys.db \
+    .moho-seed.json backups files chat; do
+    if [ -e "$1/$marker" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
 
 # 1. localhost in /etc/hosts (best effort: the file may be read-only).
-if ! grep -qsE '(^|[[:space:]])localhost([[:space:]]|$)' /etc/hosts; then
-  echo "127.0.0.1 localhost" >> /etc/hosts 2>/dev/null || true
+if ! grep -qsE '(^|[[:space:]])localhost([[:space:]]|$)' "$HOSTS_FILE"; then
+  echo "127.0.0.1 localhost" >> "$HOSTS_FILE" 2>/dev/null || true
 fi
 
-# 2. TMPDIR under /data when possible.
+# 2. Resolve the data directory.
+DATA_DIR="$(abs_path "${MOHO_DATA_DIR:-$DEFAULT_DATA_DIR}")"
+if [ "$DATA_DIR" = "$DEFAULT_DATA_DIR" ]; then
+  # Image default still in place: honour the legacy overrides.
+  if [ -n "${MOHO_PERSIST_DATA_DIR:-}" ]; then
+    DATA_DIR="$(abs_path "$MOHO_PERSIST_DATA_DIR")"
+    log "MOHO_PERSIST_DATA_DIR is deprecated; using it as MOHO_DATA_DIR=$DATA_DIR"
+  elif [ "${MOHO_DATA_LINK:-1}" = "0" ]; then
+    DATA_DIR="$APP_DATA"
+    log "MOHO_DATA_LINK=0 (legacy opt-out): data lives in-tree at $DATA_DIR"
+  fi
+fi
+
+# Legacy adoption: an old symlink target or stateful /app/data wins over
+# an empty resolved dir, so upgrading the image never orphans state.
+LEGACY_DIR=""
+if [ -L "$APP_DATA" ]; then
+  legacy_target="$(readlink "$APP_DATA" 2>/dev/null || true)"
+  if [ -n "$legacy_target" ]; then
+    LEGACY_DIR="$(abs_path "$legacy_target")"
+  fi
+elif [ -d "$APP_DATA" ] && has_user_state "$APP_DATA"; then
+  LEGACY_DIR="$APP_DATA"
+fi
+
+if [ -n "$LEGACY_DIR" ] && [ "$LEGACY_DIR" != "$DATA_DIR" ] && dir_nonempty "$LEGACY_DIR"; then
+  if dir_nonempty "$DATA_DIR"; then
+    warn "both $DATA_DIR and legacy $LEGACY_DIR hold state; using $DATA_DIR and leaving $LEGACY_DIR untouched"
+  else
+    warn "adopting legacy data directory $LEGACY_DIR (resolved $DATA_DIR is empty) so existing state is not orphaned"
+    warn "to switch deliberately: stop the container, move the state, remove the /app/data symlink/volume, then start again"
+    DATA_DIR="$LEGACY_DIR"
+  fi
+fi
+
+# Restore the app's seed source if a volume shadowed /app/data (empty) or
+# it is missing: seedDataDir reads templates from <APP_ROOT>/data. Best
+# effort only -- the entrypoint seed below covers first boot regardless.
+if [ "$DATA_DIR" != "$APP_DATA" ] && [ -d "$SEED_DIR" ] && ! dir_nonempty "$APP_DATA" && [ ! -L "$APP_DATA" ]; then
+  if mkdir -p "$APP_DATA" 2>/dev/null && cp -a "$SEED_DIR/." "$APP_DATA/" 2>/dev/null; then
+    log "restored seed templates into $APP_DATA (was empty or shadowed by a volume)"
+  fi
+fi
+
+# Create + first-boot seed. Fail closed on an uncreatable/unwritable data
+# dir: silently falling back to the image layer would lose state on the
+# next container recreation, which is worse than not starting.
+if ! mkdir -p "$DATA_DIR" 2>/dev/null; then
+  echo "[entrypoint] ERROR: cannot create data directory $DATA_DIR" >&2
+  echo "[entrypoint] ERROR: mount a writable volume at /data, or set MOHO_DATA_DIR to a writable path" >&2
+  exit 1
+fi
+if [ "$DATA_DIR" != "$APP_DATA" ] && [ -d "$SEED_DIR" ] && ! dir_nonempty "$DATA_DIR"; then
+  cp -a "$SEED_DIR/." "$DATA_DIR/"
+  log "seeded $DATA_DIR from image data-seed/ (first boot; app fill-missing seeding takes over from here)"
+fi
+MOHO_DATA_DIR="$DATA_DIR"
+export MOHO_DATA_DIR
+log "data directory: $MOHO_DATA_DIR"
+
+# 3. TMPDIR under /data when possible.
 TMPDIR="${TMPDIR:-/data/tmp}"
 if mkdir -p "$TMPDIR" 2>/dev/null && [ -w "$TMPDIR" ]; then
   export TMPDIR
 else
   TMPDIR=/tmp
   export TMPDIR
-fi
-
-# 3. Persistent data directory.
-seed_if_empty() {
-  # $1 = target dir; copy the image seed in only when it holds nothing yet,
-  # so user state is never overwritten and upgrades never clobber config.
-  if [ -d "$SEED_DIR" ] && [ -z "$(ls -A "$1" 2>/dev/null)" ]; then
-    cp -a "$SEED_DIR/." "$1/"
-    echo "[entrypoint] seeded $1 from image data-seed/"
-  fi
-}
-
-if [ -e "$DATA_DIR" ] || [ -L "$DATA_DIR" ]; then
-  # Mounted volume (or a previous boot's symlink): respect it, seed if empty.
-  mkdir -p "$DATA_DIR" 2>/dev/null || true
-  seed_if_empty "$DATA_DIR"
-elif [ "${MOHO_DATA_LINK:-1}" = "1" ] && mkdir -p "$PERSIST_DIR" 2>/dev/null && [ -w "$PERSIST_DIR" ]; then
-  seed_if_empty "$PERSIST_DIR"
-  if ln -s "$PERSIST_DIR" "$DATA_DIR" 2>/dev/null; then
-    echo "[entrypoint] $DATA_DIR -> $PERSIST_DIR (persistent)"
-  else
-    # Read-only app root: fall back to a plain directory in the image layer.
-    mkdir -p "$DATA_DIR"
-    seed_if_empty "$DATA_DIR"
-    echo "[entrypoint] WARNING: could not symlink $DATA_DIR; data will not persist across container recreation" >&2
-  fi
-else
-  mkdir -p "$DATA_DIR"
-  seed_if_empty "$DATA_DIR"
-  echo "[entrypoint] WARNING: /data not writable or MOHO_DATA_LINK=0; data lives in $DATA_DIR and persists only if that path is a volume" >&2
+  warn "TMPDIR not writable under /data; falling back to /tmp (may be memory-backed on Maritime)"
 fi
 
 # 4. $PORT mapping (Maritime injects PORT; local Docker usually does not).
@@ -95,10 +188,50 @@ case "${MOHO_ADMIN_HOST:-}" in
       export MOHO_ADMIN_ALLOW_NON_LOOPBACK
     fi
     if [ -z "${MOHO_ADMIN_TOKEN:-}" ]; then
-      echo "[entrypoint] WARNING: admin console binds ${MOHO_ADMIN_HOST}:${MOHO_ADMIN_PORT:-3210} without MOHO_ADMIN_TOKEN preset." >&2
-      echo "[entrypoint] WARNING: keep this deployment private until first-run setup is done, or preset MOHO_ADMIN_TOKEN via env secret." >&2
+      warn "admin console binds ${MOHO_ADMIN_HOST}:${MOHO_ADMIN_PORT:-3210} without MOHO_ADMIN_TOKEN preset."
+      warn "keep this deployment private until first-run setup is done, or preset MOHO_ADMIN_TOKEN via env secret."
     fi
     ;;
 esac
+
+# 5. Privilege drop. Root phase only fixes ownership; the app itself
+# (better-sqlite3 included) needs no privilege beyond writing DATA_DIR
+# and TMPDIR, and /app stays root-owned read-only for the app user.
+if [ "$(id -u)" = "0" ] && [ "$RUN_AS_USER" != "root" ] && [ -n "$RUN_AS_USER" ]; then
+  if id "$RUN_AS_USER" >/dev/null 2>&1 && command -v gosu >/dev/null 2>&1; then
+    # Recursive chown only when the top dir is not already owned by the
+    # app user (legacy root-run volume); steady-state boots stay O(1)
+    # even with a large files/ tree.
+    if [ "$(stat -c %U "$DATA_DIR" 2>/dev/null || echo '?')" != "$RUN_AS_USER" ]; then
+      log "chowning $DATA_DIR to $RUN_AS_USER (one-time migration from root-owned state)"
+      chown -R "$RUN_AS_USER" "$DATA_DIR"
+    fi
+    chown "$RUN_AS_USER" "$TMPDIR" 2>/dev/null || true
+    # Maritime sets HOME=/data; make sure the app user can write there
+    # (top level only -- the state tree is chowned above).
+    if [ -n "${HOME:-}" ] && [ -d "$HOME" ] && [ "$HOME" != "/root" ]; then
+      chown "$RUN_AS_USER" "$HOME" 2>/dev/null || true
+    else
+      HOME="/home/$RUN_AS_USER"
+      export HOME
+    fi
+    USER="$RUN_AS_USER"
+    LOGNAME="$RUN_AS_USER"
+    export USER LOGNAME
+    log "dropping privileges to $RUN_AS_USER"
+    exec gosu "$RUN_AS_USER" "$@"
+  fi
+  warn "cannot drop privileges (user '$RUN_AS_USER' or gosu missing); continuing as root"
+elif [ "$(id -u)" = "0" ]; then
+  warn "MOHO_RUN_AS_USER=root: running as root by operator request"
+fi
+
+# Non-root start (docker --user, or a platform that forces a uid): the
+# volume must already be writable by this uid; say so plainly if not.
+if [ "$(id -u)" != "0" ] && [ ! -w "$DATA_DIR" ]; then
+  echo "[entrypoint] ERROR: data directory $DATA_DIR is not writable by uid $(id -u)" >&2
+  echo "[entrypoint] ERROR: chown the volume to this uid, or start once as root so the entrypoint can migrate ownership to the node user" >&2
+  exit 1
+fi
 
 exec "$@"
