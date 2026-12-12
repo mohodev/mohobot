@@ -11,14 +11,19 @@ for (const authorized of [true, false]) {
     const requests = [];
     const elements = [];
     const sdk = readFileSync(
-      new URL("../../astrbot/dashboard/plugin_page_bridge.js", import.meta.url),
+      new URL("../public/plugin_page_bridge.js", import.meta.url),
       "utf8",
     );
     const context = vm.createContext({
       exports: {},
       axios: { create: () => ({}) },
       localStorage: {
-        getItem: (key) => (key === "token" ? "test-dashboard-token" : null),
+        getItem: () => null,
+      },
+      // MohoBot keeps the session token in sessionStorage (see src/api/http.ts).
+      sessionStorage: {
+        getItem: (key) =>
+          key === "moho-admin-session" ? "test-dashboard-token" : null,
       },
       window: {
         location: new URL("https://dashboard.test/"),
