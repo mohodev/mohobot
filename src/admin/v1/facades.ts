@@ -1,16 +1,18 @@
 /**
  * Frozen domain facade interfaces for the `/api/v1` adaptation layer
- * (stage 1). Domain packages implement these against the existing
- * backend services; route handlers in `domains/*.ts` must call facades
- * (via `ctx.deps.facades`) instead of reaching into HTTP handlers from
- * `api-routes/*.ts`, which are not domain services.
+ * (stage 1). Status after integration: NO domain handler consumes
+ * `ctx.deps.facades` — every domain (chat, skills, plugins, providers,
+ * ...) landed its real implementation directly in `domains/*.ts`
+ * against the backend services in `V1Deps`, so e.g. skills CRUD/files
+ * are real routes even though `SkillsFacade` below is still the 409
+ * default. The defaults therefore describe this unused surface only,
+ * NOT feature availability; do not read them as "unimplemented".
  *
- * The default implementations throw a 409-shaped error: an unimplemented
- * facade must never fake success. The coordinator wires real
- * implementations through `AdminServerOptions.v1Facades`.
- *
- * Changing an interface here is a framework change: coordinate first,
- * every domain package compiles against this file.
+ * The surface is retained (AdminServer still accepts
+ * `AdminServerOptions.v1Facades` overrides) so removing it stays a
+ * deliberate framework change: coordinate first, `V1Deps.facades` and
+ * the server option are public wiring. Until then the defaults throw
+ * a 409-shaped error: an unwired facade must never fake success.
  */
 import { HttpError } from '../api-errors.js';
 
@@ -254,8 +256,9 @@ function unavailable<T extends object>(facade: string, methods: readonly string[
 
 /**
  * Default facades: every method throws {@link V1FacadeUnavailableError}
- * (409). `overrides` are shallow-merged per domain by the coordinator
- * when a domain package lands its real implementation.
+ * (409). `overrides` are shallow-merged per domain. No domain calls
+ * these today (real implementations live in `domains/*.ts`); this is
+ * fail-closed plumbing for the retained surface, not a feature gate.
  */
 export function createDefaultFacades(overrides: Partial<V1Facades> = {}): V1Facades {
   const defaults: V1Facades = {

@@ -39,8 +39,8 @@
  *   (URLSearchParams is also tolerated).
  * - A handler result { status, body: Buffer, headers } is sent as-is
  *   (binary); JSON results below already carry the AstrBot envelope
- *   { status:'ok', data } / { status:'error', message, data:{} }, matching
- *   the existing astrbot-v1 handlers, so the transport must not re-wrap.
+ *   { status:'ok', data } / { status:'error', message, data:{} }, so the
+ *   transport must not re-wrap.
  * - Multipart size caps must admit one chunk (FilesStore.chunkSize, 4 MiB
  *   default) plus overhead, and single uploads up to the store limit for
  *   files below the frontend's 32 MiB chunked-upload threshold.
