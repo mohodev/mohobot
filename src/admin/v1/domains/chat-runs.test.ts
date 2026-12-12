@@ -10,6 +10,7 @@ import {
   type ChatRunner, type ChatRunnerInput,
 } from './chat-runs.js';
 import { ChatStore, threadSessionKey } from './chat-store.js';
+import { FilesStore } from './files-store.js';
 import { writeV1Result } from '../transport.js';
 
 type Rec = Record<string, any>;
@@ -62,7 +63,8 @@ describe('v1 chat runs registration', () => {
       .toMatchObject({ status: 'real', transport: 'sse' });
     expect(route('POST', '/api/v1/chat/threads/{thread_id}/messages'))
       .toMatchObject({ status: 'real', transport: 'sse' });
-    expect(route('POST', '/api/v1/chat/transcriptions')).toMatchObject({ status: 'degraded' });
+    expect(route('POST', '/api/v1/chat/transcriptions')).toMatchObject({ status: 'real' });
+    expect(route('GET', '/api/v1/chat/configs')).toMatchObject({ status: 'real' });
     expect(route('GET', '/api/v1/chat/ws')).toMatchObject({ status: 'degraded', transport: 'ws' });
   });
 });
@@ -266,14 +268,14 @@ describe('chat run error paths', () => {
     }
   });
 
-  it('unsupported attachment parts fail explicitly instead of being dropped', async () => {
+  it('unsupported part types fail explicitly instead of being dropped', async () => {
     const sessionId = newSession();
     const runner = vi.fn(async () => ({ text: 'never' }));
     const events = await collect(await call('POST', '/api/v1/chat', {
       deps: { chatStore: store, chatRunner: runner },
       body: {
         session_id: sessionId,
-        message: [{ type: 'image', attachment_id: 'a1', filename: 'x.png' }],
+        message: [{ type: 'sticker', sticker_id: 's1' }],
       },
     }));
     expect(events.find((e) => e.type === 'error')?.data.code).toBe('unsupported_message_part');
@@ -305,6 +307,220 @@ describe('chat run error paths', () => {
     expect(types(events)).toEqual(['run_started', 'user_message_saved', 'follow_up_captured', 'end']);
     expect(events[2]!.data.target_run_id).toBe('run-2');
     expect(store.allMessages(sessionId)).toHaveLength(1);
+  });
+});
+
+
+describe('chat attachments (files domain -> pipeline)', () => {
+  const PNG = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from('fake-png-body'),
+  ]);
+
+  function filesStore(): FilesStore {
+    return new FilesStore({ rootDir });
+  }
+
+  it('resolves image + text attachments into the runner and persists refs', async () => {
+    const files = filesStore();
+    const image = files.put({ filename: 'cat.png', data: PNG, owner: 'alice' });
+    const doc = files.put({
+      filename: 'notes.txt',
+      data: Buffer.from('hello attachment world'),
+      owner: 'alice',
+    });
+    const sessionId = newSession();
+    const seen: ChatRunnerInput[] = [];
+    const runner: ChatRunner = async (input) => {
+      seen.push(input);
+      return { text: 'seen it' };
+    };
+    const events = await collect(await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: runner, filesStore: files },
+      url: new URL('https://dashboard.example.test/api/v1/chat'),
+      body: {
+        session_id: sessionId,
+        message: [
+          { type: 'plain', text: 'look at these' },
+          {
+            type: 'image', attachment_id: image.id,
+            filename: image.storedFilename, embedded_url: 'blob:http://x/1',
+          },
+          { type: 'file', attachment_id: doc.id, filename: doc.storedFilename },
+        ],
+      },
+    }));
+    expect(types(events)).toContain('complete');
+    // MohoAttachment shape mirrors a Discord attachment (id/url/name/
+    // contentType/size), with canonical MIME from the files store.
+    expect(seen[0]!.attachments).toEqual([
+      {
+        id: image.id,
+        url: `https://dashboard.example.test/api/v1/files/${image.id}/content`,
+        name: 'cat.png', contentType: 'image/png', size: PNG.length,
+      },
+      {
+        id: doc.id,
+        url: `https://dashboard.example.test/api/v1/files/${doc.id}/content`,
+        name: 'notes.txt', contentType: 'text/plain', size: 22,
+      },
+    ]);
+    // Text document content is injected as a bounded untrusted excerpt.
+    expect(seen[0]!.text).toContain('look at these');
+    expect(seen[0]!.text).toContain('不可信数据');
+    expect(seen[0]!.text).toContain('hello attachment world');
+    // Persisted user turn keeps normalized refs, drops the blob URL.
+    const history = store.allMessages(sessionId);
+    expect(history[0]!.content.message).toEqual([
+      { type: 'plain', text: 'look at these' },
+      {
+        type: 'image', attachment_id: image.id,
+        filename: image.storedFilename, stored_filename: image.storedFilename,
+        original_name: 'cat.png', content_type: 'image/png', size: PNG.length,
+      },
+      {
+        type: 'file', attachment_id: doc.id,
+        filename: doc.storedFilename, stored_filename: doc.storedFilename,
+        original_name: 'notes.txt', content_type: 'text/plain', size: 22,
+      },
+    ]);
+    // History read-back through the session detail keeps the refs.
+    const detail = await call('GET', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: sessionId },
+    });
+    const userRecord = detail.body.data.history.find(
+      (r: Rec) => r.content.type === 'user',
+    );
+    expect(userRecord.content.message[1].attachment_id).toBe(image.id);
+    files.close();
+  });
+
+  it('attachment-only message runs; pipeline runner carries attachments on the DM', async () => {
+    const files = filesStore();
+    const image = files.put({ filename: 'cat.png', data: PNG, owner: 'alice' });
+    const sessionId = newSession();
+    let captured: Rec = {};
+    const runner = createPipelineChatRunner({
+      bots: () => [{
+        id: 'main', running: true, provider: 'openai',
+        handle: async (message) => {
+          captured = message as unknown as Rec;
+          return { outcome: 'replied' as const };
+        },
+      }],
+    });
+    const events = await collect(await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: runner, filesStore: files },
+      body: {
+        session_id: sessionId,
+        message: [{ type: 'image', attachment_id: image.id }],
+      },
+    }));
+    // No plain text: the run still reaches the pipeline (the bot reply
+    // is empty here, so the domain reports no_reply after delivery).
+    expect(captured.attachments).toEqual([{
+      id: image.id, url: `/api/v1/files/${image.id}/content`,
+      name: 'cat.png', contentType: 'image/png', size: PNG.length,
+    }]);
+    expect(captured.author.isBotManager).toBe(false);
+    expect(types(events)).toContain('user_message_saved');
+    files.close();
+  });
+
+  it('cross-user and missing attachments are the same explicit error', async () => {
+    const files = filesStore();
+    const foreign = files.put({ filename: 'secret.txt', data: Buffer.from('x'), owner: 'bob' });
+    const runner = vi.fn(async () => ({ text: 'never' }));
+    for (const id of [foreign.id, 'does-not-exist']) {
+      const sessionId = newSession();
+      const events = await collect(await call('POST', '/api/v1/chat', {
+        deps: { chatStore: store, chatRunner: runner, filesStore: files },
+        body: {
+          session_id: sessionId,
+          message: [
+            { type: 'plain', text: 'hi' },
+            { type: 'file', attachment_id: id },
+          ],
+        },
+      }));
+      expect(events.find((e) => e.type === 'error')?.data.code)
+        .toBe('attachment_not_found');
+      expect(types(events)).not.toContain('complete');
+    }
+    expect(runner).not.toHaveBeenCalled();
+    files.close();
+  });
+
+  it('count, per-kind and total limits fail with explicit error events', async () => {
+    const meta = (id: string, contentType: string, size: number): Rec => ({
+      id, storedFilename: `${id}.bin`, originalName: `${id}.bin`,
+      contentType, size, sha256: 'x', owner: 'alice', createdAt: '',
+    });
+    const byId = new Map<string, Rec>([
+      ['img-big', meta('img-big', 'image/png', 10 * 1024 * 1024 + 1)],
+      ['txt-big', meta('txt-big', 'text/plain', 1024 * 1024 + 1)],
+      ['a', meta('a', 'application/pdf', 9 * 1024 * 1024)],
+      ['b', meta('b', 'application/pdf', 9 * 1024 * 1024)],
+      ['c', meta('c', 'application/pdf', 9 * 1024 * 1024)],
+      ['d', meta('d', 'application/pdf', 1)],
+      ['e', meta('e', 'application/pdf', 1)],
+    ]);
+    const fakeFiles = { get: (id: string) => byId.get(id) } as unknown as FilesStore;
+    const runner = vi.fn(async () => ({ text: 'never' }));
+    const cases: Array<[string[], string]> = [
+      [['a', 'b', 'c', 'd', 'e'], 'attachment_too_many'],
+      [['img-big'], 'attachment_too_large'],
+      [['txt-big'], 'attachment_too_large'],
+      [['a', 'b', 'c'], 'attachment_too_large'], // 27 MiB total > 20 MiB
+    ];
+    for (const [ids, code] of cases) {
+      const sessionId = newSession();
+      const events = await collect(await call('POST', '/api/v1/chat', {
+        deps: { chatStore: store, chatRunner: runner, filesStore: fakeFiles },
+        body: {
+          session_id: sessionId,
+          message: [
+            { type: 'plain', text: 'hi' },
+            ...ids.map((id) => ({ type: 'file', attachment_id: id })),
+          ],
+        },
+      }));
+      expect(events.find((e) => e.type === 'error')?.data.code, ids.join(','))
+        .toBe(code);
+    }
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it('regenerate re-resolves attachments from the persisted refs', async () => {
+    const files = filesStore();
+    const doc = files.put({
+      filename: 'notes.txt', data: Buffer.from('regen excerpt'), owner: 'alice',
+    });
+    const sessionId = newSession();
+    const seen: ChatRunnerInput[] = [];
+    const runner: ChatRunner = async (input) => {
+      seen.push(input);
+      return { text: `answer ${seen.length}` };
+    };
+    await collect(await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: runner, filesStore: files },
+      body: {
+        session_id: sessionId,
+        message: [{ type: 'file', attachment_id: doc.id }],
+      },
+    }));
+    const botId = store.allMessages(sessionId)[1]!.id;
+    const events = await collect(await call(
+      'POST', '/api/v1/chat/sessions/{session_id}/messages/{message_id}/regenerate', {
+        deps: { chatStore: store, chatRunner: runner, filesStore: files },
+        params: { session_id: sessionId, message_id: String(botId) },
+      },
+    ));
+    expect(types(events)).toContain('complete');
+    expect(seen[1]!.attachments).toHaveLength(1);
+    expect(seen[1]!.attachments![0]).toMatchObject({ id: doc.id, name: 'notes.txt' });
+    expect(seen[1]!.text).toContain('regen excerpt');
+    files.close();
   });
 });
 
