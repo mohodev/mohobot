@@ -32,7 +32,21 @@
  *   server name. Failure is an explicit error envelope with the transport
  *   message, never a fake ok. Because a draft stdio config spawns an
  *   arbitrary command, test/create/update are dangerous+confirmation.
- * - ModelScope sync has no MohoBot counterpart: 409 degraded.
+ * - ModelScope sync is real: with the caller's ModelScope access token it
+ *   GETs the account-private operational (hosted/deployed) server list from
+ *   `https://www.modelscope.cn/openapi/v1/mcp/servers/operational`
+ *   (Bearer auth; the same endpoint AstrBot uses), SSRF-guarded like the
+ *   other outbound fetches (https-only fixed endpoint, every DNS answer
+ *   public via knowledge-import's `isPublicIp`, connection pinned to the
+ *   validated addresses, same-origin redirects only so the token never
+ *   leaves the ModelScope origin, timeout + size caps). New servers are
+ *   imported DISABLED — connecting is a separate explicit enable (its own
+ *   confirmation); an existing ModelScope-hosted entry is refreshed in
+ *   place (URL rotation, enabled state preserved), while a same-name
+ *   manually configured server is never overwritten (reported skipped).
+ *   The access token is transient: sent only to ModelScope, never
+ *   persisted, logged, or echoed (upstream errors are token-scrubbed).
+ *   Upstream failure is an honest 502 with no partial import.
  *
  * AstrBot <-> MohoBot config mapping:
  * - `name` <-> `id`, `active`/`enabled` <-> `enabled`.
@@ -54,7 +68,11 @@
  * in `data` companions via message + `tools` when object form is needed —
  * see `testServer` for the exact compromise.
  */
+import { promises as dns } from 'node:dns';
+import https from 'node:https';
+import { isIP } from 'node:net';
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
+import { isPublicIp, type ImportUrlResponse, type ResolvedAddress } from '../../../knowledge/import.js';
 import { McpClient } from '../../../mcp/client.js';
 import { HttpTransport, StdioTransport } from '../../../mcp/transport.js';
 import type { McpLiveApplyResult, McpLiveCapability, McpManager, McpServerConfig } from '../../../mcp/manager.js';
@@ -64,6 +82,26 @@ import {
   type ConfigDomainStore,
 } from './config-store.js';
 
+/**
+ * ModelScope sync fetch seams (tests / wiring). Production defaults are the
+ * real DNS lookup and the pinned https request; there is deliberately no
+ * switch to disable the SSRF checks. `endpoint` exists so tests can point
+ * at a fixture host — it is host wiring, never request input, and is still
+ * validated https-only/default-port/no-credentials.
+ */
+export interface ModelScopeSyncDeps {
+  lookup?: (hostname: string) => Promise<ResolvedAddress[]>;
+  request?: (
+    url: URL,
+    addresses: ResolvedAddress[],
+    signal: AbortSignal,
+    headers: Record<string, string>,
+  ) => Promise<ImportUrlResponse>;
+  endpoint?: string;
+  timeoutMs?: number;
+  maxBytes?: number;
+}
+
 export interface McpDeps {
   opts?: {
     rootDir?: string;
@@ -72,7 +110,9 @@ export interface McpDeps {
     applyMcpServers?: McpLiveCapability;
     configPublication?: unknown;
     logger?: unknown;
+    modelscopeSync?: ModelScopeSyncDeps;
   };
+  modelscopeSync?: ModelScopeSyncDeps;
   rootDir?: string;
   storage?: unknown;
   mcp?: McpManager;
@@ -582,6 +622,446 @@ async function testServer(ctx: V1Context, name: string): Promise<Result> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// ModelScope sync (see header comment)
+// ---------------------------------------------------------------------------
+
+const MODELSCOPE_OPERATIONAL_URL = 'https://www.modelscope.cn/openapi/v1/mcp/servers/operational';
+const MODELSCOPE_SYNC_TIMEOUT_MS = 15_000;
+const MODELSCOPE_SYNC_MAX_BYTES = 1024 * 1024;
+const MODELSCOPE_SYNC_MAX_REDIRECTS = 3;
+const MODELSCOPE_SYNC_MAX_SERVERS = 500;
+
+class ModelScopeSyncError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly upstreamStatus?: number;
+  constructor(status: number, code: string, message: string, upstreamStatus?: number) {
+    super(message);
+    this.name = 'ModelScopeSyncError';
+    this.status = status;
+    this.code = code;
+    this.upstreamStatus = upstreamStatus;
+  }
+}
+
+/** Scrub the access token out of any upstream-derived text before surfacing. */
+function scrubToken(text: string, token: string): string {
+  return token ? text.split(token).join('[redacted]') : text;
+}
+
+function parseModelScopeEndpoint(raw: string): URL {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ModelScopeSyncError(502, 'INVALID_ENDPOINT', 'ModelScope endpoint is not a valid URL');
+  }
+  if (url.protocol !== 'https:') {
+    throw new ModelScopeSyncError(502, 'SSRF_BLOCKED', `ModelScope endpoint must be https (got ${url.protocol}); refusing`);
+  }
+  if (url.username || url.password) {
+    throw new ModelScopeSyncError(502, 'SSRF_BLOCKED', 'ModelScope endpoint must not contain credentials; refusing');
+  }
+  if (!url.hostname) {
+    throw new ModelScopeSyncError(502, 'INVALID_ENDPOINT', 'ModelScope endpoint has no host');
+  }
+  if (url.port && url.port !== '443') {
+    throw new ModelScopeSyncError(502, 'SSRF_BLOCKED', `ModelScope endpoint port is not allowed: ${url.port} (default 443 only)`);
+  }
+  return url;
+}
+
+async function validatedModelScopeAddresses(
+  url: URL,
+  lookup: (hostname: string) => Promise<ResolvedAddress[]>,
+): Promise<ResolvedAddress[]> {
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  let addresses: ResolvedAddress[];
+  if (isIP(hostname)) {
+    addresses = [{ address: hostname, family: isIP(hostname) }];
+  } else {
+    try {
+      addresses = await lookup(hostname);
+    } catch (error) {
+      throw new ModelScopeSyncError(502, 'DNS_FAILED', `cannot resolve ModelScope host ${hostname}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (addresses.length === 0) {
+    throw new ModelScopeSyncError(502, 'DNS_FAILED', `cannot resolve ModelScope host ${hostname}: no addresses`);
+  }
+  for (const { address } of addresses) {
+    if (!isPublicIp(address)) {
+      throw new ModelScopeSyncError(
+        502,
+        'SSRF_BLOCKED',
+        `ModelScope host ${hostname} resolves to a non-public address (${address}); refusing to fetch`,
+      );
+    }
+  }
+  return addresses;
+}
+
+/** Default fetcher: https GET pinned to the pre-validated addresses. */
+function pinnedModelScopeRequest(
+  url: URL,
+  addresses: ResolvedAddress[],
+  signal: AbortSignal,
+  headers: Record<string, string>,
+): Promise<ImportUrlResponse> {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      url,
+      {
+        method: 'GET',
+        signal,
+        headers,
+        lookup: (_hostname, options, callback) => {
+          const wanted = typeof options === 'object' && options !== null ? options.family : undefined;
+          const usable = wanted ? addresses.filter((a) => a.family === wanted) : addresses;
+          const chosen = usable.length > 0 ? usable : addresses;
+          if (typeof options === 'object' && options !== null && options.all) {
+            callback(null, chosen.map((a) => ({ address: a.address, family: a.family })));
+          } else {
+            callback(null, chosen[0]!.address, chosen[0]!.family);
+          }
+        },
+      },
+      (res) => {
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, body: res as AsyncIterable<Uint8Array> });
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function discardModelScopeBody(body: AsyncIterable<Uint8Array>): Promise<void> {
+  try {
+    let total = 0;
+    for await (const chunk of body) {
+      total += chunk.byteLength;
+      if (total > 64 * 1024) break;
+    }
+  } catch { /* ignore */ }
+}
+
+/**
+ * Fetch the account's operational MCP server list from ModelScope.
+ * Throws ModelScopeSyncError with an honest status/message on any failure;
+ * the token is scrubbed from every message.
+ */
+async function fetchModelScopeOperational(token: string, seams: ModelScopeSyncDeps): Promise<unknown[]> {
+  const lookup = seams.lookup ?? (async (hostname: string) => {
+    const rows = await dns.lookup(hostname, { all: true, verbatim: true });
+    return rows.map((row) => ({ address: row.address, family: row.family }));
+  });
+  const request = seams.request ?? pinnedModelScopeRequest;
+  const timeoutMs = Math.min(
+    typeof seams.timeoutMs === 'number' && seams.timeoutMs > 0 ? seams.timeoutMs : MODELSCOPE_SYNC_TIMEOUT_MS,
+    MODELSCOPE_SYNC_TIMEOUT_MS,
+  );
+  const maxBytes = Math.min(
+    typeof seams.maxBytes === 'number' && seams.maxBytes > 0 ? seams.maxBytes : MODELSCOPE_SYNC_MAX_BYTES,
+    MODELSCOPE_SYNC_MAX_BYTES,
+  );
+  const headers = {
+    authorization: `Bearer ${token}`,
+    accept: 'application/json',
+    'accept-encoding': 'identity',
+    'user-agent': 'MohoBot ModelScope MCP sync',
+  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs);
+  timer.unref?.();
+  try {
+    let url = parseModelScopeEndpoint(seams.endpoint ?? MODELSCOPE_OPERATIONAL_URL);
+    for (let hop = 0; ; hop += 1) {
+      const addresses = await validatedModelScopeAddresses(url, lookup);
+      let response: ImportUrlResponse;
+      try {
+        response = await request(url, addresses, controller.signal, headers);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw new ModelScopeSyncError(504, 'TIMEOUT', `ModelScope sync timed out after ${timeoutMs}ms`);
+        }
+        throw new ModelScopeSyncError(502, 'FETCH_FAILED', scrubToken(
+          `ModelScope sync fetch failed: ${error instanceof Error ? error.message : String(error)}`, token,
+        ));
+      }
+      if (response.status >= 300 && response.status < 400) {
+        await discardModelScopeBody(response.body);
+        const location = response.headers['location'];
+        const target = Array.isArray(location) ? location[0] : location;
+        if (!target) {
+          throw new ModelScopeSyncError(502, 'HTTP_ERROR', `ModelScope API returned ${response.status} without a Location header`, response.status);
+        }
+        if (hop >= MODELSCOPE_SYNC_MAX_REDIRECTS) {
+          throw new ModelScopeSyncError(502, 'REDIRECT_LIMIT', `ModelScope sync exceeded ${MODELSCOPE_SYNC_MAX_REDIRECTS} redirects`);
+        }
+        const next = parseModelScopeEndpoint(new URL(target, url).href);
+        // The Bearer token must never leave the origin it was issued for.
+        if (next.origin !== url.origin) {
+          throw new ModelScopeSyncError(502, 'SSRF_BLOCKED', 'ModelScope API redirected to a different origin; refusing to forward the access token');
+        }
+        url = next;
+        continue;
+      }
+      const declared = Number(response.headers['content-length']);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        await discardModelScopeBody(response.body);
+        throw new ModelScopeSyncError(502, 'TOO_LARGE', `ModelScope response declares ${declared} bytes (max ${maxBytes})`);
+      }
+      const encoding = String(response.headers['content-encoding'] ?? '').trim().toLowerCase();
+      if (encoding && encoding !== 'identity') {
+        await discardModelScopeBody(response.body);
+        throw new ModelScopeSyncError(502, 'HTTP_ERROR', `ModelScope response uses unsupported content-encoding: ${encoding}`);
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      try {
+        for await (const chunk of response.body) {
+          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buffer.byteLength;
+          if (total > maxBytes) {
+            controller.abort(new Error('response too large'));
+            throw new ModelScopeSyncError(502, 'TOO_LARGE', `ModelScope response exceeds ${maxBytes} bytes`);
+          }
+          chunks.push(buffer);
+        }
+      } catch (error) {
+        if (error instanceof ModelScopeSyncError) throw error;
+        if (controller.signal.aborted) {
+          throw new ModelScopeSyncError(504, 'TIMEOUT', `ModelScope sync timed out after ${timeoutMs}ms`);
+        }
+        throw new ModelScopeSyncError(502, 'FETCH_FAILED', scrubToken(
+          `ModelScope sync fetch failed: ${error instanceof Error ? error.message : String(error)}`, token,
+        ));
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        throw new ModelScopeSyncError(502, 'BAD_RESPONSE', `ModelScope API returned non-JSON (HTTP ${response.status})`, response.status);
+      }
+      const root = rec(payload);
+      const upstreamMessage = scrubToken(str(root['message']), token);
+      if (response.status !== 200 || root['success'] === false) {
+        const detail = upstreamMessage ? `: ${upstreamMessage}` : '';
+        const hint = response.status === 401 || response.status === 403
+          ? ' (check the ModelScope access token)'
+          : '';
+        throw new ModelScopeSyncError(
+          502,
+          'UPSTREAM_ERROR',
+          `ModelScope API request failed: HTTP ${response.status}${detail}${hint}`,
+          response.status,
+        );
+      }
+      const data = rec(root['data']);
+      const list = data['mcp_server_list'] ?? data['items'] ?? data['servers'];
+      if (!Array.isArray(list)) {
+        throw new ModelScopeSyncError(502, 'BAD_RESPONSE', 'ModelScope API response has no data.mcp_server_list array; refusing to invent entries', response.status);
+      }
+      return list;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isModelScopeHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return ['modelscope.cn', 'modelscope.net', 'modelscope.ai']
+    .some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+interface ModelScopeCandidate {
+  name: string;
+  upstreamId?: string;
+  url: string;
+  /** 'streamable_http' | 'sse' | 'unknown' as advertised by the URL/entry. */
+  transportHint: string;
+}
+
+/**
+ * One upstream entry -> importable candidate, or a skip reason. Only
+ * https operational URLs on ModelScope hosts are importable: the list is
+ * account-private data, but a compromised/odd entry must not plant an
+ * internal endpoint that a later enable would connect to.
+ */
+function parseModelScopeCandidate(entry: unknown): ModelScopeCandidate | { skip: string; name: string } {
+  const row = rec(entry);
+  const upstreamId = str(row['id']) || undefined;
+  const name = str(row['name']) || upstreamId || '';
+  if (!name) return { skip: 'missing name', name: '' };
+  if (name.length > 128 || /[\0-\x1f\x7f]/.test(name)) {
+    return { skip: 'invalid name', name: name.slice(0, 128) };
+  }
+  const rawUrls = Array.isArray(row['operational_urls']) ? row['operational_urls'] : [];
+  interface UrlChoice { url: string; hint: string; score: number }
+  const choices: UrlChoice[] = [];
+  for (const raw of rawUrls) {
+    const item = typeof raw === 'string' ? { url: raw } : rec(raw);
+    if (item['accessible'] === false) continue;
+    const url = str(item['url']);
+    if (!url) continue;
+    const declared = (str(item['transport_type']) || str(item['transport']) || str(item['type'])).toLowerCase();
+    let hint = declared.includes('sse') ? 'sse'
+      : declared.includes('streamable') || declared === 'http' ? 'streamable_http'
+      : 'unknown';
+    try {
+      const parsed = new URL(url);
+      if (hint === 'unknown') {
+        if (/\/sse\/?$/.test(parsed.pathname)) hint = 'sse';
+        else if (/\/mcp\/?$/.test(parsed.pathname)) hint = 'streamable_http';
+      }
+    } catch { /* validated below */ }
+    // MohoBot's HTTP transport is plain JSON-RPC POST: prefer the
+    // streamable_http endpoint, keep SSE as a flagged fallback.
+    const score = hint === 'streamable_http' ? 0 : hint === 'unknown' ? 1 : 2;
+    choices.push({ url, hint, score });
+  }
+  choices.sort((a, b) => a.score - b.score);
+  const chosen = choices[0];
+  if (!chosen) return { skip: 'no accessible operational url', name };
+  let parsed: URL;
+  try {
+    parsed = new URL(chosen.url);
+  } catch {
+    return { skip: 'operational url is not a valid URL', name };
+  }
+  if (parsed.protocol !== 'https:') return { skip: `operational url is not https (${parsed.protocol})`, name };
+  if (parsed.username || parsed.password) return { skip: 'operational url contains credentials', name };
+  if (!isModelScopeHost(parsed.hostname)) {
+    return { skip: `operational url host is not a ModelScope host (${parsed.hostname})`, name };
+  }
+  return { name, ...(upstreamId ? { upstreamId } : {}), url: chosen.url, transportHint: chosen.hint };
+}
+
+async function syncModelScope(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const body = bodyOf(ctx);
+  const token = str(body['access_token']) || str(body['accessToken']);
+  if (!token) {
+    return err(400, 'access_token required: enter a ModelScope personal access token to sync hosted MCP servers', {
+      provider: 'modelscope',
+    });
+  }
+  if (token.length > 4096 || /\s/.test(token)) {
+    return err(400, 'access_token is malformed', { provider: 'modelscope' });
+  }
+  const stored = await storedMcp(deps);
+  if (!stored.available) {
+    return err(409, 'mcp server config unavailable: config store (storage) is not wired', { provider: 'modelscope' });
+  }
+  const seams = deps.modelscopeSync ?? deps.opts?.modelscopeSync ?? {};
+  let upstream: unknown[];
+  try {
+    upstream = await fetchModelScopeOperational(token, seams);
+  } catch (error) {
+    if (error instanceof ModelScopeSyncError) {
+      return err(error.status, error.message, {
+        provider: 'modelscope',
+        error_code: error.code,
+        ...(error.upstreamStatus !== undefined ? { upstream_status: error.upstreamStatus } : {}),
+        imported: [],
+        updated: [],
+        skipped: [],
+      });
+    }
+    return err(502, scrubToken(
+      `ModelScope sync failed: ${error instanceof Error ? error.message : String(error)}`, token,
+    ), { provider: 'modelscope', imported: [], updated: [], skipped: [] });
+  }
+
+  const servers = [...stored.servers];
+  const imported: string[] = [];
+  const updated: string[] = [];
+  const skipped: Array<{ name: string; reason: string }> = [];
+  const candidates: Rec[] = [];
+  const seen = new Set<string>();
+  for (const entry of upstream.slice(0, MODELSCOPE_SYNC_MAX_SERVERS)) {
+    const parsed = parseModelScopeCandidate(entry);
+    if ('skip' in parsed) {
+      skipped.push({ name: parsed.name, reason: parsed.skip });
+      candidates.push({ name: parsed.name, action: 'skipped', reason: parsed.skip });
+      continue;
+    }
+    if (seen.has(parsed.name)) {
+      skipped.push({ name: parsed.name, reason: 'duplicate name in ModelScope response' });
+      candidates.push({ name: parsed.name, action: 'skipped', reason: 'duplicate name in ModelScope response', transport_hint: parsed.transportHint });
+      continue;
+    }
+    seen.add(parsed.name);
+    const base: Rec = {
+      name: parsed.name,
+      ...(parsed.upstreamId ? { upstream_id: parsed.upstreamId } : {}),
+      transport_hint: parsed.transportHint,
+    };
+    const index = servers.findIndex((s) => s.id === parsed.name);
+    if (index < 0) {
+      // Imported disabled: connecting requires a separate explicit enable.
+      servers.push({ id: parsed.name, enabled: false, transport: 'http', url: parsed.url });
+      imported.push(parsed.name);
+      candidates.push({ ...base, action: 'imported', enabled: false });
+      continue;
+    }
+    const existing = servers[index]!;
+    let existingHost = '';
+    try { existingHost = existing.url ? new URL(existing.url).hostname : ''; } catch { /* not a URL */ }
+    if (existing.transport !== 'http' || !isModelScopeHost(existingHost)) {
+      skipped.push({ name: parsed.name, reason: 'a manually configured server with this name already exists; not overwritten' });
+      candidates.push({ ...base, action: 'skipped', reason: 'name conflict with manually configured server', enabled: existing.enabled !== false });
+      continue;
+    }
+    if (existing.url === parsed.url) {
+      candidates.push({ ...base, action: 'unchanged', enabled: existing.enabled !== false });
+      continue;
+    }
+    // Refresh the (possibly rotated/expired) operational URL in place,
+    // preserving enabled state, headers and policy.
+    servers[index] = { ...existing, url: parsed.url };
+    updated.push(parsed.name);
+    candidates.push({ ...base, action: 'updated', enabled: existing.enabled !== false });
+  }
+  if (upstream.length > MODELSCOPE_SYNC_MAX_SERVERS) {
+    skipped.push({
+      name: '',
+      reason: `upstream returned ${upstream.length} servers; only the first ${MODELSCOPE_SYNC_MAX_SERVERS} were considered`,
+    });
+  }
+
+  const changed = imported.length > 0 || updated.length > 0;
+  let outcomeFields: Rec = {
+    saved: false, persisted: false, applied: false, restart_required: false,
+  };
+  let note = 'no changes to save';
+  if (changed) {
+    const persisted = await persistServers(ctx, deps, servers);
+    if (isResult(persisted)) return persisted;
+    const outcome = await applyMutation(deps, servers, persisted.applied);
+    outcomeFields = outcome.fields;
+    note = outcome.note;
+  }
+  const sseNote = candidates.some((c) => c['transport_hint'] === 'sse' && c['action'] !== 'skipped')
+    ? '; note: SSE-only endpoints may not work with MohoBot HTTP transport (plain JSON-RPC POST)'
+    : '';
+  return ok(
+    {
+      provider: 'modelscope',
+      upstream_total: upstream.length,
+      imported,
+      updated,
+      skipped,
+      candidates,
+      ...outcomeFields,
+    },
+    `ModelScope MCP sync complete: ${imported.length} imported (disabled; enable explicitly to connect), `
+      + `${updated.length} updated, ${skipped.length} skipped; ${note}${sseNote}`,
+  );
+}
+
 const read = { permission: 'mcp.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' } as const;
 const writeImpact = { permission: 'mcp.write', risk: 'impact', confirmation: true, auth: 'session', transport: 'json' } as const;
 // Create/update/test can spawn an arbitrary stdio command (test probes it,
@@ -631,7 +1111,7 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => testServer(ctx, str(paramsOf(ctx)['server_name'])),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/mcp/providers/modelscope/sync', action: 'v1.mcp.modelscope.sync', ...writeImpact, status: 'degraded',
-    handler: async () => err(409, 'ModelScope MCP sync is not supported by MohoBot; add servers explicitly'),
+    method: 'POST', path: '/api/v1/mcp/providers/modelscope/sync', action: 'v1.mcp.modelscope.sync', ...writeImpact, status: 'real',
+    handler: (ctx: V1Context) => syncModelScope(ctx),
   }),
 ];
