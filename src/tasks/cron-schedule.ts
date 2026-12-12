@@ -173,8 +173,9 @@ export async function scheduleCronOccurrence(
       type: String(type),
       payload: payload as Record<string, unknown>,
       scheduledAt: occurrenceMs,
-      // Prompt jobs run a full LLM turn; the 30s default is too tight.
-      ...(type === 'cron.prompt' ? { timeoutMs: 120_000 } : {}),
+      // Prompt jobs run a full LLM turn and auto-backup packs a zip;
+      // the 30s default is too tight for both.
+      ...(type === 'cron.prompt' || type === 'backup.auto' ? { timeoutMs: 120_000 } : {}),
       owner,
       cronJobId: record.id,
     });
