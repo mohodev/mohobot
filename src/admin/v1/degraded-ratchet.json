@@ -1,7 +1,7 @@
 {
   "description": "Degraded/unsupported /api/v1 routes. Count may only shrink; regenerate with scripts/gen-degraded-all.mjs.",
   "expires": "2027-01-31",
-  "count": 47,
+  "count": 45,
   "routes": [
     "DELETE /api/v1/plugin-sources/by-id",
     "DELETE /api/v1/plugin-sources/{source_id}",
@@ -19,7 +19,6 @@
     "GET /api/v1/skills/neo/payload",
     "GET /api/v1/skills/neo/releases",
     "GET /api/v1/unified-chat/ws",
-    "GET /api/v1/webhooks/platforms/{webhook_uuid}",
     "PATCH /api/v1/plugins/extensions/{plugin_path}",
     "POST /api/v1/auth/totp/recovery",
     "POST /api/v1/auth/totp/setup",
@@ -46,7 +45,6 @@
     "POST /api/v1/system/restart",
     "POST /api/v1/updates/core",
     "POST /api/v1/updates/dashboard",
-    "POST /api/v1/webhooks/platforms/{webhook_uuid}",
     "PUT /api/v1/plugin-sources",
     "PUT /api/v1/plugins/extensions/{plugin_path}",
     "PUT /api/v1/plugins/{plugin_id}/log-level"

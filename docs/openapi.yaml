@@ -22056,7 +22056,7 @@ paths:
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: public
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       security: []
       parameters:
@@ -22106,7 +22106,7 @@ paths:
       x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: public
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       security: []
       parameters:
