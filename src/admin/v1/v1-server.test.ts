@@ -125,7 +125,8 @@ describe('v1 framework dispatch (AdminServer)', () => {
     const degraded = await req('POST', '/api/v1/cron/jobs', { token, body, confirmation: nonce });
     expect(degraded.status).toBe(409);
     expect(degraded.data.status).toBe('error');
-    expect(degraded.data.message).toContain('not supported');
+    expect(degraded.data.message).toContain('degraded:');
+    expect(degraded.data.message).toContain('has no executor');
   });
 
   it('parses multipart uploads through the real files domain', async () => {
