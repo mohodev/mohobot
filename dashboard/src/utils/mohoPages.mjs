@@ -1,0 +1,277 @@
+// 平台页 / 模型商页的纯逻辑（无 Vue / 无网络），供页面与 node --test 共用。
+// 数据形状以 src/admin/v1/domains/bots.ts、providers.ts 的投影为准，
+// 同时容忍旧只读投影（bot-config 合成条目）。
+
+export const REDACTED_KEY = '__MOHO_KEY_REDACTED__';
+
+const ENV_PLACEHOLDER_RE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/;
+const ENV_REF_RE = /^env:([A-Z_][A-Z0-9_]*)$/;
+
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+function asString(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/* ------------------------------------------------------------------ bots */
+
+export function normalizeBot(raw) {
+  const bot = isRecord(raw) ? raw : {};
+  const gateway = isRecord(bot.gateway) ? bot.gateway : {};
+  const running = Boolean(bot.running);
+  return {
+    id: asString(bot.id),
+    name: asString(bot.name) || asString(bot.id),
+    adapter: asString(bot.adapter) || asString(bot.type) || 'discord',
+    type: asString(bot.type) || asString(bot.adapter) || 'discord',
+    provider: typeof bot.provider === 'string' ? bot.provider : null,
+    model: typeof bot.model === 'string' ? bot.model : null,
+    running,
+    // 后端 enabled 与 running 同义（停用单个 bot 无后端能力，见 bots 域）。
+    enabled: typeof bot.enabled === 'boolean' ? bot.enabled : running,
+    sessions: typeof bot.sessions === 'number' ? bot.sessions : 0,
+    gateway: {
+      connected: Boolean(gateway.connected),
+      ping: typeof gateway.ping === 'number' ? gateway.ping : undefined,
+      username: typeof gateway.username === 'string' ? gateway.username : undefined,
+      guilds: typeof gateway.guilds === 'number' ? gateway.guilds : undefined,
+      reconnects: typeof gateway.reconnects === 'number' ? gateway.reconnects : 0,
+    },
+    plugins: Array.isArray(bot.plugins) ? bot.plugins : [],
+    modelHealth: bot.modelHealth,
+  };
+}
+
+/**
+ * 后端不支持的平台写操作说明。页面据此给明确提示，
+ * 不发注定 409 的请求、更不假装成功。
+ */
+export function botUnsupportedMessage(action) {
+  const messages = {
+    create:
+      'MohoBot 后端不支持在页面新建平台：平台由配置文件定义（data/config/bots），新增后重启进程生效。',
+    update:
+      'MohoBot 后端不支持在页面编辑平台配置：请改配置文件（data/config/bots）后重启进程；本页可启停、重启与测试连接。',
+    delete:
+      'MohoBot 后端不支持在页面删除平台：请从配置文件（data/config/bots）移除后重启进程。',
+    disable:
+      '停用单个运行中的平台暂无后端能力（bot-control 只有 restart）：请在配置中禁用并重启进程。启用已停止的平台可直接在本页操作。',
+  };
+  return messages[action] || '该操作暂无后端支持。';
+}
+
+/** 启停开关的目标语义：running 时关闭会走后端 409 路径，页面先提示。 */
+export function botTogglePlan(bot, nextEnabled) {
+  if (!bot || !bot.id) return { kind: 'noop' };
+  if (nextEnabled === bot.running) return { kind: 'noop' };
+  if (nextEnabled) return { kind: 'enable' };
+  return { kind: 'unsupported-disable', message: botUnsupportedMessage('disable') };
+}
+
+export function botTestOutcome(data) {
+  const row = isRecord(data) ? data : {};
+  const ok = row.success === true || row.status === 'ok' || row.connected === true;
+  return {
+    ok,
+    label: ok ? '连接正常' : '未连接',
+    detail:
+      typeof row.error === 'string' && row.error
+        ? row.error
+        : typeof row.ping === 'number'
+          ? `${row.ping} ms`
+          : '',
+  };
+}
+
+/* -------------------------------------------------------------- providers */
+
+export function normalizeProviderSource(raw) {
+  const source = isRecord(raw) ? raw : {};
+  const keyList = Array.isArray(source.key) ? source.key : source.key ? [source.key] : [];
+  const keyEnv =
+    asString(source.key_env) ||
+    keyList.map((k) => ENV_PLACEHOLDER_RE.exec(asString(k))?.[1]).find(Boolean) ||
+    '';
+  return {
+    id: asString(source.id),
+    provider: asString(source.provider) || 'openai-compatible',
+    providerType: asString(source.provider_type) || asString(source.type) || 'chat_completion',
+    type: asString(source.type) || asString(source.provider_type) || 'chat_completion',
+    apiBase: asString(source.api_base) || asString(source.baseUrl),
+    apiBaseConfigured:
+      typeof source.api_base_configured === 'boolean'
+        ? source.api_base_configured
+        : Boolean(asString(source.api_base)),
+    keyEnv,
+    keyConfigured:
+      typeof source.key_configured === 'boolean' ? source.key_configured : keyList.length > 0,
+    enabled: source.enable !== false && source.enabled !== false,
+    managedBy: asString(source.managed_by) || 'config',
+    botId: asString(source.bot_id),
+    runtimeSupport: asString(source.runtime_support),
+    raw: source,
+  };
+}
+
+export function normalizeProvider(raw, sourcesById = {}) {
+  const provider = isRecord(raw) ? raw : {};
+  const sourceId =
+    typeof provider.provider_source_id === 'string' ? provider.provider_source_id : '';
+  const source = sourceId ? sourcesById[sourceId] : undefined;
+  const managedBy = asString(provider.managed_by) || 'config';
+  return {
+    id: asString(provider.id),
+    model: asString(provider.model) || asString(provider.embedding_model),
+    providerType:
+      asString(provider.provider_type) || asString(provider.type) || 'chat_completion',
+    capability: asString(provider.capability) || 'chat',
+    sourceId,
+    source: source || null,
+    apiBase: asString(provider.api_base) || source?.apiBase || '',
+    keyEnv: asString(provider.key_env) || source?.keyEnv || '',
+    keyConfigured:
+      typeof provider.api_key_configured === 'boolean'
+        ? provider.api_key_configured
+        : Boolean(source?.keyConfigured),
+    enabled: provider.enable !== false && provider.enabled !== false,
+    isDefault: provider.is_default === true,
+    managedBy,
+    // bot-config 投影条目：可 materialize 编辑/启停，但不可删（后端 422）。
+    deletable: managedBy !== 'bot-config',
+    modalities: Array.isArray(provider.modalities) ? provider.modalities : ['text'],
+    maxContextTokens:
+      typeof provider.max_context_tokens === 'number' ? provider.max_context_tokens : 0,
+    runtimeSupport: asString(provider.runtime_support),
+    botId: asString(provider.botId) || asString(provider.bot_id),
+    taskRoutes: isRecord(provider.task_routes)
+      ? provider.task_routes
+      : isRecord(provider.taskRoutes)
+        ? provider.taskRoutes
+        : {},
+    raw: provider,
+  };
+}
+
+/**
+ * 密钥只收 env 占位：`${NAME}` 或 `env:NAME`，统一成 `${NAME}`。
+ * 空 = 不设置/保留原值；脱敏哨兵原样透传（后端表示保留）。
+ * 明文一律抛错，绝不发往后端。
+ */
+export function normalizeEnvPlaceholder(value) {
+  const text = asString(value);
+  if (!text) return '';
+  if (text === REDACTED_KEY) return REDACTED_KEY;
+  const match = ENV_PLACEHOLDER_RE.exec(text) || ENV_REF_RE.exec(text);
+  if (!match) {
+    throw new Error(
+      '密钥只接受环境变量占位（如 ${AI_API_KEY} 或 env:AI_API_KEY），不要填明文 key；明文请放进后端环境变量。',
+    );
+  }
+  return `\${${match[1]}}`;
+}
+
+export function isEnvPlaceholder(value) {
+  try {
+    return normalizeEnvPlaceholder(value) !== '';
+  } catch {
+    return false;
+  }
+}
+
+/** 模型商（provider source）表单 → POST/PUT /api/v1/provider-sources 的 config。 */
+export function buildProviderSourceConfig(form) {
+  const row = isRecord(form) ? form : {};
+  const id = asString(row.id);
+  if (!id) throw new Error('请填写模型商 ID。');
+  const apiBase = asString(row.apiBase ?? row.api_base);
+  if (!apiBase) throw new Error('请填写 API Base URL。');
+  let parsed;
+  try {
+    parsed = new URL(apiBase);
+  } catch {
+    throw new Error('API Base URL 不是合法 URL。');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('API Base URL 只支持 http/https。');
+  }
+  const key = normalizeEnvPlaceholder(row.keyEnv ?? row.key ?? '');
+  return {
+    id,
+    type: asString(row.type) || 'openai_chat_completion',
+    provider_type: asString(row.providerType ?? row.provider_type) || 'chat_completion',
+    provider: asString(row.provider) || 'openai-compatible',
+    api_base: apiBase.replace(/\/+$/, ''),
+    // 空数组 = 不改/未配置；后端对空/哨兵保留原值。
+    key: key ? [key] : [],
+    enable: row.enabled !== false,
+  };
+}
+
+/** 模型（provider）表单 → POST/PUT /api/v1/providers 的 config。 */
+export function buildProviderConfig(form) {
+  const row = isRecord(form) ? form : {};
+  const model = asString(row.model);
+  if (!model) throw new Error('请填写模型名。');
+  const sourceId = asString(row.sourceId ?? row.provider_source_id);
+  const id = asString(row.id) || (sourceId ? `${sourceId}/${model}` : '');
+  if (!id) throw new Error('请填写模型 ID，或选择模型商后自动生成。');
+  const modalities = Array.isArray(row.modalities)
+    ? row.modalities.map(asString).filter(Boolean)
+    : asString(row.modalities)
+      ? asString(row.modalities).split(/[,\s]+/).filter(Boolean)
+      : ['text'];
+  const maxContextTokens = Number(row.maxContextTokens ?? row.max_context_tokens ?? 0);
+  return {
+    id,
+    model,
+    provider_source_id: sourceId || null,
+    provider_type: asString(row.providerType ?? row.provider_type) || 'chat_completion',
+    enable: row.enabled !== false,
+    modalities: modalities.length ? modalities : ['text'],
+    max_context_tokens:
+      Number.isFinite(maxContextTokens) && maxContextTokens > 0
+        ? Math.floor(maxContextTokens)
+        : 0,
+  };
+}
+
+export function providerTestOutcome(data) {
+  const row = isRecord(data) ? data : {};
+  const ok = row.status === 'ok' || row.ok === true || row.success === true;
+  return {
+    ok,
+    label: ok ? '通过' : '失败',
+    detail:
+      typeof row.error === 'string' && row.error
+        ? row.error
+        : typeof row.detail === 'string'
+          ? row.detail
+          : '',
+  };
+}
+
+/** 写响应里的 effective 说明（hot-reload / on-selection 等），有则展示。 */
+export function effectiveNote(data) {
+  const row = isRecord(data) ? data : {};
+  const effective = isRecord(row.effective) ? row.effective : {};
+  if (typeof effective.note === 'string' && effective.note) return effective.note;
+  if (effective.applies === 'hot-reload') return '已落盘，将经热重载生效。';
+  if (effective.applies === 'on-selection') {
+    return '已落盘；选为默认模型后才影响运行时。';
+  }
+  if (typeof row.materialized_from === 'string' && row.materialized_from) {
+    return `已从 ${row.materialized_from} 投影物化为可编辑条目。`;
+  }
+  return '';
+}
+
+/** 从 axios / envelope 错误里取可读信息（不吞后端明确错误）。 */
+export function pageErrorMessage(error, fallback) {
+  const data = error?.response?.data;
+  const message =
+    (isRecord(data) && (asString(data.message) || asString(data.error))) ||
+    asString(error?.message) ||
+    (typeof error === 'string' ? error.trim() : '');
+  return message || fallback;
+}

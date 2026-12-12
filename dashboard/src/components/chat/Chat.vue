@@ -35,7 +35,7 @@
           >
             <ChatUILogo v-if="!pairedNavigation" class="chat-sidebar-brand-logo" />
             <span class="chat-sidebar-brand-copy">
-              <span class="chat-sidebar-brand-name">{{ pairedNavigation ? t("core.navigation.chat") : "AstrBot" }}</span>
+              <span class="chat-sidebar-brand-name">{{ pairedNavigation ? t("core.navigation.chat") : APP_NAME }}</span>
               <span v-if="!sidebarNavigation" class="chat-sidebar-brand-mode">ChatUI</span>
             </span>
           </div>
@@ -653,6 +653,7 @@ import {
   Trash2,
 } from "@lucide/vue";
 import { chatApi, providerApi } from "@/api/v1";
+import { APP_NAME } from "@/brand.mjs";
 import ChatSettingsDialog from "@/components/chat/ChatSettingsDialog.vue";
 import ChatToolbarContext from "@/components/chat/ChatToolbarContext.vue";
 import ProjectDialog, {

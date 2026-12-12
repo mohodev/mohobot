@@ -487,6 +487,19 @@ export const botApi = {
       }),
     );
   },
+  // 测试连接：后端读真实 gateway 状态，不新开连接。
+  test(botId: string) {
+    return typed<OpenConfig>(
+      openApiV1.testBotById({ body: { bot_id: botId } }),
+    );
+  },
+  // 重启单个平台：generated client 无此路径（bots 域登记的 v1 对应物），
+  // 直接走 httpClient，confirmation nonce 由 http 拦截器自动补齐。
+  restart(botId: string) {
+    return typed<OpenConfig>(
+      httpClient.post(`/api/v1/bots/${encodeURIComponent(botId)}/restart`, {}),
+    );
+  },
 };
 
 export const providerApi = {
@@ -496,6 +509,11 @@ export const providerApi = {
   sources() {
     return typed<{ provider_sources: OpenConfig[] }>(
       openApiV1.listProviderSources(),
+    );
+  },
+  createSource(config: OpenConfig) {
+    return typed<OpenConfig>(
+      openApiV1.createProviderSource({ body: providerConfig(config) }),
     );
   },
   upsertSource(sourceId: string, config: OpenConfig) {
