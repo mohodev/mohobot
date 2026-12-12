@@ -745,6 +745,11 @@ export class BotRuntime implements Managed {
     await this.#plugins?.unload(pluginId);
   }
 
+  /** Drop the live SessionManager cache for one persisted session key. */
+  invalidateSession(key: string): boolean {
+    return this.#sessions?.invalidate(key) ?? false;
+  }
+
   /** Debug-only provider access. It deliberately excludes pipeline, gateway and state stores. */
   debugProvider(): AIProvider | undefined { return this.#provider; }
 

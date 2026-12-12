@@ -390,7 +390,7 @@ const RUNS_PENDING =
 
 async function chatConfigs(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
-  if (deps.chatConfigs) return ok(deps.chatConfigs());
+  if (deps.chatConfigs) return ok(await deps.chatConfigs());
   return err(501, 'chat config profiles are not wired into the v1 chat domain (deps.chatConfigs)');
 }
 

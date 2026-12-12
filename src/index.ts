@@ -365,6 +365,40 @@ export class Runtime {
             }
           },
         },
+        invalidateSession: (sessionKey) => {
+          for (const bot of this.#bots.values()) bot.invalidateSession(sessionKey);
+        },
+        pluginCommands: () => {
+          const seen = new Set<string>();
+          const out: Array<{ pluginId: string; name: string; description?: string }> = [];
+          for (const bot of this.#bots.values()) {
+            for (const [name, entry] of bot.pluginManager?.commands() ?? []) {
+              if (seen.has(name)) continue;
+              seen.add(name);
+              out.push({ pluginId: entry.pluginId, name, description: entry.command.description });
+            }
+          }
+          return out;
+        },
+        reloadPlugin: async (pluginId) => {
+          let done = false;
+          for (const bot of this.#bots.values()) {
+            if (await bot.reloadPlugin(pluginId)) done = true;
+          }
+          return done;
+        },
+        setPluginEnabled: async (pluginId, enabled) => {
+          let done = false;
+          for (const bot of this.#bots.values()) {
+            if (enabled) {
+              if (await bot.reloadPlugin(pluginId)) done = true;
+            } else if (bot.pluginManager?.list().some((p) => p.id === pluginId)) {
+              await bot.unloadPlugin(pluginId);
+              done = true;
+            }
+          }
+          return done;
+        },
       });
       registerSecret(maritimeTokenFromEnv() || undefined);
       await this.#admin.start();

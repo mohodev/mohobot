@@ -105,7 +105,8 @@ describe('v1 framework dispatch (AdminServer)', () => {
     const token = await adminToken();
     const plugins = await req('GET', '/api/v1/plugins', { token });
     expect(plugins.status).toBe(200);
-    expect(plugins.data).toMatchObject({ status: 'ok', data: { plugins: [], total: 0 } });
+    // Real plugins domain: bare array data (dashboard assigns res.data.data).
+    expect(plugins.data).toMatchObject({ status: 'ok', data: [] });
 
     // Legacy route behavior is preserved through the registry.
     const bots = await req('GET', '/api/v1/bots', { token });
@@ -158,7 +159,9 @@ describe('v1 framework dispatch (AdminServer)', () => {
 
   it('serves degraded binary downloads as empty octet-stream', async () => {
     const token = await adminToken();
-    const r = await req('GET', '/api/v1/backups/none.zip', { token });
+    // Plugin view token assets are still degraded-all (binary transport);
+    // backups downloads are real now and 404 unknown filenames.
+    const r = await req('GET', '/api/v1/plugins/demo/views/main/_t/tok/asset.js', { token });
     expect(r.status).toBe(200);
     expect(r.headers.get('content-type')).toContain('application/octet-stream');
     expect(r.text).toBe('');

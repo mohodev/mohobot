@@ -88,6 +88,32 @@ export interface V1Deps {
   botControl?: unknown;
   /** ConfigPublicationAdapter when configured (config/providers). */
   configPublication?: unknown;
+  /** ExtensionsControl facade when configured (plugins domain). */
+  extensions?: unknown;
+  /** McpManager when MCP is enabled (mcp/misc domains). */
+  mcp?: unknown;
+  /** TaskControlFacade when configured (misc cron interval jobs). */
+  taskControl?: unknown;
+  /** OpsControlFacade when configured (conversations fallback). */
+  ops?: unknown;
+  /** FutureTaskStore owned by AdminServer (misc cron run_once jobs). */
+  futureTasks?: unknown;
+  /** Shared ConfigDomainStore (config/plugins/mcp/misc domains). */
+  configStore?: unknown;
+  /** chatLogQuery from storage/chatlog.ts (conversations domain). */
+  chatLogQuery?: unknown;
+  /** chatLogChannels from storage/chatlog.ts (conversations domain). */
+  chatLogChannels?: unknown;
+  /** Chat-selectable config profiles (chat domain /chat/configs). */
+  chatConfigs?: () => unknown | Promise<unknown>;
+  /** Drop SessionManager caches after an external session delete/replace. */
+  invalidateSession?: (sessionKey: string) => void | Promise<void>;
+  /** Live plugin commands across bots (misc commands domain). */
+  pluginCommands?: unknown;
+  /** Live plugin (re)load across bots (plugins domain). */
+  reloadPlugin?: (pluginId: string) => Promise<boolean>;
+  /** Live plugin enable/disable across bots (plugins domain). */
+  setPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<boolean>;
   [key: string]: unknown;
 }
 

@@ -91,6 +91,42 @@ export function extractDomainRoutes(source) {
   for (const match of source.matchAll(degradedPattern)) {
     push(parseRouteFields(match[1], presets), 'degraded');
   }
+  // Helper-table routes (misc domain), one per line:
+  // route('GET', path, action, read/write/danger('perm'[, 'degraded']), handler),
+  // the spread variant { ...write('perm'), transport: 'multipart' }, and
+  // inline meta objects { permission, risk, confirmation, status, transport }.
+  const helperLine = /^\s*route\('(GET|POST|PUT|PATCH|DELETE)',\s*'([^']+)',\s*'([^']+)',\s*(.*)$/gm;
+  for (const match of source.matchAll(helperLine)) {
+    const rest = match[4];
+    const helper = rest.match(/\b(read|write|danger)\(\s*'([^']+)'(?:,\s*'(degraded|real)')?\s*\)/);
+    if (helper) {
+      const kind = helper[1];
+      push({
+        method: match[1],
+        path: match[2],
+        action: match[3],
+        permission: helper[2],
+        risk: kind === 'read' ? 'read' : kind === 'write' ? 'impact' : 'dangerous',
+        confirmation: kind !== 'read',
+        auth: 'session',
+        transport: rest.match(/transport:\s*'(\w+)'/)?.[1] ?? 'json',
+        status: helper[3] ?? 'real',
+      }, undefined);
+    } else if (rest.startsWith('{')) {
+      const fields = parseRouteFields(rest, presets);
+      push({
+        method: match[1],
+        path: match[2],
+        action: match[3],
+        permission: fields.permission,
+        risk: fields.risk,
+        confirmation: fields.confirmation ?? false,
+        auth: 'session',
+        transport: fields.transport ?? 'json',
+        status: fields.status ?? 'real',
+      }, undefined);
+    }
+  }
   // Descriptor tables mapped through defineRoute elsewhere (config
   // domain): plain objects carrying method/path/action plus handlerKey.
   const descriptorPattern = /^\s*\{ method: '[A-Z]+', path: '[^']+', action: '[^']+',.*handlerKey: '\w+' \},?$/gm;

@@ -224,6 +224,105 @@ describe("v1 integration (AdminServer full chain)", () => {
     expect(denied.status).toBe(403);
   });
 
+  it("knowledge/chat/plugins/misc domains: read + confirmation write", async () => {
+    const { token } = await setupAndLogin();
+
+    // knowledge: store wired through deps.knowledge/storage.
+    const kbList = await req("GET", "/api/v1/knowledge-bases", { token });
+    expect(kbList.status).toBe(200);
+    expect(kbList.data.status).toBe("ok");
+    const kbBody = { kb_name: "integration-kb", description: "wire2 smoke" };
+    const kbNoNonce = await req("POST", "/api/v1/knowledge-bases", { token, body: kbBody });
+    expect(kbNoNonce.status).toBe(409);
+    const kbNonce = await confirmation(token, "POST", "/api/v1/knowledge-bases", kbBody);
+    const kbCreated = await req("POST", "/api/v1/knowledge-bases", {
+      token, body: kbBody, confirmation: kbNonce,
+    });
+    expect(kbCreated.status).toBe(201);
+    expect(kbCreated.data.data.kb_name).toBe("integration-kb");
+    const kbAfter = await req("GET", "/api/v1/knowledge-bases", { token });
+    expect(JSON.stringify(kbAfter.data)).toContain("integration-kb");
+
+    // chat: ChatStore under dataDir; batch-delete is the confirmation write.
+    const sessions = await req("GET", "/api/v1/chat/sessions", { token });
+    expect(sessions.status).toBe(200);
+    expect(sessions.data.status).toBe("ok");
+    const created = await req("GET", "/api/v1/chat/sessions/new", { token });
+    expect(created.status).toBe(200);
+    const sessionId = created.data.data.session_id as string;
+    expect(typeof sessionId).toBe("string");
+    const deleteBody = { session_ids: [sessionId] };
+    const deleteNoNonce = await req("POST", "/api/v1/chat/sessions/batch-delete", {
+      token, body: deleteBody,
+    });
+    expect(deleteNoNonce.status).toBe(409);
+    const deleteNonce = await confirmation(
+      token, "POST", "/api/v1/chat/sessions/batch-delete", deleteBody,
+    );
+    const deleted = await req("POST", "/api/v1/chat/sessions/batch-delete", {
+      token, body: deleteBody, confirmation: deleteNonce,
+    });
+    expect(deleted.status).toBe(200);
+    expect(deleted.data.data.deleted_count ?? deleted.data.data.deleted).toBe(1);
+    // chat configs are wired to the config-profiles store.
+    const chatConfigs = await req("GET", "/api/v1/chat/configs", { token });
+    expect(chatConfigs.status).toBe(200);
+    expect(JSON.stringify(chatConfigs.data)).toContain("default");
+
+    // conversations + mcp reads (storage/chatlog + config-store wiring).
+    const conversations = await req("GET", "/api/v1/conversations", { token });
+    expect(conversations.status).toBe(200);
+    expect(conversations.data.status).toBe("ok");
+    const mcpServers = await req("GET", "/api/v1/mcp/servers", { token });
+    expect(mcpServers.status).toBe(200);
+    expect(mcpServers.data.status).toBe("ok");
+
+    // plugins: disk scan + config-store deny list persistence.
+    await fs.mkdir(path.join(root, "plugins", "demo"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "plugins", "demo", "plugin.json"),
+      JSON.stringify({ name: "demo", version: "1.0.0", description: "Demo", enabled: true }),
+    );
+    const plugins = await req("GET", "/api/v1/plugins", { token });
+    expect(plugins.status).toBe(200);
+    expect(JSON.stringify(plugins.data)).toContain("demo");
+    const disableBody = { plugin_id: "demo", enabled: false };
+    const disableNoNonce = await req("PATCH", "/api/v1/plugins/enabled", {
+      token, body: disableBody,
+    });
+    expect(disableNoNonce.status).toBe(409);
+    const disableNonce = await confirmation(token, "PATCH", "/api/v1/plugins/enabled", disableBody);
+    const disabled = await req("PATCH", "/api/v1/plugins/enabled", {
+      token, body: disableBody, confirmation: disableNonce,
+    });
+    expect(disabled.status).toBe(200);
+    expect(disabled.data.data.persisted).toBe(true);
+
+    // misc: cron jobs backed by the server-owned FutureTaskStore.
+    const jobs = await req("GET", "/api/v1/cron/jobs", { token });
+    expect(jobs.status).toBe(200);
+    expect(jobs.data.status).toBe("ok");
+    const jobBody = {
+      name: "integration-tick",
+      run_once: true,
+      run_at: new Date(Date.now() + 3_600_000).toISOString(),
+      payload: { type: "world.tick", botId: "main" },
+    };
+    const jobNoNonce = await req("POST", "/api/v1/cron/jobs", { token, body: jobBody });
+    expect(jobNoNonce.status).toBe(409);
+    const jobNonce = await confirmation(token, "POST", "/api/v1/cron/jobs", jobBody);
+    const jobCreated = await req("POST", "/api/v1/cron/jobs", {
+      token, body: jobBody, confirmation: jobNonce,
+    });
+    expect(jobCreated.status).toBe(201);
+    expect(jobCreated.data.data.future_task_id).toBeTruthy();
+    const jobsAfter = await req("GET", "/api/v1/cron/jobs", { token });
+    expect(JSON.stringify(jobsAfter.data)).toContain("integration-tick");
+    const commands = await req("GET", "/api/v1/commands", { token });
+    expect(commands.status).toBe(200);
+    expect(commands.data.status).toBe("ok");
+  });
+
   it("unregistered v1 paths return a 404 error envelope", async () => {
     const { token } = await setupAndLogin();
     const missing = await req("GET", "/api/v1/definitely-not-a-route", { token });

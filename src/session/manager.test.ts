@@ -273,6 +273,25 @@ describe('SessionManager persistence', () => {
     expect(fresh.messages).toEqual([]);
   });
 
+  it('invalidate() drops cache and queued writes cannot resurrect an external delete', async () => {
+    const storage = fakeStorage();
+    const mgr = new SessionManager({ botId: 'bot1', config: config({ persist: true }), logger, storage });
+    const session = await mgr.get(input);
+    await mgr.append(input, user('stale'));
+    // Admin conversations domain deletes the stored record, then invalidates.
+    storage.data.delete(session.key);
+    expect(mgr.invalidate(session.key)).toBe(true);
+    await mgr.flush();
+    expect(storage.data.size).toBe(0);
+    expect(mgr.size()).toBe(0);
+    const fresh = await mgr.get(input);
+    expect(fresh.messages).toEqual([]);
+    // Writes after invalidation persist normally (new generation).
+    await mgr.append(input, user('fresh'));
+    await mgr.flush();
+    expect(storage.data.size).toBe(1);
+  });
+
   it('a throwing storage never breaks append, get or clear', async () => {
     const mgr = new SessionManager({
       botId: 'bot1',

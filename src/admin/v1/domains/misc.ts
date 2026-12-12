@@ -38,7 +38,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 
-import { defineRoute, type V1Context, type V1Route } from '../registry.js';
+import { defineRoute, type V1Context, type V1Method, type V1Route } from '../registry.js';
+import type { AdminPermission } from '../../rbac.js';
 import { ADMIN_COMMAND_ALIASES } from '../../../pipeline/command-tokens.js';
 import { listOperatorToolDescriptors } from '../../../operator/tools.js';
 import type { FutureTask, FutureTaskStore } from '../../../tasks/future-task.js';
@@ -1991,14 +1992,14 @@ async function pluginPageBridgeSdk(ctx: V1Context): Promise<Result> {
 /* ----------------------------------------------------------------- routes */
 
 type RouteMeta = {
-  permission: string;
+  permission: AdminPermission;
   risk: 'read' | 'reversible' | 'impact' | 'dangerous';
   confirmation: boolean;
   status: 'real' | 'degraded';
   transport?: 'json' | 'binary' | 'multipart';
 };
 function route(
-  method: string, pathName: string, action: string, meta: RouteMeta,
+  method: V1Method, pathName: string, action: string, meta: RouteMeta,
   handler: (ctx: V1Context) => Promise<Result> | Result,
 ): V1Route {
   return defineRoute({
@@ -2012,11 +2013,11 @@ function route(
     handler: guard(handler),
   });
 }
-const read = (permission: string, status: 'real' | 'degraded' = 'real'): RouteMeta =>
+const read = (permission: AdminPermission, status: 'real' | 'degraded' = 'real'): RouteMeta =>
   ({ permission, risk: 'read', confirmation: false, status });
-const write = (permission: string, status: 'real' | 'degraded' = 'real'): RouteMeta =>
+const write = (permission: AdminPermission, status: 'real' | 'degraded' = 'real'): RouteMeta =>
   ({ permission, risk: 'impact', confirmation: true, status });
-const danger = (permission: string, status: 'real' | 'degraded' = 'real'): RouteMeta =>
+const danger = (permission: AdminPermission, status: 'real' | 'degraded' = 'real'): RouteMeta =>
   ({ permission, risk: 'dangerous', confirmation: true, status });
 
 export const routes: V1Route[] = [
