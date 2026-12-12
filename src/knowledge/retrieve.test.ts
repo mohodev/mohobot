@@ -243,6 +243,52 @@ describe('retrieveKnowledgeContext rerank', () => {
     expect(block).not.toContain('七月十二日');
   });
 
+  it('vector search surfaces a chunk keywords miss and labels its cosine', async () => {
+    const store = await seededStore();
+    await store.bind({ baseId: 'kb-a', targetType: 'bot', targetId: 'bot-a' });
+    const chunks = await store.listChunks('kb-a', { limit: 10 });
+    const chunk = chunks.items[0]!;
+    const block = await retrieveKnowledgeContext(store, {
+      ...defaults,
+      query: '完全无关的查询词组',
+      vectorSearch: {
+        search: async (baseId) =>
+          baseId === 'kb-a'
+            ? [{
+                documentId: chunk.documentId,
+                chunkId: chunk.chunkId,
+                index: chunk.index,
+                text: chunk.text,
+                score: 0,
+                vectorScore: 0.912,
+              }]
+            : [],
+      },
+    });
+    expect(block).toContain('七月十二日');
+    expect(block).toContain('vector 0.912');
+    expect(block).not.toContain('秘密档案');
+  });
+
+  it('embedding failure keeps keyword order and reports the error', async () => {
+    const store = await seededStore();
+    await store.bind({ baseId: 'kb-a', targetType: 'bot', targetId: 'bot-a' });
+    const errors: unknown[] = [];
+    const block = await retrieveKnowledgeContext(store, {
+      ...defaults,
+      query: '洛天依的生日是哪天',
+      vectorSearch: {
+        search: async () => {
+          throw new Error('no enabled embedding provider is configured');
+        },
+      },
+      onEmbeddingError: (error) => errors.push(error),
+    });
+    expect(errors).toHaveLength(1);
+    expect(block).toContain('七月十二日');
+    expect(block).not.toContain('vector ');
+  });
+
   it('rerank failure keeps keyword order and reports the error', async () => {
     const store = await twoDocStore();
     const errors: unknown[] = [];

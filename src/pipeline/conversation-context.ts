@@ -11,7 +11,7 @@ import type { EmotionBridge, PersonaAbBridge, SongBridge } from './bridges.js';
 import type { WorldStore } from '../admin/world.js';
 import { markUntrusted, formatUntrustedData } from '../security/untrusted-data.js';
 import { buildContextAnchor, buildHistorySummaryBlock } from './context-prompts.js';
-import { retrieveKnowledgeContext, type KnowledgeReranker, type KnowledgeSearchStore } from '../knowledge/retrieve.js';
+import { retrieveKnowledgeContext, type KnowledgeReranker, type KnowledgeSearchStore, type KnowledgeVectorSearch } from '../knowledge/retrieve.js';
 import type { SkillsStore } from '../skills/store.js';
 
 export interface ConversationContextDeps {
@@ -31,6 +31,8 @@ export interface ConversationContextDeps {
   knowledge?: KnowledgeSearchStore;
   /** Optional configured rerank provider for knowledge retrieval. */
   knowledgeReranker?: KnowledgeReranker;
+  /** Optional configured embedding vector search for knowledge retrieval. */
+  knowledgeVectorSearch?: KnowledgeVectorSearch;
   /**
    * Installed skill packs. Only consulted when `config.skills.enabled`
    * (default off); the enabled skills' SKILL.md summaries are injected as
@@ -186,6 +188,12 @@ export async function buildConversationContext(
         maxChars: cfg.knowledge.maxChars,
         timeoutMs: cfg.knowledge.timeoutMs,
         reranker: deps.knowledgeReranker,
+        vectorSearch: deps.knowledgeVectorSearch,
+        onEmbeddingError: (error) =>
+          log.warn(
+            { err: error instanceof Error ? error.message : String(error) },
+            'knowledge embedding search unavailable; keeping keyword order',
+          ),
         onRerankError: (error) =>
           log.warn(
             { err: error instanceof Error ? error.message : String(error) },

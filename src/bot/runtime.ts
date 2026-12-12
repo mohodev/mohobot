@@ -58,6 +58,13 @@ import { rebaseDataPath } from '../core/data-dir.js';
 import { KnowledgeBaseStore } from '../knowledge/store.js';
 import { loadConfiguredProviders, resolveCapabilityEndpoint } from '../ai/configured-providers.js';
 import { OpenAIRerankProvider } from '../ai/rerank.js';
+import {
+  resolveEmbeddingProvider,
+  searchKnowledgeHybrid,
+  type ResolvedEmbeddingProvider,
+} from '../knowledge/embedding.js';
+import { KnowledgeVectorStore } from '../knowledge/vector-store.js';
+import type { KnowledgeVectorSearch } from '../knowledge/retrieve.js';
 import { SkillsStore } from '../skills/store.js';
 import { LaneProvider } from '../ai/lane-provider.js';
 
@@ -515,6 +522,78 @@ export class BotRuntime implements Managed {
         },
       };
     }
+    // Optional embedding vector search from <DATA_DIR>/config.json
+    // (providers domain): the base's embedding_provider_id, else the
+    // capability default, else the first enabled embedding entry.
+    // Resolved lazily with the same short cache as rerank so provider
+    // changes hot-apply; absent/unresolvable or no stored vectors throws
+    // into retrieve(), which keeps keyword order and logs - never
+    // silently pretended. Chat turns never index (backfill is an admin
+    // upload/retrieve action); they only compare persisted vectors.
+    let knowledgeVectorSearch: KnowledgeVectorSearch | undefined;
+    if (knowledge) {
+      const knowledgeStore = knowledge;
+      let vectors: KnowledgeVectorStore | undefined;
+      const cacheByBase = new Map<
+        string,
+        { at: number; resolved?: ResolvedEmbeddingProvider; error?: string }
+      >();
+      knowledgeVectorSearch = {
+        search: async (baseId, query, limit) => {
+          const base = await knowledgeStore.get(baseId);
+          const cacheKey = base?.embeddingProviderId ?? '';
+          let cache = cacheByBase.get(cacheKey);
+          if (!cache || Date.now() - cache.at > 30_000) {
+            try {
+              cache = {
+                at: Date.now(),
+                resolved: await resolveEmbeddingProvider({
+                  rootDir: this.#deps.rootDir,
+                  dataDir: this.#deps.dataDir,
+                  providerId: base?.embeddingProviderId,
+                  logger: this.#logger,
+                }),
+              };
+            } catch (error) {
+              cache = {
+                at: Date.now(),
+                error: error instanceof Error ? error.message : String(error),
+              };
+            }
+            cacheByBase.set(cacheKey, cache);
+          }
+          if (!cache.resolved) {
+            throw new Error(cache.error ?? 'no embedding provider configured');
+          }
+          vectors ??= KnowledgeVectorStore.forDataDir({
+            rootDir: this.#deps.rootDir,
+            dataDir: this.#deps.dataDir,
+          });
+          const result = await searchKnowledgeHybrid({
+            store: knowledgeStore,
+            vectors,
+            resolved: cache.resolved,
+            baseId,
+            query,
+            limit,
+            backfill: false,
+          });
+          if (result.mode !== 'hybrid') {
+            throw new Error(result.degradedReason ?? 'embedding search unavailable');
+          }
+          return result.hits
+            .filter((hit) => hit.vectorScore !== null)
+            .map((hit) => ({
+              documentId: hit.documentId,
+              chunkId: hit.chunkId,
+              index: hit.index,
+              text: hit.text,
+              score: hit.score,
+              vectorScore: hit.vectorScore ?? undefined,
+            }));
+        },
+      };
+    }
     // Skill packs share the admin plane's <DATA_DIR>/skills directory, so
     // packs installed/enabled in the dashboard are the ones summarized here.
     // Constructed only when opted in (config.skills.enabled, default off);
@@ -532,6 +611,7 @@ export class BotRuntime implements Managed {
       jargonMemory,
       knowledge,
       knowledgeReranker,
+      knowledgeVectorSearch,
       skills,
       plugins: this.#plugins,
       events: this.#deps.events,

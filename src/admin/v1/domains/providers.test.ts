@@ -123,6 +123,7 @@ describe('providers domain routes registration', () => {
       'PUT /api/v1/providers/default',
       'POST /api/v1/providers/test',
       'POST /api/v1/providers/embedding-dimension',
+      'GET /api/v1/providers/embedding-dimension',
       'GET /api/v1/providers/{provider_id}',
       'PUT /api/v1/providers/{provider_id}',
       'DELETE /api/v1/providers/{provider_id}',
@@ -147,10 +148,14 @@ describe('providers domain routes registration', () => {
       expect(keys).toContain(expected);
     }
     for (const route of routes) {
-      if (route.method === 'GET') {
+      if (route.path.endsWith('/test') || route.path.endsWith('/embedding-dimension')) {
+        // Probe actions (incl. the GET dimension probe) never confirm.
+        expect(route.permission).toBe('providers.probe');
+        expect(route.confirmation).toBe(false);
+      } else if (route.method === 'GET') {
         expect(route.permission).toBe('providers.read');
         expect(route.confirmation).toBe(false);
-      } else if (route.path.endsWith('/test') || route.path.endsWith('/embedding-dimension')) {
+      } else if (false) {
         expect(route.permission).toBe('providers.probe');
       } else {
         expect(route.permission).toBe('providers.write');
@@ -445,6 +450,18 @@ describe('providers domain probe / models / embedding', () => {
         body: { provider_id: 'openai/text-embedding-3-small' },
       }),
     ).rejects.toMatchObject({ status: 422, message: expect.stringContaining('degraded') });
+
+    // GET variant is a real probe too (was a legacy degraded stub
+    // returning embedding_dimensions: 0 without calling anything).
+    const getOk = fakeFetch(() => ({ status: 200, json: { data: [{ embedding: [0.1, 0.2, 0.3] }] } }));
+    const getData = await call(makeDeps(rootDir, { fetchImpl: getOk.fetchImpl }), 'GET', '/api/v1/providers/embedding-dimension', {
+      query: { provider_id: 'openai/text-embedding-3-small' },
+    });
+    expect(getData).toMatchObject({ embedding_dimensions: 3, provider_id: 'openai/text-embedding-3-small' });
+    expect(getOk.calls[0]?.url).toBe('https://api.openai.com/v1/embeddings');
+    await expect(
+      call(makeDeps(rootDir), 'GET', '/api/v1/providers/embedding-dimension'),
+    ).rejects.toMatchObject({ status: 400, message: expect.stringContaining('provider_id required') });
   });
 });
 
@@ -578,6 +595,7 @@ describe('providers domain hot-apply selection', () => {
       { id: 'tts/voice', enable: true, provider_source_id: 'openai', model: 'tts-1', provider_type: 'text_to_speech' },
       { id: 'decide/one', enable: true, provider_source_id: 'openai', model: 'decide-1', provider_type: 'decision' },
       { id: 'rerank/bge', enable: true, provider_source_id: 'deepseek', model: 'bge', provider_type: 'rerank' },
+      { id: 'openai/text-embedding-3-small', enable: true, provider_source_id: 'openai', model: 'text-embedding-3-small', provider_type: 'embedding', type: 'openai_embedding' },
     );
     const rootDir = await makeRoot(seed);
     const { fetchImpl } = fakeFetch(() => ({ status: 200, json: { data: [] } }));
@@ -587,6 +605,8 @@ describe('providers domain hot-apply selection', () => {
     expect(byId.get('whisper/whisper-1')).toMatchObject({ runtime_support: 'runtime' });
     expect(String(byId.get('whisper/whisper-1')?.['runtime_support_detail'])).toContain('transcriptions');
     expect(byId.get('rerank/bge')).toMatchObject({ runtime_support: 'runtime' });
+    expect(byId.get('openai/text-embedding-3-small')).toMatchObject({ runtime_support: 'runtime' });
+    expect(String(byId.get('openai/text-embedding-3-small')?.['runtime_support_detail'])).toContain('knowledge');
     expect(byId.get('tts/voice')).toMatchObject({ runtime_support: 'stored-only' });
     expect(String(byId.get('tts/voice')?.['runtime_support_detail'])).toContain('Stored-only');
     expect(byId.get('decide/one')).toMatchObject({ runtime_support: 'stored-only' });

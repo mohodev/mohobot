@@ -3,10 +3,12 @@
  *
  * The original 46 pre-framework routes were replaced one-for-one by the
  * auth/bots/stats/logs/personas/providers domains during integration;
- * only these two non-SDK aliases remain, delegating to astrbot-v1.ts
- * with their degraded/unsupported status (and ratchet entries) intact.
- * Actions carry a method suffix because the providers domain owns the
- * unsuffixed actions for its POST/PATCH variants.
+ * only this one non-SDK alias remains, delegating to astrbot-v1.ts
+ * with its unsupported status (and ratchet entry) intact.
+ * (GET /api/v1/providers/embedding-dimension moved to the providers
+ * domain as a real probe when embedding gained a runtime consumer.)
+ * The action carries a method suffix because the providers domain owns
+ * the unsuffixed action for its PATCH variant.
  */
 import { HttpError } from '../../api-errors.js';
 import { handleV1 } from '../../astrbot-v1.js';
@@ -41,6 +43,5 @@ async function legacy(ctx: V1Context): Promise<unknown> {
 }
 
 export const routes: V1Route[] = [
-  defineRoute({ method: 'GET', path: '/api/v1/providers/embedding-dimension', action: 'v1.providers.embedding-dimension.get', permission: 'providers.read', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json', handler: legacy }),
   defineRoute({ method: 'POST', path: '/api/v1/providers/enabled', action: 'v1.providers.set-enabled.post', permission: 'providers.write', risk: 'impact', confirmation: true, auth: 'session', status: 'unsupported', transport: 'json', handler: legacy }),
 ];

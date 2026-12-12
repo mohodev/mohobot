@@ -27,7 +27,12 @@
  * 业务全部复用 src/knowledge/store.ts 的 KnowledgeBaseStore，不复制逻辑。
  * update / chunk 枚举/删除由 store 本体实现；kb 的 emoji /
  * embedding_provider_id / rerank_provider_id / top_k_* 元数据随 base
- * 记录持久化（检索仍是词频口径，provider 只是设置存储）。chunk_size /
+ * 记录持久化。embedding_provider_id 是真消费：上传/导入后与 admin
+ * retrieve 时按该 provider（缺省走 capability 默认/首个启用 embedding
+ * 条目）索引 chunk 向量到 <dataDir>/knowledge/vectors.db，retrieve/
+ * search 做关键词+余弦 RRF 混合检索；无 provider/调用失败时响应
+ * retrieval.mode='keyword' + degraded_reason 明示，绝不假装用了向量。
+ * chunk_size /
  * chunk_overlap 是 store 的真实分块常量 1200/160，改成别的值明确 409，
  * 不假装生效。
  *
@@ -84,6 +89,15 @@ import {
   type ImportUrlDeps,
 } from '../../../knowledge/import.js';
 import type { Storage } from '../../../storage/types.js';
+import {
+  indexKnowledgeBase,
+  resolveEmbeddingProvider,
+  searchKnowledgeHybrid,
+  type HybridSearchResult,
+  type ResolvedEmbeddingProvider,
+} from '../../../knowledge/embedding.js';
+import { KnowledgeVectorStore } from '../../../knowledge/vector-store.js';
+import { createNullLogger, type Logger } from '../../../core/logger.js';
 
 /** 兼容旧接线代码的类型别名；这些能力现由 KnowledgeBaseStore 本体实现。 */
 export type KnowledgeStoreExt = Partial<
@@ -103,11 +117,22 @@ export interface KnowledgeDeps {
   knowledge?: KnowledgeStore;
   storage?: Storage;
   dataDir?: string;
+  /** APP_ROOT for config.json provider resolution (v1 deps inject it). */
+  rootDir?: string;
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+  logger?: Logger;
   knowledgeImport?: KnowledgeImportDeps;
+  /** Test seam: pre-resolved embedding provider / vector store. */
+  knowledgeEmbedding?: {
+    resolved?: ResolvedEmbeddingProvider;
+    vectors?: KnowledgeVectorStore;
+  };
   opts?: {
     knowledge?: KnowledgeStore;
     storage?: Storage;
     dataDir?: string;
+    rootDir?: string;
     knowledgeImport?: KnowledgeImportDeps;
   };
 }
@@ -343,6 +368,147 @@ function urlDepsOf(ctx: V1Context): ImportUrlDeps | undefined {
   return deps.knowledgeImport?.urlDeps ?? deps.opts?.knowledgeImport?.urlDeps;
 }
 
+// ---- embedding consumption (index on write, hybrid on retrieve) ----
+const vectorStoreCache = new Map<string, KnowledgeVectorStore>();
+
+function vectorsOf(ctx: V1Context): KnowledgeVectorStore | undefined {
+  const deps = depsOf(ctx);
+  if (deps.knowledgeEmbedding?.vectors) return deps.knowledgeEmbedding.vectors;
+  const dataDir = deps.dataDir ?? deps.opts?.dataDir;
+  const rootDir = deps.rootDir ?? deps.opts?.rootDir;
+  if (!dataDir && !rootDir) return undefined;
+  const key = dataDir ?? rootDir!;
+  let vectors = vectorStoreCache.get(key);
+  if (!vectors) {
+    vectors = KnowledgeVectorStore.forDataDir({ rootDir, dataDir });
+    vectorStoreCache.set(key, vectors);
+  }
+  return vectors;
+}
+
+type EmbeddingContext =
+  | { resolved: ResolvedEmbeddingProvider; vectors: KnowledgeVectorStore }
+  | { error: string };
+
+async function embeddingContext(ctx: V1Context, base: KnowledgeBase): Promise<EmbeddingContext> {
+  const deps = depsOf(ctx);
+  const vectors = vectorsOf(ctx);
+  if (!vectors) {
+    return { error: 'embedding vector store is not wired (deps.rootDir/dataDir required); keyword retrieval only' };
+  }
+  if (deps.knowledgeEmbedding?.resolved) {
+    return { resolved: deps.knowledgeEmbedding.resolved, vectors };
+  }
+  const rootDir = deps.rootDir ?? deps.opts?.rootDir;
+  if (!rootDir) {
+    return { error: 'embedding provider resolution is not wired (deps.rootDir required); keyword retrieval only' };
+  }
+  try {
+    const resolved = await resolveEmbeddingProvider({
+      rootDir,
+      dataDir: deps.dataDir ?? deps.opts?.dataDir,
+      env: deps.env,
+      providerId: base.embeddingProviderId,
+      fetchImpl: deps.fetchImpl,
+      logger: deps.logger ?? createNullLogger(),
+    });
+    return { resolved, vectors };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Index a base after a successful write. Failure never fails the write
+ * (documents are already persisted) but is reported explicitly instead
+ * of pretending vectors exist.
+ */
+async function indexAfterWrite(
+  ctx: V1Context,
+  store: KnowledgeStore,
+  base: KnowledgeBase,
+): Promise<Rec> {
+  const embedding = await embeddingContext(ctx, base);
+  if ('error' in embedding) {
+    return { mode: 'keyword-only', degraded_reason: embedding.error };
+  }
+  try {
+    const report = await indexKnowledgeBase({
+      store,
+      vectors: embedding.vectors,
+      resolved: embedding.resolved,
+      baseId: base.id,
+    });
+    return {
+      mode: 'indexed',
+      provider_id: report.providerId,
+      model: report.model,
+      dimension: report.dimension,
+      total_chunks: report.totalChunks,
+      indexed_chunks: report.indexed,
+      skipped_chunks: report.skipped,
+      pruned_vectors: report.pruned,
+      truncated: report.truncated,
+    };
+  } catch (error) {
+    return {
+      mode: 'keyword-only',
+      degraded_reason: `embedding indexing failed, documents saved without vectors: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+function retrievalData(result: HybridSearchResult): Rec {
+  return {
+    mode: result.mode,
+    ...(result.degradedReason ? { degraded_reason: result.degradedReason } : {}),
+    provider_id: result.providerId ?? null,
+    model: result.model ?? null,
+    dimension: result.dimension ?? null,
+    vectors_scanned: result.vectorsScanned ?? null,
+    ...(result.indexReport
+      ? {
+          indexed_chunks: result.indexReport.indexed,
+          total_chunks: result.indexReport.totalChunks,
+          truncated: result.indexReport.truncated,
+        }
+      : {}),
+  };
+}
+
+async function hybridSearch(
+  ctx: V1Context,
+  store: KnowledgeStore,
+  base: KnowledgeBase,
+  query: string,
+  limit: number,
+): Promise<HybridSearchResult> {
+  const embedding = await embeddingContext(ctx, base);
+  if ('error' in embedding) {
+    // No vector store wired: still answer keyword-only, explicitly.
+    const page = await store.search({ baseId: base.id, query, offset: 0, limit });
+    return {
+      hits: page.items.map((hit, rank) => ({
+        ...hit,
+        vectorScore: null,
+        fusedScore: 1 / (60 + rank + 1),
+      })),
+      total: page.total,
+      mode: 'keyword',
+      degradedReason: embedding.error,
+    };
+  }
+  return searchKnowledgeHybrid({
+    store,
+    vectors: embedding.vectors,
+    resolved: embedding.resolved,
+    baseId: base.id,
+    query,
+    limit,
+    backfill: true,
+  });
+}
+
 /** Only the built-in text parser exists; anything else is an explicit 400. */
 function parserError(body: Rec): Result | undefined {
   const parser = str(body['parser']);
@@ -510,7 +676,8 @@ export const routes: V1Route[] = [
     handler: guard(async (ctx, store) => {
       const kbId = str(paramsOf(ctx)['kb_id']);
       if (!(await store.delete(kbId))) return err(404, 'knowledge base not found');
-      return ok({ kb_id: kbId, deleted: true });
+      const vectorsDeleted = vectorsOf(ctx)?.deleteBase(kbId) ?? null;
+      return ok({ kb_id: kbId, deleted: true, vectors_deleted: vectorsDeleted });
     }),
   }),
   defineRoute({
@@ -608,6 +775,9 @@ export const routes: V1Route[] = [
         await ingest(name, text, str(fields['id']) || str(body['id']) || undefined);
       }
 
+      const embedding = documents.length > 0
+        ? await indexAfterWrite(ctx, store, base)
+        : { mode: 'keyword-only', degraded_reason: 'no documents were ingested' };
       const task = recordTask(kbId, {
         success_count: documents.length,
         failed_count: failures.length,
@@ -623,6 +793,7 @@ export const routes: V1Route[] = [
         documents,
         document: documents[0] ?? null,
         failures,
+        embedding,
       });
     }),
   }),
@@ -679,6 +850,9 @@ export const routes: V1Route[] = [
           });
         }
       }
+      const embedding = documents.length > 0
+        ? await indexAfterWrite(ctx, store, base)
+        : { mode: 'keyword-only', degraded_reason: 'no documents were ingested' };
       const task = recordTask(kbId, {
         success_count: documents.length,
         failed_count: failures.length,
@@ -694,6 +868,7 @@ export const routes: V1Route[] = [
         documents,
         document: documents[0] ?? null,
         failures,
+        embedding,
       });
     }),
   }),
@@ -720,6 +895,7 @@ export const routes: V1Route[] = [
       }
       const doc = await store.upsertDocument({ baseId: kbId, name: file.name, text: file.text });
       const documents = [docData(doc, file.text)];
+      const embedding = await indexAfterWrite(ctx, store, base);
       const task = recordTask(kbId, {
         success_count: 1,
         failed_count: 0,
@@ -735,6 +911,7 @@ export const routes: V1Route[] = [
         documents,
         document: documents[0],
         failures: [],
+        embedding,
       });
     }),
   }),
@@ -760,7 +937,8 @@ export const routes: V1Route[] = [
       const kbId = str(params['kb_id']);
       const documentId = str(params['document_id']);
       if (!(await store.deleteDocument(kbId, documentId))) return err(404, 'document not found');
-      return ok({ kb_id: kbId, doc_id: documentId, deleted: true });
+      const vectorsDeleted = vectorsOf(ctx)?.deleteDocument(kbId, documentId) ?? null;
+      return ok({ kb_id: kbId, doc_id: documentId, deleted: true, vectors_deleted: vectorsDeleted });
     }),
   }),
   defineRoute({
@@ -806,7 +984,8 @@ export const routes: V1Route[] = [
       if (!(await store.deleteChunk(kbId, documentId, chunkId))) {
         return err(404, 'chunk not found');
       }
-      return ok({ kb_id: kbId, doc_id: documentId, chunk_id: chunkId, deleted: true });
+      const vectorsDeleted = vectorsOf(ctx)?.deleteChunk(kbId, chunkId) ?? null;
+      return ok({ kb_id: kbId, doc_id: documentId, chunk_id: chunkId, deleted: true, vectors_deleted: vectorsDeleted });
     }),
   }),
   defineRoute({
@@ -823,11 +1002,17 @@ export const routes: V1Route[] = [
       if (!query) return err(400, 'query is required');
       const topK = Math.min(200, Math.max(1, Math.floor(num(body['top_k']) ?? base.topMFinal ?? 5)));
       const threshold = num(body['score_threshold']);
-      const result = await store.search({ baseId: kbId, query, offset: 0, limit: topK });
+      const result = await hybridSearch(ctx, store, base, query, topK);
       const names = new Map<string, string>();
       const results: Rec[] = [];
-      for (const hit of result.items) {
-        if (threshold !== undefined && hit.score < threshold) continue;
+      for (const hit of result.hits) {
+        // score_threshold keeps its keyword-score meaning; a vector hit
+        // passes when its cosine reaches the threshold instead.
+        if (
+          threshold !== undefined &&
+          hit.score < threshold &&
+          (hit.vectorScore === null || hit.vectorScore < threshold)
+        ) continue;
         if (!names.has(hit.documentId)) {
           const doc = await store.getDocument(kbId, hit.documentId);
           names.set(hit.documentId, doc?.name ?? '');
@@ -840,9 +1025,11 @@ export const routes: V1Route[] = [
           content: hit.text,
           char_count: hit.text.length,
           score: hit.score,
+          vector_score: hit.vectorScore,
+          fused_score: hit.fusedScore,
         });
       }
-      return ok({ results, total: result.total, kb_id: kbId });
+      return ok({ results, total: result.total, kb_id: kbId, retrieval: retrievalData(result) });
     }),
   }),
   defineRoute({
@@ -856,21 +1043,25 @@ export const routes: V1Route[] = [
       if (isResult(base)) return base;
       const query = queryOf(ctx);
       const { offset, limit, page } = paging(query, 50);
-      const result = await store.search({
-        baseId: kbId,
-        query: str(query['q']) || str(query['query']),
-        offset,
-        limit,
-      });
-      const items = result.items.map((hit) => ({
+      const result = await hybridSearch(
+        ctx,
+        store,
+        base,
+        str(query['q']) || str(query['query']),
+        Math.min(200, offset + limit),
+      );
+      const items = result.hits.slice(offset, offset + limit).map((hit) => ({
         chunk_id: hit.chunkId,
         doc_id: hit.documentId,
         chunk_index: hit.index,
         content: hit.text,
         char_count: hit.text.length,
         score: hit.score,
+        vector_score: hit.vectorScore,
+        fused_score: hit.fusedScore,
       }));
-      return ok({ ...pageData(result, items, page), results: items });
+      const pageResult = { items, offset, limit, total: result.total };
+      return ok({ ...pageData(pageResult, items, page), results: items, retrieval: retrievalData(result) });
     }),
   }),
   defineRoute({

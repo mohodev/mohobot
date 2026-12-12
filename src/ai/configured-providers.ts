@@ -9,8 +9,9 @@
  *  - webchat per-request selection (`selected_provider`/`selected_model`):
  *    only entries already configured here may be selected — the request can
  *    never introduce a new endpoint or credential;
- *  - capability consumers (STT transcriptions, knowledge rerank): pick the
- *    enabled entry of that provider_type.
+ *  - capability consumers (STT transcriptions, knowledge rerank,
+ *    knowledge embedding indexing/retrieval): pick the enabled entry of
+ *    that provider_type.
  *
  * Secret rules mirror the loader: keys are `${ENV_NAME}` / `env:ENV_NAME`
  * placeholders resolved against the same env layers the loader reads
@@ -72,9 +73,9 @@ export const PROVIDER_RUNTIME_SUPPORT: Record<string, ProviderRuntimeSupport> = 
       'Projected into every bot when selected as provider_settings.default_provider_id (hot-reload/publication restart), and selectable per webchat run via selected_provider/selected_model.',
   },
   embedding: {
-    support: 'stored-only',
+    support: 'runtime',
     detail:
-      'Stored-only: the embedding-dimension probe calls the endpoint, but no runtime consumer (semantic memory / knowledge indexing) is wired to configured embedding providers yet.',
+      'Consumed by knowledge bases: document upload/import and admin retrieve index chunk vectors via {api_base}/embeddings into <DATA_DIR>/knowledge/vectors.db (fingerprint = provider+model+dimension), and retrieval (admin retrieve/search and, when knowledge.enabled, chat context) fuses cosine similarity with keyword hits; no provider or a failed call degrades explicitly to keyword order. The embedding-dimension probe also calls the endpoint.',
   },
   speech_to_text: {
     support: 'runtime',
@@ -483,7 +484,7 @@ export function resolveChatSelection(
 }
 
 /**
- * Resolve the endpoint for a capability consumer (speech_to_text, rerank).
+ * Resolve the endpoint for a capability consumer (speech_to_text, rerank, embedding).
  * Explicit providerId wins; then `provider_settings.default_<capability>_provider_id`;
  * then the first enabled entry of that type. Throws with the blocker when
  * nothing usable is configured.
