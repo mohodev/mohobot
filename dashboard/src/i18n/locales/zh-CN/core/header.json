@@ -132,7 +132,8 @@
       "cancel": "取消"
     },
     "messages": {
-      "updateFailed": "修改失败，请重试"
+      "updateFailed": "修改失败，请重试",
+      "reloginRequired": "修改成功，所有登录会话已被撤销，即将跳转重新登录…"
     }
   }
 }

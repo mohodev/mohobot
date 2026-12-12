@@ -58,6 +58,7 @@ import {
   type UpdateRequest,
 } from './generated/openapi-v1';
 import { apiV1Client, fetchWithAuth, httpClient } from './http';
+import { degradedTotpMessage } from '../utils/authFlow.mjs';
 
 openApiV1Client.setConfig({
   axios: httpClient,
@@ -642,8 +643,22 @@ export const providerApi = {
 
 // v1 auth 已做真（src/admin/v1/domains/auth.ts）：login 发 token、
 // logout 撤销 session、setup-status/setup 查真实初始化状态、
-// account 改密。以下方法不再 fallback 旧 /api 路径；TOTP 是阉割
-// 功能，保留原 fallback 形状等 degraded 注册表收口。
+// account 改密。以下方法不再 fallback 旧 /api 路径。TOTP 是阉割
+// 功能：后端返回 degraded 501，这里翻译成明确的不支持提示，
+// 不再 fallback 到不存在的旧 TOTP 路径假装可用。
+function rejectDegradedTotp<T>(response: Promise<T>): Promise<T> {
+  return response.then(
+    (res) => {
+      const message = degradedTotpMessage(res);
+      if (message) throw new Error(message);
+      return res;
+    },
+    (error) => {
+      const message = degradedTotpMessage(error);
+      throw message ? new Error(message) : error;
+    },
+  );
+}
 export const authApi = {
   login(payload: LoginRequest) {
     return typed<any>(openApiV1.login({ body: payload }));
@@ -658,14 +673,12 @@ export const authApi = {
     return typed<OpenConfig>(openApiV1.setupAuth({ body: payload }));
   },
   setupTotp(payload?: TotpSetupRequest) {
-    return withLegacyFallback<any>(openApiV1.setupTotp({ body: payload }), () =>
-      httpClient.post<ApiEnvelope<any>>('/api/auth/totp/setup', payload),
+    return typed<any>(
+      rejectDegradedTotp(openApiV1.setupTotp({ body: payload })),
     );
   },
   recoverTotp() {
-    return withLegacyFallback<any>(openApiV1.recoverTotp(), () =>
-      httpClient.post<ApiEnvelope<any>>('/api/auth/totp/recovery'),
-    );
+    return typed<any>(rejectDegradedTotp(openApiV1.recoverTotp()));
   },
   updateAccount(payload: UpdateAccountRequest) {
     return typed<OpenConfig>(openApiV1.updateAuthAccount({ body: payload }));

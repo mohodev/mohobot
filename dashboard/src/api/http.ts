@@ -4,6 +4,8 @@ import axios, {
   type InternalAxiosRequestConfig,
 } from 'axios';
 
+import { AUTH_CHALLENGE_PATHS } from '../utils/authFlow.mjs';
+
 const AUTH_HEADER = 'Authorization';
 const LOCALE_HEADER = 'Accept-Language';
 export const CONFIRMATION_HEADER = 'x-admin-confirmation';
@@ -285,17 +287,9 @@ function normalizeAxiosError(error: AxiosError) {
   if (error.response?.status === 401) {
     const requestPath = error.config ? resolveRequestPath(error.config) : '';
 
-    const isAuthChallenge = [
-      // MohoBot pre-auth endpoints (legacy + v1).
-      '/api/auth/login',
-      '/api/auth/session',
-      '/api/auth/bootstrap/session',
-      '/api/setup/status',
-      '/api/setup/init',
-      '/api/v1/auth/login',
-      '/api/v1/auth/setup',
-      '/api/v1/auth/setup-status',
-    ].includes(requestPath);
+    // Pre-auth / credential endpoints (incl. logout, which may 401
+    // when the session was already revoked) handle their own errors.
+    const isAuthChallenge = AUTH_CHALLENGE_PATHS.includes(requestPath);
 
     if (requestPath.startsWith('/api/') && !isAuthChallenge) {
       // Clear the MohoBot session; also drop any stale AstrBot-era keys.

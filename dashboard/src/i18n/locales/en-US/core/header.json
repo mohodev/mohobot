@@ -132,7 +132,8 @@
       "cancel": "Cancel"
     },
     "messages": {
-      "updateFailed": "Update failed, please try again"
+      "updateFailed": "Update failed, please try again",
+      "reloginRequired": "Updated. All sessions have been revoked; redirecting to sign in again…"
     }
   }
 }
