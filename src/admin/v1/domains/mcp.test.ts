@@ -1,0 +1,370 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// registry.ts 由框架包提供，尚未落地；defineRoute 在测试里是恒等函数。
+vi.mock('../registry.js', () => ({ defineRoute: (route: unknown) => route }));
+
+import { routes } from './mcp.js';
+import { McpManager, type McpServerConfig } from '../../../mcp/manager.js';
+import type { McpTransport } from '../../../mcp/types.js';
+import type { ConfigKv } from './config-store.js';
+
+type Rec = Record<string, any>;
+
+class FakeKv implements ConfigKv {
+  readonly rows = new Map<string, unknown>();
+  async get<T>(key: string): Promise<T | undefined> {
+    const value = this.rows.get(key);
+    return value === undefined ? undefined : (structuredClone(value) as T);
+  }
+  async save<T>(key: string, value: T): Promise<void> {
+    this.rows.set(key, structuredClone(value));
+  }
+  async delete(key: string): Promise<void> {
+    this.rows.delete(key);
+  }
+  async query<T>(filter: { prefix?: string }): Promise<Array<{ key: string; value: T }>> {
+    return [...this.rows.entries()]
+      .filter(([key]) => !filter.prefix || key.startsWith(filter.prefix))
+      .map(([key, value]) => ({ key, value: structuredClone(value) as T }));
+  }
+}
+
+const silentLogger = {
+  child: () => silentLogger,
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+} as never;
+
+function fakeTransport(tools: string[] = ['echo', 'ping']): McpTransport & { close: ReturnType<typeof vi.fn> } {
+  return {
+    close: vi.fn(async () => undefined),
+    async send(method: string) {
+      if (method === 'initialize') {
+        return { protocolVersion: '2025-06-18', serverInfo: { name: 'fake', version: '1.0.0' } };
+      }
+      if (method === 'notifications/initialized') return undefined;
+      if (method === 'tools/list') return { tools: tools.map((name) => ({ name })) };
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+}
+
+let rootDir: string;
+
+function route(method: string, pathName: string): Rec {
+  const found = (routes as unknown as Rec[]).find((r) => r.method === method && r.path === pathName);
+  if (!found) throw new Error(`route not registered: ${method} ${pathName}`);
+  return found;
+}
+
+async function call(method: string, pathName: string, ctx: Rec): Promise<Rec> {
+  return route(method, pathName).handler({ params: {}, query: {}, body: {}, principal: { id: 'admin-1' }, ...ctx });
+}
+
+interface Fixture {
+  deps: Rec;
+  kv: FakeKv;
+}
+
+function fixture(overrides: Rec = {}): Fixture {
+  const kv = new FakeKv();
+  const deps: Rec = { opts: { rootDir, storage: kv }, ...overrides };
+  return { deps, kv };
+}
+
+async function seedGlobalConfig(yaml: string): Promise<void> {
+  const dir = path.join(rootDir, 'data', 'config');
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'global.yaml'), yaml);
+}
+
+beforeEach(async () => {
+  rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'moho-mcp-'));
+});
+
+afterEach(async () => {
+  await fs.rm(rootDir, { recursive: true, force: true });
+});
+
+describe('v1 mcp domain', () => {
+  it('registers the generated-client mcp surface', () => {
+    const keys = (routes as unknown as Rec[]).map((r) => `${r.method} ${r.path}`).sort();
+    expect(keys).toEqual([
+      'DELETE /api/v1/mcp/servers/by-name',
+      'DELETE /api/v1/mcp/servers/{server_name}',
+      'GET /api/v1/mcp/servers',
+      'PATCH /api/v1/mcp/servers/enabled',
+      'PATCH /api/v1/mcp/servers/{server_name}/enabled',
+      'POST /api/v1/mcp/providers/modelscope/sync',
+      'POST /api/v1/mcp/servers',
+      'POST /api/v1/mcp/servers/test',
+      'POST /api/v1/mcp/servers/{server_name}/test',
+      'PUT /api/v1/mcp/servers/by-name',
+      'PUT /api/v1/mcp/servers/{server_name}',
+    ]);
+  });
+
+  it('permissions and confirmation+risk follow the frozen contract', () => {
+    expect(route('GET', '/api/v1/mcp/servers')).toMatchObject({
+      permission: 'mcp.read', risk: 'read', confirmation: false, status: 'real',
+    });
+    // Create/update/test can spawn an arbitrary stdio command.
+    for (const [method, pathName] of [
+      ['POST', '/api/v1/mcp/servers'],
+      ['PUT', '/api/v1/mcp/servers/by-name'],
+      ['POST', '/api/v1/mcp/servers/test'],
+      ['DELETE', '/api/v1/mcp/servers/by-name'],
+    ] as const) {
+      expect(route(method, pathName), `${method} ${pathName}`).toMatchObject({
+        permission: 'mcp.write', risk: 'dangerous', confirmation: true,
+      });
+    }
+    expect(route('PATCH', '/api/v1/mcp/servers/enabled')).toMatchObject({
+      permission: 'mcp.write', risk: 'impact', confirmation: true,
+    });
+  });
+
+  it('default-off empty state: list is a bare empty array', async () => {
+    const { deps } = fixture();
+    const res = await call('GET', '/api/v1/mcp/servers', { deps });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: 'ok', data: [] });
+    // No deps at all (manager absent, storage absent) is still shape-correct.
+    const bare = await call('GET', '/api/v1/mcp/servers', { deps: {} });
+    expect(bare.body.data).toEqual([]);
+  });
+
+  it('list merges stored config with live manager status and tools', async () => {
+    await seedGlobalConfig([
+      'mcp:',
+      '  enabled: true',
+      '  servers:',
+      '    - id: demo',
+      '      transport: stdio',
+      '      command: node',
+      '      args: [server.js]',
+      '    - id: remote',
+      '      transport: http',
+      '      url: https://example.com/mcp',
+      '      enabled: false',
+      '',
+    ].join('\n'));
+    const manager = new McpManager({
+      servers: [
+        { id: 'demo', transport: 'stdio', command: 'node', args: ['server.js'] },
+        { id: 'live-only', transport: 'stdio', command: 'node' },
+      ],
+      logger: silentLogger,
+      transportFactory: () => fakeTransport(['echo']),
+    });
+    await manager.start();
+    const { deps } = fixture();
+    deps.opts.mcp = manager;
+    const res = await call('GET', '/api/v1/mcp/servers', { deps });
+    const list = res.body.data as Rec[];
+    const demo = list.find((s) => s.name === 'demo');
+    expect(demo).toMatchObject({
+      active: true, enabled: true, transport: 'stdio', command: 'node',
+      args: ['server.js'], connected: true, tools: ['echo'], errlogs: [],
+    });
+    const remote = list.find((s) => s.name === 'remote');
+    expect(remote).toMatchObject({
+      active: false, transport: 'streamable_http', url: 'https://example.com/mcp', connected: false,
+    });
+    const liveOnly = list.find((s) => s.name === 'live-only')!;
+    expect(liveOnly.connected).toBe(true);
+    expect(liveOnly.mohobot.live_only).toBe(true);
+    await manager.stop();
+  });
+
+  it('create persists through config domain (yaml write-back) and requires restart', async () => {
+    const { deps } = fixture();
+    const res = await call('POST', '/api/v1/mcp/servers', {
+      deps,
+      body: { name: 'demo', active: true, command: 'node', args: ['server.js'], env: { FOO: 'bar' } },
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({
+      name: 'demo', active: true, transport: 'stdio', command: 'node',
+      connected: false, persisted: true, restart_required: true,
+    });
+    const yaml = await fs.readFile(path.join(rootDir, 'data', 'config', 'global.local.yaml'), 'utf8');
+    expect(yaml).toContain('demo');
+    expect(yaml).toContain('enabled: true'); // mcp.enabled synced on
+
+    const list = await call('GET', '/api/v1/mcp/servers', { deps });
+    expect((list.body.data as Rec[]).map((s) => s.name)).toEqual(['demo']);
+
+    const duplicate = await call('POST', '/api/v1/mcp/servers', {
+      deps, body: { name: 'demo', command: 'node' },
+    });
+    expect(duplicate.status).toBe(409);
+  });
+
+  it('create maps streamable_http/sse to http and validates input', async () => {
+    const { deps } = fixture();
+    const res = await call('POST', '/api/v1/mcp/servers', {
+      deps,
+      body: { name: 'web', transport: 'streamable_http', url: 'https://example.com/mcp', headers: { 'x-key': 'v' }, timeout: 5 },
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ transport: 'streamable_http', url: 'https://example.com/mcp' });
+    expect(res.body.data.mohobot.transport).toBe('http');
+
+    for (const body of [
+      { command: 'node' }, // no name
+      { name: 'x' }, // no command/url
+      { name: 'x', transport: 'carrier-pigeon', command: 'node' },
+      { name: 'x', transport: 'stdio' }, // no command
+      { name: 'x', transport: 'sse', url: 'ftp://example.com' },
+      { name: 'x', command: 'node', args: 'server.js' },
+      { name: 'x', command: 'node', env: { FOO: 1 } },
+    ]) {
+      const invalid = await call('POST', '/api/v1/mcp/servers', { deps, body });
+      expect(invalid.status, JSON.stringify(body)).toBe(400);
+      expect(invalid.body.status).toBe('error');
+    }
+  });
+
+  it('update by-name with rename, update by path, unknown 404', async () => {
+    const { deps } = fixture();
+    await call('POST', '/api/v1/mcp/servers', { deps, body: { name: 'demo', command: 'node', args: ['a.js'] } });
+    // Dashboard edit form: { server_name, config: { name, active, ...config, oldName } }
+    const renamed = await call('PUT', '/api/v1/mcp/servers/by-name', {
+      deps,
+      body: { server_name: 'demo', config: { name: 'demo2', active: true, command: 'node', args: ['b.js'], oldName: 'demo' } },
+    });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.data).toMatchObject({ name: 'demo2', args: ['b.js'], restart_required: true });
+    let list = await call('GET', '/api/v1/mcp/servers', { deps });
+    expect((list.body.data as Rec[]).map((s) => s.name)).toEqual(['demo2']);
+
+    const byPath = await call('PUT', '/api/v1/mcp/servers/{server_name}', {
+      deps, params: { server_name: 'demo2' }, body: { name: 'demo2', active: false, command: 'python3', args: ['-m', 'srv'] },
+    });
+    expect(byPath.body.data).toMatchObject({ name: 'demo2', active: false, command: 'python3' });
+    list = await call('GET', '/api/v1/mcp/servers', { deps });
+    expect((list.body.data as Rec[])[0]).toMatchObject({ name: 'demo2', active: false });
+
+    expect((await call('PUT', '/api/v1/mcp/servers/by-name', {
+      deps, body: { server_name: 'nope', config: { name: 'nope', command: 'node' } },
+    })).status).toBe(404);
+  });
+
+  it('enabled toggle and delete persist; mcp.enabled follows last enabled server', async () => {
+    const { deps } = fixture();
+    await call('POST', '/api/v1/mcp/servers', { deps, body: { name: 'demo', command: 'node' } });
+    const disabled = await call('PATCH', '/api/v1/mcp/servers/enabled', {
+      deps, body: { server_name: 'demo', enabled: false },
+    });
+    expect(disabled.status).toBe(200);
+    expect(disabled.body.data).toMatchObject({ name: 'demo', active: false, restart_required: true });
+    let yaml = await fs.readFile(path.join(rootDir, 'data', 'config', 'global.local.yaml'), 'utf8');
+    expect(yaml).toContain('enabled: false');
+
+    expect((await call('PATCH', '/api/v1/mcp/servers/{server_name}/enabled', {
+      deps, params: { server_name: 'demo' }, body: { enabled: 'yes' },
+    })).status).toBe(400);
+    expect((await call('PATCH', '/api/v1/mcp/servers/enabled', {
+      deps, body: { server_name: 'nope', enabled: true },
+    })).status).toBe(404);
+
+    const deleted = await call('DELETE', '/api/v1/mcp/servers/by-name', { deps, query: { server_name: 'demo' } });
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.data).toMatchObject({ name: 'demo', deleted: true, restart_required: true });
+    const list = await call('GET', '/api/v1/mcp/servers', { deps });
+    expect(list.body.data).toEqual([]);
+    yaml = await fs.readFile(path.join(rootDir, 'data', 'config', 'global.local.yaml'), 'utf8');
+    expect(yaml).not.toContain('demo');
+    expect((await call('DELETE', '/api/v1/mcp/servers/{server_name}', { deps, params: { server_name: 'demo' } })).status).toBe(404);
+  });
+
+  it('writes without a config store are explicit 409, never fake success', async () => {
+    const deps: Rec = { opts: { rootDir } };
+    const created = await call('POST', '/api/v1/mcp/servers', { deps, body: { name: 'demo', command: 'node' } });
+    expect(created.status).toBe(409);
+    expect(created.body.status).toBe('error');
+  });
+
+  it('test probes a draft config for real and returns tool count as data', async () => {
+    const transport = fakeTransport(['echo', 'ping', 'pong']);
+    const factory = vi.fn((_config: McpServerConfig, _timeoutMs: number) => transport);
+    const { deps } = fixture({ mcpTransportFactory: factory });
+    const res = await call('POST', '/api/v1/mcp/servers/test', {
+      deps,
+      body: { server_name: 'draft', mcp_server_config: { command: 'node', args: ['server.js'], timeout: 5 } },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('ok');
+    expect(res.body.data).toBe(3); // dashboard renders `tools: ${data}`
+    expect(res.body.tools).toEqual(['echo', 'ping', 'pong']);
+    expect(res.body.server_info).toEqual({ name: 'fake', version: '1.0.0' });
+    expect(factory).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'draft', transport: 'stdio', command: 'node' }),
+      5000,
+    );
+    expect(transport.close).toHaveBeenCalled();
+  });
+
+  it('test by stored name; failure is explicit 502 with transport message', async () => {
+    const { deps } = fixture({
+      mcpTransportFactory: () => ({
+        async send() { throw new Error('spawn node ENOENT'); },
+      }),
+    });
+    await call('POST', '/api/v1/mcp/servers', { deps, body: { name: 'demo', command: 'node' } });
+    const res = await call('POST', '/api/v1/mcp/servers/{server_name}/test', { deps, params: { server_name: 'demo' } });
+    expect(res.status).toBe(502);
+    expect(res.body.status).toBe('error');
+    expect(res.body.message).toContain('ENOENT');
+    expect((await call('POST', '/api/v1/mcp/servers/test', { deps, body: { server_name: 'nope' } })).status).toBe(404);
+    expect((await call('POST', '/api/v1/mcp/servers/test', { deps, body: {} })).status).toBe(400);
+    const invalidDraft = await call('POST', '/api/v1/mcp/servers/test', {
+      deps, body: { server_name: 'draft', mcp_server_config: { transport: 'stdio' } },
+    });
+    expect(invalidDraft.status).toBe(400);
+  });
+
+  it('test with real stdio transport against a real MCP-speaking child process', async () => {
+    // Minimal newline JSON-RPC MCP server; proves the default (non-injected)
+    // probe path spawns, handshakes, lists tools and cleans up.
+    const serverScript = [
+      "const readline = require('node:readline');",
+      'const rl = readline.createInterface({ input: process.stdin });',
+      "rl.on('line', (line) => {",
+      '  const msg = JSON.parse(line);',
+      "  if (msg.method === 'initialize') {",
+      "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-06-18', serverInfo: { name: 'real-fake', version: '0.1.0' } } }) + '\\n');",
+      "  } else if (msg.method === 'tools/list') {",
+      "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'echo' }] } }) + '\\n');",
+      '  }',
+      '});',
+    ].join('\n');
+    const scriptPath = path.join(rootDir, 'fake-mcp-server.cjs');
+    await fs.writeFile(scriptPath, serverScript);
+    const { deps } = fixture();
+    const res = await call('POST', '/api/v1/mcp/servers/test', {
+      deps,
+      body: {
+        server_name: 'real',
+        mcp_server_config: { command: process.execPath, args: [scriptPath], timeout: 5 },
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toBe(1);
+    expect(res.body.tools).toEqual(['echo']);
+    expect(res.body.server_info).toEqual({ name: 'real-fake', version: '0.1.0' });
+  });
+
+  it('modelscope sync is degraded 409', async () => {
+    const { deps } = fixture();
+    const res = await call('POST', '/api/v1/mcp/providers/modelscope/sync', { deps, body: {} });
+    expect(res.status).toBe(409);
+    expect(route('POST', '/api/v1/mcp/providers/modelscope/sync').status).toBe('degraded');
+  });
+});
