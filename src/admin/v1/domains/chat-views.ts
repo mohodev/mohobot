@@ -44,19 +44,21 @@
  *   地址的 id 是不存在的 view 实例（无实例存储）→ 404
  *   VIEW_NOT_FOUND；插件不存在 → 404 PLUGIN_NOT_FOUND；插件无此
  *   view（含真实空集）→ 404 + available 列表。绝不编造 html/快照。
- * - POST chat/views/{view_id}/actions 与 GET .../actions/{id} 保持
- *   degraded：卡点是缺 view-action 执行子系统——PluginContext 无
- *   action handler 注册表、没有实例 snapshot 存储可供 expected_
- *   revision 做并发控制之外的状态推进、也没有已接受 action 的回执
- *   存储。响应先做形状校验（422），再解析 view（未知 404），
- *   revision 不符给真实的 409 REVISION_CONFLICT + 当前 snapshot，
- *   其余给结构化 409 CHAT_VIEW_ACTION_UNAVAILABLE（degraded 明示，
- *   附 top-level error/snapshot 供 PluginViewCard 的失败路径消费）；
- *   不执行插件代码、不假造回执。GET outcome 同理：从未接受过
- *   action，就没有 outcome 可读。
- * - 仍缺的（本包范围外）：view 卡片的产生面（PluginContext emit +
- *   chat SSE view part）与 action 执行面；两者落地后 POST/GET
- *   outcome 才能转 real。
+ * - POST chat/views/{view_id}/actions 与 GET .../actions/{id} 做真
+ *   （view-actions 包）：执行子系统在 src/plugins/view-actions.ts——
+ *   PluginContext.views.register 注册 handler（manifest pages 对齐
+ *   校验、随插件启停/卸载清理），views.create 铸造实例（SQLite KV
+ *   持久化 + 内存缓存），onMessage 返回 views 经 pipeline/chat-runs
+ *   发 type:'view' part。POST 先形状校验（422/413），再解析实例
+ *   （未知 404），expected_revision 不符给 409 REVISION_CONFLICT +
+ *   当前 snapshot，handler 超时/异常隔离成 error 回执（revision
+ *   不推进），成功推进 revision 并落回执；同一 interaction_id
+ *   重放回执不重复执行。GET outcome 读回执，无回执 404。handler
+ *   只拿到 principal 的 id/role，权限/confirmation 门在路由层。
+ *   page: 地址在 handler 存在时按需物化为单例实例（初始 revision
+ *   = html 内容 revision，之后 GET 快照返回实例 data/revision）；
+ *   无 handler（插件未加载/未注册）给 409
+ *   CHAT_VIEW_ACTION_UNAVAILABLE 明示，不假造回执。
  *
  * Envelope：handler 自带 AstrBot envelope，框架不二次包裹；
  * workbench 列表 data 是裸数组（前端直接用）。
@@ -65,6 +67,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
+import {
+  MAX_VIEW_ACTION_DATA_BYTES,
+  cloneViewData,
+  sharedViewActions,
+  ViewDataError,
+  type ViewActionPrincipal,
+  type ViewActionService,
+  type ViewReceipt,
+} from '../../../plugins/view-actions.js';
 import {
   bundledDirsOf,
   installRootOf,
@@ -98,6 +109,33 @@ function depsOf(ctx: V1Context): PluginInstallDeps & Rec {
 }
 function str(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * View-action service for this request: injected override (tests) or the
+ * process-wide shared service PluginManager registers handlers into.
+ * Durable storage attaches lazily from deps so instances/receipts
+ * survive restarts even if no bot wired it first.
+ */
+function viewActionsOf(ctx: V1Context): ViewActionService {
+  const deps = depsOf(ctx);
+  const injected = (deps['viewActions'] ?? rec(deps['opts'])['viewActions']) as
+    | ViewActionService
+    | undefined;
+  const service = injected ?? sharedViewActions;
+  const storage = deps['storage'] as Parameters<ViewActionService['attachStorage']>[0];
+  if (storage) service.attachStorage(storage);
+  return service;
+}
+
+/** Principal as the handler may see it: id/role only, never credentials. */
+function principalOf(ctx: V1Context): ViewActionPrincipal | undefined {
+  const principal = (ctx as { principal?: { id?: unknown; role?: unknown } }).principal;
+  if (!principal || typeof principal.id !== 'string' || !principal.id) return undefined;
+  return {
+    id: principal.id,
+    ...(typeof principal.role === 'string' ? { role: principal.role } : {}),
+  };
 }
 
 const VIEW_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -237,13 +275,9 @@ async function getWorkbenchView(ctx: V1Context): Promise<Result> {
 
 // ---------------------------------------------------------------------------
 // Chat view cards: real snapshots for declared static pages addressed as
-// `page:{plugin_id}:{view_name}`; actions degraded (no handler registry).
+// `page:{plugin_id}:{view_name}` and for minted view instances; actions
+// execute against the plugin handler registry (plugins/view-actions.ts).
 // ---------------------------------------------------------------------------
-
-const CHAT_VIEW_ACTION_NOTE = 'MohoBot has no plugin view-action subsystem: '
-  + 'PluginContext has no view action handler registry and there is no '
-  + 'view-instance snapshot/receipt store, so view actions cannot execute. '
-  + 'Static plugin pages themselves are served as chat-view snapshots.';
 
 interface ResolvedChatView {
   pluginName: string;
@@ -281,9 +315,10 @@ async function resolveChatView(
 ): Promise<{ view: ResolvedChatView } | { error: Result }> {
   const parsed = parseChatViewId(viewId);
   if (parsed === undefined) {
+    // Instance ids are resolved against the view-instance store by the
+    // callers before reaching here; anything else names nothing real.
     return {
-      error: err(404, `chat view not found: ${viewId} (no view-instance store; `
-        + 'declared static pages are addressed as page:{plugin_id}:{view_name})', {
+      error: err(404, `chat view not found: ${viewId}`, {
         code: 'VIEW_NOT_FOUND',
         view_id: viewId,
       }),
@@ -384,8 +419,23 @@ async function getChatView(ctx: V1Context): Promise<Result> {
   const viewId = str(paramsOf(ctx)['view_id']);
   if (!viewId) return err(400, 'view_id required', { code: 'INVALID_VIEW_ID' });
   const deps = depsOf(ctx);
-  const resolved = await resolveChatView(deps, viewId);
-  if ('error' in resolved) return resolved.error;
+  const service = viewActionsOf(ctx);
+  // Instance ids resolve against the instance store; the static page
+  // (html/title/base_url) still comes from the plugin's declared view.
+  const instance = await service.getInstance(viewId);
+  const pageId = instance
+    ? `page:${instance.pluginId}:${instance.viewName}`
+    : viewId;
+  const resolved = await resolveChatView(deps, pageId);
+  if ('error' in resolved) {
+    if (!instance && !viewId.startsWith('page:')) {
+      return err(404, `chat view not found: ${viewId}`, {
+        code: 'VIEW_NOT_FOUND',
+        view_id: viewId,
+      });
+    }
+    return resolved.error;
+  }
   const { view } = resolved;
   const entry = await readChatViewHtml(view);
   if ('error' in entry) return entry.error;
@@ -401,9 +451,11 @@ async function getChatView(ctx: V1Context): Promise<Result> {
     // static content; no plugin code runs to produce this snapshot.
     activated: view.activated,
     html: entry.html,
-    // Static pages have no server-side state; {} is the true snapshot.
-    data: {},
-    revision: entry.revision,
+    // Instance state when the card was minted/materialized; a plain
+    // static page has no server-side state, so {} + the content-derived
+    // revision is its true snapshot.
+    data: instance ? instance.data : {},
+    revision: instance ? instance.revision : entry.revision,
     target: 'chat_message',
     // Relative assets resolve under the token-scoped asset route, which
     // serves them with CSP sandbox + nosniff; the card iframe itself is
@@ -415,6 +467,8 @@ async function getChatView(ctx: V1Context): Promise<Result> {
       pageTitle: view.title,
       target: 'chat_message',
       activated: view.activated,
+      ...(instance?.creator ? { creator: instance.creator } : {}),
+      ...(instance?.sessionId ? { session_id: instance.sessionId } : {}),
     },
     view_metadata: {
       name: view.viewName,
@@ -451,58 +505,158 @@ function actionErr(
       code,
       error: { code, message },
       ...(snapshot ? { snapshot } : {}),
-      data: { degraded: true, code, ...data },
+      data: { code, ...data },
     },
   };
 }
 
-/** Mark a resolve error from the (degraded) action routes as degraded. */
-function degradedResolveError(error: Result): Result {
+/** Re-shape a page-resolution error for the action routes. */
+function resolveActionError(error: Result): Result {
   const body = rec(error.body);
   const data = rec(body['data']);
   const code = str(data['code']) || 'VIEW_NOT_FOUND';
   return actionErr(error.status, code, str(body['message']), data);
 }
 
+/**
+ * Receipt body: AstrBot envelope plus the top-level receipt fields
+ * ({snapshot, error, interaction_id}) the bridge SDK / PluginViewCard
+ * consume directly from the POST response and the outcome read.
+ */
+function receiptResult(receipt: ViewReceipt): Result {
+  const data = {
+    view_id: receipt.viewId,
+    interaction_id: receipt.interactionId,
+    action_id: receipt.actionId,
+    snapshot: receipt.snapshot,
+    error: receipt.error,
+  };
+  return {
+    status: 200,
+    body: { status: 'ok', data, ...data },
+  };
+}
+
 async function runChatViewAction(ctx: V1Context): Promise<Result> {
   const viewId = str(paramsOf(ctx)['view_id']);
   if (!viewId) return err(400, 'view_id required', { code: 'INVALID_VIEW_ID' });
   const body = bodyOf(ctx);
-  // Shape first (frontend maps 422 to INVALID_INPUT), then view
-  // resolution, then the honest degraded refusal: no plugin code is
-  // executed and no receipt is faked.
-  if (!str(body['action_id']) || !str(body['interaction_id'])
-    || typeof body['expected_revision'] !== 'number') {
+  // Shape first (frontend maps 422 to INVALID_INPUT), then resolution,
+  // then execution. Permission + confirmation already ran in the route
+  // layer; the handler never sees an admin context.
+  const actionId = str(body['action_id']);
+  const interactionId = str(body['interaction_id']);
+  const expectedRevision = body['expected_revision'];
+  if (!actionId || actionId.length > 128
+    || !interactionId || interactionId.length > 128
+    || typeof expectedRevision !== 'number'
+    || !Number.isInteger(expectedRevision) || expectedRevision < 0) {
     return actionErr(
       422,
       'INVALID_INPUT',
-      'action_id, interaction_id and numeric expected_revision are required',
+      'action_id, interaction_id and integer expected_revision are required',
       { view_id: viewId },
     );
   }
-  const interactionId = str(body['interaction_id']);
-  const resolved = await resolveChatView(depsOf(ctx), viewId);
-  if ('error' in resolved) return degradedResolveError(resolved.error);
-  const entry = await readChatViewHtml(resolved.view);
-  const snapshot = 'error' in entry
-    ? undefined
-    : { data: {}, revision: entry.revision };
-  if (snapshot && body['expected_revision'] !== snapshot.revision) {
-    return actionErr(
-      409,
-      'REVISION_CONFLICT',
-      'chat view changed since it was loaded; reload the snapshot before acting',
-      { view_id: viewId, interaction_id: interactionId },
-      snapshot,
+  let actionData: Rec;
+  try {
+    actionData = cloneViewData(
+      body['data'] === undefined ? {} : body['data'],
+      MAX_VIEW_ACTION_DATA_BYTES,
+      'action data',
     );
+  } catch (error) {
+    if (error instanceof ViewDataError) {
+      const tooLarge = error.message.includes('exceeds');
+      return actionErr(
+        tooLarge ? 413 : 422,
+        tooLarge ? 'DATA_TOO_LARGE' : 'INVALID_INPUT',
+        error.message,
+        { view_id: viewId, interaction_id: interactionId },
+      );
+    }
+    throw error;
   }
-  return actionErr(
-    409,
-    'CHAT_VIEW_ACTION_UNAVAILABLE',
-    `degraded: ${CHAT_VIEW_ACTION_NOTE}`,
-    { view_id: viewId, interaction_id: interactionId },
-    snapshot,
-  );
+
+  const deps = depsOf(ctx);
+  const service = viewActionsOf(ctx);
+
+  // Replay before resolution: a recorded interaction returns its receipt
+  // even if the plugin has since unloaded.
+  const recorded = await service.getReceipt(viewId, interactionId);
+  if (recorded) return receiptResult(recorded);
+
+  let instance = await service.getInstance(viewId);
+  if (!instance) {
+    if (!viewId.startsWith('page:')) {
+      return actionErr(404, 'VIEW_NOT_FOUND', `chat view not found: ${viewId}`, {
+        view_id: viewId, interaction_id: interactionId,
+      });
+    }
+    const resolved = await resolveChatView(deps, viewId);
+    if ('error' in resolved) return resolveActionError(resolved.error);
+    const { view } = resolved;
+    const entry = await readChatViewHtml(view);
+    if ('error' in entry) return resolveActionError(entry.error);
+    if (!service.hasHandler(view.pluginName, view.viewName)) {
+      return actionErr(
+        409,
+        'CHAT_VIEW_ACTION_UNAVAILABLE',
+        `plugin '${view.pluginName}' has no registered action handler for view `
+        + `'${view.viewName}' (plugin not loaded, or it never called ctx.views.register)`,
+        { view_id: viewId, interaction_id: interactionId },
+        { data: {}, revision: entry.revision },
+      );
+    }
+    // Materialize the page-addressed singleton instance; its initial
+    // revision is the html content revision clients already hold.
+    instance = await service.createInstance({
+      id: viewId,
+      pluginId: view.pluginName,
+      viewName: view.viewName,
+      data: {},
+      revision: entry.revision,
+      creator: principalOf(ctx)?.id,
+    });
+  }
+
+  const outcome = await service.executeAction({
+    viewId: instance.id,
+    actionId,
+    interactionId,
+    expectedRevision,
+    data: actionData,
+    principal: principalOf(ctx),
+  });
+  switch (outcome.kind) {
+    case 'ok':
+    case 'handler_error':
+      // Handler failure/timeout is an application-level error receipt
+      // (200 + error + unchanged snapshot), which is the shape the
+      // bridge view.action() promise resolves with.
+      return receiptResult(outcome.receipt);
+    case 'conflict':
+      return actionErr(
+        409,
+        'REVISION_CONFLICT',
+        'chat view changed since it was loaded; reload the snapshot before acting',
+        { view_id: viewId, interaction_id: interactionId },
+        outcome.snapshot,
+      );
+    case 'no_handler':
+      return actionErr(
+        409,
+        'CHAT_VIEW_ACTION_UNAVAILABLE',
+        `plugin '${outcome.instance.pluginId}' has no registered action handler for view `
+        + `'${outcome.instance.viewName}' (plugin not loaded, or it never called ctx.views.register)`,
+        { view_id: viewId, interaction_id: interactionId },
+        { data: outcome.instance.data, revision: outcome.instance.revision },
+      );
+    case 'not_found':
+      return actionErr(404, 'VIEW_NOT_FOUND', `chat view not found: ${viewId}`, {
+        view_id: viewId, interaction_id: interactionId,
+      });
+  }
 }
 
 async function getChatViewAction(ctx: V1Context): Promise<Result> {
@@ -511,14 +665,26 @@ async function getChatViewAction(ctx: V1Context): Promise<Result> {
   if (!viewId || !interactionId) {
     return err(400, 'view_id and interaction_id are required', { code: 'INVALID_VIEW_ID' });
   }
-  const resolved = await resolveChatView(depsOf(ctx), viewId);
-  if ('error' in resolved) return degradedResolveError(resolved.error);
-  // No action was ever accepted (see runChatViewAction), so there is no
-  // outcome to read back; say so instead of inventing a receipt.
+  const service = viewActionsOf(ctx);
+  const receipt = await service.getReceipt(viewId, interactionId);
+  if (receipt) return receiptResult(receipt);
+  // No receipt: distinguish an unknown view (404 VIEW_NOT_FOUND) from a
+  // known view whose interaction was never accepted/recorded.
+  const instance = await service.getInstance(viewId);
+  if (!instance) {
+    if (!viewId.startsWith('page:')) {
+      return actionErr(404, 'VIEW_NOT_FOUND', `chat view not found: ${viewId}`, {
+        view_id: viewId, interaction_id: interactionId,
+      });
+    }
+    const resolved = await resolveChatView(depsOf(ctx), viewId);
+    if ('error' in resolved) return resolveActionError(resolved.error);
+  }
   return actionErr(
-    409,
-    'CHAT_VIEW_ACTION_UNAVAILABLE',
-    `degraded: no action was accepted for this view, so no outcome exists. ${CHAT_VIEW_ACTION_NOTE}`,
+    404,
+    'ACTION_OUTCOME_NOT_FOUND',
+    `no recorded outcome for interaction ${interactionId} on view ${viewId} `
+    + '(the action was never accepted, or its receipt has expired)',
     { view_id: viewId, interaction_id: interactionId },
   );
 }
@@ -537,11 +703,11 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => getChatView(ctx),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/chat/views/{view_id}/actions', action: 'v1.chat.run-chat-view-action-api-v1-chat-views-view-id-actions-post', permission: 'chat.write', risk: 'impact', confirmation: true, auth: 'session', status: 'degraded', transport: 'json',
+    method: 'POST', path: '/api/v1/chat/views/{view_id}/actions', action: 'v1.chat.run-chat-view-action-api-v1-chat-views-view-id-actions-post', permission: 'chat.write', risk: 'impact', confirmation: true, auth: 'session', status: 'real', transport: 'json',
     handler: (ctx: V1Context) => runChatViewAction(ctx),
   }),
   defineRoute({
-    method: 'GET', path: '/api/v1/chat/views/{view_id}/actions/{interaction_id}', action: 'v1.chat.get-chat-view-action-api-v1-chat-views-view-id-actions-interaction-id-get', permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
+    method: 'GET', path: '/api/v1/chat/views/{view_id}/actions/{interaction_id}', action: 'v1.chat.get-chat-view-action-api-v1-chat-views-view-id-actions-interaction-id-get', permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',
     handler: (ctx: V1Context) => getChatViewAction(ctx),
   }),
 ];

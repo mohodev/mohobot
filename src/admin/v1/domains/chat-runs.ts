@@ -326,11 +326,16 @@ export function createPipelineChatRunner(deps: {
     };
 
     const segments: string[] = [];
+    const viewParts: unknown[] = [];
     const outcome = await bot.handle(message, {
       signal: input.signal,
       ...(providerOverride ? { providerOverride } : {}),
       ...(input.workspace ? { workspace: input.workspace } : {}),
       send: async (out) => {
+        if (out.view) {
+          viewParts.push(out.view);
+          input.emit({ type: 'view', data: out.view });
+        }
         const text = outboundText(out);
         if (text) {
           segments.push(text);
@@ -357,10 +362,16 @@ export function createPipelineChatRunner(deps: {
       // reaching here means the pipeline dropped the answer itself.
       return { outcome: 'skipped', reason: outcome.reason ?? 'aborted', text: segments.join('\n'), ...identity };
     }
+    const text = segments.join('\n');
     return {
       outcome: outcome.outcome,
       reason: outcome.reason,
-      text: segments.join('\n'),
+      text,
+      // Persist view cards alongside the text so history reload keeps
+      // the card (its instance snapshot is re-read by PluginViewCard).
+      ...(viewParts.length > 0
+        ? { parts: [...(text ? [{ type: 'plain', text }] : []), ...viewParts] }
+        : {}),
       ...identity,
     };
   };

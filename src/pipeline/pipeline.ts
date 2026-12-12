@@ -528,6 +528,17 @@ export class MessagePipeline {
         await this.#reply(message, hook.reply);
         this.#stats.replied += 1;
       }
+      // Plugin view cards: only webchat renders them (chat-runs sink);
+      // other gateways ignore OutboundMessage.view. Absent = no change.
+      for (const view of hook.views ?? []) {
+        await this.#send({
+          channelId: message.channel.id,
+          content: '',
+          replyToId: message.id,
+          view,
+        });
+        this.#stats.replied += 1;
+      }
       if (hook.stop) {
         this.#stats.skipped += 1;
         return;

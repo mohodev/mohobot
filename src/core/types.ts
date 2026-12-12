@@ -140,6 +140,29 @@ export interface EmbedCard {
   footer?: string;
 }
 
+/**
+ * A plugin view card part in a chat message (AstrBot `type: 'view'`).
+ * `id` is the view-instance id the dashboard PluginViewCard loads via
+ * GET /api/v1/chat/views/{id} and posts actions against; `data` /
+ * `revision` are the instance snapshot at emit time.
+ */
+export interface ChatViewPart {
+  type: 'view';
+  id: string;
+  plugin_name: string;
+  name: string;
+  title?: string;
+  target: string;
+  data: Record<string, unknown>;
+  revision: number;
+  view_metadata: {
+    name: string;
+    title: string;
+    description: string;
+    i18n?: Record<string, unknown>;
+  };
+}
+
 /** Everything needed to send something back out through a gateway. */
 export interface OutboundMessage {
   channelId: string;
@@ -159,6 +182,12 @@ export interface OutboundMessage {
    * when the card would overflow (e.g. a description longer than 4096 chars).
    */
   embed?: EmbedCard;
+  /**
+   * Optional plugin view card. Gateways that cannot render view cards
+   * (Discord etc.) ignore it and send only `content`; the webchat run
+   * sink turns it into a `type: 'view'` stream part + persisted part.
+   */
+  view?: ChatViewPart;
 }
 
 /** A single tool (function) call requested by the model. */

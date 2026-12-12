@@ -12,7 +12,16 @@
 import type { EventBus } from '../core/event.js';
 import type { Logger } from '../core/logger.js';
 import type { Registries } from '../core/registries.js';
-import type { EmbedCard, MohoMessage, OutboundMessage } from '../core/types.js';
+import type { ChatViewPart, EmbedCard, MohoMessage, OutboundMessage } from '../core/types.js';
+import type { PluginViewHandler, ViewData } from './view-actions.js';
+
+export type {
+  PluginViewHandler,
+  ViewActionContext,
+  ViewActionPrincipal,
+  ViewActionResult,
+  ViewData,
+} from './view-actions.js';
 import type { SessionManagerLike } from '../session/types.js';
 import type { AIProvider } from '../ai/types.js';
 import type { ResolvedBotConfig } from '../config/schema.js';
@@ -65,6 +74,21 @@ export interface PluginContext {
   send(out: OutboundMessage): Promise<void>;
   /** Register a text command (prefix handled by the pipeline). */
   registerCommand(command: PluginCommand): void;
+  /**
+   * Plugin view cards (AstrBot chat views). `register` installs the
+   * action handler for a view this plugin ships as
+   * `pages/<name>/index.html` (manifest `pages` declarations are
+   * alignment-checked); handlers are reaped on unload/disable.
+   * `create` mints a stateful instance and returns the chat part to
+   * return from `onMessage` (`{ views: [part] }`) or send directly.
+   */
+  readonly views: {
+    register(handler: PluginViewHandler): void;
+    create(
+      viewName: string,
+      opts?: { data?: ViewData; creator?: string; sessionId?: string; title?: string },
+    ): Promise<ChatViewPart>;
+  };
   /** Read-only view of plugin config from plugin.json "config" key. */
   readonly config: Record<string, unknown>;
   /** Resolved config of the bot this plugin is running under (secrets stripped). */
@@ -121,6 +145,8 @@ export interface MessageHookResult {
   stop?: boolean;
   content?: string;
   reply?: string;
+  /** View cards to emit into the chat after `reply` (webchat renders them). */
+  views?: ChatViewPart[];
 }
 
 export interface Plugin {
