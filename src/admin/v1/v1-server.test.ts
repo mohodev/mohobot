@@ -1,0 +1,195 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createNullLogger, clearSecrets } from '../../core/logger.js';
+import { MemoryStorage } from '../../storage/memory.js';
+import { AdminServer } from '../server.js';
+
+const master = 'master-token-for-v1-framework-tests';
+
+describe('v1 framework dispatch (AdminServer)', () => {
+  let root: string;
+  let storage: MemoryStorage;
+  let server: AdminServer;
+  let base: string;
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'mohobot-v1-framework-'));
+    await fs.mkdir(path.join(root, 'webui'), { recursive: true });
+    await fs.writeFile(path.join(root, 'webui', 'index.html'), '<h1>console</h1>');
+    clearSecrets();
+    storage = new MemoryStorage({ logger: createNullLogger() });
+    await storage.init();
+    server = new AdminServer({
+      rootDir: root,
+      host: '127.0.0.1',
+      port: 0,
+      token: master,
+      logger: createNullLogger(),
+      storage,
+      snapshots: () => [{
+        id: 'main', name: 'Main Bot', running: true, adapter: 'discord',
+        gateway: { connected: true, reconnects: 0 }, sessions: 1, plugins: [],
+      } as never],
+    });
+    await server.start();
+    base = `http://127.0.0.1:${server.port}`;
+  });
+
+  afterEach(async () => {
+    await server.stop();
+    await storage.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  async function req(method: string, pathname: string, options: {
+    token?: string; body?: unknown; confirmation?: string;
+    rawBody?: string | Buffer; contentType?: string;
+  } = {}) {
+    const headers: Record<string, string> = {};
+    if (options.token) headers.authorization = `Bearer ${options.token}`;
+    if (options.confirmation) headers['x-admin-confirmation'] = options.confirmation;
+    let body: string | Buffer | undefined;
+    if (options.rawBody !== undefined) {
+      body = options.rawBody;
+      if (options.contentType) headers['content-type'] = options.contentType;
+    } else if (options.body !== undefined) {
+      headers['content-type'] = 'application/json';
+      body = JSON.stringify(options.body);
+    }
+    const res = await fetch(`${base}${pathname}`, { method, headers, body });
+    const text = await res.text();
+    let data: Record<string, any> = {};
+    try { data = JSON.parse(text) as Record<string, any>; } catch { /* binary */ }
+    return { status: res.status, data, text, headers: res.headers };
+  }
+
+  async function adminToken(): Promise<string> {
+    const res = await fetch(`${base}/api/auth/bootstrap/session`, {
+      method: 'POST',
+      headers: { 'x-admin-token': master },
+    });
+    expect(res.status).toBe(201);
+    return ((await res.json()) as Record<string, any>).token as string;
+  }
+
+  async function confirmation(token: string, method: string, pathname: string, body: unknown): Promise<string> {
+    const r = await req('POST', '/api/confirmations', { token, body: { method, path: pathname, body } });
+    expect(r.status).toBe(201);
+    return r.data.confirmation.nonce as string;
+  }
+
+  it('dispatches public routes pre-auth and envelopes unknown routes as 404', async () => {
+    const setup = await req('GET', '/api/v1/auth/setup-status');
+    expect(setup.status).toBe(200);
+    expect(setup.data.status).toBe('ok');
+
+    const login = await req('POST', '/api/v1/auth/login', { body: { username: 'x', password: 'y' } });
+    expect(login.status).toBe(409);
+    expect(login.data).toMatchObject({ status: 'error', data: {} });
+
+    const unknown = await req('GET', '/api/v1/definitely-not-a-route');
+    expect(unknown.status).toBe(404);
+    expect(unknown.data).toMatchObject({ status: 'error', data: {} });
+  });
+
+  it('requires session + permission on session routes with envelope errors', async () => {
+    const anon = await req('GET', '/api/v1/plugins');
+    expect(anon.status).toBe(401);
+    expect(anon.data).toMatchObject({ status: 'error', data: {} });
+
+    const token = await adminToken();
+    const plugins = await req('GET', '/api/v1/plugins', { token });
+    expect(plugins.status).toBe(200);
+    expect(plugins.data).toMatchObject({ status: 'ok', data: { plugins: [], total: 0 } });
+
+    // Legacy route behavior is preserved through the registry.
+    const bots = await req('GET', '/api/v1/bots', { token });
+    expect(bots.status).toBe(200);
+    expect(bots.data.data.bots[0].id).toBe('main');
+  });
+
+  it('never bypasses confirmation and never fake-succeeds degraded writes', async () => {
+    const token = await adminToken();
+    const body = { name: 'job' };
+    const noNonce = await req('POST', '/api/v1/cron/jobs', { token, body });
+    expect(noNonce.status).toBe(409);
+    expect(noNonce.data).toMatchObject({ status: 'error', message: 'confirmation required' });
+
+    const nonce = await confirmation(token, 'POST', '/api/v1/cron/jobs', body);
+    const degraded = await req('POST', '/api/v1/cron/jobs', { token, body, confirmation: nonce });
+    expect(degraded.status).toBe(409);
+    expect(degraded.data.status).toBe('error');
+    expect(degraded.data.message).toContain('not supported');
+  });
+
+  it('parses multipart uploads and binds confirmation to the byte digest', async () => {
+    const token = await adminToken();
+    const boundary = '----mohobot-test-boundary';
+    const raw = Buffer.from([
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="note"',
+      '',
+      'hello',
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="file"; filename="a.txt"',
+      'Content-Type: text/plain',
+      '',
+      'file-bytes',
+      `--${boundary}--`,
+      '',
+    ].join('\r\n'));
+    const contentType = `multipart/form-data; boundary=${boundary}`;
+    const digest = {
+      __v1Transport: 'multipart',
+      contentType,
+      size: raw.length,
+      sha256: crypto.createHash('sha256').update(raw).digest('hex'),
+    };
+    const nonce = await confirmation(token, 'POST', '/api/v1/files', digest);
+    const r = await req('POST', '/api/v1/files', { token, rawBody: raw, contentType, confirmation: nonce });
+    // Degraded write: explicit error, not fake success, and the nonce
+    // was accepted (digest binding matches the transport payload).
+    expect(r.status).toBe(409);
+    expect(r.data.message).toContain('not supported');
+  });
+
+  it('serves degraded binary downloads as empty octet-stream', async () => {
+    const token = await adminToken();
+    const r = await req('GET', '/api/v1/backups/none.zip', { token });
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toContain('application/octet-stream');
+    expect(r.text).toBe('');
+  });
+
+  it('refuses websocket upgrades without a handler (auth first)', async () => {
+    const upgrade = (token?: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const request = http.request({
+        host: '127.0.0.1',
+        port: server.port,
+        path: '/api/v1/chat/ws',
+        headers: {
+          connection: 'Upgrade',
+          upgrade: 'websocket',
+          'sec-websocket-key': crypto.randomBytes(16).toString('base64'),
+          'sec-websocket-version': '13',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+      }, (res) => {
+        let body = '';
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      request.on('error', reject);
+      request.end();
+    });
+    expect((await upgrade()).status).toBe(401);
+    const token = await adminToken();
+    const refused = await upgrade(token);
+    expect(refused.status).toBe(501);
+    expect(JSON.parse(refused.body)).toMatchObject({ status: 'error', data: {} });
+  });
+});

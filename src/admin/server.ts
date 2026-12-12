@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import path from 'node:path';
 import type { BotSnapshot } from '../bot/runtime.js';
 import { CharacterCatalog } from '../characters/catalog.js';
@@ -51,6 +52,12 @@ import { AdminApiRouter } from './api-router.js';
 import { parse as parseYaml } from 'yaml';
 import type { ApiResult } from './api-types.js';
 import { HttpError } from './api-errors.js';
+import { v1Registry } from './v1/domains/index.js';
+import { normalizeV1Result, type V1Context, type V1Deps, type V1Method } from './v1/registry.js';
+import { isV1Path, v1ErrorBody } from './v1/envelope.js';
+import { parseV1Body, writeV1Result, wsBearerToken } from './v1/transport.js';
+import { v1AuthHookFor, type V1AuthHooks } from './v1/auth.js';
+import { createDefaultFacades, type V1Facades } from './v1/facades.js';
 
 export interface ConfigPublicationAdapter {
   get(): Promise<unknown>;
@@ -85,6 +92,14 @@ export interface AdminServerOptions {
   mcp?: McpManager;
   /** Guild planner; absent when no gateway supports guild administration. */
   guildPlanner?: GuildPlanner;
+  /** Auth-domain hooks for public v1 routes (login/setup/...); see v1/auth.ts. */
+  v1Auth?: V1AuthHooks;
+  /** Real domain facade implementations overriding the 409 defaults. */
+  v1Facades?: Partial<V1Facades>;
+  /** Files-domain store exposed as `ctx.deps.filesStore`. */
+  v1FilesStore?: unknown;
+  /** Mutable data directory exposed as `ctx.deps.dataDir` (default `<rootDir>/data`). */
+  v1DataDir?: string;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -166,6 +181,7 @@ export class AdminServer {
   readonly #futureTasks:FutureTaskStore;
   readonly #setup: SetupControl;
   readonly #apiRouter: AdminApiRouter;
+  readonly #v1Facades: V1Facades;
   #server?: http.Server;
   /** Deployment master token; swapped in-place when setup initializes the deployment. */
   #token: string;
@@ -217,6 +233,7 @@ export class AdminServer {
       futureTasks: this.#futureTasks,
       issueConfirmation: (auth, input) => this.#issueConfirmation(auth, input),
     });
+    this.#v1Facades = createDefaultFacades(opts.v1Facades);
   }
 
   get port(): number | undefined {
@@ -228,6 +245,7 @@ export class AdminServer {
     if (this.#server) return;
     if (!loopbackHost(this.#opts.host)) throw new Error('admin server must bind to a loopback host; use an HTTPS reverse proxy for remote access');
     this.#server = http.createServer((req, res) => void this.#handle(req, res));
+    this.#server.on('upgrade', (req, socket, head) => void this.#handleV1Upgrade(req, socket as Socket, head));
     await new Promise<void>((resolve, reject) => {
       this.#server!.once('error', reject);
       this.#server!.listen(this.#opts.port, this.#opts.host, resolve);
@@ -250,6 +268,7 @@ export class AdminServer {
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       pathname = url.pathname;
       if (!pathname.startsWith('/api/')) return await this.#static(res, pathname);
+      if (isV1Path(pathname)) return await this.#handleV1(req, res, method, url);
       const input = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readBody(req) : {};
 
       if (method === 'POST' && (pathname === '/api/auth/bootstrap/session' || pathname === '/api/auth/session')) {
@@ -301,6 +320,145 @@ export class AdminServer {
       this.#opts.logger.warn({ method, path: pathname, error: mapped.message }, 'admin request failed');
       await this.#audit(auditAuth, method, pathname, mapped.status, 'denied', mapped.message).catch(() => {});
       json(res, mapped.status, { ok: false, error: mapped.message });
+    }
+  }
+
+
+  #v1Deps(): V1Deps {
+    return {
+      facades: this.#v1Facades,
+      rootDir: this.#opts.rootDir,
+      dataDir: this.#opts.v1DataDir ?? path.join(this.#opts.rootDir, 'data'),
+      filesStore: this.#opts.v1FilesStore,
+      snapshots: () => this.#opts.snapshots(),
+      characters: this.#characters,
+      knowledge: this.#knowledge,
+      storage: this.#opts.storage,
+      logger: this.#opts.logger,
+      providers: this.#opts.providers,
+      authService: this.#auth,
+      opts: this.#opts as unknown as Record<string, unknown>,
+    };
+  }
+
+  async #v1Fail(res: ServerResponse, auth: AuthenticatedAdmin | undefined, method: string, pathname: string, status: number, message: string): Promise<void> {
+    await this.#audit(auth, method, pathname, status, 'denied', message).catch(() => {});
+    json(res, status, v1ErrorBody(message));
+  }
+
+  /**
+   * `/api/v1/*` dispatch through the route registry. Public routes are
+   * dispatched pre-auth (auth-domain hooks first); session routes go
+   * through the same authenticate -> permission -> confirmation nonce
+   * -> audit chain as the legacy API. Unregistered v1 paths return an
+   * envelope 404. All v1 errors use the AstrBot error envelope.
+   */
+  async #handleV1(req: IncomingMessage, res: ServerResponse, method: string, url: URL): Promise<void> {
+    const pathname = url.pathname;
+    let auditAuth: AuthenticatedAdmin | undefined;
+    try {
+      const match = v1Registry.match(method, pathname);
+      if (!match) return await this.#v1Fail(res, undefined, method, pathname, 404, 'route not found');
+      const { route, params } = match;
+      const parsed = await parseV1Body(req, method);
+      const token = bearer(req);
+      const authenticated = token ? await this.#auth.authenticate(token) : undefined;
+      auditAuth = authenticated;
+
+      if (route.auth === 'session') {
+        if (!authenticated) return await this.#v1Fail(res, undefined, method, pathname, 401, 'unauthorized');
+        if (route.permission && !can(authenticated.principal, route.permission)) {
+          return await this.#v1Fail(res, authenticated, method, pathname, 403, 'forbidden');
+        }
+        if (route.confirmation) {
+          const nonce = typeof req.headers['x-admin-confirmation'] === 'string' ? req.headers['x-admin-confirmation'] : '';
+          const valid = nonce && route.permission && this.#confirmations.consume(nonce, {
+            principal: authenticated.principal,
+            permission: route.permission,
+            action: `${route.action}:${method}:${pathname}`,
+            payload: parsed.confirmationPayload,
+          });
+          if (!valid) return await this.#v1Fail(res, authenticated, method, pathname, 409, 'confirmation required');
+        }
+      }
+
+      const ctx: V1Context = {
+        deps: this.#v1Deps(),
+        params,
+        query: url.searchParams,
+        body: parsed.body,
+        principal: authenticated?.principal,
+        auth: authenticated,
+        headers: req.headers,
+        method: method as V1Method,
+        pathname,
+        url,
+        token: token || undefined,
+      };
+      const hook = v1AuthHookFor(route, this.#opts.v1Auth);
+      const value = hook ? await hook(ctx) : await route.handler(ctx);
+      const result = normalizeV1Result(route, value);
+      await this.#auditSafely(authenticated, method, pathname, result.status, 'allowed', route.action);
+      await writeV1Result(res, route, result, securityHeaders());
+    } catch (error) {
+      const mapped = this.#mapError(error);
+      this.#opts.logger.warn({ method, path: pathname, error: mapped.message }, 'admin v1 request failed');
+      if (!res.headersSent) await this.#v1Fail(res, auditAuth, method, pathname, mapped.status, mapped.message);
+      else res.destroy();
+    }
+  }
+
+  /**
+   * WebSocket upgrade for `transport: 'ws'` v1 routes. The session token
+   * comes from the Authorization header or the `mohobot.bearer.<token>`
+   * subprotocol, never the query string. Routes without a `wsHandler`
+   * refuse the upgrade with an error envelope.
+   */
+  async #handleV1Upgrade(req: IncomingMessage, socket: Socket, head: Buffer): Promise<void> {
+    const refuse = (status: number, message: string): void => {
+      const body = JSON.stringify(v1ErrorBody(message));
+      socket.write(`HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Error'}\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`);
+      socket.destroy();
+    };
+    let pathname = '/';
+    try {
+      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+      pathname = url.pathname;
+      const match = isV1Path(pathname) ? v1Registry.match('GET', pathname) : undefined;
+      if (!match || match.route.transport !== 'ws') return refuse(404, 'route not found');
+      const { route, params } = match;
+      const token = wsBearerToken(req);
+      const authenticated = token ? await this.#auth.authenticate(token) : undefined;
+      if (route.auth === 'session' && !authenticated) {
+        await this.#audit(undefined, 'GET', pathname, 401, 'denied', 'unauthorized').catch(() => {});
+        return refuse(401, 'unauthorized');
+      }
+      if (route.permission && (!authenticated || !can(authenticated.principal, route.permission))) {
+        await this.#audit(authenticated, 'GET', pathname, 403, 'denied', 'forbidden').catch(() => {});
+        return refuse(403, 'forbidden');
+      }
+      if (!route.wsHandler) {
+        await this.#auditSafely(authenticated, 'GET', pathname, 501, 'denied', `${route.action} websocket not implemented`);
+        return refuse(501, `${route.action} websocket is not supported by MohoBot yet`);
+      }
+      const ctx: V1Context = {
+        deps: this.#v1Deps(),
+        params,
+        query: url.searchParams,
+        body: {},
+        principal: authenticated?.principal,
+        auth: authenticated,
+        headers: req.headers,
+        method: 'GET',
+        pathname,
+        url,
+        token: token || undefined,
+      };
+      await this.#auditSafely(authenticated, 'GET', pathname, 101, 'allowed', route.action);
+      await route.wsHandler(ctx, req, socket, head);
+    } catch (error) {
+      this.#opts.logger.warn({ path: pathname, error: error instanceof Error ? error.message : String(error) }, 'admin v1 upgrade failed');
+      if (!socket.destroyed) refuse(500, 'websocket upgrade failed');
     }
   }
 
@@ -376,7 +534,10 @@ export class AdminServer {
     const pathname = rawPath.startsWith('/api/') ? rawPath : `/api${rawPath.startsWith('/') ? rawPath : `/${rawPath}`}`;
     const payload = input.body === undefined ? {} : input.body;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new HttpError(400, 'confirmation body must be an object');
-    const target = routePolicy(method, pathname);
+    // v1 targets resolve through the registry so catch-all params
+    // ({file_path} etc.) confirm correctly; legacy targets use policies.
+    const v1Target = isV1Path(pathname) ? v1Registry.match(method, pathname)?.route : undefined;
+    const target = v1Target ?? routePolicy(method, pathname);
     if (!target || !target.confirmation || !target.permission) throw new HttpError(403, 'target is not confirmable');
     if (!can(auth.principal, target.permission)) throw new HttpError(403, 'forbidden');
     const challenge = this.#confirmations.issue({ principal: auth.principal, permission: target.permission, action: `${target.action}:${method}:${pathname}`, payload });
