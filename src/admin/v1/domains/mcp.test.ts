@@ -361,11 +361,222 @@ describe('v1 mcp domain', () => {
     expect(res.body.server_info).toEqual({ name: 'real-fake', version: '0.1.0' });
   });
 
-  it('modelscope sync is degraded 409', async () => {
-    const { deps } = fixture();
-    const res = await call('POST', '/api/v1/mcp/providers/modelscope/sync', { deps, body: {} });
-    expect(res.status).toBe(409);
-    expect(route('POST', '/api/v1/mcp/providers/modelscope/sync').status).toBe('degraded');
+  it('modelscope sync imports hosted servers disabled, token never persisted or echoed', async () => {
+    const requests: Array<{ url: string; headers: Rec }> = [];
+    const { deps } = fixture({
+      modelscopeSync: {
+        lookup: async () => [{ address: '8.8.8.8', family: 4 }],
+        request: async (url: URL, _addresses: unknown, _signal: unknown, headers: Rec) => {
+          requests.push({ url: url.href, headers });
+          return {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+            body: [Buffer.from(JSON.stringify({
+              success: true,
+              data: {
+                mcp_server_list: [
+                  {
+                    id: 'alice/fetch-mcp',
+                    name: 'fetch-mcp',
+                    operational_urls: [
+                      { url: 'https://mcp.api-inference.modelscope.net/abc/sse', transport_type: 'sse' },
+                      { url: 'https://mcp.api-inference.modelscope.net/abc/mcp', transport_type: 'streamable_http' },
+                    ],
+                  },
+                  {
+                    id: 'bob/legacy-mcp',
+                    name: 'legacy-mcp',
+                    operational_urls: [{ url: 'https://mcp.api-inference.modelscope.net/def/sse' }],
+                  },
+                  { id: 'carol/no-url', name: 'no-url', operational_urls: [] },
+                  {
+                    id: 'mallory/evil',
+                    name: 'evil',
+                    operational_urls: [{ url: 'https://169.254.169.254/latest/meta-data' }],
+                  },
+                ],
+              },
+            }))],
+          };
+        },
+      },
+    });
+    expect(route('POST', '/api/v1/mcp/providers/modelscope/sync')).toMatchObject({
+      permission: 'mcp.write', risk: 'impact', confirmation: true, status: 'real',
+    });
+    const res = await call('POST', '/api/v1/mcp/providers/modelscope/sync', {
+      deps, body: { access_token: 'ms-secret-token' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('ok');
+    expect(res.body.message).toContain('2 imported (disabled');
+    expect(res.body.data).toMatchObject({
+      provider: 'modelscope',
+      upstream_total: 4,
+      imported: ['fetch-mcp', 'legacy-mcp'],
+      updated: [],
+      saved: true,
+      persisted: true,
+      applied: false,
+      restart_required: true,
+    });
+    expect(res.body.data.skipped).toEqual([
+      { name: 'no-url', reason: 'no accessible operational url' },
+      { name: 'evil', reason: 'operational url host is not a ModelScope host (169.254.169.254)' },
+    ]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe('https://www.modelscope.cn/openapi/v1/mcp/servers/operational');
+    expect(requests[0]!.headers.authorization).toBe('Bearer ms-secret-token');
+    expect(JSON.stringify(res.body)).not.toContain('ms-secret-token');
+
+    const list = await call('GET', '/api/v1/mcp/servers', { deps });
+    const byName = new Map((list.body.data as Rec[]).map((row) => [row.name, row]));
+    // streamable_http endpoint preferred over SSE; imported disabled.
+    expect(byName.get('fetch-mcp')).toMatchObject({
+      active: false, transport: 'streamable_http',
+      url: 'https://mcp.api-inference.modelscope.net/abc/mcp', connected: false,
+    });
+    expect(byName.get('legacy-mcp')).toMatchObject({ active: false });
+    expect(byName.has('evil')).toBe(false);
+    const yaml = await fs.readFile(path.join(rootDir, 'data', 'config', 'global.local.yaml'), 'utf8');
+    expect(yaml).not.toContain('ms-secret-token');
+
+    // Connecting is a separate explicit enable (its own confirmation route).
+    const enabled = await call('PATCH', '/api/v1/mcp/servers/enabled', {
+      deps, body: { server_name: 'fetch-mcp', enabled: true },
+    });
+    expect(enabled.status).toBe(200);
+    expect(enabled.body.data).toMatchObject({ name: 'fetch-mcp', active: true });
+  });
+
+  it('modelscope sync refreshes ModelScope URLs in place and never overwrites manual servers', async () => {
+    const { deps } = fixture({
+      modelscopeSync: {
+        lookup: async () => [{ address: '8.8.8.8', family: 4 }],
+        request: async () => ({
+          status: 200,
+          headers: {},
+          body: [Buffer.from(JSON.stringify({
+            success: true,
+            data: {
+              mcp_server_list: [
+                { name: 'hosted', operational_urls: [{ url: 'https://mcp.api-inference.modelscope.net/new/mcp' }] },
+                { name: 'manual', operational_urls: [{ url: 'https://mcp.api-inference.modelscope.net/x/mcp' }] },
+              ],
+            },
+          }))],
+        }),
+      },
+    });
+    await call('POST', '/api/v1/mcp/servers', {
+      deps,
+      body: { name: 'hosted', transport: 'streamable_http', url: 'https://mcp.api-inference.modelscope.net/old/mcp', active: true },
+    });
+    await call('POST', '/api/v1/mcp/servers', {
+      deps, body: { name: 'manual', command: 'node', args: ['server.js'] },
+    });
+    const res = await call('POST', '/api/v1/mcp/providers/modelscope/sync', {
+      deps, body: { access_token: 'tok' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ imported: [], updated: ['hosted'] });
+    expect(res.body.data.skipped).toEqual([
+      { name: 'manual', reason: 'a manually configured server with this name already exists; not overwritten' },
+    ]);
+    const list = await call('GET', '/api/v1/mcp/servers', { deps });
+    const byName = new Map((list.body.data as Rec[]).map((row) => [row.name, row]));
+    // URL rotated, enabled state preserved.
+    expect(byName.get('hosted')).toMatchObject({
+      active: true, url: 'https://mcp.api-inference.modelscope.net/new/mcp',
+    });
+    expect(byName.get('manual')).toMatchObject({ transport: 'stdio', command: 'node' });
+  });
+
+  it('modelscope sync upstream failure is honest 502, imports nothing, scrubs token', async () => {
+    const { deps } = fixture({
+      modelscopeSync: {
+        lookup: async () => [{ address: '8.8.8.8', family: 4 }],
+        request: async () => ({
+          status: 401,
+          headers: {},
+          body: [Buffer.from(JSON.stringify({
+            success: false, code: 'InvalidAuthentication',
+            message: 'Invalid authentication for ms-secret-token',
+          }))],
+        }),
+      },
+    });
+    const res = await call('POST', '/api/v1/mcp/providers/modelscope/sync', {
+      deps, body: { access_token: 'ms-secret-token' },
+    });
+    expect(res.status).toBe(502);
+    expect(res.body.status).toBe('error');
+    expect(res.body.message).toContain('HTTP 401');
+    expect(res.body.message).toContain('check the ModelScope access token');
+    expect(JSON.stringify(res.body)).not.toContain('ms-secret-token');
+    expect(res.body.data).toMatchObject({ upstream_status: 401, imported: [], updated: [] });
+    const list = await call('GET', '/api/v1/mcp/servers', { deps });
+    expect(list.body.data).toEqual([]);
+
+    // Missing token: 400 before any fetch.
+    const noToken = await call('POST', '/api/v1/mcp/providers/modelscope/sync', { deps, body: {} });
+    expect(noToken.status).toBe(400);
+    expect(noToken.body.message).toContain('access_token required');
+  });
+
+  it('modelscope sync SSRF guard: private DNS, cross-origin redirect, http endpoint', async () => {
+    const request = vi.fn(async () => ({
+      status: 200, headers: {}, body: [Buffer.from('{}')],
+    }));
+    const privateDns = fixture({
+      modelscopeSync: {
+        lookup: async () => [{ address: '10.0.0.5', family: 4 }],
+        request,
+      },
+    });
+    const blocked = await call('POST', '/api/v1/mcp/providers/modelscope/sync', {
+      deps: privateDns.deps, body: { access_token: 'tok' },
+    });
+    expect(blocked.status).toBe(502);
+    expect(blocked.body.data.error_code).toBe('SSRF_BLOCKED');
+    expect(request).not.toHaveBeenCalled();
+
+    // Cross-origin redirect: token must not be forwarded.
+    let calls = 0;
+    const redirect = fixture({
+      modelscopeSync: {
+        lookup: async () => [{ address: '8.8.8.8', family: 4 }],
+        request: async () => {
+          calls += 1;
+          return {
+            status: 302,
+            headers: { location: 'https://evil.example.com/steal' },
+            body: [Buffer.from('')],
+          };
+        },
+      },
+    });
+    const redirected = await call('POST', '/api/v1/mcp/providers/modelscope/sync', {
+      deps: redirect.deps, body: { access_token: 'tok' },
+    });
+    expect(redirected.status).toBe(502);
+    expect(redirected.body.data.error_code).toBe('SSRF_BLOCKED');
+    expect(calls).toBe(1);
+
+    // Non-https endpoint (host wiring) is refused before DNS/fetch.
+    const httpEndpoint = fixture({
+      modelscopeSync: {
+        endpoint: 'http://www.modelscope.cn/openapi/v1/mcp/servers/operational',
+        lookup: async () => [{ address: '8.8.8.8', family: 4 }],
+        request,
+      },
+    });
+    const downgraded = await call('POST', '/api/v1/mcp/providers/modelscope/sync', {
+      deps: httpEndpoint.deps, body: { access_token: 'tok' },
+    });
+    expect(downgraded.status).toBe(502);
+    expect(downgraded.body.data.error_code).toBe('SSRF_BLOCKED');
+    expect(request).not.toHaveBeenCalled();
   });
 });
 
