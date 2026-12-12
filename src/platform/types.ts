@@ -16,6 +16,8 @@ export interface DeliveryResult {
   status: 'delivered' | 'rejected' | 'unknown';
   messageId?: string;
   error?: string;
+  /** Platform error code when known (Discord API code, e.g. 50013). */
+  code?: number | string;
 }
 
 export interface GatewayStatus {
@@ -32,6 +34,12 @@ export interface Gateway extends Managed {
   readonly botId: BotId;
   readonly platform: PlatformId;
   send(out: OutboundMessage): Promise<DeliveryResult>;
+  /**
+   * Resolve (creating if needed) the DM channel id for a user id.
+   * Optional: adapters without DM addressing omit it and callers must
+   * report DM sends as unavailable rather than guessing a channel.
+   */
+  resolveDmChannel?(userId: string): Promise<string>;
   /** Show a typing indicator; no-op when unsupported. Must never throw. */
   typing(channelId: string): Promise<void>;
   status(): GatewayStatus;

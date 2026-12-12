@@ -694,12 +694,25 @@ export class DiscordGateway implements Gateway {
 
   #classifyDeliveryError(error: unknown, reason: string): DeliveryResult {
     if (error instanceof Error && 'code' in error && typeof (error as { code: unknown }).code === 'number') {
-      return { status: 'rejected', error: reason };
+      return { status: 'rejected', error: reason, code: (error as { code: number }).code };
     }
     if (error instanceof Error && ('status' in error || 'httpStatus' in error)) {
       return { status: 'rejected', error: reason };
     }
     return { status: 'unknown', error: reason };
+  }
+
+  /**
+   * Resolve the DM channel for a user (admin IM send, FriendMessage).
+   * Errors propagate with their Discord API code intact so the caller
+   * can distinguish unknown user (10013) from closed DMs (50007).
+   */
+  async resolveDmChannel(userId: string): Promise<string> {
+    const client = this.#client;
+    if (!client) throw new Error(`[${this.botId}] gateway is not started`);
+    const user = client.users.cache.get(userId) ?? (await client.users.fetch(userId));
+    const dm = user.dmChannel ?? (await user.createDM());
+    return dm.id;
   }
 
   /** Translate a platform-agnostic EmbedCard into a Discord REST embed. */
