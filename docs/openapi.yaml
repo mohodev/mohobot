@@ -11277,10 +11277,10 @@ paths:
       operationId: v1.im.send-im-message
       x-moho-action: v1.im.send-im-message
       x-moho-permission: chat.write
-      x-moho-risk: reversible
-      x-moho-confirmation: false
+      x-moho-risk: impact
+      x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
