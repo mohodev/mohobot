@@ -31,8 +31,9 @@
  * 非 chat 类型处置（runtime_support / runtime_support_detail 明示）：
  * stt 真接 POST /api/v1/chat/transcriptions，tts 真接
  * POST /api/v1/chat/tts（合成音频经 files 域交付），rerank 真接
- * knowledge retrieve 可选重排；decision（无调用点与协议）/
- * embedding（只有 dimension probe）为 stored-only 并写明卡点。
+ * knowledge retrieve 可选重排，embedding 真接 knowledge chunk
+ * 向量索引+混合检索（含 dimension probe）；decision（无调用点与
+ * 协议）为 stored-only 并写明卡点。
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -730,7 +731,7 @@ async function effectiveInfo(
       restart_required: false,
       applies: 'on-selection',
       detail:
-        'Stored in <DATA_DIR>/config.json. Chat entries take effect when selected as default (PUT /api/v1/providers/default or is_default on create/update) via publication activation / hot-reload projection, or per webchat run via selected_provider; speech_to_text entries are used by POST /api/v1/chat/transcriptions, text_to_speech entries by POST /api/v1/chat/tts and rerank entries by knowledge retrieval (resolved fresh, no restart); stored-only types are never called (see runtime_support_detail).',
+        'Stored in <DATA_DIR>/config.json. Chat entries take effect when selected as default (PUT /api/v1/providers/default or is_default on create/update) via publication activation / hot-reload projection, or per webchat run via selected_provider; speech_to_text entries are used by POST /api/v1/chat/transcriptions, text_to_speech entries by POST /api/v1/chat/tts, rerank entries by knowledge retrieval reranking, and embedding entries by knowledge chunk-vector indexing and hybrid retrieval (all resolved fresh, no restart); stored-only types are never called (see runtime_support_detail).',
       default_provider_id: defaultId ?? null,
     };
   }
@@ -1631,6 +1632,10 @@ export const routes: V1Route[] = [
   defineRoute({
     ...base, ...probe, method: 'POST', path: '/api/v1/providers/embedding-dimension', action: 'v1.providers.embedding-dimension',
     handler: (ctx) => handleEmbeddingDimension(ctx, undefined),
+  }),
+  defineRoute({
+    ...base, ...probe, method: 'GET', path: '/api/v1/providers/embedding-dimension', action: 'v1.providers.embedding-dimension.get',
+    handler: (ctx) => handleEmbeddingDimension(ctx, queryValue(ctx, 'provider_id') ?? queryValue(ctx, 'id')),
   }),
   defineRoute({
     ...base, ...read, method: 'GET', path: '/api/v1/providers/{provider_id}', action: 'v1.providers.get-by-path',

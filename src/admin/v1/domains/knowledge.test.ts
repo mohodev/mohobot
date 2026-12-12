@@ -14,6 +14,7 @@ import { routes } from './knowledge.js';
 import { KnowledgeBaseStore } from '../../../knowledge/store.js';
 import { MemoryStorage } from '../../../storage/memory.js';
 import { createNullLogger } from '../../../core/logger.js';
+import { KnowledgeVectorStore } from '../../../knowledge/vector-store.js';
 
 interface Result { status: number; body: any }
 
@@ -370,6 +371,68 @@ describe('retrieve / search / bindings', () => {
       body: { query: ' ' },
     });
     expect(emptyQuery.status).toBe(400);
+  });
+
+  it('embedding: upload indexes vectors, retrieve fuses, absence degrades explicitly', async () => {
+    const kb = await createKb();
+    // No provider wired in this harness: upload + retrieve stay keyword
+    // and say so instead of pretending vectors were used.
+    const plain = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents', {
+      params: { kb_id: kb.kb_id },
+      body: { name: 'cats', text: 'The cat sleeps on the windowsill.' },
+    });
+    expect(plain.body.data.embedding.mode).toBe('keyword-only');
+    expect(plain.body.data.embedding.degraded_reason).toBeTruthy();
+    const plainRetrieve = await call('POST', '/api/v1/knowledge-bases/{kb_id}/retrieve', {
+      params: { kb_id: kb.kb_id },
+      body: { query: 'cat' },
+    });
+    expect(plainRetrieve.body.data.retrieval.mode).toBe('keyword');
+    expect(plainRetrieve.body.data.retrieval.degraded_reason).toBeTruthy();
+    expect(plainRetrieve.body.data.results[0].vector_score).toBeNull();
+
+    // With a resolved embedding provider (seam), upload indexes and a
+    // synonym query with zero keyword overlap still hits via vectors.
+    const vectors = new KnowledgeVectorStore(':memory:');
+    const deps = {
+      knowledge: store,
+      knowledgeEmbedding: {
+        vectors,
+        resolved: {
+          providerId: 'emb-1',
+          model: 'emb-model',
+          provider: {
+            name: 'fake',
+            model: 'emb-model',
+            embed: async (input: string | string[]) =>
+              (Array.isArray(input) ? input : [input]).map((text) =>
+                /cat|feline/i.test(text) ? [1, 0] : [0, 1],
+              ),
+          },
+        },
+      },
+    };
+    const uploaded = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents', {
+      deps,
+      params: { kb_id: kb.kb_id },
+      body: { name: 'dogs', text: 'The dog runs in the park.' },
+    });
+    expect(uploaded.body.data.embedding).toMatchObject({
+      mode: 'indexed',
+      provider_id: 'emb-1',
+      model: 'emb-model',
+      dimension: 2,
+    });
+    const hybrid = await call('POST', '/api/v1/knowledge-bases/{kb_id}/retrieve', {
+      deps,
+      params: { kb_id: kb.kb_id },
+      body: { query: 'feline' },
+    });
+    expect(hybrid.body.data.retrieval.mode).toBe('hybrid');
+    expect(hybrid.body.data.results[0].doc_name).toBe('cats');
+    expect(hybrid.body.data.results[0].score).toBe(0);
+    expect(hybrid.body.data.results[0].vector_score).toBeCloseTo(1);
+    vectors.close();
   });
 
   it('bindings create/list/delete round-trip with validation', async () => {

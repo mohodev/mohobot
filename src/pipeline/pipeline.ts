@@ -66,7 +66,7 @@ import {
 import { listOperatorToolDescriptors } from '../operator/tools.js';
 import { deliverReply, deliverReplyPlan } from './reply-delivery.js';
 import type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAbBridge } from './bridges.js';
-import type { KnowledgeReranker, KnowledgeSearchStore } from '../knowledge/retrieve.js';
+import type { KnowledgeReranker, KnowledgeSearchStore, KnowledgeVectorSearch } from '../knowledge/retrieve.js';
 import type { SkillsStore } from '../skills/store.js';
 export type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAbBridge } from './bridges.js';
 export { buildContextAnchor, buildHistorySummaryBlock } from './context-prompts.js';
@@ -107,6 +107,8 @@ export interface PipelineDeps {
   knowledge?: KnowledgeSearchStore;
   /** Optional configured rerank provider for knowledge retrieval. */
   knowledgeReranker?: KnowledgeReranker;
+  /** Optional configured embedding vector search for knowledge retrieval. */
+  knowledgeVectorSearch?: KnowledgeVectorSearch;
   /**
    * Installed skill packs for opt-in context injection. Only consulted
    * when `config.skills.enabled`; omitted = feature off.
@@ -677,6 +679,7 @@ export class MessagePipeline {
         jargonMemory: this.#deps.jargonMemory,
         knowledge: this.#deps.knowledge,
         knowledgeReranker: this.#deps.knowledgeReranker,
+        knowledgeVectorSearch: this.#deps.knowledgeVectorSearch,
         skills: this.#deps.skills,
         plugins: this.#deps.plugins,
       },

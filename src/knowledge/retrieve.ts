@@ -36,6 +36,8 @@ export interface KnowledgeHit {
   index: number;
   text: string;
   score: number;
+  /** Cosine similarity when the embedding path contributed this hit. */
+  vectorScore?: number;
 }
 
 /** Structural subset of `KnowledgeBaseStore` this module needs. */
@@ -51,6 +53,16 @@ export interface KnowledgeSearchStore {
 }
 
 /** Optional reranker (configured rerank provider); see ai/rerank.ts. */
+/** Optional embedding vector search (configured embedding provider +
+ * persisted chunk vectors; see knowledge/embedding.ts). Returns hits
+ * ranked by cosine similarity for one bound base. Implementations must
+ * throw when no provider/vectors are usable so retrieval can degrade to
+ * keyword order explicitly via onEmbeddingError - never fake vectors.
+ */
+export interface KnowledgeVectorSearch {
+  search(baseId: string, query: string, limit: number): Promise<KnowledgeHit[]>;
+}
+
 export interface KnowledgeReranker {
   rerank(input: {
     query: string;
@@ -83,6 +95,15 @@ export interface KnowledgeRetrieveOptions {
    */
   reranker?: KnowledgeReranker;
   onRerankError?: (error: unknown) => void;
+  /**
+   * Optional embedding vector search: when set, per-base vector hits are
+   * fused with keyword hits by reciprocal-rank fusion before the
+   * reranker/topK cut. A failure (no provider, no vectors, dimension
+   * mismatch, network) keeps pure keyword order and reports through
+   * onEmbeddingError.
+   */
+  vectorSearch?: KnowledgeVectorSearch;
+  onEmbeddingError?: (error: unknown) => void;
 }
 
 /** Store `list` pagination caps a page at 200; bases past that are ignored. */
@@ -158,9 +179,11 @@ function renderBlock(hits: RankedHit[], maxChars: number): string | undefined {
   let block = HEADER;
   let included = 0;
   for (const hit of hits) {
+    const vectorPart =
+      hit.vectorScore !== undefined ? `，vector ${hit.vectorScore.toFixed(3)}` : '';
     const label =
       `\n\n- 来源：知识库「${hit.baseName}」(${hit.baseId})` +
-      ` 文档 ${hit.documentId} 片段 ${hit.index}（score ${hit.score}）\n`;
+      ` 文档 ${hit.documentId} 片段 ${hit.index}（score ${hit.score}${vectorPart}）\n`;
     const room = maxChars - block.length - label.length;
     if (room <= 0) break;
     const text = hit.text.trim();
@@ -202,9 +225,10 @@ async function retrieve(
 
   // With a reranker, fetch a wider candidate pool per base so reranking
   // has something to reorder before the topK cut.
-  const searchLimit = options.reranker
-    ? Math.max(topK, Math.min(MAX_RERANK_CANDIDATES, topK * 3))
-    : topK;
+  const searchLimit =
+    options.reranker || options.vectorSearch
+      ? Math.max(topK, Math.min(MAX_RERANK_CANDIDATES, topK * 3))
+      : topK;
   const searchResults = await Promise.allSettled(
     bound.map((base) => store.search({ baseId: base.id, query: searchQuery, offset: 0, limit: searchLimit })),
   );
@@ -230,8 +254,74 @@ async function retrieve(
       a.documentId.localeCompare(b.documentId) ||
       a.index - b.index,
   );
-  const ranked = await rerankHits(hits, options, topK);
+  const fused = await fuseVectorHits(hits, bound, options, searchLimit, seenText);
+  const ranked = await rerankHits(fused, options, topK);
   return renderBlock(ranked.slice(0, topK), maxChars);
+}
+
+
+const RRF_K = 60;
+
+/**
+ * Fuse per-base embedding hits into the keyword ranking (reciprocal-rank
+ * fusion over the two orderings). Vector-only chunks join the pool with
+ * their cosine score attached; chunks in both lists get both
+ * contributions. Any vector-search failure degrades to the untouched
+ * keyword order and reports via onEmbeddingError.
+ */
+async function fuseVectorHits(
+  keywordHits: RankedHit[],
+  bound: KnowledgeBase[],
+  options: KnowledgeRetrieveOptions,
+  searchLimit: number,
+  seenText: Set<string>,
+): Promise<RankedHit[]> {
+  const vectorSearch = options.vectorSearch;
+  if (!vectorSearch) return keywordHits;
+  let perBase: KnowledgeHit[][];
+  try {
+    perBase = await Promise.all(
+      bound.map((base) => vectorSearch.search(base.id, options.query, searchLimit)),
+    );
+  } catch (error) {
+    options.onEmbeddingError?.(error);
+    return keywordHits;
+  }
+  const keyOf = (baseId: string, chunkId: string): string => baseId + "\0" + chunkId;
+  const fusedScore = new Map<string, number>();
+  const byChunk = new Map<string, RankedHit>();
+  keywordHits.forEach((hit, rank) => {
+    const key = keyOf(hit.baseId, hit.chunkId);
+    byChunk.set(key, hit);
+    fusedScore.set(key, 1 / (RRF_K + rank + 1));
+  });
+  bound.forEach((base, i) => {
+    (perBase[i] ?? []).forEach((hit, rank) => {
+      const key = keyOf(base.id, hit.chunkId);
+      const contribution = 1 / (RRF_K + rank + 1);
+      const existing = byChunk.get(key);
+      if (existing) {
+        if (hit.vectorScore !== undefined) existing.vectorScore = hit.vectorScore;
+        fusedScore.set(key, (fusedScore.get(key) ?? 0) + contribution);
+        return;
+      }
+      const textKey = hit.text.trim();
+      if (!textKey || seenText.has(textKey)) return;
+      seenText.add(textKey);
+      const ranked: RankedHit = { ...hit, baseId: base.id, baseName: base.name };
+      byChunk.set(key, ranked);
+      fusedScore.set(key, contribution);
+    });
+  });
+  return [...byChunk.values()].sort(
+    (a, b) =>
+      (fusedScore.get(keyOf(b.baseId, b.chunkId)) ?? 0) -
+        (fusedScore.get(keyOf(a.baseId, a.chunkId)) ?? 0) ||
+      b.score - a.score ||
+      a.baseId.localeCompare(b.baseId) ||
+      a.documentId.localeCompare(b.documentId) ||
+      a.index - b.index,
+  );
 }
 
 async function rerankHits(
