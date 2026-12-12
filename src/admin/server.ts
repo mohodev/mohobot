@@ -61,6 +61,12 @@ import { createDefaultFacades, type V1Facades } from './v1/facades.js';
 import { verifyApiKey } from './v1/domains/account.js';
 import { ApiKeysStore, API_KEY_PREFIX } from './v1/domains/apikeys-store.js';
 import { FilesStore } from './v1/domains/files-store.js';
+import {
+  MaritimeChatService, MaritimeError, MaritimeRateLimiter, authorizeMaritime,
+  maritimeChatTimeoutFromEnv, maritimeRateLimitFromEnv, maritimeTokenFromEnv,
+  parseMaritimeChatBody, projectSchedules, schedulerModeFromEnv,
+  type MaritimeOptions,
+} from './maritime.js';
 
 export interface ConfigPublicationAdapter {
   get(): Promise<unknown>;
@@ -105,6 +111,8 @@ export interface AdminServerOptions {
   v1DataDir?: string;
   /** API-keys store exposed as ctx.deps.apiKeysStore (default: lazy store under dataDir). */
   v1ApiKeysStore?: unknown;
+  /** Maritime BYO contract (/health, /chat, /schedules); see maritime.ts. */
+  maritime?: MaritimeOptions;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -126,9 +134,9 @@ function securityHeaders(): Record<string, string> {
   };
 }
 
-function json(res: ServerResponse, status: number, value: unknown): void {
+function json(res: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void {
   const data = JSON.stringify(value);
-  res.writeHead(status, { ...securityHeaders(), 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
+  res.writeHead(status, { ...securityHeaders(), ...headers, 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
   res.end(data);
 }
 
@@ -216,6 +224,8 @@ export class AdminServer {
   readonly #setup: SetupControl;
   readonly #apiRouter: AdminApiRouter;
   readonly #v1Facades: V1Facades;
+  readonly #maritimeChat: MaritimeChatService;
+  readonly #maritimeRate: MaritimeRateLimiter;
   #v1FilesStore?: FilesStore;
   #v1ApiKeysStore?: ApiKeysStore;
   #server?: http.Server;
@@ -270,6 +280,18 @@ export class AdminServer {
       issueConfirmation: (auth, input) => this.#issueConfirmation(auth, input),
     });
     this.#v1Facades = createDefaultFacades(opts.v1Facades);
+    this.#maritimeChat = new MaritimeChatService(opts.maritime?.chat, {
+      timeoutMs: opts.maritime?.chatTimeoutMs ?? maritimeChatTimeoutFromEnv(),
+      now: opts.maritime?.now,
+      onError: (error) => this.#opts.logger.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        'maritime chat pipeline turn failed',
+      ),
+    });
+    this.#maritimeRate = new MaritimeRateLimiter(
+      opts.maritime?.rateLimitPerMinute ?? maritimeRateLimitFromEnv(),
+      opts.maritime?.now,
+    );
   }
 
   get port(): number | undefined {
@@ -307,6 +329,9 @@ export class AdminServer {
     try {
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       pathname = url.pathname;
+      if (pathname === '/health' || pathname === '/readyz' || pathname === '/chat' || pathname === '/schedules') {
+        return await this.#handleMaritime(req, res, method, pathname);
+      }
       if (!pathname.startsWith('/api/')) return await this.#static(res, pathname);
       if (isV1Path(pathname)) return await this.#handleV1(req, res, method, url);
       const input = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readBody(req) : {};
@@ -363,6 +388,82 @@ export class AdminServer {
     }
   }
 
+
+  /**
+   * Maritime BYO contract. /health is public, minimal and side-effect free
+   * (no audit write, no wake hook). /chat, /schedules and /readyz share the
+   * token/loopback gate in maritime.ts; audit records carry only the route
+   * outcome, never message or context content.
+   */
+  async #handleMaritime(req: IncomingMessage, res: ServerResponse, method: string, pathname: string): Promise<void> {
+    try {
+      if (pathname === '/health') {
+        if (method !== 'GET') return json(res, 405, { error: 'method not allowed' });
+        return json(res, 200, { status: 'ok' });
+      }
+      const expectedMethod = pathname === '/chat' ? 'POST' : 'GET';
+      if (method !== expectedMethod) return json(res, 405, { error: 'method not allowed' });
+      const provided = (typeof req.headers['x-maritime-token'] === 'string' ? req.headers['x-maritime-token'] : '') || bearer(req);
+      const auth = authorizeMaritime({
+        configuredToken: this.#opts.maritime?.token ?? maritimeTokenFromEnv(),
+        providedToken: provided,
+        remoteAddress: req.socket.remoteAddress,
+      });
+      if (!auth.ok) {
+        await this.#audit(undefined, method, pathname, auth.status, 'denied', 'maritime unauthorized').catch(() => {});
+        return json(res, auth.status, { error: auth.error });
+      }
+      if (pathname === '/readyz') {
+        const bots = this.#opts.snapshots().map((bot) => ({
+          id: bot.id, running: bot.running, provider: bot.provider, model: bot.model,
+          gateway_connected: bot.gateway.connected,
+        }));
+        const ready = bots.some((bot) => bot.running);
+        await this.#auditSafely(undefined, method, pathname, ready ? 200 : 503, 'allowed', 'maritime readiness');
+        return json(res, ready ? 200 : 503, {
+          status: ready ? 'ready' : 'not_ready',
+          bots,
+          maritime: {
+            chat_configured: this.#maritimeChat.configured,
+            token_configured: Boolean((this.#opts.maritime?.token ?? maritimeTokenFromEnv()).trim()),
+            scheduler_mode: this.#opts.maritime?.schedulerMode ?? schedulerModeFromEnv(),
+          },
+        });
+      }
+      if (pathname === '/schedules') {
+        this.#opts.maritime?.onWake?.();
+        const future = await this.#futureTasks.list({ status: 'pending', limit: 200 });
+        const interval = (this.#opts.taskControl?.list() ?? []).map((task) => ({
+          id: task.id, name: task.controlName, paused: task.paused, state: task.state,
+        }));
+        await this.#auditSafely(undefined, method, pathname, 200, 'allowed', 'maritime schedules');
+        return json(res, 200, {
+          schedules: projectSchedules(future, interval),
+          mode: this.#opts.maritime?.schedulerMode ?? schedulerModeFromEnv(),
+          generated_at: new Date().toISOString(),
+        });
+      }
+      // POST /chat
+      const rate = this.#maritimeRate.take(req.socket.remoteAddress ?? 'unknown');
+      if (!rate.ok) {
+        await this.#audit(undefined, method, pathname, 429, 'denied', 'maritime rate limited').catch(() => {});
+        return json(res, 429, { error: 'rate limited' }, { 'retry-after': String(rate.retryAfterSec) });
+      }
+      const input = parseMaritimeChatBody(await readBody(req));
+      this.#opts.maritime?.onWake?.();
+      const result = await this.#maritimeChat.submit(input);
+      await this.#auditSafely(undefined, method, pathname, 200, 'allowed', result.pending ? 'maritime chat pending' : 'maritime chat');
+      return json(res, 200, { response: result.response, conversation_id: input.conversationId, pending: result.pending });
+    } catch (error) {
+      if (error instanceof MaritimeError) {
+        await this.#audit(undefined, method, pathname, error.status, 'denied', 'maritime request rejected').catch(() => {});
+        return json(res, error.status, { error: error.message });
+      }
+      const mapped = this.#mapError(error);
+      this.#opts.logger.warn({ method, path: pathname, error: mapped.message }, 'maritime contract request failed');
+      return json(res, mapped.status, { error: mapped.message });
+    }
+  }
 
   #v1DataDir(): string {
     return this.#opts.v1DataDir ?? path.join(this.#opts.rootDir, 'data');

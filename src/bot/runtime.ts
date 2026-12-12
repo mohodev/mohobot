@@ -6,6 +6,7 @@
  * bot; sibling bots and the runtime keep going.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { GlobalConfig, ResolvedBotConfig } from '../config/schema.js';
@@ -102,6 +103,8 @@ export class BotRuntime implements Managed {
   #archiver?: ContextArchiver;
   #deletionCoordinator?: MemoryDeletionCoordinator;
   #unsubscribe: Array<() => void> = [];
+  /** Reply collectors for Maritime contract turns, keyed by channel id. */
+  readonly #maritimeCollectors = new Map<string, string[]>();
   #sweepTaskId?: string;
   #worldTickTaskId?: string;
   #contextArchiveTaskId?: string;
@@ -169,11 +172,21 @@ export class BotRuntime implements Managed {
 
     this.#gateway = createGateway(cfg, { events: this.#deps.events, logger: this.#logger, rootDir: this.#deps.rootDir, registries: this.#deps.registries });
 
+    // Maritime contract turns reply into a collector instead of the
+    // gateway; every other channel keeps the normal gateway path.
+    const captureMaritime = (out: OutboundMessage): boolean => {
+      const collector = this.#maritimeCollectors.get(out.channelId);
+      if (!collector) return false;
+      collector.push(out.content);
+      return true;
+    };
     const send = async (out: OutboundMessage): Promise<void> => {
+      if (captureMaritime(out)) return;
       if (!this.#gateway) throw new Error('gateway not started');
       await this.#gateway.send(out);
     };
     const deliver = async (out: OutboundMessage) => {
+      if (captureMaritime(out)) return { status: 'delivered' as const };
       if (!this.#gateway) throw new Error('gateway not started');
       return await this.#gateway.send(out);
     };
@@ -734,6 +747,39 @@ export class BotRuntime implements Managed {
 
   /** Debug-only provider access. It deliberately excludes pipeline, gateway and state stores. */
   debugProvider(): AIProvider | undefined { return this.#provider; }
+
+  /**
+   * One Maritime BYO contract turn through the formal MessagePipeline:
+   * same guards, plugin hooks, session/memory context and reply path as a
+   * Discord DM, with the reply captured instead of sent to the gateway.
+   * conversationId maps to the session channel (memory continuity per
+   * conversation); source maps to the author identity. The author is never
+   * a bot manager, so admin text commands stay closed on this surface.
+   * Callers serialize per conversation (MaritimeChatService); concurrent
+   * turns on one conversation would share a collector.
+   */
+  async maritimeChat(input: { message: string; source: string; conversationId: string }): Promise<string> {
+    if (!this.#pipeline) throw new Error('pipeline unavailable');
+    const channelId = `maritime:${input.conversationId}`;
+    const parts: string[] = [];
+    this.#maritimeCollectors.set(channelId, parts);
+    try {
+      await this.#pipeline.handle({
+        id: `maritime-${crypto.randomUUID()}`,
+        platform: 'webhook',
+        botId: this.#config.id,
+        channel: { id: channelId, name: 'maritime', dm: true },
+        author: { id: `maritime:${input.source}`, username: input.source, bot: false },
+        content: input.message,
+        mentionsBot: true,
+        attachments: [],
+        createdAt: Date.now(),
+      });
+    } finally {
+      if (this.#maritimeCollectors.get(channelId) === parts) this.#maritimeCollectors.delete(channelId);
+    }
+    return parts.join("\n");
+  }
 
   snapshot(): BotSnapshot {
     return {

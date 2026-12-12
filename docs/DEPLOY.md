@@ -80,9 +80,9 @@ secret），或在完成 setup 前保持部署私有。入口脚本在这种组�
 ### 健康检查
 
 镜像带 `HEALTHCHECK`，探活公开的 `GET /api/setup/status`（只证明 admin
-HTTP 在应答）。目前没有免鉴权的 `GET /health` 路由，`/api/admin/health`
-需要鉴权；Maritime 契约的 `/health`、`/chat`、`/schedules` 尚未实现，
-见 §3 清单。
+HTTP 在应答）。另有 Maritime 契约的免鉴权 `GET /health`（极简、无副作用），
+见 §3.1；带鉴权的 readiness 是 `GET /readyz`，`/api/admin/health` 仍需
+admin 鉴权。
 
 ### 已知构建坑
 
@@ -114,14 +114,62 @@ always-on，闲置会睡眠，Discord 网关常驻靠本地主部署解决，睡
 | 持久化只靠 `/data` | ⚠️ 入口脚本软链 `/app/data` → `/data/mohobot-data` + 首次种子化可用；真正的 `DATA_DIR` 拆分（APP_ROOT 只读、种子版本标记与升级合并）未做，见 §4 |
 | `TMPDIR` 指 `/data` 下 | ✅ 默认 `/data/tmp`，不可写回退 `/tmp` |
 | `HOME=/data` | 平台已设；镜像不覆盖 |
-| `GET /health` 免鉴权 | ❌ 未实现（只有需鉴权的 `/api/admin/health` 与公开的 `/api/setup/status`） |
-| `POST /chat` BYO 契约 | ❌ 未实现（需走正式 pipeline、自有 token + 限流） |
-| `GET /schedules` | ❌ 未实现；进程内 cron 在睡眠/唤醒下可能漏跑或双跑 |
+| `GET /health` 免鉴权 | ✅ 极简 `{status:"ok"}`、无副作用；带鉴权 readiness 为 `GET /readyz` |
+| `POST /chat` BYO 契约 | ✅ 走正式 pipeline（记忆/插件不绕过）、自有 token + 限流、慢任务下轮交付，见 §3.1 |
+| `GET /schedules` | ✅ future tasks 唤醒清单 + interval 任务形状；调度模式互斥开关见 §3.1 |
 | 睡眠与 Discord 网关 | 按主部署决策接受：Maritime 上网关会随睡眠断开，唤醒重连/消息回补未做 |
 | Secrets 走 env secrets | ✅ 应用本就只从环境读密钥；admin 主密钥可由 `MOHO_ADMIN_TOKEN` 预置 |
 | setup 预置防抢注 | ⚠️ 可预置 `MOHO_ADMIN_TOKEN`；未预置时入口脚本警告，但不拒绝启动，public 部署前必须预置并保持 private + share link |
 | 日志打 stdout/stderr | ✅ pino 输出到 stdout |
 | 镜像体积 / 内存规格 | spike 已量镜像体积（见提交说明）；2GB 基础规格内存未实测 |
+
+### 3.1 Maritime 契约端点（/health、/chat、/schedules、/readyz）
+
+四个端点都在 admin 端口根路径（不在 `/api` 下），本地常驻部署同样可用，
+不改变核心行为。实现：`src/admin/maritime.ts` + `src/admin/server.ts`
+分发 + `BotRuntime.maritimeChat`。
+
+| 端点 | 鉴权 | 行为 |
+|---|---|---|
+| `GET /health` | 免鉴权 | 极简 `200 {status:"ok"}`，无副作用（不写审计、不触发唤醒、不读状态），只证明进程 HTTP 在应答 |
+| `GET /readyz` | token/loopback | 带鉴权 readiness：bot 运行/gateway/provider 摘要 + maritime 配置状态；无运行中 bot 时 503 |
+| `POST /chat` | token/loopback + 限流 | 见下 |
+| `GET /schedules` | token/loopback | future tasks（pending，含 `next_run_at`）+ 进程内 interval 任务（`next_run_at:null`）的唤醒清单；不暴露 payload |
+
+**鉴权**：`MOHO_MARITIME_CHAT_TOKEN`（env secret）配置后，`/chat`、
+`/schedules`、`/readyz` 要求请求头 `x-maritime-token: <token>` 或
+`Authorization: Bearer <token>`（常数时间比较）。未配置时仅 loopback
+对端可调用，非 loopback 返回 503 并说明需配置 token——绝不裸开烧额度。
+注意：同机反向代理会让所有请求看起来都是 loopback，经代理暴露时必须
+配置 token，不要依赖 loopback 判断。
+
+**POST /chat** 请求 `{message, source, conversation_id, context}`，
+响应 `200 {response, conversation_id, pending}`：
+
+- `message` 必填（≤4000 字符）；`conversation_id` 映射 pipeline session
+  channel（同会话记忆连续），`source` 映射作者身份；作者永不是 bot
+  manager，admin 文本命令在此面关闭。
+- 走正式 `MessagePipeline`（守卫、插件钩子、session/记忆、回复路径与
+  Discord DM 一致），回复被捕获回 HTTP，不发往 Discord 网关；不是
+  debug-chat 的隔离旁路。
+- `context` 仅为契约兼容而接受，随即丢弃：不落盘、不进日志、不进
+  prompt。审计只记路由结果，不记消息内容。
+- 限流：每对端地址默认 20 次/分钟（`MOHO_MARITIME_CHAT_RATE_PER_MINUTE`），
+  超限 429 + `Retry-After`；单会话待处理上限 5。
+- 30 秒预算：默认等 25 秒（`MOHO_MARITIME_CHAT_TIMEOUT_MS`，上限钳 29 秒），
+  超时先回 `{response:"正在处理中…", pending:true}`，慢任务在后台继续，
+  回复在同会话下一次 POST 时交付（按序一问一答）。
+
+**调度互斥**（`MOHO_SCHEDULER_MODE`，默认 `in-process`）：
+
+- `in-process`（本地常驻主部署）：FutureTaskRunner 进程内轮询定时器
+  执行到期任务；`/schedules` 只是只读清单，平台不要再据此唤醒双跑。
+- `maritime`（兼容部署）：不启动轮询定时器，进程睡眠期间不执行；
+  平台按 `/schedules` 的 `next_run_at` 唤醒后，`/chat` 或 `/schedules`
+  请求触发一次 `pollOnce()`（含租约回收）执行到期任务。future task 的
+  原子 claim 仍防双跑。进程内 interval 任务（world-tick、housekeeping
+  等）在两种模式下都只在进程醒着时跑，睡眠期间会漏拍，属尽力而为；
+  需要准时唤醒的工作应建模为 future task。
 
 ## 4. 等 DATA_DIR 拆分的事项
 
