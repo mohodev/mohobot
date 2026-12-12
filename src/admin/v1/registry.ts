@@ -98,6 +98,14 @@ export interface V1Deps {
   taskControl?: unknown;
   /** OpsControlFacade when configured (conversations fallback). */
   ops?: unknown;
+  /** ModelCatalogStore shared with legacy /api/models (moho domain). */
+  catalog?: unknown;
+  /** ModelOperationsDashboard shared with legacy /api/models/* (moho domain). */
+  modelDashboard?: unknown;
+  /** GuildPlanner when configured (moho guild routes). */
+  guildPlanner?: unknown;
+  /** DiscordChatLogBuffer when configured (moho discord-chat-log). */
+  discordChatLog?: unknown;
   /** FutureTaskStore owned by AdminServer (misc cron run_once jobs). */
   futureTasks?: unknown;
   /** Shared ConfigDomainStore (config/plugins/mcp/misc domains). */

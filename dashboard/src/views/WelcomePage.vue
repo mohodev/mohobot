@@ -84,6 +84,7 @@
 import { computed, ref, onMounted, onUnmounted } from 'vue';
 import OverviewStatus from '@/components/overview/OverviewStatus.vue';
 import { mohoApi } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 import { useI18n, useModuleI18n } from '@/i18n/composables';
 
 interface BotSnapshot {
@@ -151,7 +152,7 @@ async function loadOverview() {
   try {
     const [status, metricsRes] = await Promise.all([
       mohoApi.runtimeStatus(),
-      mohoApi.metricsRead(),
+      mohoV1.metricsRead(),
     ]);
     const sd = (status.data ?? {}) as Record<string, unknown>;
     const md = (metricsRes.data ?? {}) as Record<string, unknown>;

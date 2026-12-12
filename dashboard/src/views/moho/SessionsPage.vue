@@ -49,6 +49,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { confirmed, mohoApi } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 
 const loading = ref(false);
 const error = ref('');
@@ -122,10 +123,10 @@ async function loadAll() {
     const [s, c, dc, a, dis, op] = await Promise.all([
       mohoApi.opsSessionsRead({ query: { limit: 50 } }),
       mohoApi.opsChatLogRead({ query: { limit: 50 } as never }),
-      mohoApi.opsDiscordChatLogRead({ query: { limit: 50 } }),
-      mohoApi.auditRead({ query: { limit: 50 } as never }),
-      mohoApi.socialDisclosureAuditRead({ query: { limit: 50 } }),
-      mohoApi.opsOperatorAuditRead({ query: { limit: 50 } as never }),
+      mohoV1.opsDiscordChatLogRead({ query: { limit: 50 } }),
+      mohoV1.auditRead({ query: { limit: 50 } }),
+      mohoV1.socialDisclosureAuditRead({ query: { limit: 50 } }),
+      mohoV1.opsOperatorAuditRead({ query: { limit: 50 } }),
     ]);
     sessions.value = pageItems((s.data ?? {}) as Record<string, unknown>, 'sessions');
     chatLog.value = pageItems((c.data ?? {}) as Record<string, unknown>, 'messages');

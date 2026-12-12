@@ -611,9 +611,13 @@ export class AdminServer {
       mcp: this.#opts.mcp,
       applyMcpServers: this.#opts.applyMcpServers,
       taskControl: this.#opts.taskControl,
+      // Moho 专属域（models）：与旧 /api/models* 同一批实例。
+      catalog: this.#catalog,
+      modelDashboard: this.#modelDashboard,
       ops: this.#opts.ops,
       debugChat: this.#opts.debugChat,
       discordChatLog: this.#opts.discordChatLog,
+      guildPlanner: this.#opts.guildPlanner,
       futureTasks: this.#futureTasks,
       configStore,
       chatLogQuery,

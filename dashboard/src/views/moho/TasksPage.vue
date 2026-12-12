@@ -73,6 +73,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { confirmed, mohoApi } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 
 interface TaskRow {
   id: string; name?: string; kind?: string; state?: string; createdAt?: number;
@@ -151,12 +152,17 @@ async function loadAll() {
 
 async function control(task: TaskRow, action: 'pause' | 'resume' | 'run') {
   const label = action === 'pause' ? '暂停' : action === 'resume' ? '恢复' : '运行';
-  const fn = action === 'pause' ? mohoApi.tasksControlPause : action === 'resume' ? mohoApi.tasksControlResume : mohoApi.tasksControlRun;
+  // pause/resume 已迁 v1 moho 域；run 属 B 类（cron）仍走旧 client。
+  const fn: (options: { path: { taskId: string }; headers: Record<string, string> }) => Promise<unknown> =
+    action === 'pause' ? mohoV1.tasksControlPause : action === 'resume' ? mohoV1.tasksControlResume : mohoApi.tasksControlRun;
+  const targetPath = action === 'run'
+    ? `/api/tasks/${encodeURIComponent(task.id)}/${action}`
+    : `/api/v1/moho/tasks/${encodeURIComponent(task.id)}/${action}`;
   try {
     await confirmed(
       `${label}任务 ${task.name ?? task.id}`,
       'POST',
-      `/api/tasks/${encodeURIComponent(task.id)}/${action}`,
+      targetPath,
       {},
       (h) => fn({ path: { taskId: task.id }, headers: h }),
     );
@@ -210,9 +216,9 @@ async function reconcile(task: FutureRow) {
     await confirmed(
       `对账未来任务 ${task.id}`,
       'POST',
-      `/api/tasks/future/${encodeURIComponent(task.id)}/reconcile`,
+      `/api/v1/moho/tasks/future/${encodeURIComponent(task.id)}/reconcile`,
       {},
-      (h) => mohoApi.futureTasksReconcile({ path: { taskId: task.id }, headers: h }),
+      (h) => mohoV1.futureTasksReconcile({ path: { taskId: task.id }, headers: h }),
     );
     notice.value = '对账完成。';
     await loadAll();
