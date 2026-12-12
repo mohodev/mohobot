@@ -72,6 +72,20 @@ export class FutureTaskRunner {
     this.#log.info({ workerId: this.#workerId, pollMs: this.#pollMs, concurrency: this.#concurrency }, 'future task runner started');
   }
 
+  /**
+   * One recovery+poll cycle without timers. Maritime scheduler mode
+   * (MOHO_SCHEDULER_MODE=maritime) never calls start(); the platform wakes
+   * the process via /chat or /schedules and the host calls pollOnce() so
+   * due tasks execute exactly once (claim CAS still guards double-runs).
+   */
+  async pollOnce(): Promise<void> {
+    // Never resurrect a stopped runner; a never-started runner (maritime
+    // mode) has #stopped=false and polls on demand.
+    if (this.#stopped) return;
+    await this.#recover();
+    await this.#poll();
+  }
+
   async stop(graceMs = 5000): Promise<void> {
     this.#stopped = true;
     if (this.#pollTimer) { clearInterval(this.#pollTimer); this.#pollTimer = undefined; }

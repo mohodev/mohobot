@@ -46,6 +46,8 @@ import{OpsControlFacade}from'./admin/ops-control.js';
 import{TaskControlFacade}from'./admin/task-control.js';
 import{GuildPlanner,type GuildPlanAdapter}from'./admin/guild-plan.js';
 import { FutureTaskRunner } from './tasks/future-task-runner.js';
+import { maritimeTokenFromEnv, schedulerModeFromEnv } from './admin/maritime.js';
+import { registerSecret } from './core/logger.js';
 import { FutureTaskStore } from './tasks/future-task.js';
 import { WorldStore } from './admin/world.js';
 import { chatLogPurgeExpired } from './storage/chatlog.js';
@@ -222,7 +224,15 @@ export class Runtime {
         await outbox.record(payload.dedupeKey, result);
         return result;
       });
-      this.#futureRunner.start();
+      // Scheduler modes are mutually exclusive: in-process mode polls on
+      // timers (local always-on primary deployment); maritime mode leaves
+      // timers off and executes due work when the platform wakes the
+      // process through /chat or /schedules (see docs/DEPLOY.md).
+      if (schedulerModeFromEnv() === 'maritime') {
+        this.#logger.info({}, 'future task runner in maritime mode: no polling timers, executes on contract wake');
+      } else {
+        this.#futureRunner.start();
+      }
     }
 
     if (this.#config.global.hotReload.enabled) {
@@ -340,7 +350,23 @@ export class Runtime {
         crossChat,
         mcp: this.#mcp,
         guildPlanner,
+        maritime: {
+          schedulerMode: schedulerModeFromEnv(),
+          chat: async (input) => {
+            const bot = [...this.#bots.values()].find((candidate) => candidate.running) ?? [...this.#bots.values()][0];
+            if (!bot) throw new Error('no bot available for maritime chat');
+            return await bot.maritimeChat(input);
+          },
+          onWake: () => {
+            if (schedulerModeFromEnv() === 'maritime') {
+              void this.#futureRunner?.pollOnce().catch((error) => {
+                this.#logger.warn({ err: error instanceof Error ? error.message : String(error) }, 'maritime wake poll failed');
+              });
+            }
+          },
+        },
       });
+      registerSecret(maritimeTokenFromEnv() || undefined);
       await this.#admin.start();
       if (!adminToken) this.#logger.info({ host: this.#config.global.admin.host, port: this.#config.global.admin.port }, 'admin WebUI in first-run setup mode; open the console to initialize the deployment');
     } else {
