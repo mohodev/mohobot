@@ -16,16 +16,21 @@ function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 }
 
-async function readSourceTree(dir: URL): Promise<string> {
+async function readSourceTree(dir: URL, opts?: { exclude?: string[] }): Promise<string> {
   const entries = await readdir(dir, { withFileTypes: true });
   const parts: string[] = [];
   for (const entry of entries) {
     if (entry.name === 'generated') continue; // generated API client; contract lives in hand-written code
+    if (opts?.exclude?.includes(entry.name)) continue;
     const target = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir);
-    if (entry.isDirectory()) parts.push(await readSourceTree(target));
+    if (entry.isDirectory()) parts.push(await readSourceTree(target, opts));
     else if (/\.(ts|tsx|vue)$/.test(entry.name)) parts.push(stripComments(await readFile(target, 'utf8')));
   }
   return parts.join('\n');
+}
+
+async function readMohoTree(): Promise<string> {
+  return readSourceTree(new URL('views/moho/', SRC));
 }
 
 describe('Vue control center API contract', () => {
@@ -69,5 +74,23 @@ describe('Vue control center API contract', () => {
     expect(tree).toContain('note');
     // signed-in username is read from the session envelope store
     expect(tree).toContain('auth?.user?.username');
+  });
+
+  it('keeps MohoBot pages on the shared AstrBot appearance system', async () => {
+    const tree = await readMohoTree();
+    // No hand-rolled layout/spacing/width styles on MohoBot pages.
+    expect(tree).not.toContain('style="max-width:');
+    expect(tree).not.toContain('style="white-space: pre-wrap"');
+    expect(tree).not.toContain('class="d-flex align-center mb-4"');
+    expect(tree).not.toContain('class="text-h5"');
+    // Every MohoBot page uses the shared shell: container, header row, title.
+    const pageCount = (tree.match(/moho-page__head/g) ?? []).length;
+    expect(pageCount).toBeGreaterThanOrEqual(12);
+    expect((tree.match(/moho-page__title/g) ?? []).length).toBeGreaterThanOrEqual(12);
+    // Shared surfaces come from the design tokens, never hard-coded hex.
+    expect(tree).toContain('moho-json');
+    expect(tree).toContain('moho-card-title');
+    expect(tree).toContain('moho-pages.css');
+    expect(tree).not.toMatch(/#[0-9a-fA-F]{6}\b/);
   });
 });

@@ -1,7 +1,7 @@
 <template>
-  <v-container fluid class="pa-4">
-    <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">设备</h1>
+  <v-container fluid class="pa-4 moho-page">
+    <div class="moho-page__head">
+      <h1 class="moho-page__title">设备</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="load">刷新</v-btn>
     </div>
@@ -9,7 +9,7 @@
     <v-alert v-if="notice" type="success" variant="tonal" class="mb-4">{{ notice }}</v-alert>
 
     <v-card class="mb-4">
-      <v-card-title>当前状态</v-card-title>
+      <v-card-title class="moho-card-title">当前状态</v-card-title>
       <v-card-text>
         <v-table v-if="device" density="compact">
           <tbody>
@@ -22,14 +22,14 @@
             <tr><td>最后活跃</td><td>{{ device.lastSeenAt }}</td></tr>
           </tbody>
         </v-table>
-        <p v-else class="text-medium-emphasis">暂无设备状态。</p>
+        <p v-else class="moho-empty">暂无设备状态。</p>
       </v-card-text>
     </v-card>
 
     <v-card>
-      <v-card-title>状态迁移</v-card-title>
+      <v-card-title class="moho-card-title">状态迁移</v-card-title>
       <v-card-text>
-        <p class="text-medium-emphasis mb-4">只填写需要变更的字段，空字段不提交。</p>
+        <p class="moho-empty mb-4">只填写需要变更的字段，空字段不提交。</p>
         <v-row>
           <v-col cols="12" sm="4">
             <v-text-field v-model.number="draft.battery" label="电量 (%)" type="number" variant="outlined" density="compact" clearable />
@@ -50,7 +50,7 @@
             <v-switch v-model="draft.doNotDisturb" label="免打扰" color="primary" />
           </v-col>
         </v-row>
-        <v-btn color="primary" :loading="submitting" @click="submit">应用变更</v-btn>
+        <v-btn color="primary" variant="tonal" :loading="submitting" @click="submit">应用变更</v-btn>
       </v-card-text>
     </v-card>
   </v-container>
@@ -118,3 +118,7 @@ async function submit() {
 
 onMounted(load);
 </script>
+
+<style scoped>
+@import "@/styles/moho-pages.css";
+</style>

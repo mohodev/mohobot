@@ -1,7 +1,7 @@
 <template>
-  <v-container fluid class="pa-4">
-    <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">机器人</h1>
+  <v-container fluid class="pa-4 moho-page">
+    <div class="moho-page__head">
+      <h1 class="moho-page__title">机器人</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="load">刷新</v-btn>
     </div>
@@ -26,14 +26,14 @@
     </v-card>
 
     <v-card v-if="gateway" class="mb-4">
-      <v-card-title>网关：{{ gatewayBotId }}</v-card-title>
+      <v-card-title class="moho-card-title">网关：{{ gatewayBotId }}</v-card-title>
       <v-card-text>
-        <pre class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(gateway, null, 2) }}</pre>
+        <pre class="moho-json">{{ JSON.stringify(gateway, null, 2) }}</pre>
       </v-card-text>
     </v-card>
 
     <v-card v-if="plugins.length">
-      <v-card-title>插件：{{ pluginsBotId }}</v-card-title>
+      <v-card-title class="moho-card-title">插件：{{ pluginsBotId }}</v-card-title>
       <v-data-table :headers="pluginHeaders" :items="plugins" density="compact" :items-per-page="20">
         <template #item.actions="{ item }">
           <v-btn size="small" variant="text" @click="reloadPlugin(item)">重载</v-btn>
@@ -42,16 +42,16 @@
     </v-card>
 
     <v-card class="mt-4">
-      <v-card-title>Discord 服务器清单 / 规划</v-card-title>
+      <v-card-title class="moho-card-title">Discord 服务器清单 / 规划</v-card-title>
       <v-card-text>
         <div class="d-flex ga-2 mb-4">
-          <v-text-field v-model="guildBotId" label="Bot ID" variant="outlined" density="compact" hide-details style="max-width: 220px" />
-          <v-text-field v-model="guildId" label="服务器 ID" variant="outlined" density="compact" hide-details style="max-width: 220px" />
+          <v-text-field v-model="guildBotId" label="Bot ID" variant="outlined" density="compact" hide-details class="moho-filter__field--lg" />
+          <v-text-field v-model="guildId" label="服务器 ID" variant="outlined" density="compact" hide-details class="moho-filter__field--lg" />
           <v-btn variant="tonal" :loading="guildLoading" @click="loadGuild">加载清单</v-btn>
           <v-btn variant="tonal" :loading="guildLoading" @click="loadGuildPlan">生成规划</v-btn>
         </div>
-        <pre v-if="guildData" class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(guildData, null, 2) }}</pre>
-        <p v-else class="text-medium-emphasis">输入 Bot ID 与服务器 ID 后加载。</p>
+        <pre v-if="guildData" class="moho-json">{{ JSON.stringify(guildData, null, 2) }}</pre>
+        <p v-else class="moho-empty">输入 Bot ID 与服务器 ID 后加载。</p>
       </v-card-text>
     </v-card>
   </v-container>
@@ -206,3 +206,7 @@ async function loadGuildPlan() {
 
 onMounted(load);
 </script>
+
+<style scoped>
+@import "@/styles/moho-pages.css";
+</style>

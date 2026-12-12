@@ -1,7 +1,7 @@
 <template>
-  <v-container fluid class="pa-4">
-    <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">模型</h1>
+  <v-container fluid class="pa-4 moho-page">
+    <div class="moho-page__head">
+      <h1 class="moho-page__title">模型</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="loadAll">刷新</v-btn>
     </div>
@@ -10,23 +10,23 @@
     <v-row>
       <v-col cols="12" md="6">
         <v-card class="mb-4">
-          <v-card-title>模型总览</v-card-title>
+          <v-card-title class="moho-card-title">模型总览</v-card-title>
           <v-card-text>
-            <pre v-if="dashboard" class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(dashboard, null, 2) }}</pre>
-            <p v-else class="text-medium-emphasis">暂无数据。</p>
+            <pre v-if="dashboard" class="moho-json">{{ JSON.stringify(dashboard, null, 2) }}</pre>
+            <p v-else class="moho-empty">暂无数据。</p>
           </v-card-text>
         </v-card>
         <v-card>
-          <v-card-title>模型健康</v-card-title>
+          <v-card-title class="moho-card-title">模型健康</v-card-title>
           <v-card-text>
-            <pre v-if="health" class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(health, null, 2) }}</pre>
-            <p v-else class="text-medium-emphasis">暂无数据。</p>
+            <pre v-if="health" class="moho-json">{{ JSON.stringify(health, null, 2) }}</pre>
+            <p v-else class="moho-empty">暂无数据。</p>
           </v-card-text>
         </v-card>
       </v-col>
       <v-col cols="12" md="6">
         <v-card class="mb-4">
-          <v-card-title>模型列表</v-card-title>
+          <v-card-title class="moho-card-title">模型列表</v-card-title>
           <v-data-table :headers="modelHeaders" :items="models" :loading="loading" density="compact" :items-per-page="20">
             <template #item.actions="{ item }">
               <v-btn size="small" variant="text" @click="showProviderHealth(item)">供应商健康</v-btn>
@@ -35,9 +35,9 @@
           </v-data-table>
         </v-card>
         <v-card v-if="detail">
-          <v-card-title>{{ detailTitle }}</v-card-title>
+          <v-card-title class="moho-card-title">{{ detailTitle }}</v-card-title>
           <v-card-text>
-            <pre class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(detail, null, 2) }}</pre>
+            <pre class="moho-json">{{ JSON.stringify(detail, null, 2) }}</pre>
           </v-card-text>
         </v-card>
       </v-col>
@@ -115,3 +115,7 @@ async function showUsage(model: Record<string, unknown>) {
 
 onMounted(loadAll);
 </script>
+
+<style scoped>
+@import "@/styles/moho-pages.css";
+</style>

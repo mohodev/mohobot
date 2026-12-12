@@ -1,7 +1,7 @@
 <template>
-  <v-container fluid class="pa-4">
-    <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">黑话</h1>
+  <v-container fluid class="pa-4 moho-page">
+    <div class="moho-page__head">
+      <h1 class="moho-page__title">黑话</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="load">刷新</v-btn>
     </div>
@@ -91,3 +91,7 @@ async function review(row: JargonRow, status: 'approved' | 'rejected') {
 
 onMounted(load);
 </script>
+
+<style scoped>
+@import "@/styles/moho-pages.css";
+</style>

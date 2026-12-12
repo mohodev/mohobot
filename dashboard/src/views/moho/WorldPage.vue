@@ -1,7 +1,7 @@
 <template>
-  <v-container fluid class="pa-4">
-    <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">世界</h1>
+  <v-container fluid class="pa-4 moho-page">
+    <div class="moho-page__head">
+      <h1 class="moho-page__title">世界</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="load">刷新</v-btn>
       <v-btn class="ml-2" color="primary" variant="tonal" :loading="busy === 'tick'" @click="tick">推进时间</v-btn>
@@ -12,7 +12,7 @@
     <v-row>
       <v-col cols="12" md="6">
         <v-card class="mb-4">
-          <v-card-title>当前状态</v-card-title>
+          <v-card-title class="moho-card-title">当前状态</v-card-title>
           <v-card-text>
             <v-table v-if="world" density="compact">
               <tbody>
@@ -24,28 +24,28 @@
                 <tr><td>已应用阶段</td><td>{{ (world.appliedPhases || []).join('、') || '—' }}</td></tr>
               </tbody>
             </v-table>
-            <p v-else class="text-medium-emphasis">暂无世界状态。</p>
+            <p v-else class="moho-empty">暂无世界状态。</p>
           </v-card-text>
         </v-card>
         <v-card>
-          <v-card-title>今日计划</v-card-title>
+          <v-card-title class="moho-card-title">今日计划</v-card-title>
           <v-card-text>
-            <pre v-if="plan" class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(plan, null, 2) }}</pre>
-            <p v-else class="text-medium-emphasis">暂无今日计划。</p>
+            <pre v-if="plan" class="moho-json">{{ JSON.stringify(plan, null, 2) }}</pre>
+            <p v-else class="moho-empty">暂无今日计划。</p>
           </v-card-text>
         </v-card>
       </v-col>
       <v-col cols="12" md="6">
         <v-card class="mb-4">
-          <v-card-title>写入事件</v-card-title>
+          <v-card-title class="moho-card-title">写入事件</v-card-title>
           <v-card-text>
             <v-select v-model="eventType" :items="['note', 'event', 'system']" label="类型" variant="outlined" density="compact" />
             <v-text-field v-model="eventText" label="事件内容" variant="outlined" density="compact" />
-            <v-btn color="primary" :loading="busy === 'event'" :disabled="!eventText.trim()" @click="submitEvent">写入事件</v-btn>
+            <v-btn color="primary" variant="tonal" :loading="busy === 'event'" :disabled="!eventText.trim()" @click="submitEvent">写入事件</v-btn>
           </v-card-text>
         </v-card>
         <v-card>
-          <v-card-title>日程</v-card-title>
+          <v-card-title class="moho-card-title">日程</v-card-title>
           <v-data-table :headers="scheduleHeaders" :items="schedule" density="compact" :items-per-page="10">
             <template #item.at="{ item }">{{ formatTime(item.at) }}</template>
             <template #item.trust="{ item }">
@@ -191,3 +191,7 @@ async function setTrust(event: ScheduledEvent, trust: 'confirmed' | 'rejected') 
 
 onMounted(load);
 </script>
+
+<style scoped>
+@import "@/styles/moho-pages.css";
+</style>

@@ -1,11 +1,11 @@
 <template>
-  <v-container fluid class="pa-4">
-    <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">好感度</h1>
+  <v-container fluid class="pa-4 moho-page">
+    <div class="moho-page__head">
+      <h1 class="moho-page__title">好感度</h1>
       <v-spacer />
-      <v-text-field v-model="botId" label="Bot ID（可选）" variant="outlined" density="compact" hide-details class="mr-2" style="max-width: 220px" />
+      <v-text-field v-model="botId" label="Bot ID（可选）" variant="outlined" density="compact" hide-details class="mr-2 moho-filter__field--lg" />
       <v-btn variant="tonal" :loading="loading" @click="load">刷新</v-btn>
-      <v-btn class="ml-2" color="primary" @click="dialog = true">调整好感度</v-btn>
+      <v-btn class="ml-2" color="primary" variant="tonal" @click="dialog = true">调整好感度</v-btn>
     </div>
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
     <v-alert v-if="notice" type="success" variant="tonal" class="mb-4">{{ notice }}</v-alert>
@@ -21,7 +21,7 @@
 
     <v-dialog v-model="dialog" max-width="480">
       <v-card>
-        <v-card-title class="text-h6">调整好感度</v-card-title>
+        <v-card-title class="moho-card-title text-h6">调整好感度</v-card-title>
         <v-card-text>
           <v-text-field v-model="form.userId" label="用户 ID" variant="outlined" density="compact" />
           <v-text-field v-model.number="form.delta" label="变化量（正数为增加）" type="number" variant="outlined" density="compact" />
@@ -132,3 +132,7 @@ async function submit() {
 
 onMounted(load);
 </script>
+
+<style scoped>
+@import "@/styles/moho-pages.css";
+</style>

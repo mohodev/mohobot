@@ -1,22 +1,22 @@
 <template>
-  <v-container fluid class="pa-4">
-    <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">调试聊天</h1>
+  <v-container fluid class="pa-4 moho-page">
+    <div class="moho-page__head">
+      <h1 class="moho-page__title">调试聊天</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="loadCaps">刷新能力</v-btn>
     </div>
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
 
     <v-card class="mb-4">
-      <v-card-title>能力</v-card-title>
+      <v-card-title class="moho-card-title">能力</v-card-title>
       <v-card-text>
-        <pre v-if="capabilities" class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(capabilities, null, 2) }}</pre>
-        <p v-else class="text-medium-emphasis">暂无能力信息。</p>
+        <pre v-if="capabilities" class="moho-json">{{ JSON.stringify(capabilities, null, 2) }}</pre>
+        <p v-else class="moho-empty">暂无能力信息。</p>
       </v-card-text>
     </v-card>
 
     <v-card class="mb-4">
-      <v-card-title>发送调试消息</v-card-title>
+      <v-card-title class="moho-card-title">发送调试消息</v-card-title>
       <v-card-text>
         <v-row>
           <v-col cols="12" sm="6">
@@ -28,22 +28,22 @@
         </v-row>
         <v-textarea v-model="message" label="消息内容" variant="outlined" density="compact" rows="3" />
         <div class="d-flex ga-2">
-          <v-btn color="primary" :loading="sending" :disabled="!message.trim()" @click="send">发送</v-btn>
+          <v-btn color="primary" variant="tonal" :loading="sending" :disabled="!message.trim()" @click="send">发送</v-btn>
           <v-btn variant="tonal" :loading="dryRunning" :disabled="!message.trim()" @click="dryRun">行为预演</v-btn>
         </div>
       </v-card-text>
     </v-card>
 
     <v-card v-if="reply">
-      <v-card-title>回复</v-card-title>
+      <v-card-title class="moho-card-title">回复</v-card-title>
       <v-card-text>
-        <pre class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(reply, null, 2) }}</pre>
+        <pre class="moho-json">{{ JSON.stringify(reply, null, 2) }}</pre>
       </v-card-text>
     </v-card>
     <v-card v-if="dryRunResult" class="mt-4">
-      <v-card-title>预演结果</v-card-title>
+      <v-card-title class="moho-card-title">预演结果</v-card-title>
       <v-card-text>
-        <pre class="text-body-2" style="white-space: pre-wrap">{{ JSON.stringify(dryRunResult, null, 2) }}</pre>
+        <pre class="moho-json">{{ JSON.stringify(dryRunResult, null, 2) }}</pre>
       </v-card-text>
     </v-card>
   </v-container>
@@ -117,3 +117,7 @@ async function dryRun() {
 
 onMounted(loadCaps);
 </script>
+
+<style scoped>
+@import "@/styles/moho-pages.css";
+</style>

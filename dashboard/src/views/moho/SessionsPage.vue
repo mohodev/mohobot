@@ -1,7 +1,7 @@
 <template>
-  <v-container fluid class="pa-4">
-    <div class="d-flex align-center mb-4">
-      <h1 class="text-h5">会话</h1>
+  <v-container fluid class="pa-4 moho-page">
+    <div class="moho-page__head">
+      <h1 class="moho-page__title">会话</h1>
       <v-spacer />
       <v-btn variant="tonal" :loading="loading" @click="loadAll">刷新</v-btn>
     </div>
@@ -162,3 +162,7 @@ async function deleteSession(row: Record<string, unknown>) {
 
 onMounted(loadAll);
 </script>
+
+<style scoped>
+@import "@/styles/moho-pages.css";
+</style>
