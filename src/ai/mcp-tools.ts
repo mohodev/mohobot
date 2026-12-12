@@ -35,8 +35,35 @@ export function mcpToolName(server: string, name: string): string {
  * name) are skipped with a warning - the first registration wins.
  */
 export function registerMcpTools(registry: ChatToolRegistry, mcp: McpManager, options: McpBridgeOptions = {}): number {
+  return syncMcpTools(registry, mcp, [], options).added;
+}
+
+export interface McpToolSyncResult {
+  /** Registry names now owned by the MCP bridge (pass back on next sync). */
+  names: string[];
+  added: number;
+  removed: number;
+}
+
+/**
+ * Live-refresh the MCP bridge in `registry`: unregister the names a previous
+ * sync added, then register the manager's current tools. Built-in tools are
+ * never touched; a name now colliding with one is skipped with a warning.
+ * The registry object identity is preserved, so a pipeline holding it sees
+ * the new tool set on its next reply.
+ */
+export function syncMcpTools(
+  registry: ChatToolRegistry,
+  mcp: McpManager,
+  previousNames: readonly string[],
+  options: McpBridgeOptions = {},
+): McpToolSyncResult {
   const role: McpRole = options.role ?? 'viewer';
-  let added = 0;
+  let removed = 0;
+  for (const name of previousNames) {
+    if (registry.unregister(name)) removed += 1;
+  }
+  const names: string[] = [];
   for (const ref of mcp.tools()) {
     const name = mcpToolName(ref.server, ref.name);
     if (registry.has(name)) {
@@ -63,7 +90,7 @@ export function registerMcpTools(registry: ChatToolRegistry, mcp: McpManager, op
         return text.length > 0 ? text : { ok: true };
       },
     });
-    added += 1;
+    names.push(name);
   }
-  return added;
+  return { names, added: names.length, removed };
 }

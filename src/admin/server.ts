@@ -9,7 +9,7 @@ import { importCharacters, type CharacterImportItem } from '../characters/import
 import { CrossChatError, type CrossChatInput, type CrossChatResult } from '../characters/cross-chat.js';
 import { defaultPolicy as mcpDefaultPolicy } from '../mcp/permissions.js';
 import { McpError } from '../mcp/types.js';
-import type { McpManager } from '../mcp/manager.js';
+import type { McpLiveCapability, McpManager } from '../mcp/manager.js';
 import type { Logger, LogLevel } from '../core/logger.js';
 import type { LogBuffer } from '../core/log-buffer.js';
 import type { DiscordChatLogBuffer, DiscordChatDirection } from '../core/discord-chat-log.js';
@@ -100,8 +100,13 @@ export interface AdminServerOptions {
   taskControl?: TaskControlFacade;
   /** Cross-character chat runner (resolved provider injected by the host). */
   crossChat?: (input: CrossChatInput & { botId?: string }) => Promise<CrossChatResult>;
-  /** MCP client manager; absent when `mcp.enabled` is false. */
+  /** Shared MCP client manager (always wired by the host; may be empty). */
   mcp?: McpManager;
+  /**
+   * Live MCP apply across the shared manager + every bot's tool registry
+   * (v1 mcp domain CRUD/enable/disable). Absent = honest restart_required.
+   */
+  applyMcpServers?: McpLiveCapability;
   /** Guild planner; absent when no gateway supports guild administration. */
   guildPlanner?: GuildPlanner;
   /** Auth-domain hooks for public v1 routes (login/setup/...); see v1/auth.ts. */
@@ -568,6 +573,7 @@ export class AdminServer {
       configPublication: this.#opts.configPublication,
       extensions: this.#opts.extensions,
       mcp: this.#opts.mcp,
+      applyMcpServers: this.#opts.applyMcpServers,
       taskControl: this.#opts.taskControl,
       ops: this.#opts.ops,
       debugChat: this.#opts.debugChat,

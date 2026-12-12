@@ -15,4 +15,9 @@ export {
   type McpToolRef,
   type McpManagerOptions,
   type McpTransportFactory,
+  type McpServerApplyResult,
+  type McpApplyResult,
+  type McpBotRefreshResult,
+  type McpLiveApplyResult,
+  type McpLiveCapability,
 } from './manager.js';

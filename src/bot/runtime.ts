@@ -34,7 +34,7 @@ import { SongStore } from '../songs/database.js';
 import { formatSongBlock, matchSong } from '../songs/matcher.js';
 import { DEFAULT_VCPEDIA_CONFIG, syncVcpedia } from '../songs/vcpedia.js';
 import { ChatToolRegistry } from '../ai/tools.js';
-import { registerMcpTools } from '../ai/mcp-tools.js';
+import { syncMcpTools } from '../ai/mcp-tools.js';
 import { PublicRelationshipStore } from '../pipeline/public-relationships.js';
 import { BanStore } from '../pipeline/ban-store.js';
 import { EmotionManager } from '../emotion/manager.js';
@@ -107,6 +107,9 @@ export class BotRuntime implements Managed {
   #sessions?: SessionManager;
   #plugins?: PluginManager;
   #pipeline?: MessagePipeline;
+  /** Live chat-tool registry handed to the pipeline; MCP tools sync into it. */
+  #chatTools?: ChatToolRegistry;
+  #mcpToolNames: string[] = [];
   #archiver?: ContextArchiver;
   #deletionCoordinator?: MemoryDeletionCoordinator;
   #unsubscribe: Array<() => void> = [];
@@ -455,9 +458,11 @@ export class BotRuntime implements Managed {
     // Bridge configured MCP servers' tools into the same registry; each call is
     // attributed to a low-privilege role and still passes the MCP permission
     // gate + audit (src/ai/mcp-tools.ts).
+    this.#chatTools = chatTools;
     if (this.#deps.mcp) {
-      const bridged = registerMcpTools(chatTools, this.#deps.mcp, { logger: this.#logger });
-      if (bridged > 0) this.#logger.info({ bridged }, 'mcp tools bridged into reply path');
+      const synced = syncMcpTools(chatTools, this.#deps.mcp, this.#mcpToolNames, { logger: this.#logger });
+      this.#mcpToolNames = synced.names;
+      if (synced.added > 0) this.#logger.info({ bridged: synced.added }, 'mcp tools bridged into reply path');
     }
     let talkGovernorStore: SqliteTalkGovernorStateStore | undefined;
     if (this.#deps.storage) {
@@ -737,6 +742,8 @@ export class BotRuntime implements Managed {
     this.#pipeline?.stop();
     this.#gateway = undefined;
     this.#pipeline = undefined;
+    this.#chatTools = undefined;
+    this.#mcpToolNames = [];
     this.#plugins = undefined;
     this.#provider = undefined;
     this.#sessions = undefined;
@@ -747,6 +754,23 @@ export class BotRuntime implements Managed {
   /** Apply a new config on the next (re)start. Used by hot reload. */
   applyConfig(config: ResolvedBotConfig): void {
     this.#config = config;
+  }
+
+  /**
+   * Live-refresh this bot's MCP chat tools after the shared McpManager was
+   * reconciled (admin MCP CRUD). The pipeline holds the same registry
+   * object, so the next reply offers the new tool set. A bot that is not
+   * running has no registry yet and picks the tools up on start.
+   */
+  refreshMcpTools(): 'refreshed' | 'not-running' {
+    if (!this.#chatTools || !this.#deps.mcp) return 'not-running';
+    const synced = syncMcpTools(this.#chatTools, this.#deps.mcp, this.#mcpToolNames, { logger: this.#logger });
+    this.#mcpToolNames = synced.names;
+    this.#logger.info(
+      { bot: this.#config.id, added: synced.added, removed: synced.removed },
+      'mcp tools refreshed live',
+    );
+    return 'refreshed';
   }
 
   /** Reload plugins without restarting the gateway. */
