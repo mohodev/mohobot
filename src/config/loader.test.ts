@@ -2,14 +2,14 @@
  * ConfigLoader behaviour: defaults, inheritance, env precedence, fault tolerance.
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { EventBus } from '../core/event.js';
-import { createNullLogger } from '../core/logger.js';
+import { createNullLogger, type Logger } from '../core/logger.js';
 import { ConfigLoader, parseEnvFile } from './loader.js';
 
 const logger = createNullLogger();
@@ -30,6 +30,8 @@ const ENV_KEYS = [
   'OCR_SECRET',
   'NVIDIA_API_KEY',
   'NVIDIA_NIM_API_KEY',
+  'MOHO_TEST_PROVIDER_KEY',
+  'MOHO_TEST_MISSING_KEY',
 ];
 
 let rootDir = '';
@@ -465,5 +467,189 @@ describe('data/ relocation', () => {
     const loader = newLoader();
     expect(loader.configDir).toBe(path.join(rootDir, 'data', 'config'));
     expect((await loader.load()).global.logLevel).toBe('warn');
+  });
+});
+
+describe('data/config.json projection', () => {
+  interface LogEntry { level: string; obj: unknown; msg?: string }
+  function capturingLogger(): { logger: Logger; entries: LogEntry[] } {
+    const entries: LogEntry[] = [];
+    const record = (level: string) => (obj: unknown, msg?: string) => { entries.push({ level, obj, msg }); };
+    const logger: Logger = {
+      trace: record('trace'), debug: record('debug'), info: record('info'),
+      warn: record('warn'), error: record('error'), fatal: record('fatal'),
+      child: () => logger,
+    };
+    return { logger, entries };
+  }
+
+  async function writeDataConfig(body: unknown): Promise<string> {
+    await mkdir(path.join(rootDir, 'data'), { recursive: true });
+    const text = typeof body === 'string' ? body : JSON.stringify(body);
+    await writeFile(path.join(rootDir, 'data', 'config.json'), text, 'utf8');
+    return text;
+  }
+
+  it('resolves a ${ENV} source key and deep-merges the projection over global/local/bot routing', async () => {
+    await writeGlobal([
+      'ai:',
+      '  model: global-model',
+      '  temperature: 0.3',
+      '  stream: true',
+      '  options:',
+      '    defaultProfile: main-profile',
+      '    profiles:',
+      '      main-profile: { baseUrl: https://profiles.example/v1, model: profile-model }',
+      '      backup: { baseUrl: https://backup.example/v1, model: backup-model }',
+      '    taskRoutes:',
+      '      summary: backup',
+      '    budget: { rpm: 10, concurrency: 2 }',
+      '',
+    ].join('\n'));
+    // system-config writes global.local.yaml; its routing must survive too.
+    await writeFile(path.join(rootDir, 'data', 'config', 'global.local.yaml'), [
+      'ai:',
+      '  options:',
+      '    budget: { concurrency: 4 }',
+      '',
+    ].join('\n'));
+    await writeBot('main.yaml', [
+      'name: Main',
+      'ai:',
+      '  temperature: 0.6',
+      '  options:',
+      '    budget: { rpm: 20 }',
+      '    botOnly: keep-me',
+      '',
+    ].join('\n'));
+    await writeDataConfig({
+      provider_sources: [
+        { id: 'vendor', provider: 'vendor', enable: true, api_base: 'https://vendor.example/v1', key: ['${MOHO_TEST_PROVIDER_KEY}'], timeout: 30 },
+      ],
+      provider: [{ id: 'vendor/selected', enable: true, provider_source_id: 'vendor', model: 'selected-model' }],
+      provider_settings: { default_provider_id: 'vendor/selected', request_max_retries: 3 },
+    });
+    process.env['MOHO_TEST_PROVIDER_KEY'] = 'env-resolved-key';
+    process.env['AI_MODEL'] = 'env-must-not-win';
+    process.env['AI_API_KEY'] = 'env-must-not-win-key';
+
+    const cfg = await newLoader().load();
+    const bot = cfg.bots[0]!;
+    // Declared fields win; the placeholder resolves from the env snapshot.
+    expect(bot.ai).toMatchObject({
+      provider: 'openai-compatible',
+      baseUrl: 'https://vendor.example/v1',
+      apiKey: 'env-resolved-key',
+      model: 'selected-model',
+      timeoutMs: 30_000,
+      retries: 3,
+    });
+    // Undeclared fields keep global/bot values (stream is not reset).
+    expect(bot.ai.stream).toBe(true);
+    expect(bot.ai.temperature).toBe(0.6);
+    // Multi-provider routing from global + local + bot is not flattened.
+    expect(bot.ai.options).toMatchObject({
+      defaultProfile: 'main-profile',
+      profiles: {
+        'main-profile': { model: 'profile-model' },
+        backup: { model: 'backup-model' },
+      },
+      taskRoutes: { summary: 'backup' },
+      budget: { rpm: 20, concurrency: 4 },
+      botOnly: 'keep-me',
+      dataConfig: { providerId: 'vendor/selected', sourceId: 'vendor' },
+    });
+    // Global ai carries the same merged projection, not the pre-projection one.
+    expect(cfg.global.ai.model).toBe('selected-model');
+    expect(cfg.global.ai.apiKey).toBe('env-resolved-key');
+    expect(cfg.global.ai.temperature).toBe(0.3);
+    expect(cfg.global.ai.options).toMatchObject({
+      defaultProfile: 'main-profile',
+      taskRoutes: { summary: 'backup' },
+      budget: { rpm: 10, concurrency: 4 },
+    });
+  });
+
+  it('resolves an env:ENV_NAME provider api_key and only overrides declared stream/provider', async () => {
+    await writeGlobal(['ai:', '  provider: kilo', '  model: global-model', '  stream: true', ''].join('\n'));
+    await writeBot('main.yaml', 'name: Main\n');
+    await writeDataConfig({
+      provider_sources: [{ id: 'vendor', enable: true, api_base: 'https://vendor.example/v1' }],
+      provider: [{ id: 'vendor/selected', enable: true, provider_source_id: 'vendor', model: 'selected-model', api_key: 'env:MOHO_TEST_PROVIDER_KEY' }],
+      provider_settings: { default_provider_id: 'vendor/selected', streaming_response: false },
+    });
+    process.env['MOHO_TEST_PROVIDER_KEY'] = 'env-ref-key';
+
+    const bot = (await newLoader().load()).bots[0]!;
+    expect(bot.ai.apiKey).toBe('env-ref-key');
+    expect(bot.ai.model).toBe('selected-model');
+    // streaming_response is explicitly declared, so it wins...
+    expect(bot.ai.stream).toBe(false);
+    // ...but the source declares no provider, so the global one survives.
+    expect(bot.ai.provider).toBe('kilo');
+  });
+
+  it('resolves a ${ENV} source api_key string', async () => {
+    await writeGlobal('logLevel: info\n');
+    await writeBot('main.yaml', 'name: Main\n');
+    await writeDataConfig({
+      provider_sources: [{ id: 'vendor', provider: 'vendor', enable: true, api_base: 'https://vendor.example/v1', api_key: '${MOHO_TEST_PROVIDER_KEY}' }],
+      provider: [{ id: 'vendor/selected', enable: true, provider_source_id: 'vendor', model: 'selected-model' }],
+      provider_settings: { default_provider_id: 'vendor/selected' },
+    });
+    process.env['MOHO_TEST_PROVIDER_KEY'] = 'source-api-key-env';
+
+    const bot = (await newLoader().load()).bots[0]!;
+    expect(bot.ai.apiKey).toBe('source-api-key-env');
+    expect(bot.ai.model).toBe('selected-model');
+  });
+
+  it('drops the projection with an error log when the key env var is unset', async () => {
+    await writeGlobal([
+      'ai:',
+      '  model: global-model',
+      '  options:',
+      '    profiles:',
+      '      backup: { baseUrl: https://backup.example/v1, model: backup-model }',
+      '',
+    ].join('\n'));
+    await writeBot('main.yaml', 'name: Main\n');
+    await writeDataConfig({
+      provider_sources: [{ id: 'vendor', provider: 'vendor', enable: true, api_base: 'https://vendor.example/v1', key: ['${MOHO_TEST_MISSING_KEY}'] }],
+      provider: [{ id: 'vendor/selected', enable: true, provider_source_id: 'vendor', model: 'selected-model' }],
+      provider_settings: { default_provider_id: 'vendor/selected' },
+    });
+    process.env['AI_API_KEY'] = 'fallback-env-key';
+    const { logger, entries } = capturingLogger();
+
+    const cfg = await new ConfigLoader({ rootDir, logger }).load();
+    const bot = cfg.bots[0]!;
+    // Never the placeholder literal, never a mixed baseUrl/model: the whole
+    // projection is dropped and global/env config applies.
+    expect(bot.ai.model).toBe('global-model');
+    expect(bot.ai.apiKey).toBe('fallback-env-key');
+    expect(bot.ai.baseUrl).not.toBe('https://vendor.example/v1');
+    expect(bot.ai.options).toMatchObject({ profiles: { backup: { model: 'backup-model' } } });
+    const failure = entries.find((entry) => entry.level === 'error' && entry.msg?.includes('unset environment'));
+    expect(failure).toBeDefined();
+    expect(failure?.obj).toMatchObject({ missingEnv: ['MOHO_TEST_MISSING_KEY'] });
+  });
+
+  it('keeps a historical plaintext key working, warns to migrate, and leaves the file unchanged', async () => {
+    await writeGlobal('logLevel: info\n');
+    await writeBot('main.yaml', 'name: Main\n');
+    const original = await writeDataConfig({
+      provider_sources: [{ id: 'vendor', provider: 'vendor', enable: true, api_base: 'https://vendor.example/v1', key: ['historical-plaintext-key'] }],
+      provider: [{ id: 'vendor/selected', enable: true, provider_source_id: 'vendor', model: 'selected-model' }],
+      provider_settings: { default_provider_id: 'vendor/selected' },
+    });
+    const { logger, entries } = capturingLogger();
+
+    const bot = (await new ConfigLoader({ rootDir, logger }).load()).bots[0]!;
+    expect(bot.ai.apiKey).toBe('historical-plaintext-key');
+    const warning = entries.find((entry) => entry.level === 'warn' && entry.msg?.includes('plaintext API key'));
+    expect(warning).toBeDefined();
+    expect(warning?.msg).toContain('${ENV_NAME}');
+    expect(await readFile(path.join(rootDir, 'data', 'config.json'), 'utf8')).toBe(original);
   });
 });
