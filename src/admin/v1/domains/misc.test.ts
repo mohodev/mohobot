@@ -142,19 +142,38 @@ describe('cron jobs', () => {
     expect(await futureTasks.get(resumed.body.data.future_task_id)).toBeUndefined();
   });
 
-  it('rejects AstrBot prompt cron jobs as degraded instead of faking a schedule', async () => {
-    const { deps } = await makeDeps();
+  it('maps AstrBot prompt cron jobs (session + note) to a cron.prompt future task', async () => {
+    const { deps, futureTasks } = await makeDeps();
     const res = await call('POST', '/api/v1/cron/jobs', {
       deps,
       body: {
-        name: 'prompt', cron_expression: '0 9 * * *', session: 'discord:GroupMessage:1',
+        name: 'prompt', cron_expression: '0 9 * * *', session: 'main:GroupMessage:123456',
+        note: 'say hello', persona_id: 'someone',
+      },
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.payload).toEqual({
+      type: 'cron.prompt', botId: 'main', channelId: '123456', prompt: 'say hello',
+    });
+    expect(res.body.data.recurring_reschedule).toBe(true);
+    expect(res.body.data.stored_only_fields).toEqual(['persona_id']);
+    const task = await futureTasks.get(res.body.data.future_task_id);
+    expect(task?.type).toBe('cron.prompt');
+    expect(task?.cronJobId).toBe(res.body.data.id);
+    expect(task?.timeoutMs).toBe(120_000);
+    // Deterministic occurrence id (idempotency key for reschedule).
+    expect(task?.id).toBe(`cron-${res.body.data.id}-${task!.scheduledAt}`);
+
+    // FriendMessage sessions have no DM channel resolution: honest 409.
+    const dm = await call('POST', '/api/v1/cron/jobs', {
+      deps,
+      body: {
+        name: 'dm-prompt', cron_expression: '0 9 * * *', session: 'main:FriendMessage:999',
         note: 'say hello',
       },
     });
-    expect(res.status).toBe(409);
-    expect(res.body.message).toContain('degraded');
-    const listed = await call('GET', '/api/v1/cron/jobs', { deps });
-    expect(listed.body.data.total).toBe(0);
+    expect(dm.status).toBe(409);
+    expect(dm.body.message).toContain('FriendMessage');
   });
 
   it('maps interval system tasks pause/resume/run and refuses delete', async () => {
@@ -365,14 +384,16 @@ describe('commands / tools / skills', () => {
 });
 
 describe('config-routes / session rules / groups', () => {
-  it('persists routing, rules and groups in KV with applied=false', async () => {
+  it('persists routing, rules and groups in KV with applied=true (runtime consumed)', async () => {
     const { deps, storage } = await makeDeps();
     await storage.save('session:main:chan-1:user-1', { kind: 'session' });
 
     const upsert = await call('PUT', '/api/v1/config-routes/{umo}', {
       deps, params: { umo: 'main:GroupMessage:chan-1' }, body: { config_id: 'default' },
     });
-    expect(upsert.body.data.applied).toBe(false);
+    expect(upsert.body.data.applied).toBe(true);
+    expect(upsert.body.data.consumed_fields).toContain('platform_settings.rate_limit.count');
+    expect(upsert.body.data.stored_only_fields).toContain('provider_settings.default_provider_id');
     const replaced = await call('PUT', '/api/v1/config-routes', {
       deps, body: { routing: { 'main:*:*': 'default' } },
     });
@@ -407,8 +428,10 @@ describe('config-routes / session rules / groups', () => {
     expect(senders.body.data.senders[0].sender_id).toBe('user-1');
 
     const group = await call('POST', '/api/v1/session-groups', {
-      deps, body: { name: 'friends', umos: ['main:FriendMessage:user-1'] },
+      deps, body: { name: 'friends', umos: ['main:FriendMessage:user-1'], profile_id: 'default' },
     });
+    expect(group.body.data.applied).toBe(true);
+    expect(group.body.data.profile_id).toBe('default');
     expect(group.status).toBe(201);
     const groupId = group.body.data.id as string;
     const updated = await call('PUT', '/api/v1/session-groups/{group_id}', {

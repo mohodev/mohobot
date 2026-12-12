@@ -94,7 +94,7 @@ export class SessionManager implements SessionManagerLike {
   }
 
   keyFor(input: SessionKeyInput): string {
-    return sessionKey(this.#config.scope, { ...input, botId: input.botId || this.#botId });
+    return sessionKey(input.scope ?? this.#config.scope, { ...input, botId: input.botId || this.#botId });
   }
 
   get #persistEnabled(): boolean {
@@ -126,7 +126,7 @@ export class SessionManager implements SessionManagerLike {
       key,
       botId: input.botId || this.#botId,
       channelId: input.channelId,
-      userId: this.#config.scope === 'channel' ? undefined : input.userId,
+      userId: (input.scope ?? this.#config.scope) === 'channel' ? undefined : input.userId,
       messages: [],
       updatedAt: Date.now(),
     };
@@ -154,7 +154,7 @@ export class SessionManager implements SessionManagerLike {
         key,
         botId: stored.botId || input.botId || this.#botId,
         channelId: stored.channelId || input.channelId,
-        userId: this.#config.scope === 'channel' ? undefined : (stored.userId ?? input.userId),
+        userId: (input.scope ?? this.#config.scope) === 'channel' ? undefined : (stored.userId ?? input.userId),
         messages: [...stored.messages],
         ...(stored.summary ? { summary: { ...stored.summary } } : {}),
         updatedAt: stored.updatedAt,

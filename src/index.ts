@@ -46,6 +46,7 @@ import{OpsControlFacade}from'./admin/ops-control.js';
 import{TaskControlFacade}from'./admin/task-control.js';
 import{GuildPlanner,type GuildPlanAdapter}from'./admin/guild-plan.js';
 import { FutureTaskRunner } from './tasks/future-task-runner.js';
+import { CronRescheduler } from './tasks/cron-schedule.js';
 import { maritimeTokenFromEnv, schedulerModeFromEnv } from './admin/maritime.js';
 import { registerSecret } from './core/logger.js';
 import { FutureTaskStore } from './tasks/future-task.js';
@@ -191,7 +192,14 @@ export class Runtime {
     await this.#supervisor.startAll();
 
     if (this.#storage) {
-      this.#futureRunner = new FutureTaskRunner({ store: new FutureTaskStore(this.#storage), logger: this.#logger });
+      const futureStore = new FutureTaskStore(this.#storage);
+      this.#futureRunner = new FutureTaskRunner({
+        store: futureStore,
+        logger: this.#logger,
+        // Recurring cron jobs advance their chain on settle + reconcile
+        // on every poll, in both in-process and Maritime modes.
+        cronRescheduler: new CronRescheduler({ storage: this.#storage, store: futureStore, logger: this.#logger }),
+      });
       this.#futureRunner.register('world.tick', async (task) => {
         const botId = task.payload.botId;
         if (typeof botId !== 'string' || !this.#bots.has(botId)) throw new Error('unknown botId for world.tick');
@@ -229,6 +237,19 @@ export class Runtime {
         }
         await outbox.record(payload.dedupeKey, result);
         return result;
+      });
+      this.#futureRunner.register('cron.prompt', async (task) => {
+        const payload = task.payload;
+        if (Object.keys(payload).some((key) => !['botId', 'channelId', 'prompt'].includes(key))) throw new Error('invalid payload for cron.prompt');
+        if (typeof payload.botId !== 'string' || !this.#bots.has(payload.botId)) throw new Error('unknown botId for cron.prompt');
+        if (typeof payload.channelId !== 'string' || !/^\d{1,32}$/.test(payload.channelId)) throw new Error('invalid channelId for cron.prompt');
+        if (typeof payload.prompt !== 'string' || payload.prompt.length === 0 || payload.prompt.length > 2000) throw new Error('invalid prompt for cron.prompt');
+        const bot = this.#bots.get(payload.botId)!;
+        return await bot.runCronPrompt({
+          jobId: task.cronJobId ?? task.id,
+          channelId: payload.channelId,
+          prompt: payload.prompt,
+        });
       });
       // Scheduler modes are mutually exclusive: in-process mode polls on
       // timers (local always-on primary deployment); maritime mode leaves

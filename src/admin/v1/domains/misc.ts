@@ -7,11 +7,13 @@
  * 做真原则：
  * - cron 映射现有 TaskControlFacade（interval 任务 pause/resume/run）与
  *   FutureTaskStore（run_once / cron 下一次触发物化为 future task）。
- *   只有现有 runner 已注册 handler 的 payload 类型可创建
- *   （world.tick / discord.deliver）；AstrBot 式「到点发 prompt 给 session」
- *   在 MohoBot 没有执行器，明确 409 degraded，不假装排程成功。
- *   recurring job 只物化下一次触发，触发后不会自动续排（无 cron handler
- *   注册点），响应里以 `recurring_reschedule: false` 明说。
+ *   payload 类型：world.tick / discord.deliver / cron.prompt。AstrBot 式
+ *   「到点发 prompt 给 session」（session umo + note，无 payload）映射为
+ *   cron.prompt：到点走正式 MessagePipeline（作者非 bot manager、限流与
+ *   session policy 全生效）；FriendMessage umo 无 DM channel 解析，409
+ *   明说。recurring job 触发后由 CronRescheduler 自动续排下一次
+ *   （in-process 与 Maritime pollOnce 两条路径，确定性 task id 防重复
+ *   物化，删/停 job 停链），响应 `recurring_reschedule: true`。
  * - backups 真打包 data 目录白名单子目录为 zip（自带 manifest + sha256），
  *   存 `<dataDir>/backups/`；分片上传复用 files 域 FilesStore 会话。
  *   恢复要求 route dangerous+confirmation 且 body confirmed=true，
@@ -22,9 +24,13 @@
  *   MCP tools、可注入的 plugin commands）；启停/改名/权限在运行时没有
  *   对应开关，写操作明确 409 degraded，绝不存一份假 override。
  * - skills 无对应子系统：列表为真实空集，写操作 409 degraded。
- * - config-routes / session 规则 / session-groups / t2i 模板持久化到
- *   SQLite KV（`v1-misc:` 前缀），CRUD 真实落盘；但运行时尚未消费这些
- *   路由/覆盖/模板，route 登记 degraded，响应带 `applied: false`。
+ * - config-routes / session 规则 / session-groups 持久化到 SQLite KV
+ *   （`v1-misc:` 前缀）且运行时真消费（src/pipeline/session-policy.ts：
+ *   profile 路由、id_blacklist、rate_limit、unique_session、
+ *   provider_settings.enable、disabled_plugins/plugin_set），响应带
+ *   `applied: true` 与 consumed/stored-only 字段清单；无法按会话强制的
+ *   字段（default_provider_id 等）明示 stored-only。t2i 模板仍只持久化
+ *   未消费（无渲染子系统），保持 degraded。
  * - updates/changelogs/pip/trace 无在线更新与 trace 存储：读为形状正确
  *   的 degraded 空状态，写操作明确拒绝。
  *
@@ -43,6 +49,16 @@ import type { AdminPermission } from '../../rbac.js';
 import { ADMIN_COMMAND_ALIASES } from '../../../pipeline/command-tokens.js';
 import { listOperatorToolDescriptors } from '../../../operator/tools.js';
 import type { FutureTask, FutureTaskStore } from '../../../tasks/future-task.js';
+import {
+  CronExpressionError,
+  nextCronRun as nextCronRunCore,
+  scheduleCronOccurrence,
+} from '../../../tasks/cron-schedule.js';
+import {
+  routingKeysForUmo,
+  SESSION_POLICY_CONSUMED_FIELDS,
+  SESSION_POLICY_STORED_ONLY_FIELDS,
+} from '../../../pipeline/session-policy.js';
 import type { TaskControlFacade } from '../../task-control.js';
 import { FilesStore, FilesStoreError } from './files-store.js';
 import { resolveConfigStore } from './config-store.js';
@@ -222,14 +238,20 @@ interface SessionGroupRecord {
   id: string;
   name: string;
   umos: string[];
+  /** Default config profile for member umos (below route/rule precedence). */
+  profile_id?: string | null;
+  /** Group-level rules; `config_overrides` is consumed at runtime. */
+  rules?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
 }
 
-const NOT_APPLIED = {
-  applied: false,
-  degraded: true,
-  note: 'persisted to KV; MohoBot runtime does not consume AstrBot session routing/overrides yet',
+const APPLIED = {
+  applied: true,
+  degraded: false,
+  consumed_fields: SESSION_POLICY_CONSUMED_FIELDS,
+  stored_only_fields: SESSION_POLICY_STORED_ONLY_FIELDS,
+  note: 'consumed at runtime by the message pipeline (session-policy); stored_only_fields are persisted but not enforceable per session',
 } as const;
 
 async function loadRouting(storage: MiscKv): Promise<Record<string, string>> {
@@ -267,14 +289,14 @@ function validateRouting(value: unknown): Record<string, string> {
 async function listConfigRoutes(ctx: V1Context): Promise<Result> {
   const storage = storageOf(depsOf(ctx));
   const routing = storage ? await loadRouting(storage) : {};
-  return ok({ routing, ...NOT_APPLIED });
+  return ok({ routing, ...APPLIED });
 }
 async function replaceConfigRoutes(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
   const routing = validateRouting(bodyOf(ctx)['routing']);
   for (const configId of new Set(Object.values(routing))) await assertProfileExists(ctx, configId);
   await saveRouting(storage, routing);
-  return ok({ routing, ...NOT_APPLIED });
+  return ok({ routing, ...APPLIED });
 }
 async function upsertConfigRoute(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
@@ -287,7 +309,7 @@ async function upsertConfigRoute(ctx: V1Context): Promise<Result> {
   if (configId === 'default') delete routing[umo];
   else routing[umo] = configId;
   await saveRouting(storage, routing);
-  return ok({ umo, config_id: configId, routing, ...NOT_APPLIED });
+  return ok({ umo, config_id: configId, routing, ...APPLIED });
 }
 async function deleteConfigRoute(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
@@ -296,7 +318,7 @@ async function deleteConfigRoute(ctx: V1Context): Promise<Result> {
   const existed = umo in routing;
   delete routing[umo];
   await saveRouting(storage, routing);
-  return ok({ umo, deleted: existed, routing, ...NOT_APPLIED });
+  return ok({ umo, deleted: existed, routing, ...APPLIED });
 }
 
 /* session 规则 */
@@ -331,9 +353,12 @@ async function sessionOverridesDetail(ctx: V1Context, umo: string, previewProfil
   const storage = storageOf(deps);
   const rule = storage ? await loadRule(storage, umo) : undefined;
   const routing = storage ? await loadRouting(storage) : {};
-  const platform = umo.split(':')[0] ?? '';
-  const routedId = routing[umo] ?? routing[`${platform}:*:*`] ?? routing[`${platform}::`] ?? routing['*:*:*'];
-  const profileId = previewProfileId !== undefined ? previewProfileId : (rule?.profile_id ?? routedId ?? '');
+  const routedId = routingKeysForUmo(umo).map((k) => routing[k]).find((v) => typeof v === 'string' && v);
+  const groups = storage ? await kvList<SessionGroupRecord>(storage, 'session-group') : [];
+  const group = groups.find((g) => Array.isArray(g.umos) && g.umos.includes(umo));
+  const profileId = previewProfileId !== undefined
+    ? previewProfileId
+    : (rule?.profile_id ?? routedId ?? group?.profile_id ?? '');
   let profiles: Rec[] = [];
   let inherited: Record<string, unknown> = {};
   let routingProfile: Rec | null = null;
@@ -358,7 +383,7 @@ async function sessionOverridesDetail(ctx: V1Context, umo: string, previewProfil
     profiles,
     overrides: rec(rule?.rules['config_overrides']),
     inherited,
-    ...NOT_APPLIED,
+    ...APPLIED,
   };
 }
 async function listSessionRules(ctx: V1Context): Promise<Result> {
@@ -376,7 +401,7 @@ async function listSessionRules(ctx: V1Context): Promise<Result> {
   rules.sort((a, b) => a.umo.localeCompare(b.umo));
   const total = rules.length;
   const items = rules.slice((page - 1) * pageSize, page * pageSize).map(ruleView);
-  return ok({ rules: items, items, total, page, page_size: pageSize, ...NOT_APPLIED });
+  return ok({ rules: items, items, total, page, page_size: pageSize, ...APPLIED });
 }
 async function upsertSessionRule(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
@@ -447,7 +472,7 @@ async function deleteSessionRules(ctx: V1Context): Promise<Result> {
       deleted += 1;
     }
   }
-  return ok({ deleted, umos, ...NOT_APPLIED });
+  return ok({ deleted, umos, ...APPLIED });
 }
 
 /* active umos / senders：接真实 session KV（session:<botId>:<channelId>[:<userId>]） */
@@ -528,15 +553,38 @@ function groupView(record: SessionGroupRecord): Rec {
     group_id: record.id,
     name: record.name,
     umos: record.umos,
+    profile_id: record.profile_id ?? null,
+    rules: record.rules ?? {},
     created_at: record.created_at,
     updated_at: record.updated_at,
   };
+}
+async function applyGroupFields(ctx: V1Context, record: SessionGroupRecord, body: Rec): Promise<void> {
+  if ('profile_id' in body) {
+    const profileId = body['profile_id'];
+    if (profileId !== null && typeof profileId !== 'string') throw bad('profile_id must be a string or null');
+    if (typeof profileId === 'string' && profileId) await assertProfileExists(ctx, profileId);
+    record.profile_id = profileId === '' ? null : profileId;
+  }
+  if ('rules' in body) {
+    if (!body['rules'] || typeof body['rules'] !== 'object' || Array.isArray(body['rules'])) {
+      throw bad('rules must be an object');
+    }
+    record.rules = body['rules'] as Record<string, unknown>;
+  }
+  if ('config_overrides' in body) {
+    const overrides = body['config_overrides'];
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+      throw bad('config_overrides must be an object');
+    }
+    record.rules = { ...(record.rules ?? {}), config_overrides: overrides };
+  }
 }
 async function listSessionGroups(ctx: V1Context): Promise<Result> {
   const storage = storageOf(depsOf(ctx));
   const groups = storage ? await kvList<SessionGroupRecord>(storage, 'session-group') : [];
   groups.sort((a, b) => a.name.localeCompare(b.name));
-  return ok({ groups: groups.map(groupView), total: groups.length, ...NOT_APPLIED });
+  return ok({ groups: groups.map(groupView), total: groups.length, ...APPLIED });
 }
 async function createSessionGroup(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
@@ -545,10 +593,12 @@ async function createSessionGroup(ctx: V1Context): Promise<Result> {
   if (!name || name.length > 128) throw bad('name is required');
   const now = new Date().toISOString();
   const record: SessionGroupRecord = {
-    id: randomUUID(), name, umos: strArray(body['umos']), created_at: now, updated_at: now,
+    id: randomUUID(), name, umos: strArray(body['umos']), profile_id: null, rules: {},
+    created_at: now, updated_at: now,
   };
+  await applyGroupFields(ctx, record, body);
   await storage.save(kvKey('session-group', record.id), record);
-  return ok({ ...groupView(record), ...NOT_APPLIED }, 201);
+  return ok({ ...groupView(record), ...APPLIED }, 201);
 }
 async function updateSessionGroup(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
@@ -566,9 +616,10 @@ async function updateSessionGroup(ctx: V1Context): Promise<Result> {
   }
   const remove = new Set(strArray(body['remove_umos']));
   if (remove.size) record.umos = record.umos.filter((umo) => !remove.has(umo));
+  await applyGroupFields(ctx, record, body);
   record.updated_at = new Date().toISOString();
   await storage.save(kvKey('session-group', id), record);
-  return ok({ ...groupView(record), ...NOT_APPLIED });
+  return ok({ ...groupView(record), ...APPLIED });
 }
 async function deleteSessionGroup(ctx: V1Context): Promise<Result> {
   const storage = requireStorage(depsOf(ctx));
@@ -576,7 +627,7 @@ async function deleteSessionGroup(ctx: V1Context): Promise<Result> {
   const record = await kvGet<SessionGroupRecord>(storage, kvKey('session-group', id));
   if (!record) throw notFound('session group not found');
   await storage.delete(kvKey('session-group', id));
-  return ok({ id, deleted: true, ...NOT_APPLIED });
+  return ok({ id, deleted: true, ...APPLIED });
 }
 
 /* ------------------------------------------------------------------- cron */
@@ -602,104 +653,59 @@ interface CronJobRecord {
   updated_at: string;
 }
 
-const SUPPORTED_CRON_PAYLOADS = ['world.tick', 'discord.deliver'] as const;
+const SUPPORTED_CRON_PAYLOADS = ['world.tick', 'discord.deliver', 'cron.prompt'] as const;
 
-function parseCronField(field: string, min: number, max: number): Set<number> {
-  const out = new Set<number>();
-  for (const part of field.split(',')) {
-    const [rangePart, stepPart] = part.split('/');
-    const step = stepPart === undefined ? 1 : Number(stepPart);
-    if (!Number.isInteger(step) || step < 1) throw bad(`invalid cron expression field: ${field}`);
-    let lo = min;
-    let hi = max;
-    if (rangePart !== '*') {
-      const range = (rangePart ?? '').split('-');
-      lo = Number(range[0]);
-      hi = range.length > 1 ? Number(range[1]) : lo;
-      if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < min || hi > max || lo > hi) {
-        throw bad(`invalid cron expression field: ${field}`);
-      }
-    }
-    for (let v = lo; v <= hi; v += step) out.add(v);
-  }
-  if (out.size === 0) throw bad(`invalid cron expression field: ${field}`);
-  return out;
-}
-
-/** 5 段 cron 下一次触发（分钟粒度）；timezone 用 Intl 校验并求值。 */
+/** Shared cron engine (src/tasks/cron-schedule.ts); domain errors are 400. */
 export function nextCronRun(expression: string, timezone: string, fromMs: number): number {
-  const fields = expression.trim().split(/\s+/);
-  if (fields.length !== 5) throw bad('cron_expression must have 5 fields (minute hour day month weekday)');
-  const minutes = parseCronField(fields[0]!, 0, 59);
-  const hours = parseCronField(fields[1]!, 0, 23);
-  const doms = parseCronField(fields[2]!, 1, 31);
-  const months = parseCronField(fields[3]!, 1, 12);
-  const dowsRaw = parseCronField(fields[4]!, 0, 7);
-  const dows = new Set([...dowsRaw].map((d) => (d === 7 ? 0 : d)));
-  const domRestricted = fields[2] !== '*';
-  const dowRestricted = fields[4] !== '*';
-  let formatter: Intl.DateTimeFormat | undefined;
-  if (timezone && timezone !== 'UTC') {
-    try {
-      formatter = new Intl.DateTimeFormat('en-US', {
-        timeZone: timezone, hourCycle: 'h23',
-        minute: 'numeric', hour: 'numeric', day: 'numeric', month: 'numeric', weekday: 'short',
-      });
-    } catch {
-      throw bad(`invalid timezone: ${timezone}`);
-    }
+  try {
+    return nextCronRunCore(expression, timezone, fromMs);
+  } catch (error) {
+    if (error instanceof CronExpressionError) throw bad(error.message);
+    throw error;
   }
-  const WEEKDAYS: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-  const start = Math.floor(fromMs / 60_000) * 60_000 + 60_000;
-  const cap = start + 366 * 24 * 60 * 60_000;
-  for (let t = start; t <= cap; t += 60_000) {
-    let minute: number; let hour: number; let dom: number; let month: number; let dow: number;
-    if (formatter) {
-      const parts: Record<string, string> = {};
-      for (const part of formatter.formatToParts(new Date(t))) parts[part.type] = part.value;
-      minute = Number(parts['minute']);
-      hour = Number(parts['hour']) % 24;
-      dom = Number(parts['day']);
-      month = Number(parts['month']);
-      dow = WEEKDAYS[parts['weekday'] ?? ''] ?? -1;
-    } else if (timezone === 'UTC') {
-      const d = new Date(t);
-      minute = d.getUTCMinutes(); hour = d.getUTCHours(); dom = d.getUTCDate();
-      month = d.getUTCMonth() + 1; dow = d.getUTCDay();
-    } else {
-      const d = new Date(t);
-      minute = d.getMinutes(); hour = d.getHours(); dom = d.getDate();
-      month = d.getMonth() + 1; dow = d.getDay();
-    }
-    if (!minutes.has(minute) || !hours.has(hour) || !months.has(month)) continue;
-    const domOk = doms.has(dom);
-    const dowOk = dows.has(dow);
-    // 标准 cron 语义：dom 与 dow 都受限时取或。
-    if (domRestricted && dowRestricted ? !(domOk || dowOk) : !(domOk && dowOk)) continue;
-    return t;
-  }
-  throw bad('cron_expression has no occurrence within a year');
 }
 
 function validateCronPayload(ctx: V1Context, body: Rec): Record<string, unknown> {
   const payload = { ...rec(body['payload']) };
-  const type = str(payload['type']) || str(body['task_type']) || str(body['type']);
+  let type = str(payload['type']) || str(body['task_type']) || str(body['type']);
+  // AstrBot shape: session umo + note, no payload. Map to cron.prompt;
+  // the prompt runs through the formal pipeline at fire time.
+  const session = str(body['session']) || str(payload['session']);
+  if ((!type || type === 'cron') && session && (str(body['note']) || str(payload['prompt']))) type = 'cron.prompt';
   if (!(SUPPORTED_CRON_PAYLOADS as readonly string[]).includes(type)) {
     throw degraded(
       `cron job payload type "${type || '(none)'}" has no executor in MohoBot; `
-      + `supported payload types: ${SUPPORTED_CRON_PAYLOADS.join(', ')} `
-      + '(AstrBot prompt-to-session cron jobs are not supported)',
+      + `supported payload types: ${SUPPORTED_CRON_PAYLOADS.join(', ')}`,
     );
   }
   payload['type'] = type;
-  const botId = str(payload['botId']) || str(payload['bot_id']);
+  let botId = str(payload['botId']) || str(payload['bot_id']);
+  let channelId = str(payload['channelId']) || str(payload['channel_id']);
+  if (type === 'cron.prompt' && session && (!botId || !channelId)) {
+    const parts = session.split(':');
+    const [head, kind, target] = [parts[0] ?? '', parts[1] ?? '', parts.slice(2).join(':')];
+    if (kind === 'FriendMessage') {
+      throw degraded(
+        'cron prompt jobs to a FriendMessage session are not supported: '
+        + 'MohoBot has no DM channel resolution for a user id; use a GroupMessage session or payload.channelId',
+      );
+    }
+    if (kind !== 'GroupMessage' || !target) throw bad('session must be a umo like <botId>:GroupMessage:<channelId>');
+    botId = botId || head;
+    channelId = channelId || target;
+  }
   if (!botId) throw bad('payload.botId is required');
   const bots = snapshotsOf(depsOf(ctx));
   if (bots.length > 0 && !bots.some((b) => b.id === botId)) throw notFound(`bot not found: ${botId}`);
   if (type === 'world.tick') {
     return { type, botId };
   }
-  const channelId = str(payload['channelId']) || str(payload['channel_id']);
+  if (type === 'cron.prompt') {
+    const prompt = typeof payload['prompt'] === 'string' ? payload['prompt'] : str(body['note']);
+    if (!/^\d{1,32}$/.test(channelId)) throw bad('payload.channelId must be a numeric Discord channel id');
+    if (!prompt || prompt.length > 2000) throw bad('payload.prompt (or note) is required, max 2000 chars');
+    return { type, botId, channelId, prompt };
+  }
   const content = typeof payload['content'] === 'string' ? payload['content'] : str(body['note']);
   if (!/^\d{1,32}$/.test(channelId)) throw bad('payload.channelId must be a numeric Discord channel id');
   if (!content || content.length > 2000) throw bad('payload.content (or note) is required, max 2000 chars');
@@ -713,19 +719,26 @@ function futureTasksOf(deps: MiscDeps): FutureTaskStore | undefined {
 }
 async function scheduleCronFuture(
   ctx: V1Context, record: CronJobRecord, scheduledAtMs: number,
+  opts: { occurrence?: boolean } = {},
 ): Promise<string> {
   const store = futureTasksOf(depsOf(ctx));
   if (!store) throw conflict('future task store unavailable: deps.futureTasks is required to schedule cron jobs');
+  if (opts.occurrence) {
+    // Deterministic id + cronJobId: the runner advances the recurring
+    // chain when this task settles, and duplicate materialisation of
+    // the same occurrence collides instead of duplicating.
+    return scheduleCronOccurrence(store, record, scheduledAtMs, principalId(ctx));
+  }
+  // Manual "run now": no cronJobId, so it never forks the recurring chain.
   const { type, ...payload } = record.payload;
   if (type === 'discord.deliver' && typeof payload['dedupeKey'] === 'string') {
-    // 每次物化都是新一次投递，dedupeKey 必须轮换，否则 outbox 会把
-    // 第二次运行当重复投递吞掉。
     payload['dedupeKey'] = `${payload['dedupeKey'].slice(0, 120)}:${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
   }
   const task = await store.schedule({
     type: String(type),
     payload: payload as Record<string, unknown>,
     scheduledAt: scheduledAtMs,
+    ...(type === 'cron.prompt' ? { timeoutMs: 120_000 } : {}),
     owner: principalId(ctx),
   });
   return task.id;
@@ -763,7 +776,7 @@ async function armCronJob(ctx: V1Context, record: CronJobRecord): Promise<void> 
     return;
   }
   const nextMs = cronNextMs(record);
-  record.future_task_id = await scheduleCronFuture(ctx, record, nextMs);
+  record.future_task_id = await scheduleCronFuture(ctx, record, nextMs, { occurrence: !record.run_once });
   record.next_run_at = new Date(nextMs).toISOString();
 }
 function cronJobView(record: CronJobRecord): Rec {
@@ -789,7 +802,11 @@ function cronJobView(record: CronJobRecord): Rec {
     last_run_at: record.last_run_at,
     last_run_time: record.last_run_at,
     status: record.enabled ? 'scheduled' : 'paused',
-    recurring_reschedule: false,
+    recurring_reschedule: !record.run_once,
+    stored_only_fields: [
+      ...(record.persona_id ? ['persona_id'] : []),
+      ...(record.provider_id ? ['provider_id'] : []),
+    ],
     created_at: record.created_at,
     updated_at: record.updated_at,
   };
@@ -943,7 +960,8 @@ async function updateCronJob(ctx: V1Context): Promise<Result> {
   const record = await kvGet<CronJobRecord>(storage, kvKey('cron', id));
   if (!record) throw notFound('cron job not found');
   const scheduleChanged = ['cron_expression', 'timezone', 'run_once', 'run_at', 'payload', 'enabled']
-    .some((key) => key in body);
+      .some((key) => key in body)
+    || (record.payload['type'] === 'cron.prompt' && ('session' in body || 'note' in body));
   if (typeof body['name'] === 'string') record.name = str(body['name']) || record.name;
   if (typeof body['note'] === 'string') record.note = body['note'];
   if (typeof body['description'] === 'string') record.description = body['description'];
@@ -951,6 +969,9 @@ async function updateCronJob(ctx: V1Context): Promise<Result> {
   if (typeof body['persona_id'] === 'string') record.persona_id = body['persona_id'];
   if (typeof body['provider_id'] === 'string') record.provider_id = body['provider_id'];
   if ('payload' in body) record.payload = validateCronPayload(ctx, { ...body, note: record.note });
+  else if (record.payload['type'] === 'cron.prompt' && ('session' in body || 'note' in body)) {
+    record.payload = validateCronPayload(ctx, { session: record.session, note: record.note });
+  }
   if ('cron_expression' in body) record.cron_expression = str(body['cron_expression']) || null;
   if ('timezone' in body) record.timezone = str(body['timezone']) || 'UTC';
   if ('run_once' in body) record.run_once = body['run_once'] === true;
@@ -2024,28 +2045,28 @@ const danger = (permission: AdminPermission, status: 'real' | 'degraded' = 'real
   ({ permission, risk: 'dangerous', confirmation: true, status });
 
 export const routes: V1Route[] = [
-  // config-routes（持久化真，运行时未消费 -> degraded）
-  route('GET', '/api/v1/config-routes', 'v1.config-routes.list', read('config.read', 'degraded'), listConfigRoutes),
-  route('PUT', '/api/v1/config-routes', 'v1.config-routes.replace', write('config.write', 'degraded'), replaceConfigRoutes),
-  route('PUT', '/api/v1/config-routes/{umo}', 'v1.config-routes.upsert', write('config.write', 'degraded'), upsertConfigRoute),
-  route('DELETE', '/api/v1/config-routes/{umo}', 'v1.config-routes.delete', write('config.write', 'degraded'), deleteConfigRoute),
+  // config-routes（持久化 + session-policy 运行时消费）
+  route('GET', '/api/v1/config-routes', 'v1.config-routes.list', read('config.read'), listConfigRoutes),
+  route('PUT', '/api/v1/config-routes', 'v1.config-routes.replace', write('config.write'), replaceConfigRoutes),
+  route('PUT', '/api/v1/config-routes/{umo}', 'v1.config-routes.upsert', write('config.write'), upsertConfigRoute),
+  route('DELETE', '/api/v1/config-routes/{umo}', 'v1.config-routes.delete', write('config.write'), deleteConfigRoute),
   // sessions 规则 / overrides / active / senders
   route('GET', '/api/v1/sessions/active-umos', 'v1.sessions.active-umos', read('sessions.read'), listActiveUmos),
   route('GET', '/api/v1/sessions/senders', 'v1.sessions.senders', read('sessions.read'), listSessionSenders),
-  route('GET', '/api/v1/sessions/overrides', 'v1.sessions.overrides', read('sessions.read', 'degraded'), async (ctx) => {
+  route('GET', '/api/v1/sessions/overrides', 'v1.sessions.overrides', read('sessions.read'), async (ctx) => {
     const umo = str(queryOf(ctx)['umo']);
     if (!umo) throw bad('umo is required');
     const profileId = queryOf(ctx)['profile_id'];
     return ok(await sessionOverridesDetail(ctx, umo, typeof profileId === 'string' ? profileId : undefined));
   }),
-  route('GET', '/api/v1/sessions/rules', 'v1.sessions.rules.list', read('sessions.read', 'degraded'), listSessionRules),
-  route('POST', '/api/v1/sessions/rules', 'v1.sessions.rules.upsert', write('sessions.write', 'degraded'), upsertSessionRule),
-  route('POST', '/api/v1/sessions/rules/delete', 'v1.sessions.rules.delete', write('sessions.write', 'degraded'), deleteSessionRules),
+  route('GET', '/api/v1/sessions/rules', 'v1.sessions.rules.list', read('sessions.read'), listSessionRules),
+  route('POST', '/api/v1/sessions/rules', 'v1.sessions.rules.upsert', write('sessions.write'), upsertSessionRule),
+  route('POST', '/api/v1/sessions/rules/delete', 'v1.sessions.rules.delete', write('sessions.write'), deleteSessionRules),
   // session-groups
-  route('GET', '/api/v1/session-groups', 'v1.session-groups.list', read('sessions.read', 'degraded'), listSessionGroups),
-  route('POST', '/api/v1/session-groups', 'v1.session-groups.create', write('sessions.write', 'degraded'), createSessionGroup),
-  route('PUT', '/api/v1/session-groups/{group_id}', 'v1.session-groups.update', write('sessions.write', 'degraded'), updateSessionGroup),
-  route('DELETE', '/api/v1/session-groups/{group_id}', 'v1.session-groups.delete', write('sessions.write', 'degraded'), deleteSessionGroup),
+  route('GET', '/api/v1/session-groups', 'v1.session-groups.list', read('sessions.read'), listSessionGroups),
+  route('POST', '/api/v1/session-groups', 'v1.session-groups.create', write('sessions.write'), createSessionGroup),
+  route('PUT', '/api/v1/session-groups/{group_id}', 'v1.session-groups.update', write('sessions.write'), updateSessionGroup),
+  route('DELETE', '/api/v1/session-groups/{group_id}', 'v1.session-groups.delete', write('sessions.write'), deleteSessionGroup),
   // cron / jobs（interval + future tasks + KV job 定义）
   route('GET', '/api/v1/cron/jobs', 'v1.cron.jobs.list', read('cron.read'), listCronJobs),
   route('POST', '/api/v1/cron/jobs', 'v1.cron.jobs.create', write('cron.write'), createCronJob),

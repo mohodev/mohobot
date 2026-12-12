@@ -34,6 +34,7 @@ import { ProfileReflectionWorker } from '../memory/profile-reflection.js';
 import { JargonMemory } from '../memory/jargon-memory.js';
 import { decideSocially } from './social-decision.js';
 import { TalkGovernor } from './talk-governor.js';
+import type { SessionPolicy } from './session-policy.js';
 import type { TalkGovernorStateStore } from './talk-governor-state.js';
 import { privacyGate } from './privacy-gate.js';
 import { PublicRelationshipStore } from './public-relationships.js';
@@ -124,6 +125,12 @@ export interface PipelineDeps {
    */
   chatTools?: ChatToolRegistry;
   talkGovernorStore?: TalkGovernorStateStore;
+  /**
+   * AstrBot session governance (config-routes / session rules / groups,
+   * see session-policy.ts). Resolved once per inbound message; omitted
+   * or undefined result = no per-session overrides. Fail-open by design.
+   */
+  sessionPolicy?: (message: MohoMessage) => Promise<SessionPolicy | undefined>;
 }
 
 export interface PipelineStats {
@@ -156,6 +163,7 @@ export interface PipelineRunOutcome {
 interface PipelineRunContext extends PipelineRunOptions {
   outcome?: PipelineRunOutcome;
   replied?: boolean;
+  policy?: SessionPolicy;
 }
 
 export class MessagePipeline {
@@ -173,6 +181,8 @@ export class MessagePipeline {
   readonly #active = new Map<string, AbortController>();
   readonly #recentReplies = new Map<string, number[]>();
   readonly #talkGovernor: TalkGovernor;
+  /** Sliding windows for per-session rate limits, keyed by policy shape. */
+  readonly #sessionLimiters = new Map<string, RateLimiter>();
   readonly #planner: MessagePlanner | undefined;
   readonly #stats: PipelineStats = { handled: 0, replied: 0, skipped: 0, aiFailures: 0, rateLimited: 0 };
   readonly #runContext = new AsyncLocalStorage<PipelineRunContext>();
@@ -259,6 +269,17 @@ export class MessagePipeline {
     // Banned users never reach the topic buffer, so their text cannot leak into
     // a merged turn that also carries someone else's message.
     if (await this.#isBanned(message, trace)) { this.#setOutcome({ outcome: 'skipped', reason: 'banned' }); return; }
+    if (this.#deps.sessionPolicy) {
+      context.policy = await this.#deps.sessionPolicy(message).catch(() => undefined);
+      // id_blacklist: ignored before the topic buffer so blacklisted text
+      // cannot leak into a merged turn, same as bans.
+      if (context.policy?.idBlacklist.includes(message.author.id)) {
+        this.#stats.skipped += 1;
+        this.#trace(trace, 'ignored', { reason: 'session-policy:id-blacklist', umo: context.policy.umo });
+        this.#setOutcome({ outcome: 'skipped', reason: 'session_blacklisted' });
+        return;
+      }
+    }
     if (this.#isNoise(message, trace)) { this.#setOutcome({ outcome: 'skipped', reason: 'noise' }); return; }
     const key = this.#queueKey(message);
     const merged = await this.#topics.push(key, message);
@@ -398,13 +419,43 @@ export class MessagePipeline {
   }
 
   #queueKey(message: MohoMessage): string {
-    const user = this.#deps.config.session.scope === 'user' ? `:${message.author.id}` : '';
+    const policy = this.#runContext.getStore()?.policy;
+    const scope = policy?.uniqueSession === undefined
+      ? this.#deps.config.session.scope
+      : policy.uniqueSession ? 'channel' : 'user';
+    const user = scope === 'user' ? `:${message.author.id}` : '';
     return `${message.botId}:${effectiveSessionChannelId(this.#deps.config.session, message)}${user}`;
+  }
+
+  /** Bot disabledPlugins plus per-session disabled_plugins / plugin_set. */
+  #effectiveDisabledPlugins(policy: SessionPolicy | undefined): string[] {
+    const base = this.#deps.config.disabledPlugins;
+    if (!policy) return base;
+    const extra = [...policy.disabledPlugins];
+    if (policy.pluginSetRestricted && this.#deps.plugins) {
+      for (const record of this.#deps.plugins.list()) {
+        if (!policy.pluginSet.includes(record.id)) extra.push(record.id);
+      }
+    }
+    return extra.length ? [...new Set([...base, ...extra])] : base;
+  }
+
+  #sessionLimiter(policy: SessionPolicy): RateLimiter | undefined {
+    if (!policy.rateLimit) return undefined;
+    const key = `${policy.rateLimit.count}/${policy.rateLimit.windowMs}`;
+    let limiter = this.#sessionLimiters.get(key);
+    if (!limiter) {
+      limiter = new RateLimiter(policy.rateLimit.windowMs, policy.rateLimit.count);
+      this.#sessionLimiters.set(key, limiter);
+    }
+    return limiter;
   }
 
   async #handleInner(message: MohoMessage, trace: ChatTrace): Promise<void> {
     this.#stats.handled += 1;
     const cfg = this.#deps.config;
+    const policy = this.#runContext.getStore()?.policy;
+    const disabledPlugins = this.#effectiveDisabledPlugins(policy);
     const log = this.#logger.child({ channel: message.channel.id, user: message.author.id });
     // Peer-listed bots (`discord.peerBots`) are admitted past the bot filter;
     // every other bot author is dropped before the pipeline, same as before.
@@ -418,7 +469,7 @@ export class MessagePipeline {
     // Plugin hooks first: they may rewrite the content or short-circuit.
     let content = message.content;
     if (this.#deps.plugins) {
-      const hook = await this.#deps.plugins.runMessageHooks(message, cfg.disabledPlugins);
+      const hook = await this.#deps.plugins.runMessageHooks(message, disabledPlugins);
       if (hook.content !== undefined) content = hook.content;
       if (hook.reply) {
         await this.#reply(message, hook.reply);
@@ -455,6 +506,15 @@ export class MessagePipeline {
     // Persona bots intentionally have no text command prefix. `!foo` is an
     // ordinary chat message; operational actions live behind authenticated
     // admin UI/Discord interactions, never in public text command parsing.
+    // provider_settings.enable=false for this session: plugin hooks and
+    // admin commands above still ran; the AI reply path is off.
+    if (policy?.providerDisabled) {
+      this.#stats.skipped += 1;
+      this.#trace(trace, 'ignored', { reason: 'session-policy:provider-disabled', umo: policy.umo, profileId: policy.profileId });
+      this.#setOutcome({ outcome: 'skipped', reason: 'session_provider_disabled' });
+      return;
+    }
+
     const attachments = preprocessAttachments(message.attachments, {
       maxAttachments: cfg.media.maxAttachments,
       maxFileBytes: cfg.media.maxFileBytes,
@@ -538,6 +598,14 @@ export class MessagePipeline {
 
     this.#trace(trace, 'context', { socialReason: social.reason, sessionScope: cfg.session.scope });
 
+    const sessionLimiter = policy ? this.#sessionLimiter(policy) : undefined;
+    if (sessionLimiter && policy && !sessionLimiter.allow(`${policy.umo}:${message.author.id}`)) {
+      this.#stats.rateLimited += 1;
+      this.#trace(trace, 'ignored', { reason: 'session-policy:rate-limited', umo: policy.umo });
+      log.warn({ traceId: trace.id }, 'session rate limited');
+      await this.#reply(message, 'Slow down a little - try again in a few seconds.', true, false, trace.id);
+      return;
+    }
     if (cfg.rateLimit.enabled && !this.#limiter.allow(`${message.author.id}`)) {
       this.#stats.rateLimited += 1;
       this.#trace(trace, 'ignored', { reason: 'rate limited' });
@@ -546,7 +614,14 @@ export class MessagePipeline {
       return;
     }
 
-    const key = { botId: cfg.id, channelId: effectiveSessionChannelId(cfg.session, message), userId: message.author.id };
+    const key = {
+      botId: cfg.id,
+      channelId: effectiveSessionChannelId(cfg.session, message),
+      userId: message.author.id,
+      ...(policy?.uniqueSession !== undefined
+        ? { scope: policy.uniqueSession ? 'channel' as const : 'user' as const }
+        : {}),
+    };
 
     const { messages, personaText } = await buildConversationContext(
       {
@@ -557,7 +632,7 @@ export class MessagePipeline {
         attachments,
       },
       {
-        config: cfg,
+        config: disabledPlugins === cfg.disabledPlugins ? cfg : { ...cfg, disabledPlugins },
         sessions: this.#deps.sessions,
         world: this.#world,
         logger: log,
@@ -668,7 +743,7 @@ export class MessagePipeline {
     }
 
     if (this.#deps.plugins) {
-      reply = await this.#deps.plugins.runAfterAI(message, reply, cfg.disabledPlugins);
+      reply = await this.#deps.plugins.runAfterAI(message, reply, disabledPlugins);
     }
     const plan = decodeReplyPlan(reply);
     this.#trace(trace, 'plan_parsed', { action: plan.action, style: plan.style, quote: plan.quote, segments: plan.segments.length });

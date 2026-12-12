@@ -10,6 +10,8 @@ export interface SessionKeyInput {
   botId: string;
   channelId: string;
   userId: string;
+  /** Per-session scope override (AstrBot unique_session); defaults to bot config. */
+  scope?: 'channel' | 'user';
 }
 
 export interface SourceMessageMutation {
