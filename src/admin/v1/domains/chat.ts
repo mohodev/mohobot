@@ -495,7 +495,7 @@ async function transcribeAudio(ctx: V1Context): Promise<Result> {
     if (requestedId && providers.some((candidate) => str(candidate.id) === requestedId)) {
       return err(422, `provider "${requestedId}" is not a speech_to_text provider`);
     }
-    return err(501, requestedId
+    return err(422, requestedId
       ? `speech_to_text provider "${requestedId}" is not configured`
       : 'no speech_to_text provider is configured; add one in provider settings first');
   }

@@ -431,7 +431,7 @@ describe('chat projects and threads CRUD', () => {
       deps: { chatStore: store, rootDir, env: { STT_KEY: 'test-key' }, fetchImpl },
       body: audioBody('nope'),
     });
-    expect(unknown.status).toBe(501);
+    expect(unknown.status).toBe(422);
     const noKey = await call('POST', '/api/v1/chat/transcriptions', {
       deps: { chatStore: store, rootDir, env: {}, fetchImpl },
       body: audioBody('whisper-1'),
@@ -441,7 +441,7 @@ describe('chat projects and threads CRUD', () => {
     expect(seen).toHaveLength(1);
   });
 
-  it('transcriptions without any STT provider are an explicit 501', async () => {
+  it('transcriptions without any STT provider are an explicit 422', async () => {
     const fetchImpl = vi.fn(async () => { throw new Error('must not be called'); });
     const res = await call('POST', '/api/v1/chat/transcriptions', {
       deps: { chatStore: store, rootDir, env: {}, fetchImpl },
@@ -453,7 +453,7 @@ describe('chat projects and threads CRUD', () => {
         }],
       },
     });
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(422);
     expect(res.body.message).toContain('speech_to_text');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
