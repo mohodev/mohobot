@@ -138,6 +138,8 @@ export interface AdminServerOptions {
   reloadPlugin?: (pluginId: string) => Promise<boolean>;
   /** Live plugin enable/disable across bots (v1 plugins domain). */
   setPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<boolean>;
+  /** Live plugin unload across bots (v1 plugins uninstall). */
+  unloadPlugin?: (pluginId: string) => Promise<boolean>;
 }
 
 interface AuditRecord extends AuditEntry { method: string; path: string; status: number }
@@ -559,6 +561,9 @@ export class AdminServer {
       providers: this.#opts.providers,
       providerControl: this.#opts.providers,
       botControl: this.#opts.botControl,
+      reloadPlugin: this.#opts.reloadPlugin,
+      setPluginEnabled: this.#opts.setPluginEnabled,
+      unloadPlugin: this.#opts.unloadPlugin,
       logs: this.#opts.logs,
       configPublication: this.#opts.configPublication,
       extensions: this.#opts.extensions,
@@ -580,8 +585,6 @@ export class AdminServer {
         : undefined,
       invalidateSession: this.#opts.invalidateSession,
       pluginCommands: this.#opts.pluginCommands,
-      reloadPlugin: this.#opts.reloadPlugin,
-      setPluginEnabled: this.#opts.setPluginEnabled,
       config: {
         storage: this.#opts.storage,
         rootDir: this.#opts.rootDir,

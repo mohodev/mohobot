@@ -1,8 +1,11 @@
 /**
  * Plugin contract.
  *
- * Plugins are loaded from ./plugins/<id>/index.ts and may NEVER take the
- * runtime down: every hook call is timeout-guarded and error-isolated by the
+ * Plugins are loaded from the bundled plugins directory
+ * (./plugins/<id>/index.ts, or dist/plugins in the compiled runtime) and
+ * from the uploaded-plugins directory (<dataDir>/plugins-installed/<id>/).
+ * Bundled ids win on conflict. A plugin may NEVER take the runtime down:
+ * every hook call is timeout-guarded and error-isolated by the
  * PluginManager, which disables a repeatedly failing plugin.
  */
 
@@ -28,6 +31,12 @@ export interface PluginManifest {
   priority?: number;
   /** Arbitrary plugin settings, surfaced as `ctx.config`. */
   config?: Record<string, unknown>;
+  /**
+   * Static dashboard pages shipped as `pages/<name>/index.html` (or
+   * `views/<name>/index.html`) inside the plugin directory. Declaring a
+   * page here only supplies its title; discovery is by directory scan.
+   */
+  pages?: Array<{ name: string; title?: string }>;
 }
 
 export interface PluginCommand {
@@ -141,11 +150,15 @@ export interface Plugin {
 
 export type PluginState = 'loaded' | 'disabled' | 'failed' | 'unloaded';
 
+/** Where a plugin was loaded from: the repo tree, or an uploaded install. */
+export type PluginSource = 'bundled' | 'installed';
+
 export interface PluginRecord {
   id: string;
   manifest: PluginManifest;
   state: PluginState;
   dir: string;
+  source: PluginSource;
   errors: number;
   lastError?: string;
   loadedAt?: number;

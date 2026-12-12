@@ -25,6 +25,7 @@ import { SessionManager } from '../session/manager.js';
 import { createProviderSummarizer } from '../session/summarizer.js';
 import { ProfileReflectionWorker } from '../memory/profile-reflection.js';
 import { PluginManager } from '../plugins/manager.js';
+import { resolveDataDir } from '../core/data-dir.js';
 import { MessagePipeline, type PipelineRunOptions, type PipelineRunOutcome, type PipelineStats } from '../pipeline/pipeline.js';
 import { PersonaAbService } from '../pipeline/persona-ab.js';
 import { BroadcastManager } from '../admin/broadcast.js';
@@ -59,6 +60,12 @@ export interface BotRuntimeDeps {
   config: ResolvedBotConfig;
   global: GlobalConfig;
   rootDir: string;
+  /**
+   * DATA_DIR for mutable state; uploaded plugins are scanned from
+   * `<dataDir>/plugins-installed`. Absent = MOHO_DATA_DIR env, then
+   * `<rootDir>/data` (core/data-dir.ts).
+   */
+  dataDir?: string;
   events: EventBus;
   logger: Logger;
   tasks: TaskManager;
@@ -78,7 +85,7 @@ export interface BotSnapshot {
   provider: string;
   gateway: GatewayStatus;
   sessions: number;
-  plugins: { id: string; state: string; errors: number }[];
+  plugins: { id: string; state: string; errors: number; source?: string }[];
   pipeline: PipelineStats;
   modelHealth?: HealthSnapshot;
   usage?: UsageRecorder;
@@ -202,6 +209,13 @@ export class BotRuntime implements Managed {
         : configuredPluginDir;
       this.#plugins = new PluginManager({
         dir: pluginDir,
+        // Uploaded plugins (admin install) land here and load on bot
+        // start / reload / enable; bundled ids shadow installed copies.
+        installedDir: path.join(
+          resolveDataDir({ dataDir: this.#deps.dataDir, rootDir: this.#deps.rootDir }),
+          'plugins-installed',
+        ),
+        compiled: process.env.MOHO_COMPILED === '1',
         logger: this.#logger,
         events: this.#deps.events,
         hookTimeoutMs: this.#deps.global.plugins.hookTimeoutMs,
@@ -750,6 +764,26 @@ export class BotRuntime implements Managed {
     return this.#sessions?.invalidate(key) ?? false;
   }
 
+  /**
+   * Live enable/disable for the admin plugins domain. Disable adds the
+   * id to the manager's deny list and unloads it; enable removes the
+   * deny entry and loads it (bundled first, then plugins-installed).
+   * A plugin in this bot's own `disabledPlugins` stays off: global
+   * enable never overrides the per-bot opt-out. Returns whether the
+   * plugin is in the requested state in this bot afterwards.
+   */
+  async setPluginEnabled(pluginId: string, enabled: boolean): Promise<boolean> {
+    if (!this.#plugins) return false;
+    if (!enabled) {
+      this.#plugins.setDenied(pluginId, true);
+      await this.#plugins.unload(pluginId);
+      return true;
+    }
+    if (this.#config.disabledPlugins.includes(pluginId)) return false;
+    this.#plugins.setDenied(pluginId, false);
+    return this.#plugins.load(pluginId);
+  }
+
   /** Debug-only provider access. It deliberately excludes pipeline, gateway and state stores. */
   debugProvider(): AIProvider | undefined { return this.#provider; }
 
@@ -810,7 +844,12 @@ export class BotRuntime implements Managed {
       provider: this.#provider?.name ?? 'none',
       gateway: this.#gateway?.status() ?? { connected: false, ping: -1, reconnects: 0 },
       sessions: this.#sessions?.size() ?? 0,
-      plugins: (this.#plugins?.list() ?? []).map((p) => ({ id: p.id, state: p.state, errors: p.errors })),
+      plugins: (this.#plugins?.list() ?? []).map((p) => ({
+        id: p.id,
+        state: p.state,
+        errors: p.errors,
+        source: p.source,
+      })),
       pipeline: this.#pipeline?.stats() ?? {
         handled: 0,
         replied: 0,

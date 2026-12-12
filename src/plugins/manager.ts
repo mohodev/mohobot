@@ -1,6 +1,15 @@
 /**
  * PluginManager - loads, isolates, and hot-swaps plugins.
  *
+ * Two scan directories: the bundled `dir` (mohobot.plugins.dir, or
+ * dist/plugins in the compiled runtime) and, when configured,
+ * `installedDir` (<dataDir>/plugins-installed, where the admin upload
+ * install lands plugins without executing them). Bundled plugins are
+ * scanned first and win id conflicts: an installed copy with a bundled
+ * id is ignored with a warning, even if the bundled one is denied or
+ * disabled, so an upload can never shadow a bundled plugin. The
+ * allow/deny lists and manifest `enabled: false` apply to both.
+ *
  * Isolation contract:
  *  - every hook call is wrapped in try/catch AND a timeout
  *  - a plugin that exceeds `maxErrors` consecutive failures is disabled, not fatal
@@ -27,10 +36,25 @@ import type {
   PluginContext,
   PluginManifest,
   PluginRecord,
+  PluginSource,
 } from './types.js';
 
 export interface PluginManagerOptions {
+  /** Bundled plugins directory; wins id conflicts over `installedDir`. */
   dir: string;
+  /**
+   * Uploaded-plugins directory (`<dataDir>/plugins-installed`), scanned
+   * after `dir`. Dot-prefixed entries are skipped (install staging dirs
+   * live here briefly). Absent = bundled only.
+   */
+  installedDir?: string;
+  /**
+   * Compiled runtime (`node app.js`, MOHO_COMPILED=1): a `.ts`/`.mts`
+   * entry is resolved to its compiled `.js`/`.mjs` sibling and fails
+   * with an explicit error when none exists, instead of importing
+   * TypeScript. Defaults to `process.env.MOHO_COMPILED === '1'`.
+   */
+  compiled?: boolean;
   logger: Logger;
   events: EventBus;
   hookTimeoutMs: number;
@@ -87,42 +111,98 @@ export class PluginManager {
   readonly #plugins = new Map<string, LoadedPlugin>();
   readonly #opts: PluginManagerOptions;
   readonly #logger: Logger;
+  /** Mutable copy of the configured deny list (live enable/disable). */
+  readonly #deny: Set<string>;
+  readonly #compiled: boolean;
 
   constructor(options: PluginManagerOptions) {
     this.#opts = options;
     this.#logger = options.logger.child({ component: 'plugins' });
-  }
-
-  /** Load every plugin directory found under `dir`. Never throws. */
-  async loadAll(): Promise<void> {
-    let entries: string[];
-    try {
-      const dirents = await fs.readdir(this.#opts.dir, { withFileTypes: true });
-      entries = dirents.filter((d) => d.isDirectory()).map((d) => d.name);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT') {
-        this.#logger.info({ dir: this.#opts.dir }, 'no plugins directory; skipping');
-      } else {
-        this.#logger.error({ err: String(error) }, 'failed to scan plugins directory');
-      }
-      return;
-    }
-
-    for (const id of entries.sort()) {
-      await this.load(id);
-    }
-
-    const loaded = [...this.#plugins.values()].filter((p) => p.record.state === 'loaded');
-    this.#logger.info({ count: loaded.length, total: entries.length }, 'plugins loaded');
+    this.#deny = new Set(options.deny);
+    this.#compiled = options.compiled ?? process.env.MOHO_COMPILED === '1';
   }
 
   /**
-   * Load (or reload) a single plugin by directory name.
-   * On failure the previously loaded instance stays active.
+   * Live deny-list update behind the admin enable/disable endpoint.
+   * Denying does not unload by itself; the caller unloads (disable) or
+   * loads (enable) so ordering with config persistence stays explicit.
    */
-  async load(id: string): Promise<boolean> {
-    if (this.#opts.deny.includes(id)) {
+  setDenied(id: string, denied: boolean): void {
+    if (denied) this.#deny.add(id);
+    else this.#deny.delete(id);
+    this.#logger.info({ plugin: id, denied }, 'plugin deny list updated');
+  }
+
+  isDenied(id: string): boolean {
+    return this.#deny.has(id);
+  }
+
+  /**
+   * Load every plugin directory found under the bundled `dir`, then
+   * under `installedDir` (bundled ids shadow installed copies).
+   * Never throws; a missing directory is skipped, not fatal.
+   */
+  async loadAll(): Promise<void> {
+    const bundled = await this.#scan(this.#opts.dir, false, false);
+    const bundledIds = new Set(bundled);
+    const installedDir = this.#opts.installedDir;
+    const installed = installedDir && path.resolve(installedDir) !== path.resolve(this.#opts.dir)
+      ? await this.#scan(installedDir, true, true)
+      : [];
+
+    for (const id of bundled) {
+      if (this.#gate(id)) await this.#load(id, path.join(this.#opts.dir, id), 'bundled');
+    }
+    let shadowed = 0;
+    for (const id of installed) {
+      if (bundledIds.has(id)) {
+        shadowed += 1;
+        this.#logger.warn(
+          { plugin: id, bundledDir: this.#opts.dir, installedDir },
+          'installed plugin shadowed by bundled plugin with the same id; bundled wins, installed copy ignored',
+        );
+        continue;
+      }
+      if (this.#gate(id)) await this.#load(id, path.join(installedDir!, id), 'installed');
+    }
+
+    const loaded = [...this.#plugins.values()].filter((p) => p.record.state === 'loaded');
+    this.#logger.info(
+      {
+        count: loaded.length,
+        total: bundled.length + installed.length - shadowed,
+        bundled: bundled.length,
+        installed: installed.length - shadowed,
+        shadowed,
+      },
+      'plugins loaded',
+    );
+  }
+
+  /** Directory names under a scan root; [] when missing/unreadable. */
+  async #scan(dir: string, skipDot: boolean, quietMissing: boolean): Promise<string[]> {
+    try {
+      const dirents = await fs.readdir(dir, { withFileTypes: true });
+      return dirents
+        .filter((d) => d.isDirectory() && !(skipDot && d.name.startsWith('.')))
+        .map((d) => d.name)
+        .sort();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        // No installed directory just means nothing was ever uploaded.
+        if (quietMissing) this.#logger.debug({ dir }, 'no installed plugins directory; skipping');
+        else this.#logger.info({ dir }, 'no plugins directory; skipping');
+      } else {
+        this.#logger.error({ dir, err: String(error) }, 'failed to scan plugins directory');
+      }
+      return [];
+    }
+  }
+
+  /** Allow/deny/id gate shared by loadAll and single load. */
+  #gate(id: string): boolean {
+    if (this.#deny.has(id)) {
       this.#logger.info({ plugin: id }, 'plugin denied by config');
       return false;
     }
@@ -130,13 +210,56 @@ export class PluginManager {
       this.#logger.debug({ plugin: id }, 'plugin not in allow list');
       return false;
     }
-
     if (!id || id !== path.basename(id) || id === '.' || id === '..') {
       this.#logger.warn({ plugin: id }, 'invalid plugin id');
       return false;
     }
+    return true;
+  }
 
-    const dir = path.join(this.#opts.dir, id);
+  /**
+   * Which directory a single load/reload resolves to. Bundled wins when
+   * both exist (with a warning); installed is used only when there is
+   * no bundled directory with that id.
+   */
+  async #resolveDir(id: string): Promise<{ dir: string; source: PluginSource }> {
+    const bundledDir = path.join(this.#opts.dir, id);
+    const installedRoot = this.#opts.installedDir;
+    if (!installedRoot || path.resolve(installedRoot) === path.resolve(this.#opts.dir)) {
+      return { dir: bundledDir, source: 'bundled' };
+    }
+    const installedDir = path.join(installedRoot, id);
+    const isDirectory = async (target: string): Promise<boolean> => {
+      try {
+        return (await fs.stat(target)).isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    const [hasBundled, hasInstalled] = await Promise.all([isDirectory(bundledDir), isDirectory(installedDir)]);
+    if (hasBundled && hasInstalled) {
+      this.#logger.warn(
+        { plugin: id, bundledDir: this.#opts.dir, installedDir: installedRoot },
+        'installed plugin shadowed by bundled plugin with the same id; bundled wins, installed copy ignored',
+      );
+    }
+    return hasInstalled && !hasBundled
+      ? { dir: installedDir, source: 'installed' }
+      : { dir: bundledDir, source: 'bundled' };
+  }
+
+  /**
+   * Load (or reload) a single plugin by directory name.
+   * On failure the previously loaded instance stays active.
+   */
+  async load(id: string): Promise<boolean> {
+    if (!this.#gate(id)) return false;
+    const resolved = await this.#resolveDir(id);
+    return this.#load(id, resolved.dir, resolved.source);
+  }
+
+  /** Load from a resolved directory; caller has passed #gate. */
+  async #load(id: string, dir: string, source: PluginSource): Promise<boolean> {
     const previous = this.#plugins.get(id);
 
     let manifest: PluginManifest;
@@ -159,14 +282,46 @@ export class PluginManager {
       this.#fail(id, dir, new Error(`entry file escapes plugin directory: ${manifest.main}`), 'entry');
       return false;
     }
-    // Manifests describe the source entry for development. In the Node-only
-    // compiled runtime, resolve only its sibling .js output in the same plugin.
-    if (entryFile.endsWith('.ts')) {
-      const compiledEntry = `${entryFile.slice(0, -3)}.js`;
-      try {
-        await fs.access(entryFile);
-      } catch {
-        entryFile = compiledEntry;
+    // Manifests describe the source entry for development. The compiled
+    // runtime (node app.js, no tsx) cannot import TypeScript, so a
+    // .ts/.mts entry resolves to its compiled .js/.mjs sibling in the
+    // same plugin directory — for bundled plugins that is the build
+    // output under dist/plugins; an uploaded plugin must ship the
+    // compiled sibling in the zip, because install never builds or
+    // executes anything. With no sibling the load fails here with the
+    // reason, instead of an opaque import error. The dev (tsx) runtime
+    // loads the .ts source directly and only falls back to the sibling
+    // when the source is absent.
+    const tsExt = entryFile.endsWith('.mts')
+      ? '.mts'
+      : entryFile.endsWith('.ts') && !entryFile.endsWith('.d.ts')
+        ? '.ts'
+        : undefined;
+    if (tsExt) {
+      const compiledEntry = `${entryFile.slice(0, -tsExt.length)}${tsExt === '.mts' ? '.mjs' : '.js'}`;
+      if (this.#compiled) {
+        try {
+          await fs.access(compiledEntry);
+          entryFile = compiledEntry;
+        } catch {
+          this.#fail(
+            id,
+            dir,
+            new Error(
+              `entry ${manifest.main} is TypeScript but no compiled sibling ${path.basename(compiledEntry)} exists; ` +
+                'the compiled runtime cannot load .ts entries — ship the compiled .js/.mjs next to the source ' +
+                '(uploaded plugins are not built on install)',
+            ),
+            'entry',
+          );
+          return false;
+        }
+      } else {
+        try {
+          await fs.access(entryFile);
+        } catch {
+          entryFile = compiledEntry;
+        }
       }
     }
     try {
@@ -202,6 +357,7 @@ export class PluginManager {
         manifest,
         state: 'loaded',
         dir,
+        source,
         errors: 0,
         loadedAt: Date.now(),
       },
@@ -233,7 +389,10 @@ export class PluginManager {
 
     this.#plugins.set(id, stagedEntry);
 
-    this.#logger.info({ plugin: id, version: manifest.version, commands: commands.size }, 'plugin loaded');
+    this.#logger.info(
+      { plugin: id, version: manifest.version, commands: commands.size, source },
+      'plugin loaded',
+    );
     this.#opts.events.emit('plugin:loaded', { pluginId: id });
     return true;
   }
@@ -503,6 +662,15 @@ export class PluginManager {
       enabled: parsed.enabled !== false,
       priority: typeof parsed.priority === 'number' ? parsed.priority : 100,
       config: isRecord(parsed.config) ? { ...parsed.config } : {},
+      pages: Array.isArray(parsed.pages)
+        ? parsed.pages.flatMap((page) => {
+            if (typeof page === 'string' && page) return [{ name: page }];
+            if (isRecord(page) && typeof page.name === 'string' && page.name) {
+              return [{ name: page.name, ...(typeof page.title === 'string' ? { title: page.title } : {}) }];
+            }
+            return [];
+          })
+        : undefined,
     };
   }
 

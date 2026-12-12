@@ -30,21 +30,26 @@
  *   and an existing install is never replaced (409; no silent update).
  *   Extracted modes are forced to 0644/0755 regardless of zip metadata.
  * - Install does NOT load the plugin. The response says so explicitly
- *   (`loaded: false`, `restart_required: true`): the code only runs after
- *   an operator restart/reload once the loader is wired to the installed
- *   directory (see wiring note below), at which point it runs with the
+ *   (`loaded: false`, `restart_required: true`): the code only runs
+ *   after an operator restart, or a reload/enable through the plugins
+ *   domain (see wiring note below), at which point it runs with the
  *   full in-process PluginContext privileges of any bundled plugin.
  *
- * LOADER WIRING (coordinator/runtime, not done here): PluginManager scans
- * exactly one directory (`mohobot.plugins.dir`, default `./plugins`, or
- * `dist/plugins` when MOHO_COMPILED=1). `<dataDir>/plugins-installed` is
- * not scanned today, so an uploaded plugin is inert until the runtime
- * either (a) scans it as a second plugin directory (preferred; bundled
- * ids already win because install rejects collisions), or (b) an operator
- * points `mohobot.plugins.dir` at it (losing bundled plugins). A `.ts`
- * entry also needs the tsx dev runtime or a build step; the compiled
- * runtime only resolves a sibling `.js`. The install response surfaces
- * both facts as warnings instead of pretending the plugin is live.
+ * LOADER WIRING: PluginManager scans the bundled directory
+ * (`mohobot.plugins.dir`, default `./plugins`, or `dist/plugins` when
+ * MOHO_COMPILED=1) first and `<dataDir>/plugins-installed` second.
+ * Bundled ids win conflicts (an installed copy is ignored with a
+ * warning, even if the bundled one is denied/disabled — install also
+ * rejects collisions up front), and the allow/deny lists plus manifest
+ * `enabled: false` apply to installed plugins exactly as to bundled
+ * ones. So an uploaded plugin loads at the next bot start, or
+ * immediately via the plugins domain reload/enable endpoints; install
+ * itself still executes nothing. A `.ts`/`.mts` entry loads directly
+ * under the tsx dev runtime; the compiled runtime resolves only a
+ * compiled `.js`/`.mjs` sibling shipped in the zip and otherwise
+ * fails the load with that reason (install never builds). The install
+ * response surfaces these facts as warnings instead of pretending the
+ * plugin is already live.
  *
  * VIEWS/PAGES: MohoBot plugins have no page registry, but a plugin may
  * ship static pages as `pages/<view>/index.html` (or `views/<view>/…`)
@@ -73,6 +78,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
 
 export interface PluginInstallLimits {
   /** Whole uploaded zip. Transport already caps multipart at 64 MiB. */
@@ -163,7 +169,9 @@ function rootDirOf(deps: PluginInstallDeps): string {
   return deps.opts?.rootDir ?? deps.rootDir ?? process.cwd();
 }
 function dataDirOf(deps: PluginInstallDeps): string {
-  return path.resolve(deps.dataDir ?? deps.opts?.dataDir ?? path.join(rootDirOf(deps), 'data'));
+  // Same resolution as the loader/plugins domain: explicit deps win,
+  // then MOHO_DATA_DIR, then <rootDir>/data.
+  return resolveDataDir({ dataDir: deps.dataDir ?? deps.opts?.dataDir, rootDir: rootDirOf(deps) });
 }
 function installRootOf(deps: PluginInstallDeps): string {
   const explicit = deps.pluginInstallDir ?? deps.opts?.pluginInstallDir;
@@ -661,8 +669,8 @@ async function installUpload(ctx: V1Context): Promise<Result> {
       const relativeTarget = path.relative(root, target);
       const installDir = relativeTarget && !relativeTarget.startsWith('..') ? relativeTarget : target;
       warnings.push(
-        'the installed directory is not scanned by the plugin loader yet; '
-        + 'wire the runtime to scan it (or point mohobot.plugins.dir at it) and restart to load this plugin',
+        'the plugin loader scans plugins-installed at bot start (bundled ids win conflicts, '
+        + 'the deny list applies); restart the bot/process or reload/enable the plugin to load it now',
       );
       return ok(
         {
@@ -681,7 +689,7 @@ async function installUpload(ctx: V1Context): Promise<Result> {
           warnings,
         },
         `plugin '${id}' installed but NOT loaded; no plugin code was executed. `
-        + 'Restart (after loader wiring to the installed directory) to load it — '
+        + 'Restart the bot/process, or reload/enable it via the plugins API, to load it — '
         + 'on load it will run in-process with full plugin privileges.',
         201,
       );
@@ -714,13 +722,18 @@ async function resolvePluginDir(deps: PluginInstallDeps, id: string): Promise<st
   return undefined;
 }
 
-interface PluginViewInfo {
+export interface PluginViewInfo {
   name: string;
   title: string;
   dir: string;
 }
 
-async function listPluginViews(pluginDir: string): Promise<PluginViewInfo[]> {
+/**
+ * Static pages shipped inside a plugin directory (`pages/<view>/` or
+ * `views/<view>/` with an index.html; titles from manifest `pages`).
+ * Shared with the plugins domain list so both surfaces agree.
+ */
+export async function listPluginViews(pluginDir: string): Promise<PluginViewInfo[]> {
   const titles = new Map<string, string>();
   try {
     const manifest = rec(JSON.parse(await fs.readFile(path.join(pluginDir, 'plugin.json'), 'utf8')));

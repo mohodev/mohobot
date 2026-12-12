@@ -344,6 +344,26 @@ export class Runtime {
         storage: this.#storage,
         snapshots: () => [...this.#bots.values()].map((bot) => bot.snapshot()),
         botControl,
+        // Live plugin fan-out for the v1 plugins domain: reload loads a
+        // not-yet-loaded plugin (e.g. a fresh upload in
+        // plugins-installed), enable/disable applies immediately, and
+        // uninstall unloads before deleting the installed directory.
+        // Success = at least one bot applied it (a bot whose own
+        // disabledPlugins opts out does not veto the others).
+        reloadPlugin: async (pluginId) => {
+          let ok = false;
+          for (const bot of this.#bots.values()) ok = (await bot.reloadPlugin(pluginId)) || ok;
+          return ok;
+        },
+        setPluginEnabled: async (pluginId, enabled) => {
+          let ok = false;
+          for (const bot of this.#bots.values()) ok = (await bot.setPluginEnabled(pluginId, enabled)) || ok;
+          return ok;
+        },
+        unloadPlugin: async (pluginId) => {
+          for (const bot of this.#bots.values()) await bot.unloadPlugin(pluginId);
+          return this.#bots.size > 0;
+        },
         modelHealth: async () => botControl.modelHealth(),
         configPublication:publicationAdmin,
         ops:new OpsControlFacade({storage:this.#storage,listTasks:()=>this.#tasks.list()}),
@@ -386,25 +406,6 @@ export class Runtime {
             }
           }
           return out;
-        },
-        reloadPlugin: async (pluginId) => {
-          let done = false;
-          for (const bot of this.#bots.values()) {
-            if (await bot.reloadPlugin(pluginId)) done = true;
-          }
-          return done;
-        },
-        setPluginEnabled: async (pluginId, enabled) => {
-          let done = false;
-          for (const bot of this.#bots.values()) {
-            if (enabled) {
-              if (await bot.reloadPlugin(pluginId)) done = true;
-            } else if (bot.pluginManager?.list().some((p) => p.id === pluginId)) {
-              await bot.unloadPlugin(pluginId);
-              done = true;
-            }
-          }
-          return done;
         },
       });
       registerSecret(maritimeTokenFromEnv() || undefined);
@@ -484,6 +485,7 @@ export class Runtime {
       config: botConfig,
       global,
       rootDir: ROOT_DIR,
+      dataDir: DATA_DIR,
       events: this.#events,
       logger: this.#logger,
       tasks: this.#tasks,
