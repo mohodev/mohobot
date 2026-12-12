@@ -22,7 +22,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run && npm run dashboard:test",
     "scan-secrets": "tsx scripts/scan-secrets.ts",
-    "verify": "echo '== [1/4] typecheck ==' && npm run typecheck && echo '== [2/4] scan-secrets ==' && npm run scan-secrets && echo '== [3/4] dashboard:typecheck ==' && npm run dashboard:typecheck && echo '== [4/4] dashboard:test ==' && npm run dashboard:test && echo 'verify: all blocking checks passed'",
+    "verify": "echo '== [1/5] typecheck ==' && npm run typecheck && echo '== [2/5] scan-secrets ==' && npm run scan-secrets && echo '== [3/5] dashboard:typecheck ==' && npm run dashboard:typecheck && echo '== [4/5] dashboard:test ==' && npm run dashboard:test && echo '== [5/5] vitest ==' && npx vitest run && echo 'verify: all blocking checks passed'",
     "acp": "tsx src/acp/index.ts",
     "dashboard:dev": "npm run dev --workspace=@mohobot/dashboard",
     "dashboard:typecheck": "npm run typecheck --workspace=@mohobot/dashboard",

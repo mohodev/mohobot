@@ -166,6 +166,25 @@ describe('v1 skills CRUD flow', () => {
     expect((await call('GET', '/api/v1/skills', { deps })).body.data).toHaveLength(2);
   });
 
+  it('batch upload with every file failing is an error envelope with results', async () => {
+    const deps = makeDeps();
+    const result = await call('POST', '/api/v1/skills/batch', {
+      deps,
+      body: {
+        fields: {},
+        files: [
+          { name: 'files', filename: 'bad.zip', contentType: 'application/zip', data: Buffer.from('nope') },
+          { name: 'files', filename: 'note.txt', contentType: 'text/plain', data: Buffer.from('hi') },
+        ],
+      },
+    });
+    expect(result.status).toBe(400);
+    expect(result.body.status).toBe('error');
+    expect(result.body.message).toContain('no skill packs');
+    expect(result.body.data).toMatchObject({ installed: 0, failed: 2, total: 2 });
+    expect(result.body.data.results.every((r: Rec) => r.ok === false && r.error)).toBe(true);
+  });
+
   it('rejects unsafe uploads and bad patches with explicit errors', async () => {
     const deps = makeDeps();
     const evil = buildZipArchive([

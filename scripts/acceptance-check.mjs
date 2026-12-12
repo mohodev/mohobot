@@ -217,6 +217,18 @@ function concretePath(route) {
     // synthetic id must answer an explicit entity 404, not 400.
     query.set('plugin_id', 'acceptance-nonexistent');
     query.set('page_name', 'acceptance');
+  } else if (key === 'GET /api/v1/skills/archive' || key === 'GET /api/v1/skills/files'
+    || key === 'GET /api/v1/skills/file') {
+    // By-name skill reads take the name as a query parameter (AstrBot
+    // shape); a synthetic name must answer an explicit entity 404.
+    query.set('skill_name', 'acceptance-nonexistent');
+    if (key.endsWith('/file')) query.set('path', 'SKILL.md');
+  } else if (key === 'GET /api/v1/providers/embedding-dimension') {
+    // Same deterministic explicit 422 as the POST variant: the bot-config
+    // projection provider has no endpoint/key to measure.
+    query.set('provider_id', 'main');
+  } else if (key === 'GET /api/v1/moho/guild/inventory') {
+    query.set('guildId', 'acceptance-guild');
   } else if (key === 'GET /api/v1/sessions/overrides') {
     query.set('umo', 'acceptance-umo');
   } else if (key === 'GET /api/v1/logs/live') {
@@ -332,9 +344,9 @@ function jsonBodyFor(route) {
       return { source_id: fx.source, config: { model: 'acceptance-model-3', enable: true } };
     case 'POST /api/v1/provider-sources/{source_id}/providers':
       return { config: { model: 'acceptance-model-4', enable: true } };
-    // degraded-but-persisted writes (misc): valid bodies so the crawl
-    // proves the response declares degraded/applied:false instead of
-    // stopping at parameter validation.
+    // misc config-routes/sessions/t2i writes (real, applied live): valid
+    // bodies so the crawl proves the success path instead of stopping at
+    // parameter validation.
     case 'PUT /api/v1/config-routes/{umo}':
       return { config_id: 'default' };
     case 'POST /api/v1/sessions/rules':
@@ -356,6 +368,8 @@ function jsonBodyFor(route) {
     // stats / knowledge
     case 'POST /api/v1/stats/storage/cleanup':
       return { target: 'traces' };
+    case 'POST /api/v1/moho/guild/plan':
+      return { guildId: 'acceptance-guild' };
     case 'POST /api/v1/knowledge-bases':
       return { kb_name: 'acceptance-kb-crawl', description: 'acceptance crawl', embedding_provider_id: fx.provider };
     default:
@@ -382,8 +396,24 @@ function multipartBody(parts) {
   return { raw: Buffer.concat(chunks), contentType: `multipart/form-data; boundary=${boundary}` };
 }
 
+const skillMd = (name) => `---\nname: ${name}\ndescription: Acceptance skill ${name}\n---\n# ${name}\nbody\n`;
+
 function multipartFor(route) {
-  if (`${route.method} ${route.path}` === 'POST /api/v1/files/upload/chunk') {
+  const key = `${route.method} ${route.path}`;
+  if (key === 'POST /api/v1/skills') {
+    return multipartBody([
+      { name: 'file', filename: 'SKILL.md', contentType: 'text/markdown', data: skillMd('acceptance-crawl-skill') },
+    ]);
+  }
+  if (key === 'POST /api/v1/skills/batch') {
+    // One valid pack + one invalid file: partial success must report
+    // per-file results (installed 1 / failed 1), never fake all-ok.
+    return multipartBody([
+      { name: 'files', filename: 'SKILL.md', contentType: 'text/markdown', data: skillMd('acceptance-crawl-batch-skill') },
+      { name: 'files', filename: 'acceptance.txt', contentType: 'text/plain', data: 'not a skill pack' },
+    ]);
+  }
+  if (key === 'POST /api/v1/files/upload/chunk') {
     const size = fx.chunkSize && fx.chunkSize > 0
       ? Math.min(fx.chunkSize, fx.chunkPayload.length)
       : fx.chunkPayload.length;
@@ -600,6 +630,10 @@ const QUERY_REQUIRED_READS = new Set([
   'GET /api/v1/file',
   'GET /api/v1/files/content',
   'GET /api/v1/provider-sources/models',
+  'GET /api/v1/providers/embedding-dimension',
+  'GET /api/v1/skills/archive',
+  'GET /api/v1/skills/files',
+  'GET /api/v1/skills/file',
   ...PLUGIN_QUERY_READS,
 ]);
 
@@ -1200,18 +1234,19 @@ async function runFixtures(restarts) {
     return 'create 201 persisted+restart_required, duplicate 409, probe 502, delete ok';
   });
 
-  // 20. Degraded-but-persisted writes (misc config-routes + t2i) must
-  // declare degraded/applied:false and read back what they persisted —
-  // the marker is the honesty contract the crawl verdict relies on.
-  await fixture('config-routes/t2i declared not-applied', async () => {
+  // 20. config-routes + t2i are real now: writes apply live
+  // (applied:true, config-routes lists the consumed session-policy
+  // fields) and read back what they persisted.
+  await fixture('config-routes/t2i applied + readback', async () => {
     const put = await callRoute('PUT', '/api/v1/config-routes/{umo}',
       '/api/v1/config-routes/acceptance-umo', { json: { config_id: 'default' } });
-    expect(put.status === 200 && dataOf(put).degraded === true && dataOf(put).applied === false,
-      `config-route upsert -> HTTP ${put.status} ${put.text.slice(0, 160)}`);
+    expect(put.status === 200 && dataOf(put).applied === true && dataOf(put).degraded === false
+      && Array.isArray(dataOf(put).consumed_fields) && dataOf(put).consumed_fields.length > 0,
+    `config-route upsert -> HTTP ${put.status} ${put.text.slice(0, 160)}`);
     const tpl = await callRoute('POST', '/api/v1/t2i/templates', '/api/v1/t2i/templates', {
       json: { name: 'acceptance-fixture-tpl', content: '<p>{{ content }}</p>' },
     });
-    expect(tpl.status === 201 && dataOf(tpl).degraded === true && dataOf(tpl).applied === false,
+    expect(tpl.status === 201 && dataOf(tpl).applied === true,
       `t2i create -> HTTP ${tpl.status} ${tpl.text.slice(0, 160)}`);
     const back = await rawRequest('GET', '/api/v1/t2i/templates/acceptance-fixture-tpl',
       { token: adminToken });
@@ -1219,9 +1254,75 @@ async function runFixtures(restarts) {
       `t2i readback -> HTTP ${back.status} ${back.text.slice(0, 160)}`);
     const removed = await callRoute('DELETE', '/api/v1/t2i/templates/{name}',
       '/api/v1/t2i/templates/acceptance-fixture-tpl', { json: {} });
-    expect(removed.status === 200 && dataOf(removed).applied === false,
+    expect(removed.status === 200 && dataOf(removed).applied === true && dataOf(removed).deleted === true,
       `t2i delete -> HTTP ${removed.status} ${removed.text.slice(0, 160)}`);
-    return 'config-routes + t2i persist with degraded/applied:false declared';
+    return 'config-routes applied+consumed_fields, t2i create/readback/delete applied';
+  });
+
+  // 21. Skills subsystem (real) + moho C-class facades: upload/list/
+  // files/archive/batch partial+all-failed, and the ops/discord-chat-log/
+  // guild facades the host wires in production (injected in main()).
+  await fixture('skills upload/batch/archive + moho audit/chat-log/guild', async () => {
+    const upload = multipartBody([
+      { name: 'file', filename: 'SKILL.md', contentType: 'text/markdown', data: skillMd('acceptance-fixture-skill') },
+    ]);
+    const created = await callRoute('POST', '/api/v1/skills', '/api/v1/skills', upload);
+    expect(created.status === 201 && dataOf(created).name === 'acceptance-fixture-skill',
+      `skill upload -> HTTP ${created.status} ${created.text.slice(0, 160)}`);
+    const list = await rawRequest('GET', '/api/v1/skills', { token: adminToken });
+    expect(list.status === 200 && Array.isArray(dataOf(list))
+      && dataOf(list).some((skill) => skill.name === 'acceptance-fixture-skill'),
+    `skills list -> HTTP ${list.status} ${list.text.slice(0, 160)}`);
+    const files = await rawRequest('GET',
+      '/api/v1/skills/files?skill_name=acceptance-fixture-skill', { token: adminToken });
+    expect(files.status === 200 && dataOf(files).files.some((f) => f.path === 'SKILL.md'),
+      `skill files -> HTTP ${files.status} ${files.text.slice(0, 160)}`);
+    const file = await rawRequest('GET',
+      '/api/v1/skills/file?skill_name=acceptance-fixture-skill&path=SKILL.md', { token: adminToken });
+    expect(file.status === 200 && dataOf(file).content.includes('acceptance-fixture-skill'),
+      `skill file -> HTTP ${file.status} ${file.text.slice(0, 160)}`);
+    const archive = await rawRequest('GET',
+      '/api/v1/skills/archive?skill_name=acceptance-fixture-skill', { token: adminToken });
+    expect(archive.status === 200 && archive.contentType.includes('application/zip')
+      && archive.text.startsWith('PK'),
+    `skill archive -> HTTP ${archive.status} ${archive.contentType}`);
+    const batch = multipartBody([
+      { name: 'files', filename: 'SKILL.md', contentType: 'text/markdown', data: skillMd('acceptance-fixture-batch-skill') },
+      { name: 'files', filename: 'acceptance.txt', contentType: 'text/plain', data: 'not a skill pack' },
+    ]);
+    const batched = await callRoute('POST', '/api/v1/skills/batch', '/api/v1/skills/batch', batch);
+    expect(batched.status === 200 && dataOf(batched).installed === 1 && dataOf(batched).failed === 1,
+      `skills batch partial -> HTTP ${batched.status} ${batched.text.slice(0, 200)}`);
+    const allBad = multipartBody([
+      { name: 'files', filename: 'acceptance.txt', contentType: 'text/plain', data: 'not a skill pack' },
+    ]);
+    const rejected = await callRoute('POST', '/api/v1/skills/batch', '/api/v1/skills/batch', allBad);
+    expect(rejected.status === 400 && rejected.data?.status === 'error'
+      && typeof rejected.data?.message === 'string' && rejected.data.message.length > 0
+      && rejected.data?.data?.failed === 1,
+    `skills batch all-failed -> HTTP ${rejected.status} ${rejected.text.slice(0, 200)}`);
+    const removed = await callRoute('DELETE', '/api/v1/skills/by-name',
+      '/api/v1/skills/by-name?skill_name=acceptance-fixture-skill', { json: {} });
+    expect(removed.status === 200 && dataOf(removed).deleted === true,
+      `skill delete -> HTTP ${removed.status} ${removed.text.slice(0, 160)}`);
+
+    const audit = await rawRequest('GET', '/api/v1/moho/admin/audit', { token: adminToken });
+    expect(audit.status === 200 && Array.isArray(dataOf(audit).audit?.items),
+      `moho audit -> HTTP ${audit.status} ${audit.text.slice(0, 160)}`);
+    const chatLog = await rawRequest('GET', '/api/v1/moho/ops/discord-chat-log', { token: adminToken });
+    expect(chatLog.status === 200 && dataOf(chatLog).messages
+      .some((m) => m.summary === 'acceptance discord message'),
+    `moho discord-chat-log -> HTTP ${chatLog.status} ${chatLog.text.slice(0, 160)}`);
+    const inventory = await rawRequest('GET',
+      '/api/v1/moho/guild/inventory?guildId=acceptance-guild', { token: adminToken });
+    expect(inventory.status === 200 && dataOf(inventory).inventory?.guildId === 'acceptance-guild'
+      && typeof dataOf(inventory).digest === 'string',
+    `moho guild inventory -> HTTP ${inventory.status} ${inventory.text.slice(0, 160)}`);
+    const plan = await callRoute('POST', '/api/v1/moho/guild/plan', '/api/v1/moho/guild/plan',
+      { json: { guildId: 'acceptance-guild' } });
+    expect(plan.status === 200 && dataOf(plan).plan?.guildId === 'acceptance-guild',
+      `moho guild plan -> HTTP ${plan.status} ${plan.text.slice(0, 160)}`);
+    return 'skill upload/list/files/archive/batch partial+all-failed/delete, moho audit/chat-log/guild ok';
   });
 }
 
@@ -1237,6 +1338,9 @@ async function main() {
   const { MemoryStorage } = await import('../src/storage/memory.ts');
   const { AdminServer } = await import('../src/admin/server.ts');
   const { BotControlFacade } = await import('../src/admin/bot-control.ts');
+  const { OpsControlFacade } = await import('../src/admin/ops-control.ts');
+  const { DiscordChatLogBuffer } = await import('../src/core/discord-chat-log.ts');
+  const { GuildPlanner } = await import('../src/admin/guild-plan.ts');
   const { routes } = await import('../src/admin/v1/domains/index.ts');
   clearSecrets();
   routeByKey = new Map(routes.map((r) => [`${r.method} ${r.path}`, r]));
@@ -1249,6 +1353,23 @@ async function main() {
   }];
   const restarts = [];
   const logs = new LogBuffer();
+  // Facades the production host always wires (src/index.ts): without
+  // them the real moho audit/chat-log/guild routes can only answer the
+  // explicit 409 unavailable, which the collection-read rule rightly
+  // flags. Inject the real classes over throwaway state instead.
+  const discordChatLog = new DiscordChatLogBuffer();
+  discordChatLog.record({
+    platform: 'discord', direction: 'in', botId: 'main',
+    channelId: 'acceptance-channel', userId: 'acceptance-user',
+    content: 'acceptance discord message',
+  });
+  const guildPlanner = new GuildPlanner({
+    inventory: async (_botId, guildId) => ({
+      guildId, name: 'Acceptance Guild', ownerId: 'acceptance-owner',
+      communityEnabled: false, channels: [], roles: [],
+    }),
+    apply: async () => ({ applied: 0, skipped: 0 }),
+  });
   logs.write({ level: 'info', message: 'acceptance log entry', bindings: { component: 'acceptance' } });
   server = new AdminServer({
     rootDir: tmpRoot,
@@ -1261,6 +1382,9 @@ async function main() {
     storage,
     snapshots,
     logs,
+    ops: new OpsControlFacade({ storage, listTasks: () => [] }),
+    discordChatLog,
+    guildPlanner,
     botControl: new BotControlFacade({
       snapshots,
       restart: async (botId) => { restarts.push(botId); return true; },

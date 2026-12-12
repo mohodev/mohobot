@@ -125,6 +125,7 @@ describe('v1 framework dispatch (AdminServer)', () => {
     const degraded = await req('POST', '/api/v1/cron/jobs', { token, body, confirmation: nonce });
     expect(degraded.status).toBe(409);
     expect(degraded.data.status).toBe('error');
+    // Explicit degraded refusal (unsupported cron payload type), never a fake 2xx.
     expect(degraded.data.message).toContain('degraded:');
     expect(degraded.data.message).toContain('has no executor');
   });

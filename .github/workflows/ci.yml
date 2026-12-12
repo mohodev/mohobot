@@ -1,15 +1,14 @@
 # MohoBot CI
 #
-# 阻塞集（必须绿）：backend 的 typecheck + scan-secrets、dashboard 的
-# typecheck + test。本地等价命令：`npm run verify`。
-#
-# contracts job 的三个 gen --check 已阻塞（2026-12-12 wire2 接线 +
-# coordinator 重生成后实测全绿：barrel/degraded/openapi up to date，
-# ratchet 127、registry 344、SDK 差集零）。
-# 非阻塞项（continue-on-error）：
-#   - backend vitest：待 coordinator 全量复核后转阻塞并加入 verify。
-#   - acceptance-check：爬虫 fixture 收口中（acceptance2 包），
-#     转绿后删除 continue-on-error。
+# 全部阻塞（必须绿，无 continue-on-error）：
+#   - backend：typecheck + scan-secrets + vitest 全量
+#   - dashboard：typecheck + test
+#   - contracts：三个 gen --check（barrel/degraded/openapi）+ acceptance 爬虫
+# 本地等价命令：`npm run verify`（含 vitest；acceptance 爬虫单独跑
+# `node scripts/acceptance-check.mjs`）。
+# 转阻塞依据（2026-12-12 acceptance-final，registry 392、棘轮 40）：
+# vitest 217 文件/1858 用例全绿、acceptance 爬虫 392 路由
+# passed 210/acceptable 182/failed 0、fixture 21/21。
 # 不要为了让 CI 变绿而改断言或删检查。
 
 name: CI
@@ -46,9 +45,7 @@ jobs:
         run: npm run typecheck
       - name: Scan secrets
         run: npm run scan-secrets
-      - name: Vitest (backend, non-blocking for now)
-        # 见文件头：2 个已知契约红，收口后删除 continue-on-error。
-        continue-on-error: true
+      - name: Vitest (backend)
         run: npx vitest run
 
   dashboard:
@@ -69,7 +66,7 @@ jobs:
         run: npm run dashboard:test
 
   contracts:
-    name: contracts (gen --check blocking / acceptance non-blocking)
+    name: contracts (gen --check / acceptance)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -87,5 +84,4 @@ jobs:
       - name: gen-openapi --check
         run: node scripts/gen-openapi.mjs --check
       - name: acceptance-check
-        continue-on-error: true
         run: node scripts/acceptance-check.mjs
