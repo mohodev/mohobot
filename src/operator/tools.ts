@@ -16,6 +16,8 @@ import type { OperatorTool, RunOutcome, ToolContext } from './registry.js';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
+import { resolveDataDir } from '../core/data-dir.js';
+
 const GIT_SUBCOMMANDS = ['status', 'log', 'diff', 'show'] as const;
 export type GitSubcommand = (typeof GIT_SUBCOMMANDS)[number];
 
@@ -132,7 +134,7 @@ async function runVerify(args: readonly string[], ctx: ToolContext): Promise<Run
 export const PLANNED_TOOLS = [
   { name: 'diag', ready: true, note: '已实现：health/tail/why，读 ctx.sessions/traces（Phase 1）' },
   { name: 'patch', ready: true, note: '已实现：受控写入 src/plugins/extensions，禁 .env*/DB（Phase 2）' },
-  { name: 'config', ready: true, note: '已实现：data/config/*.{yaml,yml,json} 读写走热重载（Phase 2）' },
+  { name: 'config', ready: true, note: '已实现：data/config/*.{yaml,yml,json} 读写走热重载，data/ 段重基到 DATA_DIR（Phase 2）' },
   { name: 'restart', ready: true, note: '已实现：typecheck+test 门禁通过后才重启（Phase 3）' },
 ] as const;
 
@@ -261,25 +263,72 @@ async function runPatch(args: readonly string[], ctx: ToolContext): Promise<RunO
   }
 }
 
-const CONFIG_DIR = 'data/config';
-
-function isAllowedConfigPath(rootDir: string, candidate: string): { ok: boolean; resolved?: string; error?: string } {
+/**
+ * Config tool path policy. The operator-facing path keeps its historical
+ * `data/config/...` shape, but the `data/` segment rebases onto the
+ * resolved DATA_DIR (explicit ctx.dataDir > MOHO_DATA_DIR >
+ * `<rootDir>/data`, same precedence as the config loader). Before this,
+ * an external-DATA_DIR deployment wrote into a shadow
+ * `<APP_ROOT>/data/config/` tree the loader never reads (and a read-only
+ * APP_ROOT made the write fail outright).
+ *
+ * The write surface therefore moves onto the persistent volume, so the
+ * whitelist is kept exactly as strict as the in-tree version — and
+ * tightened where the volume makes it matter:
+ * - only `data/config/**` with a .yaml/.yml/.json extension;
+ * - no absolute paths, `..`, `.`, `~` or empty segments;
+ * - `.env*` / DB basenames refused explicitly (the extension whitelist
+ *   already excludes them; the explicit check keeps that true if the
+ *   extension list ever grows);
+ * - the resolved path must stay under `<DATA_DIR>/config/`;
+ * - any existing symlink segment at or below `<DATA_DIR>/config/` is
+ *   refused (checked in runConfig), so a planted link cannot redirect
+ *   the write outside the config root. A symlinked DATA_DIR itself
+ *   (volume mount) is fine: the check starts below it.
+ * Confirmation + audit staging in registry.ts is unchanged.
+ */
+function isAllowedConfigPath(
+  rootDir: string,
+  candidate: string,
+  dataDir?: string,
+): { ok: boolean; resolved?: string; configRoot?: string; error?: string } {
   if (!candidate || candidate.length > 300) return { ok: false, error: '路径过长或为空' };
+  if (candidate.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(candidate)) return { ok: false, error: '仅允许相对路径' };
   const segments = candidate.split(/[\\/]+/);
   if (segments.some((seg) => seg === '..' || seg === '' || seg === '.' || seg === '~')) return { ok: false, error: '路径非法' };
-  if (candidate.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(candidate)) return { ok: false, error: '仅允许相对路径' };
   // normalize to data/config/...
   const normalized = candidate.replace(/\\/g, '/');
-  if (!normalized.startsWith('data/config/') && normalized !== 'data/config') return { ok: false, error: 'config 仅允许 data/config/ 下的文件' };
+  if (!normalized.startsWith('data/config/')) return { ok: false, error: 'config 仅允许 data/config/ 下的文件' };
   const base = path.basename(normalized).toLowerCase();
-  if (base.startsWith('.env') || base.endsWith('.db') || base.endsWith('.sqlite') || base.endsWith('.yaml.local') === false && false) {
-    // allow yaml/yml/json
+  if (base.startsWith('.env') || base.endsWith('.db') || base.endsWith('.sqlite')) {
+    return { ok: false, error: '禁止读写密钥或数据库文件' };
   }
   if (!/\.(ya?ml|json)$/i.test(base)) return { ok: false, error: 'config 仅允许 .yaml/.yml/.json' };
-  const resolved = path.resolve(rootDir, normalized);
-  const rootResolved = path.resolve(rootDir);
-  if (!resolved.startsWith(rootResolved + path.sep)) return { ok: false, error: '路径穿越' };
-  return { ok: true, resolved };
+  const configRoot = path.join(resolveDataDir({ dataDir, rootDir }), 'config');
+  const resolved = path.resolve(configRoot, normalized.slice('data/config/'.length));
+  if (!resolved.startsWith(configRoot + path.sep)) return { ok: false, error: '路径穿越' };
+  return { ok: true, resolved, configRoot };
+}
+
+/**
+ * Refuse when any existing segment from `<DATA_DIR>/config/` down to the
+ * target is a symlink. Non-existent segments are fine (write creates
+ * them); other lstat errors fail closed.
+ */
+async function hasSymlinkSegment(configRoot: string, resolved: string): Promise<boolean> {
+  const relative = path.relative(configRoot, resolved);
+  let current = configRoot;
+  for (const segment of ['', ...relative.split(path.sep)]) {
+    if (segment) current = path.join(current, segment);
+    try {
+      const stat = await fs.lstat(current);
+      if (stat.isSymbolicLink()) return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      return true;
+    }
+  }
+  return false;
 }
 
 export type ConfigParsed =
@@ -312,9 +361,12 @@ export function parseConfigArgs(args: readonly string[]): ConfigParsed {
 async function runConfig(args: readonly string[], ctx: ToolContext): Promise<RunOutcome> {
   const parsed = parseConfigArgs(args);
   if (!parsed.ok) return { ok: false, output: parsed.error };
-  const check = isAllowedConfigPath(ctx.rootDir, parsed.path);
+  const check = isAllowedConfigPath(ctx.rootDir, parsed.path, ctx.dataDir);
   if (!check.ok) return { ok: false, output: check.error! };
   const resolved = check.resolved!;
+  if (await hasSymlinkSegment(check.configRoot!, resolved)) {
+    return { ok: false, output: 'config 路径含符号链接，已拒绝（防止写出 DATA_DIR/config）' };
+  }
   if (parsed.action === 'read') {
     try {
       const body = await fs.readFile(resolved, 'utf8');
@@ -378,7 +430,7 @@ export const operatorTools: readonly OperatorTool[] = [
     risk: 'write',
     confirm: true,
     usage: '?op config read <路径> | ?op config write <路径> <base64 内容>',
-    description: '读写 data/config/*.yaml（走热重载，禁止 .env*/DB）',
+    description: '读写 data/config/*.yaml（data/ 重基到 DATA_DIR，走热重载，禁止 .env*/DB/符号链接）',
     run: runConfig,
   },
   {

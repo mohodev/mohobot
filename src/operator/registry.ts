@@ -43,6 +43,14 @@ export interface ToolContext {
   storage?: ScopedStorage;
   logger: Logger;
   rootDir: string;
+  /**
+   * Explicit DATA_DIR for the config tool. Absent = `MOHO_DATA_DIR` env,
+   * then `<rootDir>/data` (core/data-dir.ts resolveDataDir). The config
+   * tool rebases its historical `data/config/...` paths onto this root so
+   * an external volume deployment never writes a shadow tree under
+   * APP_ROOT.
+   */
+  dataDir?: string;
   /** Optional live trace reader (newest first). */
   traces?: () => import('../pipeline/chat-trace.js').ChatTrace[];
   /** Optional live session store. */
@@ -73,6 +81,8 @@ export interface OperatorEnv {
   storage: ScopedStorage;
   logger: Logger;
   rootDir: string;
+  /** Explicit DATA_DIR; see ToolContext.dataDir. */
+  dataDir?: string;
   traces?: () => import('../pipeline/chat-trace.js').ChatTrace[];
   sessions?: import('../session/types.js').SessionManagerLike;
   exec: ToolContext['exec'];

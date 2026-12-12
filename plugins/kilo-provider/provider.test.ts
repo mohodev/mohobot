@@ -435,8 +435,8 @@ describe('resolveKiloSettings', () => {
   });
 
   it('honors an explicit compatible Kilo gateway URL', () => {
-    const resolved = resolveKiloSettings(frameworkDefaultConfig({ baseUrl: 'https://apx.ntbsd.eu.org/v1' }), {}, {});
-    expect(resolved.baseUrl).toBe('https://apx.ntbsd.eu.org/v1');
+    const resolved = resolveKiloSettings(frameworkDefaultConfig({ baseUrl: 'https://gateway.example/v1' }), {}, {});
+    expect(resolved.baseUrl).toBe('https://gateway.example/v1');
   });
 
   it('lets plugin.json config override the kilo defaults', () => {

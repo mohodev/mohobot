@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import type { OperatorEnv } from './registry.js';
 import {
@@ -155,5 +158,118 @@ describe('tool descriptors', () => {
       name: 'x', risk: 'read', usage: '?op x', description: 'd', async run() { return { ok: true, output: '' }; },
     }]);
     expect(custom).toEqual([{ name: 'x', risk: 'read', usage: '?op x', description: 'd', confirm: false }]);
+  });
+});
+
+describe('config tool DATA_DIR rebase', () => {
+  const roots: string[] = [];
+  const savedDataDir = process.env['MOHO_DATA_DIR'];
+
+  afterEach(async () => {
+    if (savedDataDir === undefined) delete process.env['MOHO_DATA_DIR'];
+    else process.env['MOHO_DATA_DIR'] = savedDataDir;
+    await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
+  });
+
+  async function tempDir(prefix: string): Promise<string> {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+    roots.push(dir);
+    return dir;
+  }
+
+  function configTool() {
+    return operatorTools.find((entry) => entry.name === 'config')!;
+  }
+
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+
+  it('writes data/config/... onto an external DATA_DIR, never a shadow tree under APP_ROOT', async () => {
+    const rootDir = await tempDir('mohobot-op-app-');
+    const dataDir = path.join(await tempDir('mohobot-op-vol-'), 'data');
+    const write = await configTool().run(
+      ['write', 'data/config/bots/main.local.yaml', b64('admin:\n  enabled: true\n')],
+      env({ rootDir, dataDir }),
+    );
+    expect(write.ok).toBe(true);
+    await expect(fs.readFile(path.join(dataDir, 'config', 'bots', 'main.local.yaml'), 'utf8'))
+      .resolves.toContain('enabled: true');
+    // No shadow <APP_ROOT>/data was created.
+    await expect(fs.access(path.join(rootDir, 'data'))).rejects.toThrow();
+
+    const read = await configTool().run(['read', 'data/config/bots/main.local.yaml'], env({ rootDir, dataDir }));
+    expect(read.ok).toBe(true);
+    expect(read.output).toContain('enabled: true');
+  });
+
+  it('honors MOHO_DATA_DIR when no explicit dataDir is injected', async () => {
+    const rootDir = await tempDir('mohobot-op-app-');
+    const dataDir = path.join(await tempDir('mohobot-op-vol-'), 'data');
+    process.env['MOHO_DATA_DIR'] = dataDir;
+    const write = await configTool().run(
+      ['write', 'data/config/global.local.yaml', b64('logLevel: debug\n')],
+      env({ rootDir }),
+    );
+    expect(write.ok).toBe(true);
+    await expect(fs.readFile(path.join(dataDir, 'config', 'global.local.yaml'), 'utf8'))
+      .resolves.toContain('debug');
+    await expect(fs.access(path.join(rootDir, 'data'))).rejects.toThrow();
+  });
+
+  it('keeps the historical in-tree location when DATA_DIR is not external', async () => {
+    delete process.env['MOHO_DATA_DIR'];
+    const rootDir = await tempDir('mohobot-op-app-');
+    const write = await configTool().run(
+      ['write', 'data/config/global.local.yaml', b64('logLevel: debug\n')],
+      env({ rootDir }),
+    );
+    expect(write.ok).toBe(true);
+    await expect(fs.readFile(path.join(rootDir, 'data', 'config', 'global.local.yaml'), 'utf8'))
+      .resolves.toContain('debug');
+  });
+
+  it('keeps the whitelist strict on the volume: prefix, extension, traversal, secrets', async () => {
+    const rootDir = await tempDir('mohobot-op-app-');
+    const dataDir = path.join(await tempDir('mohobot-op-vol-'), 'data');
+    const cases: Array<[string, string]> = [
+      ['write', 'data/provider.yaml'],
+      ['write', 'data/config/.env.local.yaml'],
+      ['write', 'data/config/global.yaml/../.env'],
+      ['write', 'data/config/../../.env.local'],
+      ['write', '/etc/cron.d/x.yaml'],
+      ['write', 'data/config/notes.txt'],
+      ['write', 'data/config/mohobot.db'],
+      ['read', 'data/config/global.yaml/../../.env.local'],
+      ['read', 'config/global.yaml'],
+    ];
+    for (const [action, candidate] of cases) {
+      const args = action === 'write' ? [action, candidate, b64('x: 1\n')] : [action, candidate];
+      const result = await configTool().run(args, env({ rootDir, dataDir }));
+      expect(result.ok, candidate).toBe(false);
+    }
+    // Nothing was created on either root by the refused writes.
+    await expect(fs.access(dataDir)).rejects.toThrow();
+    await expect(fs.access(path.join(rootDir, 'data'))).rejects.toThrow();
+  });
+
+  it('refuses symlink segments below <DATA_DIR>/config so writes cannot escape the volume config root', async () => {
+    const rootDir = await tempDir('mohobot-op-app-');
+    const dataDir = path.join(await tempDir('mohobot-op-vol-'), 'data');
+    const outside = await tempDir('mohobot-op-outside-');
+    await fs.mkdir(path.join(dataDir, 'config'), { recursive: true });
+    await fs.symlink(outside, path.join(dataDir, 'config', 'bots'));
+    const write = await configTool().run(
+      ['write', 'data/config/bots/main.local.yaml', b64('admin:\n  enabled: true\n')],
+      env({ rootDir, dataDir }),
+    );
+    expect(write.ok).toBe(false);
+    expect(write.output).toContain('符号链接');
+    await expect(fs.access(path.join(outside, 'main.local.yaml'))).rejects.toThrow();
+
+    // A symlinked file itself is refused too, for read and write.
+    await fs.writeFile(path.join(outside, 'secret.yaml'), 'token: nope\n', 'utf8');
+    await fs.symlink(path.join(outside, 'secret.yaml'), path.join(dataDir, 'config', 'global.local.yaml'));
+    const read = await configTool().run(['read', 'data/config/global.local.yaml'], env({ rootDir, dataDir }));
+    expect(read.ok).toBe(false);
+    expect(read.output).not.toContain('nope');
   });
 });

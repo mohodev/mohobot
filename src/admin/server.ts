@@ -312,6 +312,7 @@ export class AdminServer {
     this.#apiRouter = new AdminApiRouter({
       opts: this.#opts,
       dataDir: this.#dataDir,
+      setup: this.#setup,
       auth: this.#auth,
       characters: this.#characters,
       affinity: this.#affinity,

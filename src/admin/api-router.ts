@@ -32,6 +32,7 @@ import type { AffinityStore } from './affinity.js';
 import { DeviceStore } from './device.js';
 import { WorldStore } from './world.js';
 import type { ModelCatalogStore } from '../ai/model-catalog.js';
+import type { SetupControl } from './setup-control.js';
 import { recommend } from '../ai/model-catalog.js';
 import type { ModelOperationsDashboard } from '../ai/model-operations.js';
 import type { MemoryAdminService } from '../memory/admin-service.js';
@@ -52,6 +53,12 @@ export interface AdminApiRouterDeps {
   opts: AdminServerOptions;
   /** Resolved DATA_DIR from AdminServer; absent = env / `<rootDir>/data`. */
   dataDir?: string;
+  /**
+   * SetupControl shared with the legacy /api/setup routes. The astrbot-v1
+   * fallback reads real setup state from it; absent = that fallback
+   * declines setup-status instead of inventing an initialized shape.
+   */
+  setup?: SetupControl;
   auth: AdminAuthService;
   characters: CharacterCatalog;
   affinity: AffinityStore;

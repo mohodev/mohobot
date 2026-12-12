@@ -70,8 +70,21 @@ function botToAstrBot(bot: Record<string, unknown>): Record<string, unknown> {
 export async function handleV1Auth(req: Req, ctx: Ctx): Promise<V1Result | undefined> {
   const { method, pathname, input, auth } = req;
   if (method === 'GET' && pathname === '/api/v1/auth/setup-status') {
-    // 前端优先调这里；无数据时回退旧 /api/setup/status。直接镜像其形状。
-    return v1Ok({ initialized: true, setup_required: false });
+    // The registry route (domains/auth setupStatusHandler) is the real
+    // handler and AdminServer dispatches /api/v1/* there first; this
+    // fallback only runs for direct AdminApiRouter callers. It must
+    // report the same real state — never a hardcoded initialized shape
+    // (a fresh deployment would look set up and the frontend would skip
+    // first-run setup). Without a wired SetupControl, decline so the
+    // caller fails closed instead of trusting an invented status.
+    const setup = ctx.deps.setup;
+    if (!setup) return undefined;
+    const status = await setup.status();
+    return v1Ok({
+      initialized: status.initialized,
+      setup_required: !status.initialized,
+      users: status.users,
+    });
   }
   if (method === 'GET' && pathname === '/api/v1/auth/me') {
     return v1Ok({

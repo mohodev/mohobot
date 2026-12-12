@@ -39,6 +39,8 @@ export type AcpExec = (
  */
 export interface AcpOperatorContext {
   rootDir: string;
+  /** Explicit DATA_DIR for the config tool; absent = MOHO_DATA_DIR / <rootDir>/data. */
+  dataDir?: string;
   logger: Logger;
   exec: AcpExec;
 }
@@ -153,6 +155,7 @@ export async function runAcpTool(
     callerId: 'acp',
     isAdmin: true,
     rootDir: ctx.rootDir,
+    dataDir: ctx.dataDir,
     logger: ctx.logger,
     exec: ctx.exec,
   };
