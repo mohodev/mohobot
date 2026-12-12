@@ -29,8 +29,9 @@
  * 历史文件里已有的明文 key 读时脱敏为哨兵值，回写时哨兵/空表示保留原值；
  * probe/models/embedding 内部解析 env 占位后真调用，密钥不离开本模块。
  * 非 chat 类型处置（runtime_support / runtime_support_detail 明示）：
- * stt 真接 POST /api/v1/chat/transcriptions，rerank 真接 knowledge
- * retrieve 可选重排；tts（无交付面）/ decision（无调用点与协议）/
+ * stt 真接 POST /api/v1/chat/transcriptions，tts 真接
+ * POST /api/v1/chat/tts（合成音频经 files 域交付），rerank 真接
+ * knowledge retrieve 可选重排；decision（无调用点与协议）/
  * embedding（只有 dimension probe）为 stored-only 并写明卡点。
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -94,8 +95,8 @@ const RUNTIME_PROVIDER_TYPES = new Set(
     .filter(([, info]) => info.support === 'runtime')
     .map(([type]) => type),
 );
-/** probe 能真调用 /models 的类型；tts/decision/embedding 走各自处置。 */
-const PROBEABLE_PROVIDER_TYPES = new Set(['chat_completion', 'speech_to_text', 'rerank', 'embedding']);
+/** probe 能真调用 /models 的类型；decision 走 stored-only 处置。 */
+const PROBEABLE_PROVIDER_TYPES = new Set(['chat_completion', 'speech_to_text', 'text_to_speech', 'rerank', 'embedding']);
 
 type JsonRecord = Record<string, unknown>;
 
@@ -623,6 +624,19 @@ function buildConfigSchema(): JsonRecord {
     timeout: 30,
     proxy: '',
   };
+  templates['OpenAI TTS'] = {
+    id: 'openai-tts',
+    type: 'openai_tts_api',
+    provider_type: 'text_to_speech',
+    provider: 'openai-compatible',
+    api_base: aiDefaults.baseUrl,
+    key: ['${AI_API_KEY}'],
+    enable: true,
+    model: 'tts-1',
+    voice: 'alloy',
+    timeout: 60,
+    proxy: '',
+  };
   const items: JsonRecord = {
     id: { type: 'string', description: 'Provider source ID', hint: 'Unique id; providers reference it via provider_source_id' },
     type: { type: 'string', description: 'Provider type', default: 'openai_chat_completion' },
@@ -645,6 +659,7 @@ function buildConfigSchema(): JsonRecord {
     proxy: { type: 'string', description: 'Proxy', hint: 'Optional proxy URL without embedded credentials', default: '' },
     model: { type: 'string', description: 'Model', default: aiDefaults.model },
     embedding_model: { type: 'string', description: 'Embedding model' },
+    voice: { type: 'string', description: 'TTS voice', hint: 'Default voice for text_to_speech providers, e.g. alloy', default: 'alloy' },
     modalities: { type: 'list', description: 'Modalities', default: ['text'] },
     max_context_tokens: { type: 'int', description: 'Max context tokens (0 = unknown)', default: 0 },
     custom_extra_body: { type: 'object', description: 'Custom extra body', default: {} },
@@ -715,7 +730,7 @@ async function effectiveInfo(
       restart_required: false,
       applies: 'on-selection',
       detail:
-        'Stored in <DATA_DIR>/config.json. Chat entries take effect when selected as default (PUT /api/v1/providers/default or is_default on create/update) via publication activation / hot-reload projection, or per webchat run via selected_provider; speech_to_text entries are used by POST /api/v1/chat/transcriptions and rerank entries by knowledge retrieval (resolved fresh, no restart); stored-only types are never called (see runtime_support_detail).',
+        'Stored in <DATA_DIR>/config.json. Chat entries take effect when selected as default (PUT /api/v1/providers/default or is_default on create/update) via publication activation / hot-reload projection, or per webchat run via selected_provider; speech_to_text entries are used by POST /api/v1/chat/transcriptions, text_to_speech entries by POST /api/v1/chat/tts and rerank entries by knowledge retrieval (resolved fresh, no restart); stored-only types are never called (see runtime_support_detail).',
       default_provider_id: defaultId ?? null,
     };
   }

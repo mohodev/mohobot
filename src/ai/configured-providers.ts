@@ -9,7 +9,7 @@
  *  - webchat per-request selection (`selected_provider`/`selected_model`):
  *    only entries already configured here may be selected — the request can
  *    never introduce a new endpoint or credential;
- *  - capability consumers (STT transcriptions, knowledge rerank): pick the
+ *  - capability consumers (STT transcriptions, TTS speech, knowledge rerank): pick the
  *    enabled entry of that provider_type.
  *
  * Secret rules mirror the loader: keys are `${ENV_NAME}` / `env:ENV_NAME`
@@ -82,9 +82,9 @@ export const PROVIDER_RUNTIME_SUPPORT: Record<string, ProviderRuntimeSupport> = 
       'Consumed by POST /api/v1/chat/transcriptions: the requested provider_id (or the first enabled speech_to_text entry) is called at {api_base}/audio/transcriptions.',
   },
   text_to_speech: {
-    support: 'stored-only',
+    support: 'runtime',
     detail:
-      'Stored-only: no TTS delivery surface exists yet (webchat has no speech-synthesis route in the generated client and Discord voice output is not wired), so nothing synthesizes audio from this entry.',
+      'Consumed by POST /api/v1/chat/tts: the requested provider_id (or the first enabled text_to_speech entry) is called at {api_base}/audio/speech and the synthesized audio is stored via the files domain (attachment_id + download url). Discord voice-channel playback is not wired.',
   },
   rerank: {
     support: 'runtime',
@@ -232,6 +232,8 @@ export interface ResolvedProviderEndpoint {
   keyEnv?: string;
   model: string;
   timeoutMs?: number;
+  /** Configured TTS voice (entry/source voice, voice_id or tts_voice). */
+  voice?: string;
   /** Provider implementation name declared on the source/entry, if any. */
   providerName?: string;
 }
@@ -348,6 +350,8 @@ function endpoint(
     typeof source?.['timeout'] === 'number' ? source['timeout']
     : typeof entry['timeout'] === 'number' ? entry['timeout']
     : undefined;
+  const voice = asString(entry['voice']) ?? asString(entry['voice_id']) ?? asString(entry['tts_voice'])
+    ?? asString(source?.['voice']) ?? asString(source?.['voice_id']) ?? asString(source?.['tts_voice']);
   return {
     providerId,
     ...(sourceId ? { sourceId } : {}),
@@ -357,6 +361,7 @@ function endpoint(
     ...(keyEnv ? { keyEnv } : {}),
     model,
     ...(timeoutSeconds && timeoutSeconds > 0 ? { timeoutMs: Math.round(timeoutSeconds * 1000) } : {}),
+    ...(voice ? { voice } : {}),
     providerName: asString(source?.['provider']) ?? asString(entry['provider']),
   };
 }
@@ -483,7 +488,7 @@ export function resolveChatSelection(
 }
 
 /**
- * Resolve the endpoint for a capability consumer (speech_to_text, rerank).
+ * Resolve the endpoint for a capability consumer (speech_to_text, text_to_speech, rerank).
  * Explicit providerId wins; then `provider_settings.default_<capability>_provider_id`;
  * then the first enabled entry of that type. Throws with the blocker when
  * nothing usable is configured.
