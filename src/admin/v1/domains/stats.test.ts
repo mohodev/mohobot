@@ -207,7 +207,7 @@ describe('v1 stats domain', () => {
   });
 });
 
-describe('v1 stats first-notice + probes (degraded-sweep)', () => {
+describe('v1 stats first-notice + ghproxy/pypi probes', () => {
   let root: string;
   const rows = new Map<string, unknown>();
   const kv = {
@@ -233,7 +233,7 @@ describe('v1 stats first-notice + probes (degraded-sweep)', () => {
     return { rootDir: root, dataDir: path.join(root, 'data'), storage: kv, snapshots: () => [] };
   }
 
-  it('registers first-notice real and the 4 probes degraded', () => {
+  it('registers first-notice and the 4 probes real', () => {
     const table = [
       'GET /api/v1/stats/first-notice',
       'POST /api/v1/stats/ghproxy/test',
@@ -247,12 +247,13 @@ describe('v1 stats first-notice + probes (degraded-sweep)', () => {
     });
     expect(table).toEqual([
       'GET /api/v1/stats/first-notice status.read read false real',
-      'POST /api/v1/stats/ghproxy/test config.write read false degraded',
-      'POST /api/v1/stats/ghproxy/speed config.write read false degraded',
-      'POST /api/v1/stats/pypi-index/test config.write read false degraded',
-      'POST /api/v1/stats/pypi-index/speed config.write read false degraded',
+      'POST /api/v1/stats/ghproxy/test config.write read false real',
+      'POST /api/v1/stats/ghproxy/speed config.write read false real',
+      'POST /api/v1/stats/pypi-index/test config.write read false real',
+      'POST /api/v1/stats/pypi-index/speed config.write read false real',
     ]);
   });
+
 
   it('first-notice is a real empty state when no FIRST_NOTICE.md exists', async () => {
     const res = await call('GET', '/api/v1/stats/first-notice', { deps: noticeDeps() });
@@ -292,26 +293,237 @@ describe('v1 stats first-notice + probes (degraded-sweep)', () => {
     expect(traversal.body.data.locale).toBeNull();
   });
 
-  it('ghproxy/pypi probes validate shape then refuse degraded without probing', async () => {
-    for (const [pathName, field] of [
-      ['/api/v1/stats/ghproxy/test', 'proxy_url'],
-      ['/api/v1/stats/ghproxy/speed', 'proxy_url'],
-      ['/api/v1/stats/pypi-index/test', 'index_url'],
-      ['/api/v1/stats/pypi-index/speed', 'index_url'],
-    ] as const) {
-      const missing = await call('POST', pathName, { deps: noticeDeps(), body: {} });
-      expect(missing.status).toBe(400);
+  // --- ghproxy/pypi probing: network is always mocked via mirrorProbe seams ---
 
-      const invalid = await call('POST', pathName, {
-        deps: noticeDeps(), body: { [field]: 'not a url' },
-      });
-      expect(invalid.status).toBe(400);
+  const PUBLIC_ADDR = [{ address: '93.184.216.34', family: 4 }];
 
-      const refused = await call('POST', pathName, {
-        deps: noticeDeps(), body: { [field]: 'https://example.com/index' },
+  function textBody(text: string): AsyncIterable<Uint8Array> {
+    return (async function* () { yield Buffer.from(text); })();
+  }
+
+  function probeDeps(request: Rec, extra: Rec = {}): Rec {
+    return {
+      ...noticeDeps(),
+      mirrorProbe: {
+        lookup: async () => PUBLIC_ADDR,
+        request,
+        ...extra,
+      },
+    };
+  }
+
+  it('ghproxy test probes a fixed upstream file through the proxy and reports honestly', async () => {
+    const seen: string[] = [];
+    const request = async (url: URL) => {
+      seen.push(url.href);
+      return { status: 200, headers: {}, body: textBody('# readme') };
+    };
+    const res = await call('POST', '/api/v1/stats/ghproxy/test', {
+      deps: probeDeps(request), body: { proxy_url: 'https://proxy.example/' },
+    });
+    expect(res.status).toBe(200);
+    expect(seen).toEqual(['https://proxy.example/https://raw.githubusercontent.com/github/gitignore/main/README.md']);
+    expect(res.body.data).toMatchObject({
+      kind: 'ghproxy', mode: 'test', ok: true, any_ok: true, ok_count: 1,
+      cached: false, applied: false, persisted: false,
+      status_code: 200, error: null, speed_bytes_per_sec: null,
+    });
+    expect(res.body.data.latency_ms).toBeGreaterThanOrEqual(0);
+    expect(res.body.data.results[0].measured_at).toBeTruthy();
+    expect(res.body.data.probed_url).toContain('raw.githubusercontent.com');
+  });
+
+  it('pypi test probes <index>/simple/pip/ and http mirrors are allowed', async () => {
+    const seen: string[] = [];
+    const request = async (url: URL) => {
+      seen.push(url.href);
+      return { status: 200, headers: {}, body: textBody('<a href="x.whl">x</a>') };
+    };
+    const res = await call('POST', '/api/v1/stats/pypi-index/test', {
+      deps: probeDeps(request), body: { index_url: 'https://mirror.example/pypi/simple' },
+    });
+    expect(res.body.data.ok).toBe(true);
+    expect(seen).toEqual(['https://mirror.example/pypi/simple/pip/']);
+
+    const httpRes = await call('POST', '/api/v1/stats/pypi-index/test', {
+      deps: probeDeps(request), body: { index_url: 'http://mirror.example/simple/' },
+    });
+    expect(httpRes.body.data.ok).toBe(true);
+    expect(seen[1]).toBe('http://mirror.example/simple/pip/');
+  });
+
+  it('pypi speed downloads a wheel from the simple page and measures throughput', async () => {
+    const seen: string[] = [];
+    const request = async (url: URL) => {
+      seen.push(url.href);
+      if (url.pathname.endsWith('/simple/pip/')) {
+        return {
+          status: 200, headers: {},
+          body: textBody(
+            '<a href="../../packages/pip-23.0-py3-none-any.whl#sha256=aa">old</a>'
+            + '<a href="../../packages/pip-24.0-py3-none-any.whl#sha256=bb">new</a>',
+          ),
+        };
+      }
+      return { status: 200, headers: {}, body: textBody('w'.repeat(10_000)) };
+    };
+    const res = await call('POST', '/api/v1/stats/pypi-index/speed', {
+      deps: probeDeps(request), body: { index_url: 'https://mirror.example/simple' },
+    });
+    expect(res.status).toBe(200);
+    expect(seen[1]).toBe('https://mirror.example/packages/pip-24.0-py3-none-any.whl');
+    expect(res.body.data).toMatchObject({ ok: true, bytes_read: 10_000, truncated: false });
+    expect(res.body.data.speed_bytes_per_sec).toBeGreaterThan(0);
+    expect(res.body.data.speed_mbps).toBeGreaterThan(0);
+    expect(res.body.data.results[0].simple_url).toBe('https://mirror.example/simple/pip/');
+  });
+
+  it('pypi speed reports NO_WHEEL when the simple page has no wheel link', async () => {
+    const request = async () => ({ status: 200, headers: {}, body: textBody('<html>no wheels</html>') });
+    const res = await call('POST', '/api/v1/stats/pypi-index/speed', {
+      deps: probeDeps(request), body: { index_url: 'https://mirror.example/simple' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ ok: false, error_code: 'NO_WHEEL' });
+  });
+
+  it('ghproxy speed caps the download and marks truncation', async () => {
+    const seen: string[] = [];
+    const request = async (url: URL) => {
+      seen.push(url.href);
+      return { status: 200, headers: {}, body: textBody('z'.repeat(5_000)) };
+    };
+    const res = await call('POST', '/api/v1/stats/ghproxy/speed', {
+      deps: probeDeps(request, { maxBytes: 1_000 }), body: { proxy_url: 'https://proxy.example' },
+    });
+    expect(seen[0]).toContain('/https://github.com/github/gitignore/archive/refs/heads/main.zip');
+    expect(res.body.data).toMatchObject({ ok: true, bytes_read: 1_000, truncated: true });
+    expect(res.body.data.speed_bytes_per_sec).toBeGreaterThan(0);
+  });
+
+  it('probe timeout is reported per candidate, not as a fake success', async () => {
+    const request = (_url: URL, _addrs: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+    const res = await call('POST', '/api/v1/stats/ghproxy/test', {
+      deps: probeDeps(request as Rec, { timeoutMs: 20 }), body: { proxy_url: 'https://slow.example' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ ok: false, error_code: 'TIMEOUT', status_code: null });
+    expect(res.body.data.duration_ms).toBeLessThan(2_000);
+  });
+
+  it('SSRF: non-public DNS answers, IP literals, and private redirects never reach the request seam', async () => {
+    const request = vi.fn(async () => ({ status: 200, headers: {}, body: textBody('x') }));
+
+    const metadata = await call('POST', '/api/v1/stats/pypi-index/test', {
+      deps: probeDeps(request, { lookup: async () => [{ address: '169.254.169.254', family: 4 }] }),
+      body: { index_url: 'https://metadata.example/simple' },
+    });
+    expect(metadata.body.data).toMatchObject({ ok: false, error_code: 'SSRF_BLOCKED' });
+
+    const mixed = await call('POST', '/api/v1/stats/pypi-index/test', {
+      deps: probeDeps(request, {
+        lookup: async () => [...PUBLIC_ADDR, { address: '10.0.0.5', family: 4 }],
+      }),
+      body: { index_url: 'https://mixed.example/simple' },
+    });
+    expect(mixed.body.data).toMatchObject({ ok: false, error_code: 'SSRF_BLOCKED' });
+
+    const literal = await call('POST', '/api/v1/stats/ghproxy/test', {
+      deps: probeDeps(request), body: { proxy_url: 'https://127.0.0.1' },
+    });
+    expect(literal.body.data).toMatchObject({ ok: false, error_code: 'SSRF_BLOCKED' });
+    expect(request).not.toHaveBeenCalled();
+
+    // Redirect hop is re-validated: public -> private is refused before fetching.
+    const redirecting = vi.fn(async () => ({
+      status: 302, headers: { location: 'https://internal.example/simple/pip/' }, body: textBody(''),
+    }));
+    const redirected = await call('POST', '/api/v1/stats/pypi-index/test', {
+      deps: probeDeps(redirecting, {
+        lookup: async (hostname: string) => (hostname === 'internal.example'
+          ? [{ address: '192.168.1.1', family: 4 }]
+          : PUBLIC_ADDR),
+      }),
+      body: { index_url: 'https://mirror.example/simple' },
+    });
+    expect(redirected.body.data).toMatchObject({ ok: false, error_code: 'SSRF_BLOCKED' });
+    expect(redirecting).toHaveBeenCalledTimes(1);
+
+    // https -> http downgrade redirect is refused.
+    const downgrading = vi.fn(async () => ({
+      status: 302, headers: { location: 'http://mirror.example/simple/pip/' }, body: textBody(''),
+    }));
+    const downgraded = await call('POST', '/api/v1/stats/pypi-index/test', {
+      deps: probeDeps(downgrading), body: { index_url: 'https://mirror.example/simple' },
+    });
+    expect(downgraded.body.data).toMatchObject({ ok: false, error_code: 'SSRF_BLOCKED' });
+    expect(downgrading).toHaveBeenCalledTimes(1);
+  });
+
+  it('invalid candidates fail per-item without probing; shape errors are 400', async () => {
+    const request = vi.fn(async () => ({ status: 200, headers: {}, body: textBody('x') }));
+    for (const bad of [
+      'not a url',
+      'ftp://mirror.example/simple',
+      'https://user:pass@mirror.example/simple',
+      'https://mirror.example:8443/simple',
+      'https://mirror.example/simple?token=secret',
+    ]) {
+      const res = await call('POST', '/api/v1/stats/pypi-index/test', {
+        deps: probeDeps(request), body: { index_url: bad },
       });
-      expect(refused.status).toBe(409);
-      expect(refused.body.data).toMatchObject({ degraded: true, probed: false });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ ok: false, error_code: 'INVALID_URL' });
     }
+    expect(request).not.toHaveBeenCalled();
+
+    const missing = await call('POST', '/api/v1/stats/pypi-index/test', {
+      deps: probeDeps(request), body: {},
+    });
+    expect(missing.status).toBe(400);
+
+    const tooMany = await call('POST', '/api/v1/stats/pypi-index/test', {
+      deps: probeDeps(request),
+      body: { index_urls: Array.from({ length: 9 }, (_, i) => `https://m${i}.example/simple`) },
+    });
+    expect(tooMany.status).toBe(400);
+
+    const wrongType = await call('POST', '/api/v1/stats/ghproxy/test', {
+      deps: probeDeps(request), body: { proxy_urls: 'https://proxy.example' },
+    });
+    expect(wrongType.status).toBe(400);
+  });
+
+  it('batch probe: partial failure is honest and concurrency is capped at 4', async () => {
+    let inflight = 0;
+    let maxInflight = 0;
+    const request = async (url: URL) => {
+      inflight += 1;
+      maxInflight = Math.max(maxInflight, inflight);
+      await new Promise((resolve) => { setTimeout(resolve, 30); });
+      inflight -= 1;
+      return url.hostname === 'bad.example'
+        ? { status: 404, headers: {}, body: textBody('nope') }
+        : { status: 200, headers: {}, body: textBody('ok') };
+    };
+    const candidates = [
+      'https://a.example', 'https://bad.example', 'https://b.example',
+      'https://c.example', 'https://d.example', 'https://e.example',
+    ];
+    const res = await call('POST', '/api/v1/stats/ghproxy/test', {
+      deps: probeDeps(request), body: { proxy_urls: candidates },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      candidate_count: 6, ok_count: 5, ok: false, any_ok: true,
+    });
+    expect(res.body.data.results.map((r: Rec) => r.url)).toEqual(candidates.map((c) => `${c}/`));
+    expect(res.body.data.results[1]).toMatchObject({
+      ok: false, status_code: 404, error_code: 'HTTP_ERROR',
+    });
+    expect(maxInflight).toBeLessThanOrEqual(4);
+    expect(maxInflight).toBeGreaterThan(1);
   });
 });
