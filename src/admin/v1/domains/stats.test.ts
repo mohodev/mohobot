@@ -179,3 +179,112 @@ describe('v1 stats domain', () => {
     expect(res.body.status).toBe('error');
   });
 });
+
+describe('v1 stats first-notice + probes (degraded-sweep)', () => {
+  let root: string;
+  const rows = new Map<string, unknown>();
+  const kv = {
+    async get<T>(key: string): Promise<T | undefined> {
+      const value = rows.get(key);
+      return value === undefined ? undefined : (structuredClone(value) as T);
+    },
+    async save<T>(key: string, value: T): Promise<void> {
+      rows.set(key, structuredClone(value));
+    },
+  };
+
+  beforeEach(async () => {
+    rows.clear();
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'mohobot-v1-first-notice-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  function noticeDeps(): Rec {
+    return { rootDir: root, dataDir: path.join(root, 'data'), storage: kv, snapshots: () => [] };
+  }
+
+  it('registers first-notice real and the 4 probes degraded', () => {
+    const table = [
+      'GET /api/v1/stats/first-notice',
+      'POST /api/v1/stats/ghproxy/test',
+      'POST /api/v1/stats/ghproxy/speed',
+      'POST /api/v1/stats/pypi-index/test',
+      'POST /api/v1/stats/pypi-index/speed',
+    ].map((key) => {
+      const [method, pathName] = key.split(' ');
+      const r = route(method!, pathName!);
+      return `${key} ${r.permission} ${r.risk} ${r.confirmation} ${r.status}`;
+    });
+    expect(table).toEqual([
+      'GET /api/v1/stats/first-notice status.read read false real',
+      'POST /api/v1/stats/ghproxy/test config.write read false degraded',
+      'POST /api/v1/stats/ghproxy/speed config.write read false degraded',
+      'POST /api/v1/stats/pypi-index/test config.write read false degraded',
+      'POST /api/v1/stats/pypi-index/speed config.write read false degraded',
+    ]);
+  });
+
+  it('first-notice is a real empty state when no FIRST_NOTICE.md exists', async () => {
+    const res = await call('GET', '/api/v1/stats/first-notice', { deps: noticeDeps() });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ content: '', exists: false, read: true });
+  });
+
+  it('first-notice serves the real file and persists read state by content hash', async () => {
+    await fs.writeFile(path.join(root, 'FIRST_NOTICE.md'), '# Welcome\nhello');
+    const first = await call('GET', '/api/v1/stats/first-notice', { deps: noticeDeps() });
+    expect(first.body.data).toMatchObject({ exists: true, read: false });
+    expect(first.body.data.content).toContain('Welcome');
+    expect(first.body.data.first_seen_at).toBeGreaterThan(0);
+
+    const second = await call('GET', '/api/v1/stats/first-notice', { deps: noticeDeps() });
+    expect(second.body.data.read).toBe(true);
+    expect(second.body.data.first_seen_at).toBe(first.body.data.first_seen_at);
+
+    // Content change resets the read state.
+    await fs.writeFile(path.join(root, 'FIRST_NOTICE.md'), '# Welcome v2');
+    const third = await call('GET', '/api/v1/stats/first-notice', { deps: noticeDeps() });
+    expect(third.body.data.read).toBe(false);
+  });
+
+  it('first-notice honours a locale file and rejects locale traversal', async () => {
+    await fs.writeFile(path.join(root, 'FIRST_NOTICE.md'), 'default notice');
+    await fs.writeFile(path.join(root, 'FIRST_NOTICE.zh-CN.md'), 'localized notice');
+    const localized = await call('GET', '/api/v1/stats/first-notice', {
+      deps: noticeDeps(), query: { locale: 'zh-CN' },
+    });
+    expect(localized.body.data.content).toBe('localized notice');
+
+    const traversal = await call('GET', '/api/v1/stats/first-notice', {
+      deps: noticeDeps(), query: { locale: '../../etc' },
+    });
+    expect(traversal.body.data.content).toBe('default notice');
+    expect(traversal.body.data.locale).toBeNull();
+  });
+
+  it('ghproxy/pypi probes validate shape then refuse degraded without probing', async () => {
+    for (const [pathName, field] of [
+      ['/api/v1/stats/ghproxy/test', 'proxy_url'],
+      ['/api/v1/stats/ghproxy/speed', 'proxy_url'],
+      ['/api/v1/stats/pypi-index/test', 'index_url'],
+      ['/api/v1/stats/pypi-index/speed', 'index_url'],
+    ] as const) {
+      const missing = await call('POST', pathName, { deps: noticeDeps(), body: {} });
+      expect(missing.status).toBe(400);
+
+      const invalid = await call('POST', pathName, {
+        deps: noticeDeps(), body: { [field]: 'not a url' },
+      });
+      expect(invalid.status).toBe(400);
+
+      const refused = await call('POST', pathName, {
+        deps: noticeDeps(), body: { [field]: 'https://example.com/index' },
+      });
+      expect(refused.status).toBe(409);
+      expect(refused.body.data).toMatchObject({ degraded: true, probed: false });
+    }
+  });
+});

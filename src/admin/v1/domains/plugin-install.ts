@@ -165,11 +165,11 @@ function rootDirOf(deps: PluginInstallDeps): string {
 function dataDirOf(deps: PluginInstallDeps): string {
   return path.resolve(deps.dataDir ?? deps.opts?.dataDir ?? path.join(rootDirOf(deps), 'data'));
 }
-function installRootOf(deps: PluginInstallDeps): string {
+export function installRootOf(deps: PluginInstallDeps): string {
   const explicit = deps.pluginInstallDir ?? deps.opts?.pluginInstallDir;
   return explicit ? path.resolve(explicit) : path.join(dataDirOf(deps), 'plugins-installed');
 }
-function bundledDirsOf(deps: PluginInstallDeps): string[] {
+export function bundledDirsOf(deps: PluginInstallDeps): string[] {
   const root = rootDirOf(deps);
   const dirs: string[] = [];
   const explicit = deps.pluginsDir ?? deps.opts?.pluginsDir;
@@ -477,7 +477,7 @@ function validateManifest(raw: Buffer, limits: PluginInstallLimits, fileNames: S
 // Install
 // ---------------------------------------------------------------------------
 
-async function listSubdirs(dir: string): Promise<string[]> {
+export async function listSubdirs(dir: string): Promise<string[]> {
   try {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     return entries.filter((e) => e.isDirectory()).map((e) => e.name);
@@ -696,7 +696,7 @@ async function installUpload(ctx: V1Context): Promise<Result> {
 // Views / pages (static files shipped inside a plugin directory)
 // ---------------------------------------------------------------------------
 
-async function resolvePluginDir(deps: PluginInstallDeps, id: string): Promise<string | undefined> {
+export async function resolvePluginDir(deps: PluginInstallDeps, id: string): Promise<string | undefined> {
   if (!PLUGIN_ID_RE.test(id) && !VIEW_NAME_RE.test(id)) return undefined;
   if (id !== path.basename(id)) return undefined;
   const candidates = [
@@ -714,13 +714,13 @@ async function resolvePluginDir(deps: PluginInstallDeps, id: string): Promise<st
   return undefined;
 }
 
-interface PluginViewInfo {
+export interface PluginViewInfo {
   name: string;
   title: string;
   dir: string;
 }
 
-async function listPluginViews(pluginDir: string): Promise<PluginViewInfo[]> {
+export async function listPluginViews(pluginDir: string): Promise<PluginViewInfo[]> {
   const titles = new Map<string, string>();
   try {
     const manifest = rec(JSON.parse(await fs.readFile(path.join(pluginDir, 'plugin.json'), 'utf8')));
@@ -779,7 +779,7 @@ function viewSecretOf(deps: PluginInstallDeps): Buffer {
   return injected ? crypto.createHash('sha256').update(injected).digest() : ephemeralViewSecret;
 }
 
-function issueViewToken(deps: PluginInstallDeps, pluginId: string, viewName: string): string {
+export function issueViewToken(deps: PluginInstallDeps, pluginId: string, viewName: string): string {
   const payload = Buffer.from(JSON.stringify({
     p: pluginId,
     v: viewName,
