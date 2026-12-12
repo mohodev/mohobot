@@ -10,6 +10,8 @@ import { routes as authRoutes } from './auth.js';
 import { routes as botsRoutes } from './bots.js';
 import { routes as chatRunsRoutes } from './chat-runs.js';
 import { routes as chatViewsRoutes } from './chat-views.js';
+import { routes as chatWorkspaceRoutes } from './chat-workspace.js';
+import { routes as chatWsRoutes } from './chat-ws.js';
 import { routes as chatRoutes } from './chat.js';
 import { routes as configRoutes } from './config.js';
 import { routes as conversationsRoutes } from './conversations.js';
@@ -37,6 +39,8 @@ export const routes: V1Route[] = [
   ...botsRoutes,
   ...chatRunsRoutes,
   ...chatViewsRoutes,
+  ...chatWorkspaceRoutes,
+  ...chatWsRoutes,
   ...chatRoutes,
   ...configRoutes,
   ...conversationsRoutes,
