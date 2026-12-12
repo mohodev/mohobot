@@ -72,18 +72,26 @@
  * - There is no MohoBot plugin market/index, and AstrBot market plugins
  *   are Python (incompatible with MohoBot Node plugins), so market and
  *   market/categories return the real empty set with that reason, and
- *   plugin-sources list is a real empty list. Creating/replacing/
- *   deleting sources and binding a source to a plugin stay degraded:
- *   nothing would ever fetch or check them, so storing them would be
- *   fake state. Remote installs record `source_url` in the install
- *   receipt instead.
+ *   plugin-sources list is a real empty list. Creating/replacing a
+ *   registry source stays degraded: no market/index consumer would
+ *   ever fetch it, so storing it would be fake state (deleting from
+ *   the always-empty list is an honest 404). Binding a source to one
+ *   installed plugin IS real, because it has a consumer: the locator
+ *   (https zip URL or GitHub repository, shape-validated, no
+ *   credentials/query) persists as `update_source` in the install
+ *   receipt and `POST /plugins/{id}/update` without an explicit
+ *   locator fetches it through the SSRF/validate pipeline and
+ *   compares versions before replacing. Remote installs also record
+ *   `source_url` in the receipt, which update falls back to.
  * - Update is real for installed plugins: `POST /plugins/{id}/update`
  *   (and the batch route with a single plugin_id) takes an explicit
  *   https zip URL / download_url / GitHub repository, requires the same
  *   manifest id and a strictly newer version, unloads live when wired
  *   (409 when activated without an unload capability), swaps the
- *   directory via staging+backup, and reloads when possible. Without a
- *   source URL it is an explicit 409 (no market to fetch from);
+ *   directory via staging+backup, and reloads when possible. Without
+ *   an explicit locator it consumes the bound `update_source` (else
+ *   the receipt `source_url`); with neither it is an explicit 409
+ *   (no market to fetch from);
  *   re-upload with `update=true` is the other overwrite path. Bundled
  *   plugins stay 409.
  * - Version-support check is real: a constraint from the request
@@ -521,6 +529,7 @@ async function pluginViews(deps: PluginsDeps): Promise<PluginView[]> {
         install_method: str(onDisk?.receipt?.['install_method'])
           || (source === 'installed' ? 'upload' : source === 'bundled' ? 'bundled' : 'unknown'),
         ...(str(onDisk?.receipt?.['source_url']) ? { source_url: str(onDisk?.receipt?.['source_url']) } : {}),
+        ...(str(onDisk?.receipt?.['update_source']) ? { update_source: str(onDisk?.receipt?.['update_source']) } : {}),
       },
       bots,
       extensions: extensionContributions(deps, id),
@@ -990,15 +999,6 @@ async function uninstallPlugin(ctx: V1Context, id: string): Promise<Result> {
   );
 }
 
-async function degradedWrite(ctx: V1Context, id: string | undefined, message: string): Promise<Result> {
-  if (id !== undefined) {
-    const invalid = pluginIdOrError(id);
-    if (invalid) return invalid;
-    const plugin = await findPlugin(depsOf(ctx), id);
-    if (!plugin) return err(404, 'plugin not found');
-  }
-  return err(409, message);
-}
 
 const MARKET_EMPTY =
   'MohoBot has no compatible plugin market: there is no MohoBot plugin index, and AstrBot market '
@@ -1006,17 +1006,16 @@ const MARKET_EMPTY =
   + 'Install a MohoBot plugin zip via upload, POST /api/v1/plugins/install/url, or '
   + 'POST /api/v1/plugins/install/github instead';
 const SOURCES_DISABLED =
-  'plugin sources are not supported: there is no MohoBot plugin market/index for a source to feed, '
-  + 'so a stored source would never be fetched. Remote installs record source_url in the install '
-  + 'receipt, and updates take an explicit zip URL';
+  'plugin registry sources are not supported: there is no MohoBot plugin market/index for a source '
+  + 'to feed, so a stored source would never be fetched and would be fake state. Per-plugin update '
+  + 'sources are real instead: bind one with POST /api/v1/plugins/{plugin_id}/source '
+  + '(registry_url = https zip URL or GitHub repository) and POST /api/v1/plugins/{plugin_id}/update '
+  + 'consumes it; remote installs also record source_url in the install receipt';
 const GIT_DISABLED =
   'git clone install is not supported: cloning arbitrary repositories would bypass the plugin zip '
   + 'size/entry limits and add credential-helper, submodule, and SSRF surface. Use '
   + 'POST /api/v1/plugins/install/github (GitHub archive zip) or POST /api/v1/plugins/install/url '
   + 'with an https zip archive URL instead';
-const SOURCE_BIND_DISABLED =
-  'binding a market source is not supported: no market or update checker consumes it. Remote '
-  + 'installs record source_url in the install receipt, and updates take an explicit zip URL';
 
 // ---------------------------------------------------------------------------
 // Remote plugin zip fetch (SSRF-guarded, https only)
@@ -1360,13 +1359,28 @@ async function updatePlugin(ctx: V1Context, id: string): Promise<Result> {
     return err(409, `cannot update plugin '${id}': ${BUNDLED}`);
   }
   const body = bodyOf(ctx);
+  // No explicit locator: consume the source bound via
+  // POST /plugins/{id}/source (`update_source` in the receipt), else
+  // the `source_url` a remote install recorded. This fetch + version
+  // comparison is the consumer that makes binding a source real state
+  // instead of a stored-but-never-read market record.
+  const boundSource = str(onDisk.receipt?.['update_source']);
+  const receiptSource = str(onDisk.receipt?.['source_url']);
+  let fetchBody = body;
+  let sourceOrigin: 'explicit' | 'bound-source' | 'install-receipt' = 'explicit';
   if (!str(body['url']) && !str(body['download_url']) && !str(body['repository'])) {
-    return err(409, `no update source for plugin '${id}': MohoBot has no plugin market to fetch updates from. `
-      + 'Pass url/download_url (https zip) or repository (GitHub owner/repo) with a newer version, '
-      + 'or re-upload the zip with update=true');
+    const stored = boundSource || receiptSource;
+    if (!stored) {
+      return err(409, `no update source for plugin '${id}': MohoBot has no plugin market to fetch updates from, `
+        + 'and no update source is bound. Pass url/download_url (https zip) or repository (GitHub owner/repo) '
+        + 'with a newer version, bind one first via POST /api/v1/plugins/{plugin_id}/source, '
+        + 'or re-upload the zip with update=true');
+    }
+    fetchBody = { url: stored };
+    sourceOrigin = boundSource ? 'bound-source' : 'install-receipt';
   }
   const currentVersion = str(onDisk.manifest['version']) || '0.0.0';
-  const fetched = await fetchRemoteZip(deps, body, 'url');
+  const fetched = await fetchRemoteZip(deps, fetchBody, 'url');
   if (!('zip' in fetched)) return fetched;
 
   // Validate identity + version before touching the live plugin.
@@ -1397,6 +1411,9 @@ async function updatePlugin(ctx: V1Context, id: string): Promise<Result> {
   const replaced = await installPluginZip(installDepsOf(deps), fetched.zip, {
     sourceUrl: fetched.finalUrl,
     installMethod: fetched.method,
+    // A bound update source survives the receipt rewrite so the next
+    // locator-less update consumes it again.
+    ...(boundSource ? { updateSource: boundSource } : {}),
     replace: { pluginId: id, currentVersion },
   });
   if (replaced.status !== 200) return replaced;
@@ -1415,6 +1432,8 @@ async function updatePlugin(ctx: V1Context, id: string): Promise<Result> {
   }
   const data = {
     ...rec(rec(replaced.body)['data']),
+    update_source_origin: sourceOrigin,
+    ...(sourceOrigin !== 'explicit' ? { update_source: boundSource || receiptSource } : {}),
     loaded,
     restart_required: !loaded,
     requires_restart: !loaded,
@@ -1444,6 +1463,126 @@ async function updatePluginsBatch(ctx: V1Context): Promise<Result> {
     return err(400, 'plugin_id is required');
   }
   return updatePlugin(ctx, single);
+}
+
+/**
+ * Bind (or, with `registry_url: null`, unbind) the update source of one
+ * installed plugin. AstrBot's shape is
+ * `{ install_method?, registry_url?, market_plugin_id? }`; MohoBot has
+ * no market, so `registry_url` must itself be a fetchable locator — an
+ * https zip URL or a GitHub repository (page/shorthand/ssh form) —
+ * and `market_plugin_id` alone binds nothing (400, not fake state).
+ * `url`/`download_url`/`repository` (+`ref`) are accepted aliases, as
+ * on install/update. The locator is shape-validated here (https, no
+ * credentials, no query/fragment that could carry a signed token,
+ * default port) and persisted as `update_source` (+ `source_url`) in
+ * the install receipt; reachability and version are only checked when
+ * update consumes it, and the response says `verified: false`.
+ * Bundled plugins stay 409: they update through the repository.
+ */
+async function bindPluginSource(ctx: V1Context, id: string): Promise<Result> {
+  const invalid = pluginIdOrError(id);
+  if (invalid) return invalid;
+  const deps = depsOf(ctx);
+  const plugin = await findPlugin(deps, id);
+  if (!plugin) return err(404, 'plugin not found');
+  const onDisk = await diskPluginFor(deps, id);
+  if (!onDisk) {
+    return err(409, `cannot bind an update source for plugin '${id}': it has no on-disk plugin directory (live state only)`);
+  }
+  if (onDisk.source === 'bundled') {
+    return err(409, `cannot bind an update source for plugin '${id}': ${BUNDLED}`);
+  }
+  const installRoot = installRootOf(deps);
+  if (path.dirname(path.resolve(onDisk.dir)) !== path.resolve(installRoot)) {
+    return err(409, `cannot bind an update source for plugin '${id}': installed directory is outside the install root`);
+  }
+  let stat;
+  try {
+    stat = await fs.lstat(onDisk.dir);
+  } catch {
+    return err(404, 'plugin not found');
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    return err(409, `cannot bind an update source for plugin '${id}': installed path is not a real directory; refusing to write the receipt`);
+  }
+
+  const body = bodyOf(ctx);
+  if (str(body['proxy'])) {
+    return err(400, 'proxy is not supported for plugin sources; the update zip is fetched directly over https');
+  }
+  const locator = str(body['registry_url']) || str(body['url'])
+    || str(body['download_url']) || str(body['repository']);
+  const receipt: Rec = { ...(onDisk.receipt ?? { plugin_id: id, install_method: 'upload' }) };
+  const previous = str(receipt['update_source']);
+
+  const writeReceipt = async (): Promise<void> => {
+    const target = path.join(onDisk.dir, '.mohobot-install.json');
+    const tmp = path.join(onDisk.dir, `.mohobot-install.json.tmp-${process.pid}`);
+    await fs.writeFile(tmp, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o644 });
+    await fs.rename(tmp, target);
+  };
+
+  if (!locator) {
+    if (body['registry_url'] === null || body['url'] === null || body['update_source'] === null) {
+      delete receipt['update_source'];
+      // Clear the receipt fallback too, so unbind really means
+      // locator-less update has no stored source left to consume.
+      receipt['source_url'] = null;
+      receipt['source_bound_at'] = null;
+      await writeReceipt();
+      return ok(
+        { plugin_id: id, bound: false, was_bound: Boolean(previous), source_url: null, update_source: null },
+        previous
+          ? `update source unbound for plugin '${id}'; locator-less updates will 409 until a source is bound again`
+          : `plugin '${id}' had no bound update source; nothing to unbind`,
+      );
+    }
+    return err(400, 'registry_url (https zip URL or GitHub repository) is required to bind an update source; '
+      + 'market_plugin_id/source_id alone bind nothing because MohoBot has no plugin market. '
+      + 'Pass registry_url: null to unbind');
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(locator)) {
+    return err(400, 'update source locator must not contain credentials');
+  }
+  if (locator.includes('?') || locator.includes('#')) {
+    return err(400, 'update source locator must not contain a query string or fragment '
+      + '(signed URLs expire and may carry tokens); bind the stable https zip URL or GitHub repository instead');
+  }
+  const source = remoteSourceOf(
+    { url: str(body['registry_url']) || str(body['url']), download_url: str(body['download_url']), repository: str(body['repository']), ref: str(body['ref']) },
+    'url',
+  );
+  if (!('zipUrl' in source)) return source;
+  try {
+    parseHttpsZipUrl(source.zipUrl);
+  } catch (error) {
+    if (error instanceof RemoteFetchError) return err(error.status, error.message);
+    throw error;
+  }
+
+  receipt['update_source'] = locator;
+  receipt['source_url'] = locator;
+  receipt['source_bound_at'] = new Date().toISOString();
+  await writeReceipt();
+  return ok(
+    {
+      plugin_id: id,
+      bound: true,
+      source_url: locator,
+      update_source: locator,
+      source_kind: source.method,
+      install_source: {
+        install_method: str(receipt['install_method']) || 'upload',
+        source_url: locator,
+        update_source: locator,
+      },
+      consumed_by: 'POST /api/v1/plugins/{plugin_id}/update without an explicit url/download_url/repository',
+      verified: false,
+    },
+    `update source bound for plugin '${id}': ${locator}. The locator shape was validated only; `
+      + 'reachability and version are checked when update fetches it through the SSRF-guarded pipeline',
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -2069,10 +2208,11 @@ export const routes: V1Route[] = [
     method: 'POST', path: '/api/v1/plugins/{plugin_id}/reload', action: 'v1.plugins.reload-by-path', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => reloadPlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
-  // Degraded: nothing consumes a bound market source (no market/checker).
+  // Real: the bound locator persists in the install receipt and
+  // locator-less update consumes it (see bindPluginSource).
   defineRoute({
-    method: 'POST', path: '/api/v1/plugins/{plugin_id}/source', action: 'v1.plugins.source.bind', ...writeImpact, status: 'degraded',
-    handler: (ctx: V1Context) => degradedWrite(ctx, str(paramsOf(ctx)['plugin_id']), SOURCE_BIND_DISABLED),
+    method: 'POST', path: '/api/v1/plugins/{plugin_id}/source', action: 'v1.plugins.source.bind', ...writeImpact, status: 'real',
+    handler: (ctx: V1Context) => bindPluginSource(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
   defineRoute({
     method: 'PATCH', path: '/api/v1/plugins/{plugin_id}/enabled', action: 'v1.plugins.set-enabled-by-path', ...writeImpact, status: 'real',
@@ -2082,8 +2222,9 @@ export const routes: V1Route[] = [
     method: 'POST', path: '/api/v1/plugins/{plugin_id}/update', action: 'v1.plugins.update', ...writeDangerous, status: 'real',
     handler: (ctx: V1Context) => updatePlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
-  // Real empty list (no market/index exists); writes stay degraded
-  // because a stored source would never be fetched by anything.
+  // Real empty list (no market/index exists); create/replace stay
+  // degraded because a stored registry source would never be fetched
+  // by anything, and delete is an honest 404 against the empty list.
   defineRoute({
     method: 'GET', path: '/api/v1/plugin-sources', action: 'v1.plugin-sources.list', ...read, status: 'real',
     handler: async () => ok({ sources: [] }, SOURCES_DISABLED),
@@ -2098,10 +2239,14 @@ export const routes: V1Route[] = [
   }),
   defineRoute({
     method: 'DELETE', path: '/api/v1/plugin-sources/by-id', action: 'v1.plugin-sources.delete-by-id', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, SOURCES_DISABLED),
+    handler: async (ctx: V1Context) => err(404,
+      `plugin source not found: ${str(queryOf(ctx)['source_id']) || '(missing source_id)'} `
+      + '(the plugin-sources list is always empty). ' + SOURCES_DISABLED),
   }),
   defineRoute({
     method: 'DELETE', path: '/api/v1/plugin-sources/{source_id}', action: 'v1.plugin-sources.delete', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, SOURCES_DISABLED),
+    handler: async (ctx: V1Context) => err(404,
+      `plugin source not found: ${str(paramsOf(ctx)['source_id']) || '(empty)'} `
+      + '(the plugin-sources list is always empty). ' + SOURCES_DISABLED),
   }),
 ];

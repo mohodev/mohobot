@@ -77,7 +77,7 @@ OpenAPI 与本仓库副本一致的版本，把 tag/commit 写进 `dashboard/NOT
 | chat | 35 | 28 | 7 | 0 | 会话/threads/projects CRUD + 流式 runs + transcriptions/tts real；ws、views×3、workspace 文件×3 degraded |
 | skills | 24 | 15 | 9 | 0 | 本地 skill 包（SKILL.md/zip 上传、文件、启停、opt-in prompt 注入）real；Shipyard Neo candidates/releases 等 9 条 degraded（无对应子系统） |
 | knowledge-bases | 20 | 20 | 0 | 0 | CRUD/文档/chunks/import/retrieve/bindings 全 real；embedding chunk 向量索引+混合检索已 runtime 消费 |
-| providers | 18 | 17 | 0 | 1 | 全 real；唯一 unsupported 为旧别名 `POST providers/enabled`（走 PATCH 真实现）。provider 类型 runtime 消费：chat/embedding/tts/stt/rerank 均已接线，stored-only 只剩 decision（无调用点与协议） |
+| providers | 18 | 18 | 0 | 0 | 全 real；旧别名 `POST providers/enabled` 已映射 PATCH 同一真启停 handler（saved/applied 明示）。provider 类型 runtime 消费：chat/embedding/tts/stt/rerank 均已接线，stored-only 只剩 decision（无调用点与协议） |
 | moho | 16 | 16 | 0 | 0 | MohoBot 专属域（world/device/affinity/memory/jargon），registry-only extra |
 | bots | 14 | 14 | 0 | 0 | Discord-only 平台/网关，写路径真落盘（停用单 bot 无 stop 能力，明确 409） |
 | backups | 14 | 14 | 0 | 0 | 含分片上传/自动备份 |
@@ -94,7 +94,7 @@ OpenAPI 与本仓库副本一致的版本，把 tag/commit 写进 `dashboard/NOT
 | agent-configs | 5 | 5 | 0 | 0 | |
 | cron | 5 | 5 | 0 | 0 | future task 背书 |
 | updates | 5 | 3 | 2 | 0 | check/releases/progress real（本地版本/git）；core/dashboard 自更新 degraded（走宿主机更新流） |
-| plugin-sources | 5 | 1 | 4 | 0 | 读 real 空集；写 degraded（无市场可抓取，存了也不会被消费） |
+| plugin-sources | 5 | 1 | 4 | 0 | 读 real 空集；create/replace degraded（无市场/index 消费者，存了永不拉取=假状态），delete 对空集诚实 404；单插件更新源走 `POST plugins/{id}/source` 绑定、update 真消费 |
 | api-keys | 4 | 4 | 0 | 0 | |
 | system-config | 4 | 4 | 0 | 0 | |
 | config-routes | 4 | 4 | 0 | 0 | 路由配置已 runtime 消费（applied 明示） |
@@ -104,7 +104,7 @@ OpenAPI 与本仓库副本一致的版本，把 tag/commit 写进 `dashboard/NOT
 | logs | 3 | 3 | 0 | 0 | history/export/live(SSE) 全 real |
 | commands | 3 | 3 | 0 | 0 | 命令列表/冲突/PATCH 真生效 |
 | tools | 3 | 3 | 0 | 0 | 工具列表/enabled/permission PATCH 真生效 |
-| bot-types | 2 | 1 | 1 | 0 | registration degraded（Discord 无注册流，token 走配置文件/env） |
+| bot-types | 2 | 1 | 1 | 0 | registration degraded（Discord 无扫码/设备码注册流；start/poll 409 带结构化指引，明文 token 400 拒绝不回显，token 走 env、创建走 POST /bots） |
 | file | 2 | 2 | 0 | 0 | |
 | im | 2 | 1 | 1 | 0 | `POST im/messages` degraded（非 Discord 平台不在范围） |
 | changelogs | 2 | 2 | 0 | 0 | |
@@ -122,14 +122,13 @@ changelogs、webhooks、agent-runtimes。剩余 degraded 43 + unsupported 1
 | 类别 | 条数 | 卡点 |
 |---|---:|---|
 | skills/neo | 9 | Shipyard Neo candidate/release 面无 MohoBot 对应子系统；本地 skill 包走 `/api/v1/skills` 真实现 |
-| plugins + plugin-sources | 12 | extensions×5：PluginContext 无 HTTP 路由注册表；install/git、log-level、source、plugin-sources 写×4：无市场/抓取面，存了不被消费 |
+| plugins + plugin-sources | 11 | extensions×5：PluginContext 无 HTTP 路由注册表；install/git、plugin-sources 写×4：无市场/index 消费者，存了不被消费（单插件 source 绑定已 real，update 真消费） |
 | chat | 7 | views×3：插件不能发 view 卡、无 snapshot/revision 存储；workspace 文件×3：project workspace 目录未物化；chat/ws：流式走 SSE runs，ws 未做 |
 | live-chat/unified-chat ws、im/messages | 3 | 非 Discord 平台不在范围 |
 | stats 测速 | 4 | ghproxy/pypi test+speed 未做（无代理/索引测速需求） |
 | updates/pip/system | 4 | core/dashboard 自更新、pip/install、system/restart 不在进程内做，走宿主机更新流（README「生产更新」） |
 | auth/totp | 2 | TOTP 不在范围（无 UI 入口，直调显式 501） |
-| bot-types/registration、mcp modelscope sync | 2 | Discord 无注册流；ModelScope MCP 同步无对应面 |
-| providers/enabled (unsupported) | 1 | 旧别名，明确不支持；启停走 `PATCH /api/v1/providers/enabled` |
+| bot-types/registration、mcp modelscope sync | 2 | Discord 无扫码/设备码注册流（409 带指引、明文 token 400）；ModelScope MCP 同步无对应面 |
 
 读返回空状态或明确错误、写返回显式错误，不假装成功。
 

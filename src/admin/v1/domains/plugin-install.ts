@@ -687,6 +687,12 @@ export interface InstallPluginZipOptions {
   sourceFilename?: string | null;
   /** Credential-free source URL the zip was fetched from (receipt only). */
   sourceUrl?: string | null;
+  /**
+   * Update source bound via POST /plugins/{id}/source (receipt only).
+   * Preserved across the receipt rewrite on update so locator-less
+   * updates keep consuming it.
+   */
+  updateSource?: string | null;
   installMethod?: 'upload' | 'url' | 'github';
   /**
    * Replace an already-installed plugin (update): the manifest id must
@@ -858,6 +864,7 @@ export async function installPluginZip(
           install_method: options.installMethod ?? 'upload',
           source_filename: options.sourceFilename || null,
           source_url: options.sourceUrl || null,
+          ...(options.updateSource ? { update_source: options.updateSource } : {}),
           ...(replace ? { previous_version: replace.currentVersion } : {}),
           zip_sha256: crypto.createHash('sha256').update(zip).digest('hex'),
           zip_bytes: zip.length,

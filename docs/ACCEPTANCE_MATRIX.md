@@ -87,7 +87,7 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 | Discord 服务器清单/规划 | `GET /api/guild/inventory`、`POST /api/guild/plan` | real (legacy) | 清单/规划为真实数据；apply 不在此页暴露 |
 | AstrBot 形状 bot 列表/详情/统计/类型/测试/重启 | `GET /api/v1/bots`、`/bots/by-id`、`/bots/{bot_id}`、`/bots/stats`、`GET /api/v1/bot-types`、`POST /api/v1/bots/test`、`/bots/{bot_id}/test`、`/bots/{bot_id}/restart` | real | 仅 discord 一种类型；test 报真实网关状态；restart 经 bot-control facade 真重启 |
 | AstrBot 平台启停 | `PATCH /api/v1/bots/enabled`、`/bots/{bot_id}/enabled` | degraded（半真实） | 启用（运行中 no-op / 已停止经 restart 拉起）真成功，脚本 fixture 断言；停用无 stop 能力明确 409。路由 status 仍标 degraded，待停用能力补齐后翻 real |
-| AstrBot 平台新建/编辑/删除/注册 | `POST/PUT/DELETE /api/v1/bots*`、`POST /api/v1/bot-types/{bot_type}/registration` | degraded（UI 隐藏） | `components/platform/*` 为孤儿组件、无入口；直调 API 写 409，不假成功。bot 配置仍走文件 |
+| AstrBot 平台新建/编辑/删除/注册 | `POST/PUT/DELETE /api/v1/bots*`、`POST /api/v1/bot-types/{bot_type}/registration` | degraded（UI 隐藏） | `components/platform/*` 为孤儿组件、无入口；直调 registration：start/poll 409 带 Discord 手动创建指引（Developer Portal + DISCORD_TOKEN env + POST /api/v1/bots），明文 token 400 拒绝；不假成功 |
 | 旧 `/bots`、`/models` 路由 | moho BotsPage / ModelsPage | 隐藏 | 无侧边栏入口；直达可用 legacy 面，不应新增导航 |
 
 ## 3. 模型提供商 `/providers`（moho ProviderPage）
@@ -101,7 +101,7 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 | provider schema/来源列表/来源模型 | `GET /api/v1/providers/schema`、`GET /api/v1/provider-sources*`、`GET /api/v1/provider-sources/models`、`/{source_id}/models` | real | schema 为真实模板；models 真调来源 `api_base`，上游失败 502 显式错误（验收脚本以合成 source 走实体 404，避免依赖网络） |
 | embedding 维度 | `POST /api/v1/providers/embedding-dimension`、`/{provider_id}/embedding-dimension`；`GET` 同路径 | real / degraded | POST 真测向量维度；bot 投影 provider 无 endpoint/key 明确 422；GET 为 legacy degraded 别名空态 |
 | 新建/编辑/删除/启停 provider 与来源（chat/config 弹窗可达） | `POST/PUT/DELETE /api/v1/providers*`、`PATCH /api/v1/providers/enabled`、`POST/PUT/DELETE /api/v1/provider-sources*` | real | 落盘 `data/config.json` 并发布；密钥只收 env 占位（`env:VAR`/`${VAR}`），明文 key 400 拒绝、读回脱敏；删来源级联删其 provider；bot 投影 provider 删除明确 422 说明归属 |
-| provider 启停旧别名 | `POST /api/v1/providers/enabled` | unsupported | legacy 别名 409 显式失败；前端应走 `PATCH` 真实现 |
+| provider 启停旧别名 | `POST /api/v1/providers/enabled` | real | 旧别名映射 PATCH 同一真启停 handler，saved/applied 明示；前端生成 client 仍走 PATCH |
 | 模型健康/用量页 | 路由 `/models`（moho ModelsPage） | 隐藏 | 无侧边栏入口；直达可用 legacy `/api/models*`，不应新增导航 |
 
 ## 4. 扩展 `/extension`（plugins / mcp 两 tab）
@@ -113,7 +113,7 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 | 插件配置查看/保存、配置文件 | `GET/PUT /api/v1/plugins/config`、`GET/POST/DELETE /api/v1/plugins/config-files` 等 | degraded | 读空态、写 409 |
 | README/更新日志 | `GET /api/v1/plugins/readme`、`GET /api/v1/plugins/changelog`（binary） | degraded | 200 空流，弹窗为空不报错 |
 | 插件市场/远程安装（github/git/url/上传）/校验仓库 | `GET /api/v1/plugins/market`、`POST /api/v1/plugins/install/*`、`POST /api/v1/plugins/validate/repo` | degraded | 市场空列表；安装写 409（远程安装不在范围） |
-| 插件来源管理 | `GET/POST/PUT/DELETE /api/v1/plugin-sources*` | degraded | 读空态、写 409 |
+| 插件来源管理 | `GET/POST/PUT/DELETE /api/v1/plugin-sources*`、`POST /api/v1/plugins/{id}/source` | degraded/real | 注册表源读空态、create/replace 409（无市场消费者）、delete 404；单插件 source 绑定落回执 `update_source`，无显式 URL 的 update 按绑定源拉取比版本真消费，`registry_url:null` 解绑 |
 | 失败插件列表/重载/卸载 | `GET /api/v1/plugins/failed`、`POST /api/v1/plugins/failed/{plugin_id}/reload` 等 | degraded | 空列表；写 409 |
 | 插件页面/视图（侧边栏动态项、PluginViewFrame） | `GET /api/v1/plugins/views`、`/plugins/pages`、`/plugins/{plugin_id}/views/{view_name}` 等 | degraded | 空列表，侧边栏不出现插件页；直调读为空态 |
 | 插件控制台日志 | `GET /api/v1/logs/history`、`GET /api/v1/logs/live`（sse） | real / degraded | 历史为真实 LogBuffer（已脱敏）；live 流 501 显式失败（ConsoleDisplayer 应显示断开而非假装连接） |

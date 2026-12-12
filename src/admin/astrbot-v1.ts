@@ -332,9 +332,6 @@ export async function handleV1Provider(req: Req, ctx: Ctx): Promise<V1Result | u
   if (method === 'DELETE' && pathname === '/api/v1/providers/by-id') {
     throw new HttpError(409, 'provider deletion is managed via config files');
   }
-  if (method === 'POST' && pathname === '/api/v1/providers/enabled') {
-    throw new HttpError(409, 'provider enable/disable is managed via config files');
-  }
   if (method === 'POST' && pathname === '/api/v1/provider-sources') {
     throw new HttpError(409, 'provider source management is not supported');
   }

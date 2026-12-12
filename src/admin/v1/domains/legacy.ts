@@ -2,46 +2,13 @@
  * Legacy /api/v1 aliases no domain package has taken over.
  *
  * The original 46 pre-framework routes were replaced one-for-one by the
- * auth/bots/stats/logs/personas/providers domains during integration;
- * only this one non-SDK alias remains, delegating to astrbot-v1.ts
- * with its unsupported status (and ratchet entry) intact.
- * (GET /api/v1/providers/embedding-dimension moved to the providers
- * domain as a real probe when embedding gained a runtime consumer.)
- * The action carries a method suffix because the providers domain owns
- * the unsuffixed action for its PATCH variant.
+ * auth/bots/stats/logs/personas/providers domains during integration.
+ * The last holdout, the non-SDK `POST /api/v1/providers/enabled` alias,
+ * moved into the providers domain as a real route sharing the PATCH
+ * enable/disable handler (misc-degraded package), so this domain now
+ * registers nothing. The empty export stays until the coordinator
+ * regenerates the barrel without it.
  */
-import { HttpError } from '../../api-errors.js';
-import { handleV1 } from '../../astrbot-v1.js';
-import { defineRoute, type V1Context, type V1Route } from '../registry.js';
+import type { V1Route } from '../registry.js';
 
-async function legacy(ctx: V1Context): Promise<unknown> {
-  const input = ctx.body && typeof ctx.body === 'object' && !Array.isArray(ctx.body) && !Buffer.isBuffer(ctx.body)
-    ? (ctx.body as Record<string, unknown>)
-    : {};
-  const req = {
-    method: ctx.method,
-    pathname: ctx.pathname,
-    url: ctx.url,
-    input,
-    auth: ctx.auth,
-    token: ctx.token ?? '',
-    stateBotId: () => undefined,
-  };
-  const routeCtx = {
-    deps: {
-      opts: ctx.deps.opts,
-      characters: ctx.deps.characters,
-    },
-    providers: () => {
-      if (!ctx.deps.providers) throw new HttpError(409, 'provider control unavailable');
-      return ctx.deps.providers;
-    },
-  };
-  const result = await handleV1(req as never, routeCtx as never);
-  if (!result) throw new HttpError(404, 'legacy v1 handler missing');
-  return result;
-}
-
-export const routes: V1Route[] = [
-  defineRoute({ method: 'POST', path: '/api/v1/providers/enabled', action: 'v1.providers.set-enabled.post', permission: 'providers.write', risk: 'impact', confirmation: true, auth: 'session', status: 'unsupported', transport: 'json', handler: legacy }),
-];
+export const routes: V1Route[] = [];

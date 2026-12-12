@@ -1703,6 +1703,15 @@ export const routes: V1Route[] = [
     ...base, ...write, method: 'PATCH', path: '/api/v1/providers/enabled', action: 'v1.providers.set-enabled',
     handler: (ctx) => setProviderEnabled(ctx, undefined),
   }),
+  // Legacy POST alias (pre-framework shape; the generated client uses
+  // PATCH). Same real enable/disable handler and saved/applied
+  // reporting, so old callers get the true toggle instead of the
+  // former unsupported 409. Action keeps the .post suffix the legacy
+  // domain registered it under.
+  defineRoute({
+    ...base, ...write, method: 'POST', path: '/api/v1/providers/enabled', action: 'v1.providers.set-enabled.post',
+    handler: (ctx) => setProviderEnabled(ctx, undefined),
+  }),
   defineRoute({
     ...base, ...write, method: 'PUT', path: '/api/v1/providers/default', action: 'v1.providers.set-default',
     handler: (ctx) => setDefaultProvider(ctx),
