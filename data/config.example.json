@@ -41,7 +41,7 @@
       "key": [
         "<set KILO_API_KEY in the environment>"
       ],
-      "api_base": "https://apx.ntbsd.eu.org/v1",
+      "api_base": "https://api.kilo.ai/api/gateway/v1",
       "timeout": 120,
       "proxy": "",
       "custom_headers": {},

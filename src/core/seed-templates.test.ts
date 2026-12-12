@@ -292,13 +292,15 @@ describe('empty-volume cold-start smoke (single seed copy)', () => {
       const legacyBody = await legacy.json() as { ok: boolean; initialized: boolean };
       expect(legacyBody.ok).toBe(true);
       expect(legacyBody.initialized).toBe(false);
-      // v1 setup-status is reachable too; its initialized/setup_required
-      // payload depends on host wiring (domains/auth handler vs the
-      // astrbot-v1 shape fallback), so the legacy route above is the
-      // authoritative assertion here.
+      // v1 setup-status on a bare AdminServer (no host-injected v1Auth
+      // hooks) is the auth domain's real handler via the registry, and
+      // agrees with the legacy route: fresh volume, setup required.
       const v1 = await fetch(`http://127.0.0.1:${server.port}/api/v1/auth/setup-status`);
       expect(v1.status).toBe(200);
-      await v1.json();
+      expect(await v1.json()).toMatchObject({
+        status: 'ok',
+        data: { initialized: false, setup_required: true, users: 0 },
+      });
     } finally {
       await server.stop();
       await storage.close();

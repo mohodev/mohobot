@@ -45,6 +45,8 @@ function toolGate(name: string): { disabled: boolean; permission: 'admin' | 'mem
 
 interface OperatorSettings {
   rootDir: string;
+  /** Explicit DATA_DIR for the config tool; absent = MOHO_DATA_DIR / <rootDir>/data. */
+  dataDir?: string;
   pendingTtlSeconds: number;
   auditCap: number;
 }
@@ -55,18 +57,20 @@ function settings(config: Record<string, unknown>): OperatorSettings {
   const cap = Number(config['auditCap']);
   return {
     rootDir,
+    dataDir: typeof config['dataDir'] === 'string' && config['dataDir'].trim() ? config['dataDir'].trim() : undefined,
     pendingTtlSeconds: Number.isFinite(ttl) && ttl > 0 ? ttl * 1000 : 300_000,
     auditCap: Number.isFinite(cap) && cap > 0 ? cap : 200,
   };
 }
 
-function envFor(command: CommandContext, storage: ScopedStorage, logger: OperatorEnv['logger'], rootDir: string, traces?: OperatorEnv['traces'], sessions?: OperatorEnv['sessions']): OperatorEnv {
+function envFor(command: CommandContext, storage: ScopedStorage, logger: OperatorEnv['logger'], rootDir: string, traces?: OperatorEnv['traces'], sessions?: OperatorEnv['sessions'], dataDir?: string): OperatorEnv {
   return {
     callerId: command.message.author.id,
     isAdmin: command.message.author.isBotManager === true,
     storage,
     logger,
     rootDir,
+    dataDir,
     traces,
     sessions,
     exec: createSpawnExec(),
@@ -100,7 +104,7 @@ const operator: Plugin = {
           const args = command.args;
           if (args.length === 0) return toolHelp();
 
-          const env = envFor(command, storage, logger, config.rootDir, traces, sessions);
+          const env = envFor(command, storage, logger, config.rootDir, traces, sessions, config.dataDir);
 
           if (args[0] === 'audit') {
             const entries = await readAudit(storage);

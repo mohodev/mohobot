@@ -4,13 +4,18 @@
 # Priority: defaults < this file < data/config/global.yaml ai < per-bot ai < env vars.
 
 provider: kilo
-# Keep the tracked default aligned with the deployed Kilo model. Do not silently select another gateway model.
+# Keep the tracked default aligned with the Kilo model. Do not silently select another gateway model.
 model: tencent/hy3:free
 # tencent/hy3:free spends completion tokens on reasoning; fixed ceilings (1024,
 # 2048, even 4096) kept starving the reply ("reasoning chain consumed the token
 # budget"). 0 omits max_tokens entirely - no local output cap, the gateway/model
 # limit is whatever Kilo enforces.
-baseUrl: https://apx.ntbsd.eu.org/v1
+# baseUrl is intentionally omitted in the tracked template: the kilo
+# plugin then uses its official default endpoint. A deployment-specific
+# gateway belongs in provider.local.yaml on the DATA_DIR volume
+# (gitignored, never seeded over) or the AI_BASE_URL env var, e.g.
+#   baseUrl: https://your-gateway.example/v1
+# Do not commit a real deployment gateway here.
 apiKey: ${KILO_API_KEY}
 temperature: 0.8
 options:
