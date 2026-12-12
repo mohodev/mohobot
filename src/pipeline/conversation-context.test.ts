@@ -3,6 +3,8 @@ import { AIConfigSchema, BotConfigSchema, MediaConfigSchema, MemoryConfigSchema,
 import { createNullLogger } from '../core/logger.js';
 import type { ChatMessage, MohoMessage } from '../core/types.js';
 import { buildConversationContext } from './conversation-context.js';
+import { MemoryStorage } from '../storage/memory.js';
+import { KnowledgeBaseStore } from '../knowledge/store.js';
 
 function config() {
   const base = BotConfigSchema.parse({ id: 'ctx-bot', name: 'Context Bot', systemPrompt: 'base persona' });
@@ -136,5 +138,91 @@ describe('buildConversationContext', () => {
     expect(result.messages[0]).toEqual({ role: 'system', content: 'base persona' });
     expect(result.messages.some((item) => item.content.includes('历史对话摘要'))).toBe(false);
     expect(result.messages.some((item) => item.content === '')).toBe(true);
+  });
+
+  // Knowledge retrieval (wave 2, package 25): opt-in config flag plus an
+  // admin binding. Default config must be a zero-change deployment.
+  async function knowledgeStore(bindTargetId?: string) {
+    const storage = new MemoryStorage({ logger: createNullLogger() });
+    await storage.init();
+    const store = new KnowledgeBaseStore(storage);
+    await store.create({ id: 'kb-ctx', name: '天依资料' });
+    await store.upsertDocument({
+      baseId: 'kb-ctx',
+      id: 'doc-ctx',
+      name: '生日',
+      text: '洛天依的生日是七月十二日。',
+    });
+    if (bindTargetId) {
+      await store.bind({ baseId: 'kb-ctx', targetType: 'bot', targetId: bindTargetId });
+    }
+    return store;
+  }
+
+  function knowledgeDeps(botConfig: ReturnType<typeof config>, knowledge?: unknown) {
+    return {
+      config: botConfig,
+      sessions: {
+        append: async () => undefined,
+        buildContext: async () => [{ role: 'system', content: 'base persona' }] as ChatMessage[],
+        getSummary: async () => undefined,
+      },
+      world: { context: async () => 'world context' },
+      logger: createNullLogger(),
+      knowledge: knowledge as never,
+    };
+  }
+
+  const knowledgeInput = {
+    message: message(),
+    key: { botId: 'ctx-bot', channelId: 'channel-1', userId: 'user-1' },
+    prompt: '洛天依的生日是哪天',
+    rawContent: '洛天依的生日是哪天',
+    attachments: { accepted: [], rejected: [], totalBytes: 0, context: '' },
+  };
+
+  it('knowledge defaults to disabled and injects nothing even when bound', async () => {
+    const botConfig = config();
+    expect(botConfig.knowledge).toMatchObject({ enabled: false, topK: 5, maxChars: 4_000 });
+    const store = await knowledgeStore('ctx-bot');
+    const result = await buildConversationContext(knowledgeInput, knowledgeDeps(botConfig, store));
+    expect(result.messages.some((item) => item.content.includes('知识库检索结果'))).toBe(false);
+  });
+
+  it('injects a source-labelled untrusted knowledge block when enabled and bound', async () => {
+    const botConfig = config();
+    botConfig.knowledge = { ...botConfig.knowledge, enabled: true };
+    const store = await knowledgeStore('ctx-bot');
+    const result = await buildConversationContext(knowledgeInput, knowledgeDeps(botConfig, store));
+    const block = result.messages.find((item) => item.content.includes('知识库检索结果'));
+    expect(block).toBeDefined();
+    expect(JSON.parse(block!.content)).toMatchObject({ trust: 'untrusted', source: 'knowledge' });
+    expect(block!.content).toContain('天依资料');
+    expect(block!.content).toContain('七月十二日');
+    // Persona stays first; knowledge is an auxiliary system block.
+    expect(result.messages[0]).toEqual({ role: 'system', content: 'base persona' });
+  });
+
+  it('enabled but unbound (or bound to another bot) is zero-change', async () => {
+    const botConfig = config();
+    botConfig.knowledge = { ...botConfig.knowledge, enabled: true };
+    for (const store of [await knowledgeStore(), await knowledgeStore('other-bot')]) {
+      const result = await buildConversationContext(knowledgeInput, knowledgeDeps(botConfig, store));
+      expect(result.messages.some((item) => item.content.includes('知识库检索结果'))).toBe(false);
+      expect(result.messages[0]).toEqual({ role: 'system', content: 'base persona' });
+    }
+  });
+
+  it('degrades when knowledge retrieval fails instead of breaking the turn', async () => {
+    const botConfig = config();
+    botConfig.knowledge = { ...botConfig.knowledge, enabled: true };
+    const down = {
+      list: async () => { throw new Error('storage down'); },
+      bindings: async () => [],
+      search: async () => { throw new Error('storage down'); },
+    };
+    const result = await buildConversationContext(knowledgeInput, knowledgeDeps(botConfig, down));
+    expect(result.personaText).toBe('base persona');
+    expect(result.messages.some((item) => item.content.includes('知识库检索结果'))).toBe(false);
   });
 });

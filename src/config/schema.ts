@@ -327,6 +327,25 @@ export const BotConfigSchema = z.object({
     .default({}),
   jargonMemory: z.object({ enabled: z.boolean().default(false), recallLimit: z.number().int().min(1).max(50).default(10) }).default({}),
   /**
+   * Knowledge-base retrieval into chat context. Disabled by default, and
+   * enabling alone injects nothing: a base is searched only when an admin
+   * bound it to this bot id, or to `characterId` below (character bindings
+   * never match implicitly). See src/knowledge/retrieve.ts.
+   */
+  knowledge: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Character/persona id whose `character` bindings apply to this bot. */
+      characterId: z.string().min(1).optional(),
+      /** Maximum chunks injected per turn, across all bound bases. */
+      topK: z.number().int().min(1).max(20).default(5),
+      /** Hard character budget for the injected block, labels included. */
+      maxChars: z.number().int().min(200).max(20_000).default(4_000),
+      /** Retrieval deadline; on expiry the turn continues without it. */
+      timeoutMs: z.number().int().min(100).max(30_000).default(2_000),
+    })
+    .default({}),
+  /**
    * Silently ignore auto-replies and a sender repeating the same text
    * `maxRepeats` times within `windowMs` (spam, stuck clients, bot echo loops).
    */
