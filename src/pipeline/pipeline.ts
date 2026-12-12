@@ -50,7 +50,7 @@ import { effectiveSessionChannelId } from '../session/context-policy.js';
 import { ContextArchiver, type ContextEntry } from '../context-archiver/index.js';
 import { BanError, BanStore, formatDuration, looksLikeDuration, parseDuration } from './ban-store.js';
 import { RepeatGuard } from './repeat-guard.js';
-import { MessagePlanner } from './message-planner.js';
+import { MessagePlanner, type PlannerDecisionBridge } from './message-planner.js';
 import { RateLimiter } from './rate-limiter.js';
 import { StreamingDelivery } from './streaming-delivery.js';
 import { ADMIN_COMMAND_ALIASES, normalizeAbVote } from './command-tokens.js';
@@ -107,6 +107,13 @@ export interface PipelineDeps {
   knowledge?: KnowledgeSearchStore;
   /** Optional configured rerank provider for knowledge retrieval. */
   knowledgeReranker?: KnowledgeReranker;
+  /**
+   * Optional configured decision provider for the message planner.
+   * Only consulted when `config.messagePlanner.enabled` and
+   * `config.messagePlanner.useDecisionProvider` are both on; omitted
+   * then = planner logs and falls back to the chat provider.
+   */
+  plannerDecision?: PlannerDecisionBridge;
   /**
    * Installed skill packs for opt-in context injection. Only consulted
    * when `config.skills.enabled`; omitted = feature off.
@@ -231,7 +238,7 @@ export class MessagePipeline {
     this.#limiter = new RateLimiter(deps.config.rateLimit.windowMs, deps.config.rateLimit.max);
     this.#talkGovernor = new TalkGovernor(deps.config.social.talkGovernor, deps.talkGovernorStore ? { store: deps.talkGovernorStore } : undefined);
     if (deps.config.messagePlanner.enabled) {
-      this.#planner = new MessagePlanner(deps.provider, deps.config.messagePlanner, this.#logger);
+      this.#planner = new MessagePlanner(deps.provider, deps.config.messagePlanner, this.#logger, deps.plannerDecision);
     }
   }
 

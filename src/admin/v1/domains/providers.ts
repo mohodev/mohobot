@@ -31,7 +31,9 @@
  * 非 chat 类型处置（runtime_support / runtime_support_detail 明示）：
  * stt 真接 POST /api/v1/chat/transcriptions，tts 真接
  * POST /api/v1/chat/tts（合成音频经 files 域交付），rerank 真接
- * knowledge retrieve 可选重排；decision（无调用点与协议）/
+ * knowledge retrieve 可选重排，decision 真接 opt-in 的 message
+ * planner（messagePlanner.useDecisionProvider，默认关，失败降级回
+ * chat planner；probe 发一条最小 decision 请求真探活）；
  * embedding（只有 dimension probe）为 stored-only 并写明卡点。
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -48,10 +50,12 @@ import {
   PROVIDER_RUNTIME_SUPPORT,
   ProviderSelectionError,
   loadProviderEnv,
+  parseCustomHeaders,
   storeFromRoot,
   validateDefaultProjection,
   type ConfiguredProvidersStore,
 } from '../../../ai/configured-providers.js';
+import { DecisionProvider, decisionFlavorFor } from '../../../ai/decision.js';
 
 /** 响应中代替历史明文密钥的哨兵；回写时表示「保留原值」。 */
 export const REDACTED_KEY = '__MOHO_KEY_REDACTED__';
@@ -95,8 +99,8 @@ const RUNTIME_PROVIDER_TYPES = new Set(
     .filter(([, info]) => info.support === 'runtime')
     .map(([type]) => type),
 );
-/** probe 能真调用 /models 的类型；decision 走 stored-only 处置。 */
-const PROBEABLE_PROVIDER_TYPES = new Set(['chat_completion', 'speech_to_text', 'text_to_speech', 'rerank', 'embedding']);
+/** probe 能真调用的类型；decision 发最小 decision 请求，其余 GET /models。 */
+const PROBEABLE_PROVIDER_TYPES = new Set(['chat_completion', 'speech_to_text', 'text_to_speech', 'rerank', 'embedding', 'decision']);
 
 type JsonRecord = Record<string, unknown>;
 
@@ -432,7 +436,7 @@ function assertSupportedSourceType(config: JsonRecord): void {
   if (type && !LEGACY_TYPE_TO_PROVIDER_TYPE[type] && !PROVIDER_TYPE_TO_CAPABILITY[type]) {
     throw new HttpError(
       422,
-      `unsupported provider type "${type}": only OpenAI-compatible types are supported (openai_chat_completion, openai_embedding, openai_whisper_api, openai_tts_api, openai_rerank, openai_decision)`,
+      `unsupported provider type "${type}": only OpenAI-compatible types are supported (openai_chat_completion, openai_embedding, openai_whisper_api, openai_tts_api, openai_rerank, openai_decision, system_one_decision)`,
     );
   }
   if (providerType && !PROVIDER_TYPE_TO_CAPABILITY[providerType]) {
@@ -637,6 +641,32 @@ function buildConfigSchema(): JsonRecord {
     timeout: 60,
     proxy: '',
   };
+  templates['System One Decision'] = {
+    id: 'system-one-decision',
+    type: 'system_one_decision',
+    provider_type: 'decision',
+    provider: 'openai-compatible',
+    api_base: 'https://api.typesafe.ai/v1',
+    key: ['${DECISION_API_KEY}'],
+    enable: true,
+    model: 'jev-latest',
+    total_timeout: 5,
+    max_concurrency: 4,
+    proxy: '',
+  };
+  templates['OpenAI Decision'] = {
+    id: 'openai-decision',
+    type: 'openai_decision',
+    provider_type: 'decision',
+    provider: 'openai-compatible',
+    api_base: aiDefaults.baseUrl,
+    key: ['${AI_API_KEY}'],
+    enable: true,
+    model: 'gpt-6-luna',
+    total_timeout: 5,
+    max_concurrency: 4,
+    proxy: '',
+  };
   const items: JsonRecord = {
     id: { type: 'string', description: 'Provider source ID', hint: 'Unique id; providers reference it via provider_source_id' },
     type: { type: 'string', description: 'Provider type', default: 'openai_chat_completion' },
@@ -660,6 +690,9 @@ function buildConfigSchema(): JsonRecord {
     model: { type: 'string', description: 'Model', default: aiDefaults.model },
     embedding_model: { type: 'string', description: 'Embedding model' },
     voice: { type: 'string', description: 'TTS voice', hint: 'Default voice for text_to_speech providers, e.g. alloy', default: 'alloy' },
+    total_timeout: { type: 'int', description: 'Decision total timeout (seconds)', hint: 'Whole-request budget for one decision call; default 5', default: 5 },
+    max_concurrency: { type: 'int', description: 'Decision max concurrency', hint: 'Maximum simultaneous decision requests; default 4', default: 4 },
+    custom_headers: { type: 'object', description: 'Custom headers', hint: 'Extra HTTP headers for decision requests (authorization/content-type cannot be overridden)', default: {} },
     modalities: { type: 'list', description: 'Modalities', default: ['text'] },
     max_context_tokens: { type: 'int', description: 'Max context tokens (0 = unknown)', default: 0 },
     custom_extra_body: { type: 'object', description: 'Custom extra body', default: {} },
@@ -730,7 +763,7 @@ async function effectiveInfo(
       restart_required: false,
       applies: 'on-selection',
       detail:
-        'Stored in <DATA_DIR>/config.json. Chat entries take effect when selected as default (PUT /api/v1/providers/default or is_default on create/update) via publication activation / hot-reload projection, or per webchat run via selected_provider; speech_to_text entries are used by POST /api/v1/chat/transcriptions, text_to_speech entries by POST /api/v1/chat/tts and rerank entries by knowledge retrieval (resolved fresh, no restart); stored-only types are never called (see runtime_support_detail).',
+        'Stored in <DATA_DIR>/config.json. Chat entries take effect when selected as default (PUT /api/v1/providers/default or is_default on create/update) via publication activation / hot-reload projection, or per webchat run via selected_provider; speech_to_text entries are used by POST /api/v1/chat/transcriptions, text_to_speech entries by POST /api/v1/chat/tts and rerank entries by knowledge retrieval and decision entries by the opt-in message planner (messagePlanner.useDecisionProvider; resolved fresh, no restart); stored-only types are never called (see runtime_support_detail).',
       default_provider_id: defaultId ?? null,
     };
   }
@@ -1006,6 +1039,10 @@ function normalizeSourceEntry(config: JsonRecord, idOverride?: string): JsonReco
 
 interface ResolvedEndpoint {
   apiBase: string;
+  legacyType?: string;
+  timeoutMs?: number;
+  maxConcurrency?: number;
+  customHeaders?: Record<string, string>;
   apiKey: string;
   keyEnv?: string;
   model: string;
@@ -1030,8 +1067,22 @@ function endpointForProvider(
   }
   const apiBase = validateApiBase(apiBaseRaw);
   const keyValue = merged['key'] ?? merged['api_key'] ?? merged['apiKey'] ?? source?.['key'];
+  const timeoutSeconds =
+    typeof merged['total_timeout'] === 'number' ? merged['total_timeout']
+    : typeof source?.['total_timeout'] === 'number' ? source['total_timeout']
+    : typeof source?.['timeout'] === 'number' ? source['timeout']
+    : typeof merged['timeout'] === 'number' ? merged['timeout']
+    : undefined;
+  const maxConcurrencyRaw =
+    typeof merged['max_concurrency'] === 'number' ? merged['max_concurrency']
+    : typeof source?.['max_concurrency'] === 'number' ? source['max_concurrency']
+    : undefined;
   return {
     apiBase,
+    legacyType: asString(merged['type']) ?? asString(source?.['type']),
+    ...(timeoutSeconds && timeoutSeconds > 0 ? { timeoutMs: Math.round(timeoutSeconds * 1000) } : {}),
+    ...(maxConcurrencyRaw && maxConcurrencyRaw > 0 ? { maxConcurrency: Math.floor(maxConcurrencyRaw) } : {}),
+    customHeaders: parseCustomHeaders(merged['custom_headers'] ?? source?.['custom_headers']),
     apiKey: resolveSecret(keyValue, deps, env),
     keyEnv: keyEnvName(keyValue),
     model: asString(merged['model']) ?? asString(merged['embedding_model']) ?? '',
@@ -1255,6 +1306,38 @@ async function handleTestProvider(ctx: V1Context, providerId: string | undefined
   }
   const missing = missingKeyDetail(endpoint);
   if (missing && endpoint.keyEnv) return result('error', missing, model, type);
+  if (providerType === 'decision') {
+    // 真探活：发一条最小 noul decision 请求（/systemone 或 /decisions
+    // 按 legacy type），校验回包；不拿 /models 猜 decision 端点死活。
+    if (!endpoint.model) return result('error', `provider ${providerId} has no model configured; cannot probe decision endpoint`, model, type);
+    try {
+      const client = new DecisionProvider(
+        {
+          baseUrl: endpoint.apiBase,
+          apiKey: endpoint.apiKey || undefined,
+          model: endpoint.model,
+          flavor: decisionFlavorFor(endpoint.legacyType, endpoint.apiBase),
+          timeoutMs: Math.min(endpoint.timeoutMs ?? 5_000, deps.probeTimeoutMs ?? 5_000),
+          maxConcurrency: endpoint.maxConcurrency,
+          customHeaders: endpoint.customHeaders,
+          fetchImpl: deps.fetchImpl,
+        },
+      );
+      await client.decide({
+        state: 'probe',
+        questions: {
+          probe: {
+            type: 'noul',
+            instructions: 'Is this a connectivity probe?',
+            criteria: { true: 'It is a probe', false: 'It is not a probe' },
+          },
+        },
+      });
+      return result('ok', null, model, type);
+    } catch (error) {
+      return result('error', `${error instanceof Error ? error.message : 'decision probe failed'}${missing ? ` (${missing})` : ''}`, model, type);
+    }
+  }
   try {
     const { status } = await fetchWithTimeout(
       deps,

@@ -323,6 +323,21 @@ export const BotConfigSchema = z.object({
       enabled: z.boolean().default(false),
       /** Model override; unset = use the bot's main ai.model. */
       model: z.string().min(1).optional(),
+      /**
+       * Opt-in: ask a configured `decision` provider (providers domain)
+       * the should-reply question instead of the chat provider. Requires
+       * `enabled` too. Any decision failure (none configured, HTTP error,
+       * invalid answer) falls back to the chat-provider planner above and
+       * is logged; it never silently changes the outcome. The recent
+       * context + current message are sent to that decision endpoint
+       * (same text the chat planner would see). Default off:
+       * decision entries are then never called.
+       */
+      useDecisionProvider: z.boolean().default(false),
+      /** Decision provider entry id; unset = default_decision_provider_id, else first enabled decision entry. */
+      decisionProviderId: z.string().min(1).optional(),
+      /** Reply when P(should reply) >= threshold; below it the planner ignores. */
+      decisionThreshold: z.number().min(0).max(1).default(0.5),
     })
     .default({}),
   jargonMemory: z.object({ enabled: z.boolean().default(false), recallLimit: z.number().int().min(1).max(50).default(10) }).default({}),

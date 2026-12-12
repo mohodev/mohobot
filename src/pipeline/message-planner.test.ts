@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MessagePlanner } from './message-planner.js';
+import { MessagePlanner, type PlannerDecisionBridge } from './message-planner.js';
 import type { MohoMessage } from '../core/types.js';
 import type { AIProvider } from '../ai/types.js';
 import type { Logger } from '../core/logger.js';
@@ -125,5 +125,99 @@ describe('MessagePlanner', () => {
     const result = await planner.plan(msg('😂'), ctx, 5000);
     expect(result.action).toBe('ignore');
     expect(result.reason).toBe('emoji flood');
+  });
+});
+
+describe('MessagePlanner decision provider opt-in', () => {
+  const bridge = (probability: number): PlannerDecisionBridge & { shouldReply: ReturnType<typeof vi.fn> } => ({
+    shouldReply: vi.fn(async () => ({ probability, providerId: 'decide/one', model: 'jev-latest' })),
+  });
+
+  it('never calls the decision bridge when useDecisionProvider is off', async () => {
+    const provider = fakeProvider('{"action":"ignore","reason":"chat planner"}');
+    const decision = bridge(0.99);
+    const planner = new MessagePlanner(provider, { enabled: true }, noopLogger, decision);
+    const result = await planner.plan(msg('hi'), ctx, 5000);
+    expect(result).toEqual({ action: 'ignore', reason: 'chat planner' });
+    expect(decision.shouldReply).not.toHaveBeenCalled();
+    expect(provider.chat).toHaveBeenCalledTimes(1);
+  });
+
+  it('replies at/above threshold and ignores below, without the chat call', async () => {
+    const provider = fakeProvider('{"action":"ignore","reason":"chat planner"}');
+    const planner = new MessagePlanner(
+      provider,
+      { enabled: true, useDecisionProvider: true, decisionThreshold: 0.5 },
+      noopLogger,
+      bridge(0.5),
+    );
+    const reply = await planner.plan(msg('这个功能怎么用？'), ctx, 5000);
+    expect(reply.action).toBe('reply');
+    expect(reply.reason).toContain('decision provider decide/one (jev-latest) P(reply)=0.50');
+    expect(provider.chat).not.toHaveBeenCalled();
+
+    const planner2 = new MessagePlanner(
+      provider,
+      { enabled: true, useDecisionProvider: true, decisionThreshold: 0.5 },
+      noopLogger,
+      bridge(0.49),
+    );
+    const ignore = await planner2.plan(msg('😂😂😂'), ctx, 5000);
+    expect(ignore.action).toBe('ignore');
+    expect(provider.chat).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the chat planner when the decision bridge fails', async () => {
+    const provider = fakeProvider('{"action":"ignore","reason":"chat planner fallback"}');
+    const failing: PlannerDecisionBridge = {
+      shouldReply: vi.fn(async () => { throw new Error('no enabled decision provider is configured'); }),
+    };
+    const planner = new MessagePlanner(
+      provider,
+      { enabled: true, useDecisionProvider: true },
+      noopLogger,
+      failing,
+    );
+    const result = await planner.plan(msg('hi'), ctx, 5000);
+    expect(result).toEqual({ action: 'ignore', reason: 'chat planner fallback' });
+    expect(provider.chat).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the chat planner on an invalid probability', async () => {
+    const provider = fakeProvider('{"action":"reply","reason":"chat planner fallback"}');
+    const planner = new MessagePlanner(
+      provider,
+      { enabled: true, useDecisionProvider: true },
+      noopLogger,
+      bridge(1.7),
+    );
+    const result = await planner.plan(msg('hi'), ctx, 5000);
+    expect(result).toEqual({ action: 'reply', reason: 'chat planner fallback' });
+  });
+
+  it('falls back to the chat planner when opted in but no bridge is wired', async () => {
+    const provider = fakeProvider('{"action":"reply","reason":"chat planner fallback"}');
+    const planner = new MessagePlanner(
+      provider,
+      { enabled: true, useDecisionProvider: true },
+      noopLogger,
+    );
+    const result = await planner.plan(msg('hi'), ctx, 5000);
+    expect(result).toEqual({ action: 'reply', reason: 'chat planner fallback' });
+  });
+
+  it('direct summons bypass the decision bridge too', async () => {
+    const provider = fakeProvider('{"action":"ignore","reason":"chat planner"}');
+    const decision = bridge(0.01);
+    const planner = new MessagePlanner(
+      provider,
+      { enabled: true, useDecisionProvider: true },
+      noopLogger,
+      decision,
+    );
+    const result = await planner.plan(msg('hi', { mentionsBot: true }), ctx, 5000);
+    expect(result.action).toBe('reply');
+    expect(decision.shouldReply).not.toHaveBeenCalled();
+    expect(provider.chat).not.toHaveBeenCalled();
   });
 });
