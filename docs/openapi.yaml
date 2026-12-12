@@ -22572,7 +22572,7 @@ paths:
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -22616,7 +22616,7 @@ paths:
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -22660,7 +22660,7 @@ paths:
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -22704,7 +22704,7 @@ paths:
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -22748,7 +22748,7 @@ paths:
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -22792,7 +22792,7 @@ paths:
       x-moho-risk: read
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -22836,7 +22836,7 @@ paths:
       x-moho-risk: dangerous
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -22880,7 +22880,7 @@ paths:
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
@@ -22924,7 +22924,7 @@ paths:
       x-moho-risk: impact
       x-moho-confirmation: true
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
