@@ -3448,6 +3448,55 @@ paths:
               type: object
               additionalProperties: true
               description: JSON object body. Fields are handler-specific; see docs/OPENAPI.md section 5.
+  /api/memory/semantic/index:
+    post:
+      tags:
+      - Memory
+      summary: semantic-memory.index
+      operationId: semantic-memory.index
+      x-moho-action: semantic-memory.index
+      x-moho-permission: memory.write
+      x-moho-risk: reversible
+      x-moho-confirmation: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Confirmation required or conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: JSON object body. Fields are handler-specific; see docs/OPENAPI.md section 5.
   /api/memory/semantic/bulk-delete:
     post:
       tags:

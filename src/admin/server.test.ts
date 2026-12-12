@@ -99,7 +99,7 @@ describe('AdminServer production authorization chain', () => {
     const doc = await request('GET', '/api/openapi.json', { token: admin });
     expect(doc.status).toBe(200);
     expect(doc.data.openapi).toBe('3.0.3');
-    expect(Object.keys(doc.data.paths)).toHaveLength(432); // legacy + generated v1 paths
+    expect(Object.keys(doc.data.paths)).toHaveLength(433); // legacy + generated v1 paths
     expect(doc.data.paths['/api/status'].get.operationId).toBe('runtime.status');
   });
 
