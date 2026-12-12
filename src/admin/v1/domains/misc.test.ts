@@ -1,0 +1,485 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// registry.ts 由框架包提供，尚未落地；defineRoute 在测试里是恒等函数。
+vi.mock('../registry.js', () => ({ defineRoute: (route: unknown) => route }));
+
+import { crc32, nextCronRun, parseZip, routes, zipStore } from './misc.js';
+import { FilesStore } from './files-store.js';
+import { FutureTaskStore } from '../../../tasks/future-task.js';
+import { MemoryStorage } from '../../../storage/memory.js';
+import { createNullLogger } from '../../../core/logger.js';
+
+type Rec = Record<string, any>;
+
+function route(method: string, pathName: string): Rec {
+  const found = (routes as unknown as Rec[]).find((r) => r.method === method && r.path === pathName);
+  if (!found) throw new Error(`route not registered: ${method} ${pathName}`);
+  return found;
+}
+async function call(method: string, pathName: string, ctx: Rec = {}): Promise<Rec> {
+  return route(method, pathName).handler({
+    params: {}, query: {}, body: {}, principal: { id: 'admin-1' }, ...ctx,
+  });
+}
+
+const tmpDirs: string[] = [];
+function tmpRoot(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moho-misc-'));
+  tmpDirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+async function makeDeps(rootDir = tmpRoot()) {
+  const storage = new MemoryStorage({ logger: createNullLogger() });
+  await storage.init();
+  const futureTasks = new FutureTaskStore(storage);
+  const dataDir = path.join(rootDir, 'data');
+  fs.mkdirSync(path.join(dataDir, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'config', 'global.yaml'), 'bot:\n  name: test\n');
+  fs.writeFileSync(path.join(dataDir, '.env.local'), 'SECRET=should-not-backup\n');
+  const deps = {
+    opts: {
+      rootDir,
+      dataDir,
+      storage,
+      snapshots: () => [{ id: 'main' }],
+    },
+    futureTasks,
+  };
+  return { deps, storage, futureTasks, rootDir, dataDir };
+}
+
+describe('v1 misc route table', () => {
+  it('registers every misc frontend path exactly once with permissions', () => {
+    const keys = (routes as unknown as Rec[]).map((r) => `${r.method} ${r.path}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const key of [
+      'GET /api/v1/config-routes', 'PUT /api/v1/config-routes/{umo}',
+      'GET /api/v1/cron/jobs', 'POST /api/v1/cron/jobs/{job_id}/run',
+      'GET /api/v1/backups', 'POST /api/v1/backups/{filename}/import',
+      'GET /api/v1/commands', 'GET /api/v1/tools', 'GET /api/v1/skills',
+      'GET /api/v1/session-groups', 'GET /api/v1/sessions/rules',
+      'GET /api/v1/updates/check', 'GET /api/v1/t2i/templates',
+      'GET /api/v1/trace/history', 'GET /api/v1/plugins/page-bridge-sdk.js',
+    ]) expect(keys).toContain(key);
+    for (const r of routes as unknown as Rec[]) {
+      expect(r.permission, `${r.method} ${r.path}`).toBeTruthy();
+      expect(['real', 'degraded']).toContain(r.status);
+    }
+    const importRoute = route('POST', '/api/v1/backups/{filename}/import');
+    expect(importRoute.risk).toBe('dangerous');
+    expect(importRoute.confirmation).toBe(true);
+    expect(route('GET', '/api/v1/cron/jobs').permission).toBe('cron.read');
+    expect(route('POST', '/api/v1/backups').permission).toBe('backups.write');
+  });
+});
+
+describe('cron jobs', () => {
+  it('nextCronRun handles steps, lists and timezones', () => {
+    const from = Date.parse('2026-01-01T00:00:30Z');
+    expect(new Date(nextCronRun('*/15 * * * *', 'UTC', from)).toISOString())
+      .toBe('2026-01-01T00:15:00.000Z');
+    expect(new Date(nextCronRun('0 9 * * 1', 'UTC', from)).toISOString())
+      .toBe('2026-01-05T09:00:00.000Z');
+    // Asia/Shanghai 09:00 == 01:00 UTC
+    expect(new Date(nextCronRun('0 9 * * *', 'Asia/Shanghai', from)).toISOString())
+      .toBe('2026-01-01T01:00:00.000Z');
+    expect(() => nextCronRun('bad', 'UTC', from)).toThrow();
+    expect(() => nextCronRun('0 9 * * *', 'No/Such_Zone', from)).toThrow();
+  });
+
+  it('creates a run_once job backed by a real future task, pause/resume/run/delete', async () => {
+    const { deps, futureTasks } = await makeDeps();
+    const runAt = new Date(Date.now() + 3_600_000).toISOString();
+    const created = await call('POST', '/api/v1/cron/jobs', {
+      deps,
+      body: {
+        name: 'tick', run_once: true, run_at: runAt,
+        payload: { type: 'world.tick', botId: 'main' },
+      },
+    });
+    expect(created.status).toBe(201);
+    const job = created.body.data;
+    expect(job.future_task_id).toBeTruthy();
+    const task = await futureTasks.get(job.future_task_id);
+    expect(task?.type).toBe('world.tick');
+    expect(task?.status).toBe('pending');
+
+    const listed = await call('GET', '/api/v1/cron/jobs', { deps });
+    expect(listed.body.data.items.map((j: Rec) => j.id)).toContain(job.id);
+    // 被 job 引用的 future task 不重复出现
+    expect(listed.body.data.items.filter((j: Rec) => j.id === `future:${job.future_task_id}`)).toHaveLength(0);
+
+    const paused = await call('PATCH', '/api/v1/cron/jobs/{job_id}', {
+      deps, params: { job_id: job.id }, body: { enabled: false },
+    });
+    expect(paused.body.data.enabled).toBe(false);
+    expect(await futureTasks.get(job.future_task_id)).toBeUndefined();
+
+    const resumed = await call('PATCH', '/api/v1/cron/jobs/{job_id}', {
+      deps, params: { job_id: job.id }, body: { enabled: true },
+    });
+    expect(resumed.body.data.future_task_id).toBeTruthy();
+    expect(resumed.body.data.future_task_id).not.toBe(job.future_task_id);
+
+    const ran = await call('POST', '/api/v1/cron/jobs/{job_id}/run', {
+      deps, params: { job_id: job.id },
+    });
+    expect(ran.body.data.scheduled).toBe(true);
+    const immediate = await futureTasks.get(ran.body.data.run_future_task_id);
+    expect(immediate?.scheduledAt).toBeLessThanOrEqual(Date.now() + 1000);
+
+    const deleted = await call('DELETE', '/api/v1/cron/jobs/{job_id}', {
+      deps, params: { job_id: job.id },
+    });
+    expect(deleted.body.data.deleted).toBe(true);
+    expect(await futureTasks.get(resumed.body.data.future_task_id)).toBeUndefined();
+  });
+
+  it('rejects AstrBot prompt cron jobs as degraded instead of faking a schedule', async () => {
+    const { deps } = await makeDeps();
+    const res = await call('POST', '/api/v1/cron/jobs', {
+      deps,
+      body: {
+        name: 'prompt', cron_expression: '0 9 * * *', session: 'discord:GroupMessage:1',
+        note: 'say hello',
+      },
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.message).toContain('degraded');
+    const listed = await call('GET', '/api/v1/cron/jobs', { deps });
+    expect(listed.body.data.total).toBe(0);
+  });
+
+  it('maps interval system tasks pause/resume/run and refuses delete', async () => {
+    const { deps } = await makeDeps();
+    const task = {
+      id: 't1', name: 'main:world-tick', controlName: 'world-tick', kind: 'interval',
+      state: 'pending', paused: false, runs: 3, errors: 0, history: [],
+    };
+    const taskControl = {
+      list: () => [{ ...task }],
+      pause: () => ({ ...task, paused: true, state: 'paused' }),
+      resume: () => ({ ...task, paused: false }),
+      runNow: async () => ({ ...task, runs: 4 }),
+    };
+    const withControl = { ...deps, opts: { ...deps.opts, taskControl } };
+    const listed = await call('GET', '/api/v1/cron/jobs', { deps: withControl });
+    const interval = listed.body.data.items.find((j: Rec) => j.type === 'interval');
+    expect(interval.id).toBe('interval:t1');
+    const paused = await call('PATCH', '/api/v1/cron/jobs/{job_id}', {
+      deps: withControl, params: { job_id: 'interval:t1' }, body: { enabled: false },
+    });
+    expect(paused.body.data.enabled).toBe(false);
+    const ran = await call('POST', '/api/v1/cron/jobs/{job_id}/run', {
+      deps: withControl, params: { job_id: 'interval:t1' },
+    });
+    expect(ran.body.data.ran).toBe(true);
+    const deleted = await call('DELETE', '/api/v1/cron/jobs/{job_id}', {
+      deps: withControl, params: { job_id: 'interval:t1' },
+    });
+    expect(deleted.status).toBe(409);
+  });
+});
+
+describe('backups', () => {
+  it('zip round-trips and CRC is standard', () => {
+    const zip = zipStore([{ name: 'a.txt', data: Buffer.from('hello') }]);
+    const entries = parseZip(zip);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.name).toBe('a.txt');
+    expect(crc32(Buffer.from('123456789'))).toBe(0xcbf43926);
+  });
+
+  it('export excludes secrets, check validates, import restores with pre-restore backup', async () => {
+    const { deps, dataDir } = await makeDeps();
+    const created = await call('POST', '/api/v1/backups', { deps, body: {} });
+    expect(created.status).toBe(200);
+    const filename = created.body.data.filename as string;
+    expect(filename).toMatch(/\.zip$/);
+
+    const progress = await call('GET', '/api/v1/backups/tasks/{task_id}', {
+      deps, params: { task_id: created.body.data.task_id },
+    });
+    expect(progress.body.data.status).toBe('completed');
+    expect(progress.body.data.result.filename).toBe(filename);
+
+    const downloaded = await call('GET', '/api/v1/backups/{filename}', {
+      deps, params: { filename },
+    });
+    expect(Buffer.isBuffer(downloaded.body)).toBe(true);
+    expect(downloaded.body.includes(Buffer.from('should-not-backup'))).toBe(false);
+    expect(downloaded.body.includes(Buffer.from('global.yaml'))).toBe(true);
+
+    const checked = await call('POST', '/api/v1/backups/{filename}/check', {
+      deps, params: { filename },
+    });
+    expect(checked.body.data.valid).toBe(true);
+    expect(checked.body.data.can_import).toBe(true);
+    expect(checked.body.data.backup_summary.has_config).toBe(true);
+
+    // 未确认拒绝恢复
+    const unconfirmed = await call('POST', '/api/v1/backups/{filename}/import', {
+      deps, params: { filename }, body: {},
+    });
+    expect(unconfirmed.status).toBe(400);
+
+    fs.writeFileSync(path.join(dataDir, 'config', 'global.yaml'), 'bot:\n  name: changed\n');
+    const imported = await call('POST', '/api/v1/backups/{filename}/import', {
+      deps, params: { filename }, body: { confirmed: true },
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.body.data.restored_files).toBeGreaterThan(0);
+    expect(imported.body.data.pre_restore_backup).toMatch(/\.zip$/);
+    expect(fs.readFileSync(path.join(dataDir, 'config', 'global.yaml'), 'utf8'))
+      .toContain('name: test');
+
+    const listed = await call('GET', '/api/v1/backups', { deps });
+    expect(listed.body.data.items.map((i: Rec) => i.filename)).toContain(filename);
+
+    const renamed = await call('PATCH', '/api/v1/backups/{filename}', {
+      deps, params: { filename }, body: { new_name: 'my-backup' },
+    });
+    expect(renamed.body.data.filename).toBe('my-backup.zip');
+    const deleted = await call('DELETE', '/api/v1/backups/{filename}', {
+      deps, params: { filename: 'my-backup.zip' },
+    });
+    expect(deleted.body.data.deleted).toBe(true);
+    const traversal = await call('GET', '/api/v1/backups/{filename}', {
+      deps, params: { filename: '../secret.zip' },
+    });
+    expect(traversal.status).toBe(400);
+  });
+
+  it('foreign zip uploads but cannot be imported', async () => {
+    const { deps } = await makeDeps();
+    const foreign = zipStore([{ name: 'data/cmd_config.json', data: Buffer.from('{}') }]);
+    const uploaded = await call('POST', '/api/v1/backups/upload', {
+      deps,
+      body: { fields: {}, files: [{ name: 'file', filename: 'astrbot.zip', contentType: 'application/zip', data: foreign }] },
+    });
+    expect(uploaded.status).toBe(200);
+    const checked = await call('POST', '/api/v1/backups/{filename}/check', {
+      deps, params: { filename: 'astrbot.zip' },
+    });
+    expect(checked.body.data.valid).toBe(false);
+    expect(checked.body.data.can_import).toBe(false);
+    const imported = await call('POST', '/api/v1/backups/{filename}/import', {
+      deps, params: { filename: 'astrbot.zip' }, body: { confirmed: true },
+    });
+    expect(imported.status).toBe(422);
+  });
+
+  it('chunked backup upload reuses FilesStore sessions', async () => {
+    const { deps, dataDir } = await makeDeps();
+    const filesStore = new FilesStore({ dataDir, chunkSize: 16 });
+    const withStore = { ...deps, filesStore };
+    const payload = zipStore([{ name: 'x.txt', data: Buffer.from('chunked-backup-content') }]);
+    const init = await call('POST', '/api/v1/backups/upload/init', {
+      deps: withStore, body: { filename: 'chunked.zip', total_size: payload.length },
+    });
+    expect(init.status).toBe(200);
+    const uploadId = init.body.data.upload_id as string;
+    const totalChunks = init.body.data.total_chunks as number;
+    for (let i = 0; i < totalChunks; i += 1) {
+      const chunk = payload.subarray(i * 16, (i + 1) * 16);
+      const res = await call('POST', '/api/v1/backups/upload/chunk', {
+        deps: withStore,
+        body: {
+          fields: { upload_id: uploadId, chunk_index: String(i) },
+          files: [{ name: 'chunk', filename: 'chunk', contentType: 'application/octet-stream', data: Buffer.from(chunk) }],
+        },
+      });
+      expect(res.status).toBe(200);
+    }
+    const status = await call('POST', '/api/v1/backups/upload/status', {
+      deps: withStore, body: { upload_id: uploadId },
+    });
+    expect(status.body.data.complete).toBe(true);
+    const complete = await call('POST', '/api/v1/backups/upload/complete', {
+      deps: withStore, body: { upload_id: uploadId },
+    });
+    expect(complete.body.data.filename).toBe('chunked.zip');
+    const listed = await call('GET', '/api/v1/backups', { deps: withStore });
+    expect(listed.body.data.items.map((i: Rec) => i.filename)).toContain('chunked.zip');
+    filesStore.close();
+  });
+});
+
+describe('commands / tools / skills', () => {
+  it('lists real operator commands and tools; writes are degraded refusals', async () => {
+    const { deps } = await makeDeps();
+    const commands = await call('GET', '/api/v1/commands', { deps });
+    const names = commands.body.data.items.map((i: Rec) => i.handler_full_name);
+    expect(names).toContain('operator.diag');
+    expect(names).toContain('admin.favor');
+    expect(commands.body.data.summary.disabled).toBe(0);
+
+    const conflicts = await call('GET', '/api/v1/commands/conflicts', { deps });
+    expect(conflicts.body.data.total).toBe(0);
+
+    const patch = await call('PATCH', '/api/v1/commands/{command_id}', {
+      deps, params: { command_id: 'operator.diag' }, body: { enabled: false },
+    });
+    expect(patch.status).toBe(409);
+    expect(patch.body.message).toContain('degraded');
+    const missing = await call('PATCH', '/api/v1/commands/{command_id}', {
+      deps, params: { command_id: 'nope.nope' }, body: { enabled: false },
+    });
+    expect(missing.status).toBe(404);
+
+    const withMcp = {
+      ...deps,
+      opts: {
+        ...deps.opts,
+        mcp: { tools: () => [{ server: 'srv', name: 'search', description: 'web search' }] },
+      },
+    };
+    const tools = await call('GET', '/api/v1/tools', { deps: withMcp });
+    expect(Array.isArray(tools.body.data)).toBe(true);
+    expect(tools.body.data.map((t: Rec) => t.name)).toContain('diag');
+    expect(tools.body.data.map((t: Rec) => t.name)).toContain('search');
+    const toggle = await call('PATCH', '/api/v1/tools/{tool_id}/enabled', {
+      deps: withMcp, params: { tool_id: 'diag' }, body: { enabled: false },
+    });
+    expect(toggle.status).toBe(409);
+    const perm = await call('PATCH', '/api/v1/tools/{tool_id}/permission', {
+      deps: withMcp, params: { tool_id: 'search' }, body: { permission: 'admin' },
+    });
+    expect(perm.status).toBe(409);
+
+    const skills = await call('GET', '/api/v1/skills', { deps });
+    expect(skills.body.data).toEqual([]);
+    const upload = await call('POST', '/api/v1/skills', { deps, body: { fields: {}, files: [] } });
+    expect(upload.status).toBe(409);
+    const neo = await call('GET', '/api/v1/skills/neo/candidates', { deps });
+    expect(neo.body.data.items).toEqual([]);
+    expect(neo.body.data.degraded).toBe(true);
+  });
+});
+
+describe('config-routes / session rules / groups', () => {
+  it('persists routing, rules and groups in KV with applied=false', async () => {
+    const { deps, storage } = await makeDeps();
+    await storage.save('session:main:chan-1:user-1', { kind: 'session' });
+
+    const upsert = await call('PUT', '/api/v1/config-routes/{umo}', {
+      deps, params: { umo: 'main:GroupMessage:chan-1' }, body: { config_id: 'default' },
+    });
+    expect(upsert.body.data.applied).toBe(false);
+    const replaced = await call('PUT', '/api/v1/config-routes', {
+      deps, body: { routing: { 'main:*:*': 'default' } },
+    });
+    expect(replaced.body.data.routing).toEqual({ 'main:*:*': 'default' });
+    const listed = await call('GET', '/api/v1/config-routes', { deps });
+    expect(listed.body.data.routing).toEqual({ 'main:*:*': 'default' });
+    const removed = await call('DELETE', '/api/v1/config-routes/{umo}', {
+      deps, params: { umo: 'main:*:*' },
+    });
+    expect(removed.body.data.deleted).toBe(true);
+
+    const rule = await call('POST', '/api/v1/sessions/rules', {
+      deps,
+      body: {
+        umo: 'main:FriendMessage:user-1', rule_key: 'config_overrides',
+        rule_value: { 'provider_settings.enable': false }, user_alias: 'Alice',
+      },
+    });
+    expect(rule.body.data.overrides).toEqual({ 'provider_settings.enable': false });
+    expect(rule.body.data.user_alias).toBe('Alice');
+    const rules = await call('GET', '/api/v1/sessions/rules', { deps, query: { page: 1, page_size: 100 } });
+    expect(rules.body.data.total).toBe(1);
+    expect(rules.body.data.rules[0].umo).toBe('main:FriendMessage:user-1');
+    const overrides = await call('GET', '/api/v1/sessions/overrides', {
+      deps, query: { umo: 'main:FriendMessage:user-1' },
+    });
+    expect(overrides.body.data.display_name).toBe('Alice');
+
+    const active = await call('GET', '/api/v1/sessions/active-umos', { deps });
+    expect(active.body.data.umos).toContain('main:FriendMessage:user-1');
+    const senders = await call('GET', '/api/v1/sessions/senders', { deps });
+    expect(senders.body.data.senders[0].sender_id).toBe('user-1');
+
+    const group = await call('POST', '/api/v1/session-groups', {
+      deps, body: { name: 'friends', umos: ['main:FriendMessage:user-1'] },
+    });
+    expect(group.status).toBe(201);
+    const groupId = group.body.data.id as string;
+    const updated = await call('PUT', '/api/v1/session-groups/{group_id}', {
+      deps, params: { group_id: groupId }, body: { add_umos: ['main:FriendMessage:user-2'] },
+    });
+    expect(updated.body.data.umos).toHaveLength(2);
+    const groups = await call('GET', '/api/v1/session-groups', { deps });
+    expect(groups.body.data.groups).toHaveLength(1);
+
+    const cleared = await call('POST', '/api/v1/sessions/rules/delete', {
+      deps, body: { umo: 'main:FriendMessage:user-1', rule_key: 'config_binding' },
+    });
+    expect(cleared.body.data.deleted).toBe(1);
+    const deletedGroup = await call('DELETE', '/api/v1/session-groups/{group_id}', {
+      deps, params: { group_id: groupId },
+    });
+    expect(deletedGroup.body.data.deleted).toBe(true);
+  });
+});
+
+describe('updates / trace / t2i / bridge degraded surface', () => {
+  it('updates and trace are explicit degraded, writes refused', async () => {
+    const { deps } = await makeDeps();
+    const check = await call('GET', '/api/v1/updates/check', { deps });
+    expect(check.body.data.checked).toBe(false);
+    expect(check.body.data.has_update).toBeNull();
+    expect(check.body.data.current_version).toBeTruthy();
+    const core = await call('POST', '/api/v1/updates/core', { deps, body: {} });
+    expect(core.status).toBe(409);
+    const pip = await call('POST', '/api/v1/pip/install', { deps, body: { package: 'x' } });
+    expect(pip.status).toBe(409);
+    const changelogs = await call('GET', '/api/v1/changelogs', { deps });
+    expect(changelogs.body.data.versions).toEqual([]);
+    const history = await call('GET', '/api/v1/trace/history', { deps, query: { page: 1 } });
+    expect(history.body.data.traces).toEqual([]);
+    expect(history.body.data.degraded).toBe(true);
+    const detail = await call('GET', '/api/v1/trace/{trace_id}', { deps, params: { trace_id: 'x' } });
+    expect(detail.status).toBe(404);
+    const settings = await call('PUT', '/api/v1/trace/settings', { deps, body: { enabled: true } });
+    expect(settings.status).toBe(409);
+  });
+
+  it('t2i templates persist in KV, base cannot be deleted', async () => {
+    const { deps } = await makeDeps();
+    const list = await call('GET', '/api/v1/t2i/templates', { deps });
+    expect(list.body.data).toEqual(['base']);
+    const created = await call('POST', '/api/v1/t2i/templates', {
+      deps, body: { name: 'card', content: '<div>hi</div>' },
+    });
+    expect(created.status).toBe(201);
+    const got = await call('GET', '/api/v1/t2i/templates/{name}', { deps, params: { name: 'card' } });
+    expect(got.body.data.content).toBe('<div>hi</div>');
+    const active = await call('PUT', '/api/v1/t2i/templates/active', { deps, body: { name: 'card' } });
+    expect(active.body.data.active_template).toBe('card');
+    const delBase = await call('DELETE', '/api/v1/t2i/templates/{name}', { deps, params: { name: 'base' } });
+    expect(delBase.status).toBe(409);
+    const del = await call('DELETE', '/api/v1/t2i/templates/{name}', { deps, params: { name: 'card' } });
+    expect(del.body.data.deleted).toBe(true);
+    const activeAfter = await call('GET', '/api/v1/t2i/templates/active', { deps });
+    expect(activeAfter.body.data.active_template).toBe('base');
+  });
+
+  it('serves the vendored plugin page bridge SDK as javascript', async () => {
+    const rootDir = tmpRoot();
+    fs.mkdirSync(path.join(rootDir, 'dashboard', 'public'), { recursive: true });
+    fs.writeFileSync(path.join(rootDir, 'dashboard', 'public', 'plugin_page_bridge.js'), 'window.AstrBotPluginView={};');
+    const res = await call('GET', '/api/v1/plugins/page-bridge-sdk.js', {
+      deps: { opts: { rootDir } },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/javascript');
+    expect((res.body as Buffer).toString()).toContain('AstrBotPluginView');
+  });
+});
