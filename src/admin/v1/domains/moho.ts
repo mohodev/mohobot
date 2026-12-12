@@ -35,7 +35,7 @@ import { AffinityStore, type AffinityDeltaReason } from '../../affinity.js';
 import { DeviceStore } from '../../device.js';
 import { WorldStore } from '../../world.js';
 import { RuleDayPlanner } from '../../day-planner.js';
-import { listPersistentDomains } from '../../world-isolation.js';
+import { listPersistentDomains, queryPersistentTraces } from '../../world-isolation.js';
 import { parseDevicePatch } from '../../input-validation.js';
 import { MemoryAdminService } from '../../../memory/admin-service.js';
 import { JargonMemory } from '../../../memory/jargon-memory.js';
@@ -57,6 +57,17 @@ import type { OpsControlFacade } from '../../ops-control.js';
 import type { TaskControlFacade } from '../../task-control.js';
 import type { FutureTaskStore } from '../../../tasks/future-task.js';
 import type { DiscordChatDirection, DiscordChatLogBuffer } from '../../../core/discord-chat-log.js';
+import { ExpressionMemoryGovernance } from '../../../memory/expression-memory-governance.js';
+import type { ExpressionStatus } from '../../../memory/expression-memory.js';
+import { SemanticMemoryGovernance } from '../../../memory/semantic-memory-governance.js';
+import { behaviorDryRun, parseBehaviorDryRun } from '../../behavior-dry-run.js';
+import { CharacterCatalog } from '../../../characters/catalog.js';
+import { importCharacters, type CharacterImportItem } from '../../../characters/import.js';
+import type { CrossChatInput, CrossChatResult } from '../../../characters/cross-chat.js';
+import { defaultPolicy as mcpDefaultPolicy } from '../../../mcp/permissions.js';
+import type { McpManager } from '../../../mcp/manager.js';
+import type { ExtensionsControl } from '../../extensions-control.js';
+import type { DebugChatFacade } from '../../debug-chat.js';
 
 type Rec = Record<string, unknown>;
 type Result = { status: number; body: unknown };
@@ -217,6 +228,44 @@ function defaultBotId(ctx: V1Context): string {
   if (ids.length === 1) return ids[0]!;
   if (ids.length === 0) throw new HttpError(409, 'no bots available');
   throw new HttpError(400, 'botId required when multiple bots are configured');
+}
+
+
+// ---- 第四批（剩余 C 类）deps 访问 ----
+
+/** 与旧 AdminApiRouterDeps.expressionGov 同一实例（server 注入）；缺省按 server 构造方式组装。 */
+function expressionGovOf(ctx: V1Context): ExpressionMemoryGovernance {
+  const gov = depValue(ctx, 'expressionGov');
+  if (gov) return gov as ExpressionMemoryGovernance;
+  return new ExpressionMemoryGovernance({ storage: storageOf(ctx), logger: loggerOf(ctx) });
+}
+/** 与旧 AdminApiRouterDeps.semanticGov 同一实例（server 注入）；缺省按 server 构造方式组装。 */
+function semanticGovOf(ctx: V1Context): SemanticMemoryGovernance {
+  const gov = depValue(ctx, 'semanticGov');
+  if (gov) return gov as SemanticMemoryGovernance;
+  return new SemanticMemoryGovernance(storageOf(ctx), loggerOf(ctx));
+}
+/** deps.characters 本就是旧路由同一 CharacterCatalog；缺省按 server 构造方式组装。 */
+function charactersOf(ctx: V1Context): CharacterCatalog {
+  const characters = depValue(ctx, 'characters');
+  if (characters) return characters as CharacterCatalog;
+  const deps = rec(ctx.deps);
+  const dataDir = deps.dataDir ?? rec(deps.opts).dataDir;
+  return new CharacterCatalog(rootDirOf(ctx), {
+    dataDir: typeof dataDir === 'string' ? dataDir : undefined,
+  });
+}
+/** 结构化镜像 server.ts 的 ConfigPublicationAdapter（避免 domain 反向 import server）。 */
+interface ConfigPublicationLike {
+  get(): Promise<unknown>;
+  publish(input: Rec, principal: AdminPrincipal): Promise<unknown>;
+  acknowledge?(input: Rec, principal: AdminPrincipal): Promise<unknown>;
+  rollback?(input: Rec, principal: AdminPrincipal): Promise<unknown>;
+  recordActivation?(input: Rec, principal: AdminPrincipal): Promise<unknown>;
+  activationReceipts?(scope: string | undefined): Promise<unknown>;
+}
+function configPublicationOf(ctx: V1Context): ConfigPublicationLike | undefined {
+  return depValue(ctx, 'configPublication') as ConfigPublicationLike | undefined;
 }
 
 const AFFINITY_REASONS = new Set<AffinityDeltaReason>([
@@ -887,6 +936,468 @@ export const routes: V1Route[] = [
       const updated = await futureTasks.reconcile(
         task.id, outcome, record?.error ?? 'outbox record does not establish delivery');
       return ok({ task: updated, record });
+    },
+  }),
+
+  // ---- 第四批剩余 C 类补面（无前端页面，旧路由标注见每条上方） ----
+  // 旧 POST /api/world/schedule（world.write / reversible / 无 confirmation，201；
+  // trust 强制 candidate，与旧 handler 一致，确认走 trust 路由）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/world/schedule', action: 'v1.moho.world.schedule',
+    permission: 'world.write', risk: 'reversible', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      const botId = stateBotId(ctx, input.botId);
+      const world = await badRequestAsync(() =>
+        new WorldStore(rootDirOf(ctx), botId).schedule({ ...input, trust: 'candidate' } as never));
+      return ok({ world }, 201);
+    },
+  }),
+  // 旧 POST /api/world/schedule/dry-run（world.read / read；只演算不落盘）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/world/schedule/dry-run',
+    action: 'v1.moho.world.schedule.dry-run',
+    permission: 'world.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      const botId = stateBotId(ctx, input.botId);
+      const world = await badRequestAsync(() =>
+        new WorldStore(rootDirOf(ctx), botId)
+          .dryRun(input as never, typeof input.at === 'number' ? input.at : Date.now()));
+      return ok({ world });
+    },
+  }),
+  // 旧 GET /api/world/trace（world.read / read）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/world/trace', action: 'v1.moho.world.trace.read',
+    permission: 'world.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => ok({
+      traces: await queryPersistentTraces({
+        botId: stringParam(ctx, 'botId'),
+        domainId: stringParam(ctx, 'domainId'),
+        limit: intParam(ctx, 'limit'),
+      }),
+    }),
+  }),
+  // 旧 GET /api/memory/expressions（memory.read / read）；静态段优先于 {memory_key}
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/memory/expressions', action: 'v1.moho.expressions.list',
+    permission: 'memory.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const botId = stringParam(ctx, 'botId');
+      if (!botId) throw new HttpError(400, 'botId required');
+      const status = stringParam(ctx, 'status');
+      if (status && !['pending', 'approved', 'rejected', 'superseded'].includes(status)) {
+        throw new HttpError(400, 'invalid status');
+      }
+      const records = await expressionGovOf(ctx)
+        .list(botId, stringParam(ctx, 'userId'), status as ExpressionStatus | undefined);
+      return ok({ records });
+    },
+  }),
+  // 旧 POST /api/memory/expressions/approve（memory.write / impact / confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/memory/expressions/approve',
+    action: 'v1.moho.expressions.approve',
+    permission: 'memory.write', risk: 'impact', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      const botId = String(input.botId ?? '');
+      const userId = String(input.userId ?? '');
+      const id = String(input.id ?? '');
+      if (!botId || !userId || !id) throw new HttpError(400, 'botId, userId, and id required');
+      return ok({ outcome: await expressionGovOf(ctx).approve(botId, userId, id, principalId(ctx)) });
+    },
+  }),
+  // 旧 POST /api/memory/expressions/reject（memory.write / impact / confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/memory/expressions/reject',
+    action: 'v1.moho.expressions.reject',
+    permission: 'memory.write', risk: 'impact', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      const botId = String(input.botId ?? '');
+      const userId = String(input.userId ?? '');
+      const id = String(input.id ?? '');
+      if (!botId || !userId || !id) throw new HttpError(400, 'botId, userId, and id required');
+      return ok({ outcome: await expressionGovOf(ctx).reject(botId, userId, id, principalId(ctx)) });
+    },
+  }),
+  // 旧 POST /api/memory/expressions/bulk-delete（memory.delete / dangerous / confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/memory/expressions/bulk-delete',
+    action: 'v1.moho.expressions.bulk-delete',
+    permission: 'memory.delete', risk: 'dangerous', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      const botId = String(input.botId ?? '');
+      if (!botId) throw new HttpError(400, 'botId required');
+      const count = await expressionGovOf(ctx).bulkDelete({
+        botId,
+        userId: typeof input.userId === 'string' ? input.userId : undefined,
+        channelId: typeof input.channelId === 'string' ? input.channelId : undefined,
+        before: typeof input.before === 'number' && Number.isFinite(input.before)
+          ? input.before : undefined,
+      }, principalId(ctx), typeof input.reason === 'string' ? input.reason : undefined);
+      return ok({ deleted: count });
+    },
+  }),
+  // 旧 GET /api/memory/expressions/recycle-bin（memory.read / read）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/memory/expressions/recycle-bin',
+    action: 'v1.moho.expressions.recycle-bin',
+    permission: 'memory.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const botId = stringParam(ctx, 'botId');
+      if (!botId) throw new HttpError(400, 'botId required');
+      const limit = intParam(ctx, 'limit');
+      if (limit !== undefined && (limit < 1 || limit > 1000)) {
+        throw new HttpError(400, 'invalid limit');
+      }
+      return ok({ records: await expressionGovOf(ctx).recycleBin(botId, limit) });
+    },
+  }),
+  // 旧 POST /api/memory/expressions/restore（memory.write / impact / confirmation；
+  // 过期记录 outcome=invalid 映射 409，与旧 handler 一致）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/memory/expressions/restore',
+    action: 'v1.moho.expressions.restore',
+    permission: 'memory.write', risk: 'impact', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      const botId = String(input.botId ?? '');
+      const userId = String(input.userId ?? '');
+      const id = String(input.id ?? '');
+      if (!botId || !userId || !id) throw new HttpError(400, 'botId, userId, and id required');
+      const outcome = await expressionGovOf(ctx).restore(botId, userId, id, principalId(ctx));
+      if (outcome === 'invalid') {
+        throw new HttpError(409, 'record has expired and cannot be restored');
+      }
+      return ok({ outcome });
+    },
+  }),
+  // 旧 GET /api/memory/expressions/export（memory.read / read；脱敏 JSONL）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/memory/expressions/export',
+    action: 'v1.moho.expressions.export',
+    permission: 'memory.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const botId = stringParam(ctx, 'botId');
+      if (!botId) throw new HttpError(400, 'botId required');
+      const status = stringParam(ctx, 'status');
+      if (status && !['pending', 'approved', 'rejected', 'superseded'].includes(status)) {
+        throw new HttpError(400, 'invalid status');
+      }
+      const limit = intParam(ctx, 'limit');
+      if (limit !== undefined && (limit < 1 || limit > 5000)) {
+        throw new HttpError(400, 'invalid limit');
+      }
+      const data = await expressionGovOf(ctx)
+        .exportSanitized(botId, { status: status as ExpressionStatus | undefined, limit });
+      return ok({ data });
+    },
+  }),
+  // 旧 POST /api/memory/semantic/bulk-delete（memory.delete / dangerous / confirmation；
+  // 至少一个删除过滤条件，与旧 handler 一致）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/memory/semantic/bulk-delete',
+    action: 'v1.moho.semantic-memory.bulk-delete',
+    permission: 'memory.delete', risk: 'dangerous', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      const botId = String(input.botId ?? '');
+      if (!botId) throw new HttpError(400, 'botId required');
+      const fields = ['userId', 'channelId', 'sourceMessageId'] as const;
+      for (const field of fields) {
+        if (input[field] !== undefined
+          && (typeof input[field] !== 'string' || !input[field])) {
+          throw new HttpError(400, `${field} must be a non-empty string`);
+        }
+      }
+      if (!fields.some((field) => typeof input[field] === 'string')) {
+        throw new HttpError(400, 'at least one deletion filter required');
+      }
+      const count = await semanticGovOf(ctx).bulkDelete({
+        botId,
+        userId: input.userId as string | undefined,
+        channelId: input.channelId as string | undefined,
+        sourceMessageId: input.sourceMessageId as string | undefined,
+      }, principalId(ctx), typeof input.reason === 'string' ? input.reason : undefined);
+      return ok({ deleted: count });
+    },
+  }),
+  // 旧 GET /api/memory/semantic/recycle-bin（memory.read / read）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/memory/semantic/recycle-bin',
+    action: 'v1.moho.semantic-memory.recycle-bin',
+    permission: 'memory.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const botId = stringParam(ctx, 'botId');
+      if (!botId) throw new HttpError(400, 'botId required');
+      return ok({ records: await semanticGovOf(ctx).recycleBin(botId, intParam(ctx, 'limit')) });
+    },
+  }),
+  // 旧 POST /api/memory/semantic/restore（memory.write / impact / confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/memory/semantic/restore',
+    action: 'v1.moho.semantic-memory.restore',
+    permission: 'memory.write', risk: 'impact', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      const botId = String(input.botId ?? '');
+      const userId = String(input.userId ?? '');
+      const id = String(input.id ?? '');
+      if (!botId || !userId || !id) throw new HttpError(400, 'botId, userId, and id required');
+      return ok({ outcome: await semanticGovOf(ctx).restore(botId, userId, id, principalId(ctx)) });
+    },
+  }),
+  // 旧 GET /api/memory/semantic/export（memory.read / read；脱敏 JSONL）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/memory/semantic/export',
+    action: 'v1.moho.semantic-memory.export',
+    permission: 'memory.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const botId = stringParam(ctx, 'botId');
+      if (!botId) throw new HttpError(400, 'botId required');
+      return ok({ data: await semanticGovOf(ctx).exportSanitized(botId) });
+    },
+  }),
+  // 旧 POST /api/memory/semantic/import-dry-run（memory.read / read；只校验不落盘）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/memory/semantic/import-dry-run',
+    action: 'v1.moho.semantic-memory.import-dry-run',
+    permission: 'memory.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      if (typeof input.data !== 'string') throw new HttpError(400, 'data must be a JSONL string');
+      return ok({ result: semanticGovOf(ctx).dryRunImport(input.data) });
+    },
+  }),
+  // 旧 POST /api/behavior/dry-run（behavior.dry-run / read；行为干跑，不发消息）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/behavior/dry-run', action: 'v1.moho.behavior.dry-run',
+    permission: 'behavior.dry-run', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const dry = badRequest(() => parseBehaviorDryRun(bodyOf(ctx)));
+      const botId = stateBotId(ctx, dry.botId);
+      const [world, device, affinity] = await Promise.all([
+        new WorldStore(rootDirOf(ctx), botId).get(),
+        new DeviceStore(rootDirOf(ctx), botId).get(),
+        new AffinityStore(rootDirOf(ctx), storageOf(ctx)).get(dry.botId, dry.userId),
+      ]);
+      return ok({ result: behaviorDryRun(dry, { world, device, affinity }) });
+    },
+  }),
+  // 旧 POST /api/characters/import（characters.import / impact / confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/characters/import', action: 'v1.moho.characters.import',
+    permission: 'characters.import', risk: 'impact', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const input = bodyOf(ctx);
+      if (!Array.isArray(input.items)) throw new HttpError(400, 'items must be an array');
+      const items: CharacterImportItem[] = input.items.map((it: unknown) => {
+        const o = rec(it);
+        return {
+          id: typeof o.id === 'string' ? o.id : undefined,
+          name: String(o.name ?? '').trim(),
+          prompt: String(o.prompt ?? ''),
+          source: typeof o.source === 'string' ? o.source : undefined,
+          expectedRevision: typeof o.expectedRevision === 'string' ? o.expectedRevision : undefined,
+        };
+      });
+      const report = await importCharacters(charactersOf(ctx), items, {
+        dryRun: input.dryRun === true,
+        onConflict: input.onConflict === 'overwrite' ? 'overwrite' : 'skip',
+      });
+      return ok({ report });
+    },
+  }),
+  // 旧 POST /api/characters/cross-chat（characters.crosschat / reversible / 无 confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/characters/cross-chat',
+    action: 'v1.moho.characters.crosschat',
+    permission: 'characters.crosschat', risk: 'reversible', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const crossChat = depValue(ctx, 'crossChat') as
+        | ((input: CrossChatInput & { botId?: string }) => Promise<CrossChatResult>)
+        | undefined;
+      if (!crossChat) throw new HttpError(409, 'cross-chat unavailable');
+      const input = bodyOf(ctx);
+      if (!Array.isArray(input.characterIds) || input.characterIds.length < 2) {
+        throw new HttpError(400, 'characterIds requires >= 2 entries');
+      }
+      const topic = String(input.topic ?? '').trim();
+      if (!topic) throw new HttpError(400, 'topic required');
+      const result = await crossChat({
+        characterIds: input.characterIds.map((x: unknown) => String(x)),
+        topic,
+        startWith: typeof input.startWith === 'string' ? input.startWith : undefined,
+        botId: typeof input.botId === 'string' ? input.botId : undefined,
+      });
+      return ok({ result });
+    },
+  }),
+  // 旧 GET /api/mcp/policy（mcp.read / read；默认策略规则，与旧 handler 一致）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/mcp/policy', action: 'v1.moho.mcp.policy.read',
+    permission: 'mcp.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async () => ok({ rules: mcpDefaultPolicy.rules }),
+  }),
+  // 旧 GET /api/mcp/audit（mcp.read / read）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/mcp/audit', action: 'v1.moho.mcp.audit.read',
+    permission: 'mcp.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const mcp = depValue(ctx, 'mcp') as McpManager | undefined;
+      if (!mcp) throw new HttpError(409, 'mcp unavailable');
+      return ok({ entries: mcp.audit() });
+    },
+  }),
+  // 旧 POST /api/mcp/call（mcp.call / impact / confirmation；caller 身份透传
+  // McpManager 做工具级策略校验，与旧 handler 一致）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/mcp/call', action: 'v1.moho.mcp.call',
+    permission: 'mcp.call', risk: 'impact', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const mcp = depValue(ctx, 'mcp') as McpManager | undefined;
+      if (!mcp) throw new HttpError(409, 'mcp unavailable');
+      const input = bodyOf(ctx);
+      const server = typeof input.server === 'string' ? input.server : '';
+      const tool = typeof input.tool === 'string' ? input.tool.trim() : '';
+      if (!server || !tool) throw new HttpError(400, 'server and tool required');
+      const rawArgs = input.arguments;
+      if (rawArgs !== undefined
+        && (typeof rawArgs !== 'object' || rawArgs === null || Array.isArray(rawArgs))) {
+        throw new HttpError(400, 'arguments must be an object');
+      }
+      const principal = principalOf(ctx);
+      const result = await mcp.callTool(
+        server, tool, rawArgs as Record<string, unknown> | undefined,
+        { id: principal.id, role: principal.role });
+      return ok({ result });
+    },
+  }),
+  // 旧 GET /api/config/publication（config.publish / read；未配置时 publication=null，
+  // 与旧 handler 一致，不 409）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/config/publication', action: 'v1.moho.config.read',
+    permission: 'config.publish', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => ok({ publication: await configPublicationOf(ctx)?.get() ?? null }),
+  }),
+  // 旧 POST /api/config/publish（config.publish / dangerous / confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/config/publish', action: 'v1.moho.config.publish',
+    permission: 'config.publish', risk: 'dangerous', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const publication = configPublicationOf(ctx);
+      if (!publication) throw new HttpError(409, 'config publication unavailable');
+      return ok({ publication: await publication.publish(bodyOf(ctx), principalOf(ctx)) });
+    },
+  }),
+  // 旧 POST /api/config/ack（config.publish / impact / confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/config/ack', action: 'v1.moho.config.ack',
+    permission: 'config.publish', risk: 'impact', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const publication = configPublicationOf(ctx);
+      if (!publication?.acknowledge) {
+        throw new HttpError(409, 'config acknowledgement unavailable');
+      }
+      return ok({ publication: await publication.acknowledge(bodyOf(ctx), principalOf(ctx)) });
+    },
+  }),
+  // 旧 POST /api/config/rollback（config.publish / dangerous / confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/config/rollback', action: 'v1.moho.config.rollback',
+    permission: 'config.publish', risk: 'dangerous', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const publication = configPublicationOf(ctx);
+      if (!publication?.rollback) throw new HttpError(409, 'config rollback unavailable');
+      return ok({ publication: await publication.rollback(bodyOf(ctx), principalOf(ctx)) });
+    },
+  }),
+  // 旧 GET /api/config/activation-receipts（config.publish / read）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/config/activation-receipts',
+    action: 'v1.moho.config.activation.receipts',
+    permission: 'config.publish', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const publication = configPublicationOf(ctx);
+      if (!publication?.activationReceipts) {
+        throw new HttpError(409, 'config activation receipts unavailable');
+      }
+      const scope = stringParam(ctx, 'scope');
+      return ok({
+        receipts: await publication.activationReceipts(
+          scope === undefined || scope.trim() === '' ? undefined : scope),
+      });
+    },
+  }),
+  // 旧 POST /api/config/activation-receipt（config.publish / impact / confirmation）
+  defineRoute({
+    method: 'POST', path: '/api/v1/moho/config/activation-receipt',
+    action: 'v1.moho.config.activation.receipt.record',
+    permission: 'config.publish', risk: 'impact', confirmation: true,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const publication = configPublicationOf(ctx);
+      if (!publication?.recordActivation) {
+        throw new HttpError(409, 'config activation receipt unavailable');
+      }
+      return ok({ receipt: await publication.recordActivation(bodyOf(ctx), principalOf(ctx)) });
+    },
+  }),
+  // 旧 GET /api/extensions（extensions.read / read；未配置时四类空清单，与旧 handler 一致）
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/extensions', action: 'v1.moho.extensions.list',
+    permission: 'extensions.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const extensions = depValue(ctx, 'extensions') as ExtensionsControl | undefined;
+      return ok({
+        extensions: extensions?.list()
+          ?? { providers: [], gateways: [], storages: [], memories: [] },
+      });
+    },
+  }),
+  // 旧 GET /api/debug/chat/capabilities（debug.chat / read）。
+  // debug 语义：仅只读能力清单（可用 bot/限额），不执行聊天、不绕正式
+  // pipeline；正式聊天走 v1 chat 域。权限门与旧路由原样，不扩大暴露面。
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/debug/chat/capabilities',
+    action: 'v1.moho.debug.chat.capabilities',
+    permission: 'debug.chat', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => {
+      const debugChat = depValue(ctx, 'debugChat') as DebugChatFacade | undefined;
+      if (!debugChat) throw new HttpError(409, 'debug chat unavailable');
+      return ok({ capabilities: debugChat.capabilities() });
     },
   }),
 ];

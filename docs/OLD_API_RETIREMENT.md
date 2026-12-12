@@ -62,6 +62,16 @@
   前端迁移 24 个 `mohoApi.*` 调用点（42 → 18，剩余全为 B 类 + D 类
   confirmation 发行）+ 5 处手写旧字面量（Users 4 + Tasks reconcile 1）；
   Models / Users 两页零旧 `/api` 调用。旧后端路由仍**一条未删**。
+- **第四批（剩余 C 类补面，2026-12-12）**：moho 域再增 29 条 real
+  路由（world schedule 写/dry-run/trace、memory expressions 7 条 +
+  semantic 治理 5 条、behavior dry-run、characters import/cross-chat、
+  mcp policy/audit/call、config 发布流水线 6 条、extensions、
+  debug/chat/capabilities，见下表），至此 C 类清单清零。均无前端
+  页面，本批前端迁移 0 处；实测前端残余 `mohoApi.*` 真调用仅
+  SessionsPage `opsChatLogRead` 1 处（B 类）+ confirmation 发行
+  （D 类保留例外）。debug/chat/capabilities 仅只读能力清单，
+  不执行聊天、不绕正式 pipeline，权限门 `debug.chat` 原样。
+  旧后端路由仍**一条未删**。
 - 旧后端路由**一条未删**：删除门槛（无前端调用 + 有 v1 等价 +
   确认无外部调用方 + policy/OpenAPI/契约同步）尚未满足，见文末。
 
@@ -147,6 +157,49 @@ taskControl/futureTasks/discordChatLog）本就在 deps/opts 内。
 | POST /api/v1/moho/tasks/{task_id}/resume | POST /api/tasks/{id}/resume | tasks.control / impact / ✓ |
 | POST /api/v1/moho/tasks/future/{task_id}/reconcile | POST /api/tasks/future/{id}/reconcile | tasks.control / impact / ✓ |
 
+### 第四批新增 v1 路由（剩余 C 类补面，29 条 real）
+
+同域续补，permission / risk / confirmation 与旧 policy 逐条对齐
+（`moho.test.ts` 对照表 74 条）。注册表预计 392 → 421 条、extra
++29 条（约 55 → 84，以协调者 regen 为准），棘轮不变（44，全
+real）；barrel/degraded/openapi 与 v1-contract pin 由协调者统一
+重生成（regen 前 pin 红属预期）。expressionGov / semanticGov 由
+`AdminServer.#v1Deps` 注入与旧路由同一实例；其余 facade
+（characters / mcp / configPublication / extensions / debugChat /
+crossChat）本就在 deps/opts 内。均无前端页面，只补后端面。
+
+| v1 路由 | 旧路由 | permission / risk / conf |
+|---|---|---|
+| POST /api/v1/moho/world/schedule | POST /api/world/schedule | world.write / reversible / - |
+| POST /api/v1/moho/world/schedule/dry-run | POST /api/world/schedule/dry-run | world.read / read / - |
+| GET /api/v1/moho/world/trace | GET /api/world/trace | world.read / read / - |
+| GET /api/v1/moho/memory/expressions | GET /api/memory/expressions | memory.read / read / - |
+| POST /api/v1/moho/memory/expressions/approve | POST /api/memory/expressions/approve | memory.write / impact / ✓ |
+| POST /api/v1/moho/memory/expressions/reject | POST /api/memory/expressions/reject | memory.write / impact / ✓ |
+| POST /api/v1/moho/memory/expressions/bulk-delete | POST /api/memory/expressions/bulk-delete | memory.delete / dangerous / ✓ |
+| GET /api/v1/moho/memory/expressions/recycle-bin | GET /api/memory/expressions/recycle-bin | memory.read / read / - |
+| POST /api/v1/moho/memory/expressions/restore | POST /api/memory/expressions/restore | memory.write / impact / ✓ |
+| GET /api/v1/moho/memory/expressions/export | GET /api/memory/expressions/export | memory.read / read / - |
+| POST /api/v1/moho/memory/semantic/bulk-delete | POST /api/memory/semantic/bulk-delete | memory.delete / dangerous / ✓ |
+| GET /api/v1/moho/memory/semantic/recycle-bin | GET /api/memory/semantic/recycle-bin | memory.read / read / - |
+| POST /api/v1/moho/memory/semantic/restore | POST /api/memory/semantic/restore | memory.write / impact / ✓ |
+| GET /api/v1/moho/memory/semantic/export | GET /api/memory/semantic/export | memory.read / read / - |
+| POST /api/v1/moho/memory/semantic/import-dry-run | POST /api/memory/semantic/import-dry-run | memory.read / read / - |
+| POST /api/v1/moho/behavior/dry-run | POST /api/behavior/dry-run | behavior.dry-run / read / - |
+| POST /api/v1/moho/characters/import | POST /api/characters/import | characters.import / impact / ✓ |
+| POST /api/v1/moho/characters/cross-chat | POST /api/characters/cross-chat | characters.crosschat / reversible / - |
+| GET /api/v1/moho/mcp/policy | GET /api/mcp/policy | mcp.read / read / - |
+| GET /api/v1/moho/mcp/audit | GET /api/mcp/audit | mcp.read / read / - |
+| POST /api/v1/moho/mcp/call | POST /api/mcp/call | mcp.call / impact / ✓ |
+| GET /api/v1/moho/config/publication | GET /api/config/publication | config.publish / read / - |
+| POST /api/v1/moho/config/publish | POST /api/config/publish | config.publish / dangerous / ✓ |
+| POST /api/v1/moho/config/ack | POST /api/config/ack | config.publish / impact / ✓ |
+| POST /api/v1/moho/config/rollback | POST /api/config/rollback | config.publish / dangerous / ✓ |
+| GET /api/v1/moho/config/activation-receipts | GET /api/config/activation-receipts | config.publish / read / - |
+| POST /api/v1/moho/config/activation-receipt | POST /api/config/activation-receipt | config.publish / impact / ✓ |
+| GET /api/v1/moho/extensions | GET /api/extensions | extensions.read / read / - |
+| GET /api/v1/moho/debug/chat/capabilities | GET /api/debug/chat/capabilities | debug.chat / read / - |
+
 第三批顺带修复的潜伏问题：UsersPage 撤销会话原走 `confirmed()`
 发 nonce，但旧 policy 该路由 confirmation:false，发行口必回 403
 「target is not confirmable」，撤销实际必失败。v1 保持 parity
@@ -177,11 +230,6 @@ Moho 专属页（`dashboard/src/views/moho/`）：
 | AffinityPage | ~~2+1 字面量~~ → 0 | A 本包已迁 |
 | MemoryPage | ~~3+1 字面量~~ → 0 | A 本包已迁 |
 | JargonPage | ~~3+1 字面量~~ → 0 | A 本包已迁 |
-| BotsPage | gatewayRead / pluginsList / guildInventory / guildPlan（~~botsList / pluginReload / runtimeRestart + 2 字面量~~ 第二批已迁） | C（gateway、guild、per-bot plugins 需补） |
-| ModelsPage | modelsRead / modelsDashboard / modelsHealth / modelsProviderHealth / modelsUsage | C 需补 moho 域（providers/stats 只覆盖一部分） |
-| SessionsPage | opsChatLogRead / opsDiscordChatLogRead / auditRead / socialDisclosureAuditRead / opsOperatorAuditRead（~~opsSessionsRead / opsSessionsDelete + 1 字面量~~ 第二批已迁 conversations） | B 部分（chat-log，见下）+ C（audit 类需补） |
-| TasksPage | futureTasksReconcile + 1 字面量（~~tasksRead / tasksControl{Pause,Resume,Run} / futureTasks{List,Schedule} + 2 字面量~~ 第二批已迁 cron/jobs） | C（future reconcile 需补） |
-| UsersPage | users{List,Create,Update,PasswordRotate} / sessions{List,Revoke} / tokensList + 4 字面量 | C 需补 moho 域（account/api-keys 不是等价物） |
 | BotsPage | botsList / pluginReload / runtimeRestart + 2 字面量（gatewayRead / pluginsList / guildInventory / guildPlan 已迁 v1 moho 域） | B 剩余 |
 | ModelsPage | ~~5~~ → 0 | A 第三批已迁 |
 | SessionsPage | opsSessionsRead / opsChatLogRead / opsSessionsDelete + 1 字面量（discord-chat-log / audit / disclosure / operator-audit 已迁 v1 moho 域） | B 剩余 |
@@ -193,17 +241,11 @@ Moho 专属页（`dashboard/src/views/moho/`）：
 | 文件 | 旧调用 | 处置 |
 |---|---|---|
 | views/ConsolePage.vue | ~~logsRead ×2~~ → 0 | A 第二批已迁 history+live（seq 游标） |
-| views/WelcomePage.vue | metricsRead（~~runtimeStatus~~ 第二批已迁 v1 bots） | C metrics 快照需补 |
+| views/WelcomePage.vue | ~~metricsRead / runtimeStatus~~ → 0 | A metrics 第三批迁 moho 域、runtimeStatus 第二批迁 v1 bots |
 | components/overview/OverviewStatus.vue | ~~runtimeStatus~~ → 0 | A 第二批已迁 |
 | components/shared/WaitingForRestart.vue | ~~runtimeStatus~~ → 0 | A 第二批已迁 |
 | layouts/.../VerticalHeader.vue | ~~runtimeStatus~~ → 0 | A 第二批已迁 |
 | components/chat/.../PluginViewCard.vue | ~~GET /api/plugin/page/bridge-sdk.js~~ → v1 | A 第二批已迁（旧路径无后端必失败） |
-| views/ConsolePage.vue | logsRead ×2（GET /api/logs） | B：GET /api/v1/logs/history real，after 语义 seq vs ts 需适配 |
-| views/WelcomePage.vue | runtimeStatus（metricsRead 已迁 v1 moho 域） | B 剩余：stats/bots-stats |
-| components/overview/OverviewStatus.vue | runtimeStatus | B 部分同上 |
-| components/shared/WaitingForRestart.vue | runtimeStatus | B 部分同上 |
-| layouts/.../VerticalHeader.vue | runtimeStatus | B 部分同上 |
-| components/chat/.../PluginViewCard.vue | GET /api/plugin/page/bridge-sdk.js（无后端，必失败） | B：GET /api/v1/plugins/page-bridge-sdk.js real；chat 区域并行包在改，本包未碰 |
 | api/http.ts | POST /api/confirmations | D 保留例外 |
 | api/moho.ts | confirmationIssue + confirmed() 注释示例 | D 保留例外 |
 | utils/authFlow.mjs | /api/auth/{login,session,bootstrap/session} 字面量（401 豁免清单，非调用） | D 保留例外（bootstrap） |
@@ -227,7 +269,7 @@ taskControl.pause/resume，由 C 改判 B 并已迁；bridge-sdk 旧
 路径无后端路由，不计入 112 条）。删前仍需确认无外部调用方
 （脚本/插件/文档）。
 
-### B 已有 v1 等价（前端使用列标第二批已迁者归 A）
+### A 第三批新增（前端零调用）
 第三批新增 A（前端零调用，29 条的旧孪生）：models 5 条、metrics、
 admin/users 4 条、auth/sessions 2 条、auth/temporary-tokens 3 条
 （前端只用 list，create/revoke 无页面但已补面）、admin/actions、
@@ -235,6 +277,12 @@ admin/audit、ops/operator-audit、ops/operator-tools、
 social/disclosure-audit、ops/discord-chat-log、bots/{id}/gateway、
 bots/{id}/plugins、guild inventory/plan/apply（apply 无页面）、
 tasks/{id}/pause、tasks/{id}/resume、tasks/future/{id}/reconcile。
+
+第四批新增 A（无前端页面、后端已补面，29 条的旧孪生）：world
+schedule 写/dry-run/trace、memory expressions 7 条 + semantic
+治理 5 条、behavior dry-run、characters import/cross-chat、
+mcp policy/audit/call、config 发布流水线 6 条、extensions、
+debug/chat/capabilities。至此 C 类清零。
 
 ### B 已有 v1 等价、前端未迁
 
@@ -280,14 +328,14 @@ tasks/{id}/pause、tasks/{id}/resume、tasks/future/{id}/reconcile。
 | ~~GET /api/admin/audit、/ops/operator-audit、/ops/operator-tools、/social/disclosure-audit、/api/admin/actions~~ | ~~SessionsPage（前三类）~~ | A 第三批已补面；SessionsPage 审计类已迁，operator-tools/actions 无页面 |
 | ~~GET /api/ops/discord-chat-log~~ | ~~SessionsPage~~ | A 第三批已补面并迁调用 |
 | ~~POST /api/tasks/{id}/pause、/resume；/tasks/future/{id}/reconcile~~ | ~~TasksPage~~ | A 第三批已补面并迁调用 |
-| POST /api/world/schedule、/world/schedule/dry-run、GET /api/world/trace | 无 | 与本包 world 路由同域续补即可 |
-| memory/expressions 全套 7 条、memory/semantic 治理 5 条 | 无 | 表达/语义记忆治理，无页面但有业务；补 moho 域或确认废弃 |
-| POST /api/behavior/dry-run | 无 | 行为干跑 |
-| POST /api/characters/import、/characters/cross-chat | 无 | personas 无 import/cross-chat |
-| GET /api/mcp/policy、/mcp/audit、POST /api/mcp/call | 无 | mcp servers CRUD 已 v1 化，policy/audit/call 未 |
-| config/publication、publish、ack、rollback、activation-receipt(s) 6 条 | 无 | 配置发布流水线 ≠ system-config CRUD |
-| GET /api/extensions | 无 | extensions 清单（providers/gateways/storages/memories） |
-| GET /api/debug/chat/capabilities | 无 | |
+| ~~POST /api/world/schedule、/world/schedule/dry-run、GET /api/world/trace~~ | 无 | A 第四批已补面（/api/v1/moho/world/*） |
+| ~~memory/expressions 全套 7 条、memory/semantic 治理 5 条~~ | 无 | A 第四批已补面（/api/v1/moho/memory/expressions*、semantic/*） |
+| ~~POST /api/behavior/dry-run~~ | 无 | A 第四批已补面 |
+| ~~POST /api/characters/import、/characters/cross-chat~~ | 无 | A 第四批已补面 |
+| ~~GET /api/mcp/policy、/mcp/audit、POST /api/mcp/call~~ | 无 | A 第四批已补面 |
+| ~~config/publication、publish、ack、rollback、activation-receipt(s) 6 条~~ | 无 | A 第四批已补面（/api/v1/moho/config/*） |
+| ~~GET /api/extensions~~ | 无 | A 第四批已补面 |
+| ~~GET /api/debug/chat/capabilities~~ | 无 | A 第四批已补面（只读能力清单，debug 语义标注见上） |
 
 ### D 保留例外
 
@@ -317,29 +365,22 @@ mcp、config 发布、expressions/semantic 治理、setup/auth 旧入口等，
 
 建议批次：
 
-1. **协调者收尾（本包）**：重生成 barrel/degraded/openapi，
-   注册表 344→360、extra 10→26，更新 v1-contract 硬编码；
-   合并后 5 个专属页才真正走通 v1（合并前前端会 404，
-   因为 moho 域未进 barrel）。
-2. **第二批（B 类前端迁移）**：已完成（见总览第二批迁移；
-   含 SessionsPage 会话 tab 与 TasksPage pause/resume）。
+1. **第一批（A 类专属页）已完成**：moho 域 16 条 + 5 个专属页
+   迁移（见上表）。
+2. **第二批（B 类前端迁移）已完成**：ConsolePage logs、BotsPage
+   bots/restart/reload、runtimeStatus 4 处、PluginViewCard
+   bridge-sdk、TasksPage cron 部分、SessionsPage 会话 tab。
    B 类仅剩无前端使用的条目（providers/characters/knowledge/
    auth me/logout/admin health/mcp tools/debug chat 等）与
-   ops/chat-log（页面未传 channelId 必 400，权限面
-   chats.log.read 与 logs source=chat 的接线决定未定）。
-3. **第三批（C 类补域）**：moho 域续补 models/metrics、users/
-   sessions/tokens、audit 类、guild、gateway/per-bot plugins，
-   迁完 Models/Users/Sessions/Bots 四页；Tasks 剩余 reconcile
-   同批。
-2. **第二批（B 类前端迁移）**：ConsolePage logs、BotsPage
-   bots/restart/reload、runtimeStatus 4 处、PluginViewCard
-   bridge-sdk（chat 包协调）、TasksPage cron 部分。
+   ops/chat-log（SessionsPage 唯一残余 `mohoApi` 真调用；页面
+   未传 channelId 必 400，权限面 chats.log.read 与 logs
+   source=chat 的接线决定未定）。
 3. **第三批（C 类补域）已完成**：moho 域续补 29 条（见上表），
-   Models/Users 两页零旧调用，Sessions/Bots/Tasks/Welcome 的 C 类
-   调用已迁（剩余为 B 类）。C 类剩余（均无前端页面）：world
-   schedule 写/dry-run/trace、memory expressions 7 条 + semantic
-   治理 5 条、behavior dry-run、characters import/cross-chat、
-   mcp policy/audit/call、config 发布流水线 6 条、extensions、
-   debug/chat/capabilities。
-4. **删除批**：A 类 16 条先行（外部确认后），随后按域推进；
+   Models/Users 两页零旧调用，Sessions/Bots/Tasks/Welcome 的
+   C 类调用已迁。
+4. **第四批（剩余 C 类补面）已完成**：moho 域再补 29 条无页面
+   后端面（见上表），C 类清零。协调者收尾：重生成
+   barrel/degraded/openapi，注册表预计 392→421、extra +29、
+   棘轮不变（44），更新 v1-contract 硬编码。
+5. **删除批**：A 类先行（外部确认后），随后按域推进；
    confirmation/bootstrap 最后，待 v1 发行口与拦截器同步切换。
