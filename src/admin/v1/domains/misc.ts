@@ -1892,11 +1892,27 @@ function scanAutoBackups(deps: MiscDeps): AutoBackupFile[] {
       createdMs: Number.isFinite(parsed) ? parsed : stat.mtimeMs,
     });
   }
-  // 同毫秒多包时文件名 counter 后缀越大越新（-2 比无后缀新）。
-  const counterOf = (name: string) => Number(/-(\d+)\.zip$/i.exec(name)?.[1] ?? 0);
-  out.sort((a, b) => b.createdMs - a.createdMs
-    || counterOf(b.filename) - counterOf(a.filename)
-    || b.filename.localeCompare(a.filename));
+  // 排序以文件名 stamp（落盘时刻）为准、counter 次之：manifest
+  // created_at 在收集文件前生成，可能与上一包同毫秒而 stamp 已
+  // 跨毫秒，此时只比 createdMs+counter 会把最新包误判为旧包删掉。
+  const stampOf = (name: string): { ms: number; counter: number } => {
+    const m = /^mohobot-backup-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z(?:-(\d+))?\.zip$/i.exec(name);
+    if (!m) return { ms: Number.NaN, counter: 0 };
+    return {
+      ms: Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!, +m[7]!),
+      counter: Number(m[8] ?? 0),
+    };
+  };
+  out.sort((a, b) => {
+    const sa = stampOf(a.filename);
+    const sb = stampOf(b.filename);
+    const ma = Number.isFinite(sa.ms) ? sa.ms : a.createdMs;
+    const mb = Number.isFinite(sb.ms) ? sb.ms : b.createdMs;
+    return mb - ma
+      || sb.counter - sa.counter
+      || b.createdMs - a.createdMs
+      || b.filename.localeCompare(a.filename);
+  });
   return out;
 }
 
