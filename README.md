@@ -15,7 +15,7 @@ npm run setup -- --non-interactive
 npm start
 ```
 
-首次启动向导会创建 `data/.env.local`、随机管理员 Token、运行目录和 SQLite；已有 `.env.local` 不会被覆盖，根目录遗留的 `.env*` 与 `config/` 会被自动迁移到 `data/`。管理服务默认在 `127.0.0.1:3210`。经典控制台位于 `/`；重建中的 React 控制台位于 `/dashboard/`，两者共用 Admin API、登录会话和服务端 RBAC。
+首次启动向导会创建 `data/.env.local`、随机管理员 Token、运行目录和 SQLite；已有 `.env.local` 不会被覆盖，根目录遗留的 `.env*` 与 `config/` 会被自动迁移到 `data/`。管理服务默认在 `127.0.0.1:3210`。控制台是移植自 AstrBot 的 Vue 3 + Vuetify 前端（`dashboard/`，来源与许可见 `dashboard/NOTICE`），构建产物 `webui/` 由后端在 `/` 静态托管，`/dashboard/` 为别名；与后端共用 Admin API（旧 `/api/*` + AstrBot 形状的 `/api/v1/*`）、登录会话和服务端 RBAC。parity 现状见 [`docs/ASTRBOT_PARITY.md`](docs/ASTRBOT_PARITY.md)。
 
 **也可以完全跳过 CLI**：`npm start` 后在浏览器打开管理 WebUI。未初始化的部署会直接进入「首次部署」向导——创建第一个管理员账号（developer 角色）即自动完成 setup（生成部署主密钥写入 `data/.env.local`、初始化 SQLite），主密钥仅在向导完成页显示一次，请妥善保存。已有部署不受影响；`GET /api/setup/status` 可随时查询初始化状态。
 
@@ -34,15 +34,58 @@ printf 'hello\n' | MOHO_ADAPTER=console AI_API_KEY= npx tsx src/index.ts
 | `npm start` | 启动 Runtime |
 | `npm run dev` | 监听源码并重启 |
 | `npm run preflight` | 离线检查配置、目录写权限与 SQLite 迁移 |
-| `npm run typecheck` | TypeScript 类型检查 |
-| `npm test` | Runtime/API 与 React Dashboard 双套 Vitest 回归测试 |
-| `npm run build` | 构建 Runtime/插件到 `dist/`，并构建 React Dashboard 到 `webui/dashboard/` |
-| `npm run dashboard:dev` | 启动新 React WebUI（默认 Vite 端口 5174） |
-| `npm run dashboard:typecheck` | 新 WebUI 独立 TypeScript 检查 |
+| `npm run typecheck` | 后端 TypeScript 类型检查（`tsc --noEmit`） |
+| `npm test` | 后端 Vitest 回归 + `dashboard:test`（见下「开发验证」） |
+| `npm run dashboard:test` | Dashboard node 测试（`node --test dashboard/tests/*.test.mjs`） |
+| `npm run build` | 构建 Runtime/插件到 `dist/`，并构建 Vue Dashboard 到 `webui/` |
+| `npm run dashboard:dev` | 启动 Dashboard dev server（Vite 127.0.0.1:5174，`/api` 代理到 3210） |
+| `npm run dashboard:typecheck` | Dashboard 独立类型检查（`vue-tsc --noEmit`） |
+| `npm run dashboard:build` | 只构建 Dashboard 到 `webui/`（含类型检查） |
 | `npm run check-update` | 只检查本地 Git/Node 状态，不联网、不修改 |
 | `npm run update` | 保守生产更新（会 fetch、备份、验证，详见下文） |
 | `npx tsx scripts/verify-hotreload.ts` | 验证插件热加载 |
 | `npx tsx scripts/verify-extensibility.ts` | 验证四类扩展点 |
+
+## 本地常驻部署
+
+MohoBot 是本地常驻的 Node.js 应用（Discord 网关需要长连接），
+设计上跑在自己一直开机的机器上，不依赖云端常驻托管。要求 Node.js ≥ 22.12。
+
+```bash
+npm install
+npm run setup -- --non-interactive   # 首次：生成 data/.env.local 等
+# 编辑 data/.env.local：DISCORD_TOKEN 和所选 Provider 的 API Key
+npm run build                        # 后端 dist/ + 前端 webui/
+npm start                            # node app.js，加载 dist/ 编译产物
+```
+
+- `npm start` 跑的是编译产物；改源码后需重新 `npm run build` 再重启。
+  开发时用 `npm run dev`（tsx watch 源码）+ `npm run dashboard:dev`。
+- 进程守护二选一：仓库带 PM2 定义 `ecosystem.config.cjs`
+  （单实例 fork、autorestart、watch 关闭——热重载由应用自己管；
+  其中 `cwd`/`MOHO_ROOT`/日志路径是示例机器的绝对路径，**部署前改成自己的**），
+  或用 systemd 等系统服务管理器拉起 `node app.js`，工作目录设为仓库根。
+  Discord 网关只能单实例，不要 cluster/多开。
+- 全部可变状态在 `data/`（配置、`.env.local`、SQLite、日志缓存）；
+  备份/迁移拷 `data/` 即可。管理服务默认只绑 `127.0.0.1:3210`，
+  远程访问请走 SSH 隧道或反向代理，不要直接暴露公网。
+- 健康检查：`GET http://127.0.0.1:3210/api/status`（需鉴权时按部署配置）；
+  更新流程见下「生产更新」。
+
+## 开发验证
+
+```bash
+npm run typecheck           # 后端 tsc --noEmit
+npm run dashboard:typecheck # 前端 vue-tsc --noEmit
+npm run dashboard:test      # 前端 node 测试
+npm test                    # 后端 vitest run + dashboard:test（串行，任一红则整体红）
+```
+
+2026-12-12 基线（integration `9b6e48b`，v1 域接线未完成时）实测：
+`dashboard:test` 147/147 过；后端 vitest 181/186 个测试文件过
+（5 个红，均为 v1 未接线/契约漂移）；`npm run typecheck` 有 6 个错误
+（auth/chat/misc 域）。接线收口后应全绿，届时更新本段；在此之前
+不要把红测试当成自己改动引入的，先对照基线。
 
 ## 生产更新
 
