@@ -93,12 +93,12 @@ describe('OpenAPI contract', () => {
         expect(found, `${method} ${segments.join('/')} (action ${policy.action}) missing from docs/openapi.yaml`).toBeDefined();
       }
     }
-    expect(policyOpCount).toBe(153);
+    expect(policyOpCount).toBe(157);
     // Every pre-auth operation must be in the spec.
     for (const pre of PRE_AUTH) {
       expect(specOps).toContainEqual(pre);
     }
-    // No extra operations: 128 policy ops (incl. 17 /api/v1 compat) + 5 pre-auth = 133.
+    // No extra operations: 157 policy ops + 5 pre-auth = 162.
     expect(specOps).toHaveLength(162);
     // /api/openapi.json itself is intentionally not an operation (docs/OPENAPI.md §3).
     expect(specOps.some((op) => op.path === '/api/openapi.json')).toBe(false);
