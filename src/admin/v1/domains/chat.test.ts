@@ -1,0 +1,353 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// registry.ts 由框架包提供，尚未落地；defineRoute 在测试里是恒等函数。
+vi.mock('../registry.js', () => ({ defineRoute: (route: unknown) => route }));
+
+import { routes } from './chat.js';
+import { ChatStore } from './chat-store.js';
+
+type Rec = Record<string, any>;
+
+let rootDir: string;
+let store: ChatStore;
+
+beforeEach(() => {
+  rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mohobot-chat-test-'));
+  store = new ChatStore({ rootDir });
+});
+afterEach(() => {
+  store.close();
+  fs.rmSync(rootDir, { recursive: true, force: true });
+});
+
+function route(method: string, routePath: string): Rec {
+  const found = (routes as unknown as Rec[]).find((r) => r.method === method && r.path === routePath);
+  if (!found) throw new Error(`route not registered: ${method} ${routePath}`);
+  return found;
+}
+async function call(method: string, routePath: string, ctx: Rec = {}): Promise<Rec> {
+  return route(method, routePath).handler({
+    deps: { chatStore: store },
+    params: {}, query: {}, body: {}, principal: { id: 'alice' }, headers: {},
+    ...ctx,
+  });
+}
+async function newSession(ctx: Rec = {}): Promise<Rec> {
+  const res = await call('GET', '/api/v1/chat/sessions/new', ctx);
+  expect(res.status).toBe(200);
+  expect(res.body.status).toBe('ok');
+  return res.body.data;
+}
+function seedMessage(sessionId: string, type: string, text: string): Rec {
+  return store.appendMessage(sessionId, { type, message: [{ type: 'plain', text }] }) as unknown as Rec;
+}
+
+describe('v1 chat domain registration', () => {
+  it('registers the full generated-client chat surface', () => {
+    const keys = (routes as unknown as Rec[]).map((r) => `${r.method} ${r.path}`);
+    for (const expected of [
+      'POST /api/v1/chat', 'POST /api/v1/chat/transcriptions',
+      'GET /api/v1/chat/ws', 'GET /api/v1/live-chat/ws', 'GET /api/v1/unified-chat/ws',
+      'GET /api/v1/chat/sessions', 'GET /api/v1/chat/sessions/new',
+      'POST /api/v1/chat/sessions/batch-delete',
+      'GET /api/v1/chat/sessions/{session_id}',
+      'PATCH /api/v1/chat/sessions/{session_id}',
+      'DELETE /api/v1/chat/sessions/{session_id}',
+      'POST /api/v1/chat/sessions/{session_id}/stop',
+      'GET /api/v1/chat/runs/{run_id}/stream',
+      'PATCH /api/v1/chat/sessions/{session_id}/messages/{message_id}',
+      'POST /api/v1/chat/sessions/{session_id}/messages/{message_id}/regenerate',
+      'GET /api/v1/chat/configs',
+      'POST /api/v1/chat/threads', 'GET /api/v1/chat/threads/{thread_id}',
+      'DELETE /api/v1/chat/threads/{thread_id}',
+      'POST /api/v1/chat/threads/{thread_id}/messages',
+      'GET /api/v1/chat/projects', 'POST /api/v1/chat/projects',
+      'GET /api/v1/chat/projects/{project_id}',
+      'PATCH /api/v1/chat/projects/{project_id}',
+      'DELETE /api/v1/chat/projects/{project_id}',
+      'GET /api/v1/chat/projects/{project_id}/sessions',
+      'GET /api/v1/chat/projects/{project_id}/workspace/files',
+      'GET /api/v1/chat/projects/{project_id}/workspace/file',
+      'GET /api/v1/chat/projects/{project_id}/workspace/file/download',
+      'POST /api/v1/chat/projects/{project_id}/sessions/{session_id}',
+      'DELETE /api/v1/chat/projects/sessions/{session_id}',
+    ]) {
+      expect(keys).toContain(expected);
+    }
+  });
+
+  it('permissions and confirmation follow risk', () => {
+    expect(route('GET', '/api/v1/chat/sessions')).toMatchObject({
+      permission: 'chat.read', risk: 'read', confirmation: false, status: 'real',
+    });
+    expect(route('DELETE', '/api/v1/chat/sessions/{session_id}')).toMatchObject({
+      permission: 'chat.write', risk: 'dangerous', confirmation: true,
+    });
+    expect(route('POST', '/api/v1/chat/sessions/batch-delete')).toMatchObject({
+      risk: 'dangerous', confirmation: true,
+    });
+    expect(route('DELETE', '/api/v1/chat/projects/{project_id}')).toMatchObject({
+      risk: 'dangerous', confirmation: true,
+    });
+    expect(route('PATCH', '/api/v1/chat/sessions/{session_id}')).toMatchObject({
+      risk: 'reversible', confirmation: false,
+    });
+  });
+
+  it('runs/stream and other run paths are degraded sse 501, never fake ok', async () => {
+    expect(route('GET', '/api/v1/chat/runs/{run_id}/stream')).toMatchObject({
+      status: 'degraded', transport: 'sse',
+    });
+    for (const [method, routePath] of [
+      ['POST', '/api/v1/chat'],
+      ['GET', '/api/v1/chat/runs/{run_id}/stream'],
+      ['POST', '/api/v1/chat/sessions/{session_id}/stop'],
+      ['POST', '/api/v1/chat/sessions/{session_id}/messages/{message_id}/regenerate'],
+      ['POST', '/api/v1/chat/threads/{thread_id}/messages'],
+      ['POST', '/api/v1/chat/transcriptions'],
+      ['GET', '/api/v1/chat/configs'],
+      ['GET', '/api/v1/chat/projects/{project_id}/workspace/files'],
+    ] as const) {
+      const res = await call(method, routePath, {
+        params: { session_id: 'x', message_id: '1', thread_id: 't', run_id: 'r', project_id: 'p' },
+      });
+      expect(res.status, `${method} ${routePath}`).toBe(501);
+      expect(res.body.status).toBe('error');
+    }
+  });
+});
+
+describe('chat sessions CRUD (SQLite)', () => {
+  it('creates, lists (paginated + legacy), renames, deletes; persists across reopen', async () => {
+    const a = await newSession();
+    const b = await newSession();
+    expect(a).toMatchObject({ platform_id: 'webchat', creator: 'alice', display_name: null, is_group: 0 });
+    expect(a.session_id).toBeTruthy();
+    expect(a.created_at).toBeTruthy();
+
+    const paged = await call('GET', '/api/v1/chat/sessions', { query: { page: 1, page_size: 1 } });
+    expect(paged.body.data.total).toBe(2);
+    expect(paged.body.data.sessions).toHaveLength(1);
+    expect(paged.body.data.page_size).toBe(1);
+
+    const legacy = await call('GET', '/api/v1/chat/sessions');
+    expect(Array.isArray(legacy.body.data)).toBe(true);
+    expect(legacy.body.data).toHaveLength(2);
+
+    const renamed = await call('PATCH', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: a.session_id }, body: { display_name: '  hello  ' },
+    });
+    expect(renamed.body.data.display_name).toBe('hello');
+    expect((await call('PATCH', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: a.session_id }, body: {},
+    })).status).toBe(400);
+
+    // Reopen the same database file: state is really persisted.
+    store.close();
+    store = new ChatStore({ rootDir });
+    const after = await call('GET', '/api/v1/chat/sessions', { query: { page: 1, page_size: 30 } });
+    expect(after.body.data.total).toBe(2);
+    expect(after.body.data.sessions.map((s: Rec) => s.display_name)).toContain('hello');
+
+    const deleted = await call('DELETE', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: b.session_id },
+    });
+    expect(deleted.body.data.deleted).toBe(true);
+    expect((await call('GET', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: b.session_id },
+    })).status).toBe(404);
+  });
+
+  it('scopes sessions to the principal and validates platform_id', async () => {
+    const mine = await newSession();
+    const other = await call('GET', '/api/v1/chat/sessions', {
+      principal: { id: 'bob' }, query: { page: 1, page_size: 30 },
+    });
+    expect(other.body.data.total).toBe(0);
+    expect((await call('GET', '/api/v1/chat/sessions/{session_id}', {
+      principal: { id: 'bob' }, params: { session_id: mine.session_id },
+    })).status).toBe(404);
+    const scoped = await call('GET', '/api/v1/chat/sessions', {
+      query: { page: 1, page_size: 30, username: 'bob' },
+    });
+    expect(scoped.body.data.total).toBe(0);
+    expect((await call('GET', '/api/v1/chat/sessions/new', {
+      query: { platform_id: 'bad platform!' },
+    })).status).toBe(400);
+    const custom = await newSession({ query: { platform_id: 'discord' } });
+    expect(custom.platform_id).toBe('discord');
+  });
+
+  it('detail returns history pages (page 1 newest chunk), threads, project, active_runs', async () => {
+    const session = await newSession();
+    for (let i = 1; i <= 5; i += 1) seedMessage(session.session_id, i % 2 ? 'user' : 'bot', `m${i}`);
+    const page1 = await call('GET', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: session.session_id }, query: { page: 1, page_size: 2 },
+    });
+    expect(page1.body.data.session.session_id).toBe(session.session_id);
+    expect(page1.body.data.history.map((r: Rec) => r.content.message[0].text)).toEqual(['m4', 'm5']);
+    expect(page1.body.data).toMatchObject({ total: 5, has_more: true, active_runs: [], project: null });
+    const page3 = await call('GET', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: session.session_id }, query: { page: 3, page_size: 2 },
+    });
+    expect(page3.body.data.history.map((r: Rec) => r.content.message[0].text)).toEqual(['m1']);
+    expect(page3.body.data.has_more).toBe(false);
+  });
+
+  it('batch delete reports deleted/failed items', async () => {
+    const a = await newSession();
+    const b = await newSession();
+    const res = await call('POST', '/api/v1/chat/sessions/batch-delete', {
+      body: { session_ids: [a.session_id, 'missing', b.session_id] },
+    });
+    expect(res.body.data).toMatchObject({ deleted_count: 2, failed_count: 1 });
+    expect(res.body.data.failed_items[0].session_id).toBe('missing');
+    expect((await call('POST', '/api/v1/chat/sessions/batch-delete', { body: {} })).status).toBe(400);
+  });
+
+  it('edits only the latest user message', async () => {
+    const session = await newSession();
+    const first = seedMessage(session.session_id, 'user', 'first');
+    const bot = seedMessage(session.session_id, 'bot', 'reply');
+    const latest = seedMessage(session.session_id, 'user', 'second');
+    const edit = (id: number) => call(
+      'PATCH', '/api/v1/chat/sessions/{session_id}/messages/{message_id}', {
+        params: { session_id: session.session_id, message_id: String(id) },
+        body: { content: { type: 'user', message: [{ type: 'plain', text: 'edited' }] } },
+      },
+    );
+    expect((await edit(first.id)).status).toBe(409);
+    expect((await edit(bot.id)).status).toBe(409);
+    const okRes = await edit(latest.id);
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.data.message.content.message[0].text).toBe('edited');
+    expect((await edit(99999)).status).toBe(404);
+  });
+});
+
+describe('chat projects and threads CRUD', () => {
+  it('project lifecycle with session assignment; delete unassigns sessions', async () => {
+    const created = await call('POST', '/api/v1/chat/projects', {
+      body: { title: 'Proj', emoji: '📁', description: 'd' },
+    });
+    expect(created.status).toBe(201);
+    const project = created.body.data;
+    expect(project).toMatchObject({ title: 'Proj', workspace_type: 'project', workspace_path: null });
+    expect(project.project_id).toBeTruthy();
+
+    expect((await call('POST', '/api/v1/chat/projects', { body: {} })).status).toBe(400);
+    expect((await call('POST', '/api/v1/chat/projects', {
+      body: { title: 'x', workspace_type: 'custom' },
+    })).status).toBe(400);
+    const custom = await call('POST', '/api/v1/chat/projects', {
+      body: { title: 'c', workspace_type: 'custom', workspace_path: '/tmp/ws' },
+    });
+    expect(custom.body.data.workspace_path).toBe('/tmp/ws');
+
+    const list = await call('GET', '/api/v1/chat/projects');
+    expect(Array.isArray(list.body.data)).toBe(true);
+    expect(list.body.data).toHaveLength(2);
+
+    const session = await newSession();
+    const added = await call('POST', '/api/v1/chat/projects/{project_id}/sessions/{session_id}', {
+      params: { project_id: project.project_id, session_id: session.session_id },
+    });
+    expect(added.status).toBe(200);
+    const inProject = await call('GET', '/api/v1/chat/projects/{project_id}/sessions', {
+      params: { project_id: project.project_id },
+    });
+    expect(inProject.body.data.map((s: Rec) => s.session_id)).toEqual([session.session_id]);
+    const detail = await call('GET', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: session.session_id },
+    });
+    expect(detail.body.data.project.project_id).toBe(project.project_id);
+
+    const updated = await call('PATCH', '/api/v1/chat/projects/{project_id}', {
+      params: { project_id: project.project_id }, body: { title: 'Renamed' },
+    });
+    expect(updated.body.data.title).toBe('Renamed');
+
+    const removed = await call('DELETE', '/api/v1/chat/projects/sessions/{session_id}', {
+      params: { session_id: session.session_id },
+    });
+    expect(removed.body.data).toMatchObject({ removed: true, project_id: project.project_id });
+
+    await call('POST', '/api/v1/chat/projects/{project_id}/sessions/{session_id}', {
+      params: { project_id: project.project_id, session_id: session.session_id },
+    });
+    const deleted = await call('DELETE', '/api/v1/chat/projects/{project_id}', {
+      params: { project_id: project.project_id },
+    });
+    expect(deleted.body.data.deleted).toBe(true);
+    // Session survives, unassigned.
+    const after = await call('GET', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: session.session_id },
+    });
+    expect(after.status).toBe(200);
+    expect(after.body.data.project).toBeNull();
+    expect((await call('GET', '/api/v1/chat/projects/{project_id}', {
+      params: { project_id: project.project_id },
+    })).status).toBe(404);
+    // Other principal cannot see the remaining project.
+    const otherList = await call('GET', '/api/v1/chat/projects', { principal: { id: 'bob' } });
+    expect(otherList.body.data).toHaveLength(0);
+  });
+
+  it('thread create-or-reuse, get, delete; parent message must exist', async () => {
+    const session = await newSession();
+    const message = seedMessage(session.session_id, 'bot', 'some answer text');
+    const body = {
+      session_id: session.session_id,
+      parent_message_id: message.id,
+      selected_text: 'answer',
+    };
+    const created = await call('POST', '/api/v1/chat/threads', { body });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({
+      parent_session_id: session.session_id,
+      parent_message_id: message.id,
+      selected_text: 'answer',
+      history: [],
+    });
+    const reused = await call('POST', '/api/v1/chat/threads', { body });
+    expect(reused.status).toBe(200);
+    expect(reused.body.data.thread_id).toBe(created.body.data.thread_id);
+
+    expect((await call('POST', '/api/v1/chat/threads', {
+      body: { ...body, parent_message_id: 424242 },
+    })).status).toBe(404);
+    expect((await call('POST', '/api/v1/chat/threads', {
+      body: { ...body, selected_text: '  ' },
+    })).status).toBe(400);
+
+    const detail = await call('GET', '/api/v1/chat/sessions/{session_id}', {
+      params: { session_id: session.session_id },
+    });
+    expect(detail.body.data.threads).toHaveLength(1);
+
+    const threadId = created.body.data.thread_id;
+    const got = await call('GET', '/api/v1/chat/threads/{thread_id}', {
+      params: { thread_id: threadId },
+    });
+    expect(got.body.data.thread_id).toBe(threadId);
+    const deleted = await call('DELETE', '/api/v1/chat/threads/{thread_id}', {
+      params: { thread_id: threadId },
+    });
+    expect(deleted.body.data.deleted).toBe(true);
+    expect((await call('GET', '/api/v1/chat/threads/{thread_id}', {
+      params: { thread_id: threadId },
+    })).status).toBe(404);
+  });
+
+  it('chat configs are real only when deps.chatConfigs is wired', async () => {
+    const wired = await call('GET', '/api/v1/chat/configs', {
+      deps: { chatStore: store, chatConfigs: () => [{ id: 'default', name: 'Default' }] },
+    });
+    expect(wired.status).toBe(200);
+    expect(wired.body.data).toEqual([{ id: 'default', name: 'Default' }]);
+  });
+});
