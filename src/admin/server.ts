@@ -130,6 +130,8 @@ export interface AdminServerOptions {
   v1ApiKeysStore?: unknown;
   /** Webchat streaming-runs executor (formal pipeline); absent = explicit error events. */
   chatRunner?: ChatRunner;
+  /** Inbound platform-webhook pipeline entry (v1 webhooks domain); absent = explicit 503. */
+  webhookRunner?: import('./v1/domains/webhooks.js').WebhookRunner;
   /** Maritime BYO contract (/health, /chat, /schedules); see maritime.ts. */
   maritime?: MaritimeOptions;
   /**
@@ -645,6 +647,7 @@ export class AdminServer {
       setup: this.#setup,
       onSetupInitialized: (masterToken: string) => { this.#token = masterToken; },
       chatRunner: this.#opts.chatRunner,
+      webhookRunner: this.#opts.webhookRunner,
       opts: {
         ...this.#opts,
         dataDir: this.#dataDir,

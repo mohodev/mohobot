@@ -1,27 +1,59 @@
 /**
- * AstrBot `/api/v1/webhooks/platforms/{webhook_uuid}` 域
- * （degraded-sweep 包）。
+ * AstrBot `/api/v1/webhooks/platforms/{webhook_uuid}` 域（真实现）。
  *
- * 保持 degraded，理由：MohoBot 没有平台 webhook 子系统——没有
- * webhook_uuid 注册表（uuid -> bot/平台/签名密钥的绑定）、没有各
- * 平台的签名校验（HMAC/verify token）、没有入站事件到消息管线的
- * 适配器。MohoBot 的平台接入是 discord 网关长连接，不走 webhook。
+ * MohoBot 没有 AstrBot 式平台适配器注册流（bots 域只支持 discord 网关），
+ * 因此 webhook 注册表以 bot 配置文件为准：某个 bot 的 YAML 里声明
  *
- * 安全边界：这两条是 auth:'public' 路由。绝不裸开未鉴权写入口：
- * - GET verify 不回显 hub.challenge 之类验证串——对未知 uuid 回显
- *   等于替任何人完成平台验证绑定，是假成功。
- * - POST receive 不接受、不落盘、不触发任何处理，直接拒绝。
- * 响应形状对齐 AstrBot envelope 错误形，平台侧收到明确的 404
- * （未知 webhook），而不是 200 假装已接收。将来做真需要先有
- * uuid 注册表 + 每平台签名校验设计，再谈入站管线。
+ *   webhook:
+ *     uuid: <uuid>            # 平台侧配置的回调 URL 尾段
+ *     secretEnv: MY_WEBHOOK_SECRET      # HMAC 密钥所在环境变量名
+ *     verifyTokenEnv: MY_VERIFY_TOKEN   # 可选，GET hub 验证 token 的环境变量名
+ *     enabled: true
+ *
+ * 密钥永不落盘、永不回显、永不进日志：配置里只有 env 占位名，校验时从
+ * 进程环境解析。uuid 未注册 / bot 停用 / secret 未配置一律明确拒绝，
+ * 绝不裸开未鉴权写入口（这两条是 auth:'public'，鉴权完全靠签名）。
+ *
+ * 签名方案（入站，发送方必须实现；无原始 body 可用——v1 transport 只给
+ * 解析后的 JSON——故签规范化 JSON 而非原始字节，不冒充 Meta/QQ 的原始
+ * body 签名）：
+ * - 头 `x-moho-webhook-timestamp`: Unix 秒；与服务器时间差 > 300s 拒绝
+ *   （防重放窗口）。
+ * - 头 `x-moho-webhook-signature`: `sha256=<hex>`，HMAC-SHA256(secret,
+ *   `<timestamp>.<canonical-json(body)>`)，canonical-json 为键排序的
+ *   紧凑 JSON（见 canonicalJson / signWebhookPayload 导出）。
+ * - 头 `x-moho-webhook-id`（可选）: 事件去重键；缺失时用签名本身作键，
+ *   同一签名重放仍被去重表拦截。校验用 timingSafeEqual。
+ *
+ * 事件处置：签名通过后事件先落 SQLite 事件日志（webhooks-store，只存
+ * 元数据+payload 哈希，不存原文），再把消息形状的事件送进该 bot 的正式
+ * pipeline（deps.webhookRunner，宿主在 src/index.ts 接 runChatPipeline，
+ * 与网关 DM 同一条授权/插件/记忆链；合成作者永不是 bot manager，管理
+ * 命令面关闭）。无消息文本的事件只记录并明示 recorded，不假装进管线；
+ * pipeline 不可用（bot 未运行/未接线）明确 503 且事件标记 failed，
+ * 平台重试同一事件 id 可重新投递。重复投递返回 duplicate 明示。
+ *
+ * GET verify：仅当注册表里有 verifyTokenEnv 且 hub.verify_token 匹配
+ * （常时比较）时才回显 hub.challenge；未知 uuid / 无 token 配置绝不回显。
+ *
+ * 出站订阅：AstrBot /api/v1 表面没有订阅管理路由（362 路由 pin），本包
+ * 不新增路由，故无出站投递子系统——不是 degraded 路由，是不存在的表面。
  *
  * Envelope：handler 自带 AstrBot envelope，框架不二次包裹。
  */
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
+import type { MohoMessage } from '../../../core/types.js';
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
+import { resolveBotsConfigStore } from './bots-store.js';
+import { WebhooksStore } from './webhooks-store.js';
 
 type Result = { status: number; body: unknown };
 type Rec = Record<string, unknown>;
 
+function ok(data: unknown, status = 200): Result {
+  return { status, body: { status: 'ok', data } };
+}
 function err(status: number, message: string, data: unknown = {}): Result {
   return { status, body: { status: 'error', message, data } };
 }
@@ -36,34 +68,355 @@ function str(value: unknown): string {
 }
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
+export const WEBHOOK_TIMESTAMP_WINDOW_SECONDS = 300;
+export const WEBHOOK_MAX_PAYLOAD_BYTES = 256_000;
+const MAX_TEXT_CHARS = 20_000;
+const MIN_SECRET_LENGTH = 16;
+const DEFAULT_RATE_LIMIT = { max: 120, windowMs: 60_000 };
 
-const NOTE = 'MohoBot has no platform webhook subsystem: no webhook registry, '
-  + 'no per-platform signature verification, and no inbound webhook pipeline. '
-  + 'Platform access is via the Discord gateway connection.';
+/** One registered platform webhook, resolved from bot config. Secrets stay env names. */
+export interface WebhookRegistration {
+  uuid: string;
+  botId: string;
+  enabled: boolean;
+  secretEnv?: string;
+  verifyTokenEnv?: string;
+}
 
-function unknownWebhook(ctx: V1Context): Result {
-  const uuid = str(paramsOf(ctx)['webhook_uuid']);
-  if (!UUID_RE.test(uuid)) {
-    return err(400, 'webhook_uuid must be a UUID', {
-      degraded: true,
-      code: 'PLATFORM_WEBHOOK_UNAVAILABLE',
+/** Host-injected formal-pipeline entry for one bot (src/index.ts wiring). */
+export type WebhookRunner = (
+  botId: string,
+  message: MohoMessage,
+) => Promise<{ outcome: string; reason?: string; reply?: string }>;
+
+interface WebhookDeps {
+  dataDir?: string;
+  rootDir?: string;
+  botsConfigDir?: string;
+  botsStore?: unknown;
+  botsConfigStore?: unknown;
+  webhookRunner?: WebhookRunner;
+  /** Test/operator override for the config-derived registry. */
+  webhookRegistry?: WebhookRegistration[] | (() => Promise<WebhookRegistration[]> | WebhookRegistration[]);
+  /** Environment used to resolve secretEnv placeholders (tests inject). */
+  webhookEnv?: Record<string, string | undefined>;
+  webhookRateLimit?: { max: number; windowMs: number };
+  webhooksStore?: WebhooksStore;
+  opts?: WebhookDeps & Record<string, unknown>;
+}
+
+function depsOf(ctx: V1Context): WebhookDeps {
+  const deps = rec((ctx as { deps?: unknown }).deps) as WebhookDeps;
+  const opts = rec(deps.opts) as WebhookDeps;
+  return { ...opts, ...deps, opts: deps.opts };
+}
+
+/** Stable canonical JSON: object keys sorted recursively, compact separators. */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(',')}]`;
+  const entries = Object.entries(value as Rec)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`;
+}
+
+/** Signature a sender must produce: hex HMAC-SHA256 over `<timestamp>.<canonical-json>`. */
+export function signWebhookPayload(secret: string, timestampSeconds: number, body: unknown): string {
+  return createHmac('sha256', secret)
+    .update(`${timestampSeconds}.${canonicalJson(body)}`, 'utf8')
+    .digest('hex');
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const left = createHash('sha256').update(a, 'utf8').digest();
+  const right = createHash('sha256').update(b, 'utf8').digest();
+  return timingSafeEqual(left, right);
+}
+
+async function registryOf(deps: WebhookDeps): Promise<WebhookRegistration[]> {
+  const override = deps.webhookRegistry ?? deps.opts?.webhookRegistry;
+  if (override) return typeof override === 'function' ? await override() : override;
+  const store = resolveBotsConfigStore(deps as Parameters<typeof resolveBotsConfigStore>[0]);
+  if (!store) return [];
+  const records = await store.list().catch(() => []);
+  const registrations: WebhookRegistration[] = [];
+  for (const record of records) {
+    const webhook = rec(record.config['webhook']);
+    const uuid = str(webhook['uuid']).toLowerCase();
+    if (!UUID_RE.test(uuid)) continue;
+    registrations.push({
+      uuid,
+      botId: record.id,
+      enabled: record.enabled && webhook['enabled'] !== false,
+      secretEnv: str(webhook['secretEnv']) || undefined,
+      verifyTokenEnv: str(webhook['verifyTokenEnv']) || undefined,
     });
   }
-  return err(404, `degraded: unknown platform webhook; ${NOTE}`, {
-    degraded: true,
-    code: 'PLATFORM_WEBHOOK_UNAVAILABLE',
-    webhook_uuid: uuid,
-    accepted: false,
+  return registrations;
+}
+
+async function registrationOf(deps: WebhookDeps, uuid: string): Promise<WebhookRegistration | undefined> {
+  const registrations = await registryOf(deps);
+  return registrations.find((entry) => entry.uuid === uuid);
+}
+
+function resolveSecret(deps: WebhookDeps, envName: string | undefined): string | undefined {
+  if (!envName || !ENV_NAME_RE.test(envName)) return undefined;
+  const env = deps.webhookEnv ?? deps.opts?.webhookEnv ?? process.env;
+  const value = env[envName];
+  return typeof value === 'string' && value.length >= MIN_SECRET_LENGTH ? value : undefined;
+}
+
+const storeCache = new Map<string, WebhooksStore>();
+function storeOf(deps: WebhookDeps): WebhooksStore | undefined {
+  const injected = deps.webhooksStore ?? deps.opts?.webhooksStore;
+  if (injected) return injected;
+  const dataDir = deps.dataDir ?? deps.opts?.dataDir;
+  const rootDir = deps.rootDir ?? deps.opts?.rootDir;
+  if (!dataDir && !rootDir) return undefined;
+  const key = dataDir ?? `${rootDir}/data`;
+  let store = storeCache.get(key);
+  if (!store) {
+    try {
+      store = new WebhooksStore({ dataDir, rootDir });
+    } catch {
+      return undefined;
+    }
+    storeCache.set(key, store);
+  }
+  return store;
+}
+
+/* Fixed-window per-uuid rate limit for the public surface. */
+const rateWindows = new Map<string, { windowStart: number; count: number }>();
+function rateLimited(deps: WebhookDeps, uuid: string, now: number): boolean {
+  const limit = deps.webhookRateLimit ?? deps.opts?.webhookRateLimit ?? DEFAULT_RATE_LIMIT;
+  const current = rateWindows.get(uuid);
+  if (!current || now - current.windowStart >= limit.windowMs) {
+    rateWindows.set(uuid, { windowStart: now, count: 1 });
+    if (rateWindows.size > 4096) {
+      for (const [key, value] of rateWindows) {
+        if (now - value.windowStart >= limit.windowMs) rateWindows.delete(key);
+      }
+    }
+    return false;
+  }
+  current.count += 1;
+  return current.count > limit.max;
+}
+
+function headerOf(ctx: V1Context, name: string): string {
+  const headers = rec((ctx as { headers?: unknown }).headers);
+  const value = headers[name];
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+interface ExtractedEvent {
+  eventType: string;
+  text: string;
+  authorId: string;
+  authorName: string;
+  channelId: string;
+  dm: boolean;
+}
+
+/**
+ * Generic platform-event extraction. Accepts flat
+ * `{type, content|text, author_id, channel_id}` and nested
+ * `{type, message:{content|text, author:{id,name|username}, channel:{id}}}`.
+ * Platform-specific adapters (QQ official etc.) do not exist in MohoBot;
+ * senders adapt to this shape, anything else is recorded event-only.
+ */
+function extractEvent(body: Rec): ExtractedEvent {
+  const data = rec(body['data']);
+  const message = Object.keys(rec(body['message'])).length > 0 ? rec(body['message']) : rec(data['message']);
+  const node = Object.keys(message).length > 0 ? message : body;
+  const author = rec(node['author']);
+  const channel = rec(node['channel']);
+  const text = str(node['content']) || str(node['text']) || str(body['content']) || str(body['text']);
+  const authorId = str(author['id']) || str(node['author_id']) || str(body['author_id']) || 'unknown';
+  const authorName = str(author['name']) || str(author['username']) || str(node['author_name']) || authorId;
+  const channelId = str(channel['id']) || str(node['channel_id']) || str(body['channel_id']);
+  return {
+    eventType: str(body['type']) || str(body['event']) || str(body['event_type']) || (text ? 'message' : 'event'),
+    text,
+    authorId,
+    authorName,
+    channelId,
+    dm: !channelId || channel['dm'] === true,
+  };
+}
+
+async function verifyPlatformWebhook(ctx: V1Context): Promise<Result> {
+  const uuid = str(paramsOf(ctx)['webhook_uuid']).toLowerCase();
+  if (!UUID_RE.test(uuid)) {
+    return err(400, 'webhook_uuid must be a UUID', { code: 'invalid_webhook_uuid' });
+  }
+  const deps = depsOf(ctx);
+  const registration = await registrationOf(deps, uuid);
+  if (!registration) {
+    return err(404, 'unknown platform webhook', { code: 'unknown_webhook', webhook_uuid: uuid, accepted: false });
+  }
+  if (!registration.enabled) {
+    return err(503, 'platform webhook is disabled', { code: 'webhook_disabled', webhook_uuid: uuid, accepted: false });
+  }
+  const verifyToken = resolveSecret(deps, registration.verifyTokenEnv);
+  if (!verifyToken) {
+    return err(503, 'platform webhook verify token is not configured', {
+      code: 'webhook_verify_token_unconfigured', webhook_uuid: uuid, accepted: false,
+    });
+  }
+  const query = (ctx as { query?: unknown }).query;
+  const param = (name: string): string => (query instanceof URLSearchParams ? str(query.get(name)) : '');
+  const challenge = param('hub.challenge');
+  const presented = param('hub.verify_token');
+  if (!challenge) {
+    return err(400, 'hub.challenge is required', { code: 'missing_challenge', webhook_uuid: uuid });
+  }
+  if (!presented || !constantTimeEqual(presented, verifyToken)) {
+    return err(401, 'hub.verify_token mismatch', { code: 'verify_token_mismatch', webhook_uuid: uuid, accepted: false });
+  }
+  return ok({ webhook_uuid: uuid, verified: true, challenge });
+}
+
+async function receivePlatformWebhook(ctx: V1Context): Promise<Result> {
+  const uuid = str(paramsOf(ctx)['webhook_uuid']).toLowerCase();
+  if (!UUID_RE.test(uuid)) {
+    return err(400, 'webhook_uuid must be a UUID', { code: 'invalid_webhook_uuid' });
+  }
+  const deps = depsOf(ctx);
+  const now = Date.now();
+  if (rateLimited(deps, uuid, now)) {
+    return err(429, 'webhook rate limit exceeded', { code: 'webhook_rate_limited', webhook_uuid: uuid, accepted: false });
+  }
+  const registration = await registrationOf(deps, uuid);
+  if (!registration) {
+    return err(404, 'unknown platform webhook', { code: 'unknown_webhook', webhook_uuid: uuid, accepted: false });
+  }
+  if (!registration.enabled) {
+    return err(503, 'platform webhook is disabled', { code: 'webhook_disabled', webhook_uuid: uuid, accepted: false });
+  }
+  const secret = resolveSecret(deps, registration.secretEnv);
+  if (!secret) {
+    // No secret configured = refuse, never accept unsigned traffic.
+    return err(503, 'platform webhook secret is not configured; refusing unsigned events', {
+      code: 'webhook_secret_unconfigured', webhook_uuid: uuid, accepted: false,
+    });
+  }
+  const body = (ctx as { body?: unknown }).body;
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Buffer.isBuffer(body)) {
+    return err(400, 'webhook payload must be a JSON object', { code: 'invalid_payload', webhook_uuid: uuid, accepted: false });
+  }
+  const canonical = canonicalJson(body);
+  const payloadBytes = Buffer.byteLength(canonical, 'utf8');
+  if (payloadBytes > WEBHOOK_MAX_PAYLOAD_BYTES) {
+    return err(413, `webhook payload exceeds ${WEBHOOK_MAX_PAYLOAD_BYTES} bytes`, {
+      code: 'payload_too_large', webhook_uuid: uuid, accepted: false,
+    });
+  }
+  const timestampRaw = headerOf(ctx, 'x-moho-webhook-timestamp');
+  const timestamp = Number(timestampRaw);
+  if (!timestampRaw || !Number.isInteger(timestamp) || timestamp <= 0) {
+    return err(401, 'x-moho-webhook-timestamp header (unix seconds) is required', {
+      code: 'missing_timestamp', webhook_uuid: uuid, accepted: false,
+    });
+  }
+  if (Math.abs(Math.floor(now / 1000) - timestamp) > WEBHOOK_TIMESTAMP_WINDOW_SECONDS) {
+    return err(401, 'webhook timestamp outside the replay window', {
+      code: 'stale_timestamp', webhook_uuid: uuid, accepted: false,
+    });
+  }
+  const presented = headerOf(ctx, 'x-moho-webhook-signature').replace(/^sha256=/i, '').toLowerCase();
+  const expected = signWebhookPayload(secret, timestamp, body);
+  if (!/^[0-9a-f]{64}$/.test(presented) || !constantTimeEqual(presented, expected)) {
+    return err(401, 'webhook signature verification failed', {
+      code: 'signature_mismatch', webhook_uuid: uuid, accepted: false,
+    });
+  }
+
+  const event = extractEvent(body as Rec);
+  const eventKey = (headerOf(ctx, 'x-moho-webhook-id') || str((body as Rec)['id']) || str((body as Rec)['event_id']) || expected)
+    .slice(0, 200);
+  const store = storeOf(deps);
+  if (!store) {
+    return err(503, 'webhook event store is unavailable', {
+      code: 'webhook_store_unavailable', webhook_uuid: uuid, accepted: false,
+    });
+  }
+  const claim = store.claimEvent({
+    webhookUuid: uuid,
+    eventKey,
+    eventType: event.eventType.slice(0, 100),
+    payloadSha256: createHash('sha256').update(canonical, 'utf8').digest('hex'),
+    payloadBytes,
   });
+  if (claim === 'duplicate') {
+    return ok({ webhook_uuid: uuid, accepted: false, duplicate: true, event_id: eventKey });
+  }
+
+  if (!event.text) {
+    store.finishEvent(uuid, eventKey, 'recorded', 'no message text; recorded event-only');
+    return ok({
+      webhook_uuid: uuid, accepted: true, recorded: true, pipeline: 'skipped_no_message',
+      event_id: eventKey, event_type: event.eventType,
+    });
+  }
+
+  const runner = deps.webhookRunner ?? deps.opts?.webhookRunner;
+  if (typeof runner !== 'function') {
+    store.finishEvent(uuid, eventKey, 'failed', 'pipeline runner not wired');
+    return err(503, 'webhook pipeline is not wired to a running bot', {
+      code: 'webhook_pipeline_unavailable', webhook_uuid: uuid, accepted: false, event_id: eventKey,
+    });
+  }
+  const truncated = event.text.length > MAX_TEXT_CHARS;
+  const message: MohoMessage = {
+    id: `webhook-${uuid}-${eventKey}`.slice(0, 200),
+    platform: 'webhook',
+    botId: registration.botId,
+    channel: {
+      id: `webhook:${uuid}:${event.channelId || event.authorId}`,
+      name: 'webhook',
+      dm: event.dm,
+    },
+    // Synthetic author is never a bot manager: admin text commands stay closed.
+    author: { id: `webhook:${uuid}:${event.authorId}`, username: event.authorName, bot: false },
+    content: truncated ? event.text.slice(0, MAX_TEXT_CHARS) : event.text,
+    mentionsBot: true,
+    attachments: [],
+    createdAt: now,
+  };
+  try {
+    const outcome = await runner(registration.botId, message);
+    store.finishEvent(uuid, eventKey, 'accepted', `pipeline outcome: ${outcome.outcome}`);
+    return ok({
+      webhook_uuid: uuid,
+      accepted: true,
+      duplicate: false,
+      event_id: eventKey,
+      event_type: event.eventType,
+      outcome: outcome.outcome,
+      ...(outcome.reason ? { reason: outcome.reason } : {}),
+      ...(outcome.reply ? { reply: outcome.reply } : {}),
+      ...(truncated ? { truncated: true } : {}),
+    });
+  } catch {
+    store.finishEvent(uuid, eventKey, 'failed', 'pipeline runner error');
+    return err(503, 'webhook pipeline failed to process the event; retry is safe', {
+      code: 'webhook_pipeline_failed', webhook_uuid: uuid, accepted: false, event_id: eventKey,
+    });
+  }
 }
 
 export const routes: V1Route[] = [
   defineRoute({
-    method: 'GET', path: '/api/v1/webhooks/platforms/{webhook_uuid}', action: 'v1.webhooks.verify-platform-webhook', risk: 'read', confirmation: false, auth: 'public', status: 'degraded', transport: 'json',
-    handler: (ctx: V1Context) => unknownWebhook(ctx),
+    method: 'GET', path: '/api/v1/webhooks/platforms/{webhook_uuid}', action: 'v1.webhooks.verify-platform-webhook', risk: 'read', confirmation: false, auth: 'public', status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => verifyPlatformWebhook(ctx),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/webhooks/platforms/{webhook_uuid}', action: 'v1.webhooks.receive-platform-webhook', risk: 'reversible', confirmation: false, auth: 'public', status: 'degraded', transport: 'json',
-    handler: (ctx: V1Context) => unknownWebhook(ctx),
+    method: 'POST', path: '/api/v1/webhooks/platforms/{webhook_uuid}', action: 'v1.webhooks.receive-platform-webhook', risk: 'reversible', confirmation: false, auth: 'public', status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => receivePlatformWebhook(ctx),
   }),
 ];

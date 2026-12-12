@@ -108,6 +108,8 @@ export interface V1Deps {
   chatLogChannels?: unknown;
   /** Chat-selectable config profiles (chat domain /chat/configs). */
   chatConfigs?: () => unknown | Promise<unknown>;
+  /** Inbound platform-webhook pipeline entry (webhooks domain). */
+  webhookRunner?: unknown;
   /** Drop SessionManager caches after an external session delete/replace. */
   invalidateSession?: (sessionKey: string) => void | Promise<void>;
   /** Live plugin commands across bots (misc commands domain). */

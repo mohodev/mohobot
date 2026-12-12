@@ -370,6 +370,22 @@ export const BotConfigSchema = z.object({
     })
     .default({}),
   /**
+   * Inbound platform webhook registration for
+   * POST /api/v1/webhooks/platforms/{uuid} (v1 webhooks domain). The uuid
+   * binds the public callback URL to this bot; secrets are env-var NAMES
+   * only (secretEnv = HMAC key, verifyTokenEnv = GET hub verify token) and
+   * are resolved from the process environment at request time — plaintext
+   * secrets never land in YAML. Absent uuid = no webhook for this bot.
+   */
+  webhook: z
+    .object({
+      enabled: z.boolean().default(true),
+      uuid: z.string().uuid().optional(),
+      secretEnv: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).optional(),
+      verifyTokenEnv: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).optional(),
+    })
+    .default({}),
+  /**
    * Config blocks for third-party gateways/providers, keyed by their
    * registered name. The runtime passes these through untouched.
    */
