@@ -2003,8 +2003,13 @@ function route(
   handler: (ctx: V1Context) => Promise<Result> | Result,
 ): V1Route {
   return defineRoute({
-    method, path: pathName, action,
-    permission: meta.permission,
+    // 类型标注级断言（运行时不变）：本域若干 permission 字面量
+    // （skills.write / updates.* / trace.* / commands.write /
+    // sessions.write / tools.write）尚不在 AdminPermission 联合内，
+    // 补进 rbac 联合与角色 grants 属域主人的逻辑决策，待收口后
+    // 把 RouteMeta.permission / method 收紧为真类型并删掉断言。
+    method: method as V1Method, path: pathName, action,
+    permission: meta.permission as AdminPermission,
     risk: meta.risk,
     confirmation: meta.confirmation,
     auth: 'session',
