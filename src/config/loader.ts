@@ -36,6 +36,11 @@ import {
 
 const BOT_FILE_RE = /\.ya?ml$/i;
 const LOCAL_BOT_FILE_RE = /\.local\.ya?ml$/i;
+/** Whole-string env references allowed for data/config.json keys. */
+const ENV_PLACEHOLDER_RE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/;
+const ENV_REF_RE = /^env:([A-Z_][A-Z0-9_]*)$/;
+/** Redaction sentinel written by the providers domain; never a real key. */
+const REDACTED_KEY = '__MOHO_KEY_REDACTED__';
 
 export interface ConfigLoaderOptions {
   /** Project root. `data/config/` and `data/.env` are resolved against it. */
@@ -69,6 +74,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map((item) => item.trim()) : [];
+}
+
+function firstString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  }
+  return undefined;
 }
 
 function numberValue(value: unknown): number | undefined {
@@ -433,16 +445,26 @@ export class ConfigLoader {
     if (local) { normalizeAiAt(local); mergedData = deepMerge(mergedData, local) as Record<string, unknown>; }
 
     // data/config.json is a private AstrBot-compatible control-plane file. When
-    // present its explicitly selected provider is authoritative; never silently
-    // select another model from a pool or fallback list.
+    // present its explicitly selected provider is authoritative for the fields
+    // it declares; never silently select another model from a pool or fallback
+    // list. The projection deep-merges OVER global/local ai so declared fields
+    // win while undeclared multi-provider routing (options.profiles /
+    // taskRoutes / budget / defaultProfile, e.g. written to global.local.yaml
+    // by system-config) is preserved instead of flattened.
     const dataConfigOverrides = await this.#loadDataConfigOverrides();
     this.#dataConfigAi = Object.keys(dataConfigOverrides).length > 0 ? dataConfigOverrides : undefined;
-    const providerOverrides = this.#dataConfigAi ?? await this.#loadProviderOverrides();
-    if (Object.keys(providerOverrides).length > 0) {
-      mergedData.ai = deepMerge(providerOverrides, pruneUndefined(mergedData.ai));
+    if (this.#dataConfigAi) {
+      // Warn on YAML secrets before the projection lands so a resolved
+      // config.json key is not misreported as a YAML secret.
+      this.#warnYamlSecrets(file, mergedData);
+      mergedData.ai = deepMerge(pruneUndefined(mergedData.ai), this.#dataConfigAi);
+    } else {
+      const providerOverrides = await this.#loadProviderOverrides();
+      if (Object.keys(providerOverrides).length > 0) {
+        mergedData.ai = deepMerge(providerOverrides, pruneUndefined(mergedData.ai));
+      }
+      this.#warnYamlSecrets(file, mergedData);
     }
-
-    this.#warnYamlSecrets(file, mergedData);
     this.#warnUnknownFields(file, mergedData, GlobalConfigSchema);
 
     const parsed = GlobalConfigSchema.safeParse(mergedData);
@@ -508,17 +530,27 @@ export class ConfigLoader {
   async #resolveBot(bot: BotConfig, global: GlobalConfig): Promise<ResolvedBotConfig> {
     const prefix = botEnvPrefix(bot.id);
 
+    // With a data/config.json projection, global and bot ai deep-merge so
+    // nested routing (options.profiles/taskRoutes/budget/defaultProfile)
+    // from either layer survives; without one, keep the established shallow
+    // inheritance exactly as before.
+    const inheritedAi = this.#dataConfigAi
+      ? deepMerge(global.ai, pruneUndefined(bot.ai))
+      : { ...global.ai, ...pruneUndefined(bot.ai) };
     const mergedAi = this.#parseOr(
       AIConfigSchema,
-      { ...global.ai, ...pruneUndefined(bot.ai) },
+      inheritedAi,
       global.ai,
       `bot ${bot.id} ai`,
     );
     // A valid data/config.json has a deliberately selected provider/model and
-    // is authoritative. Do not let legacy AI_* environment variables silently
-    // change it. Without data config, preserve the established env precedence.
+    // is authoritative for the fields it declares, so it deep-merges over the
+    // inherited ai (a shallow spread would replace options wholesale and drop
+    // the routing above). Do not let legacy AI_* environment variables
+    // silently change it. Without data config, preserve the established env
+    // precedence.
     const selectedAi = this.#dataConfigAi
-      ? this.#parseOr(AIConfigSchema, { ...mergedAi, ...this.#dataConfigAi }, mergedAi, `bot ${bot.id} ai (data config)`)
+      ? this.#parseOr(AIConfigSchema, deepMerge(mergedAi, this.#dataConfigAi), mergedAi, `bot ${bot.id} ai (data config)`)
       : this.#parseOr(AIConfigSchema, this.#applyAiEnv(this.#applyAiEnv(mergedAi, ''), prefix), mergedAi, `bot ${bot.id} ai (env)`);
     const ai = selectedAi;
 
@@ -631,7 +663,9 @@ export class ConfigLoader {
     const adminPortRaw = numberValue(privateAdmin['port']) ?? (envValue(this.#env,'MOHO_ADMIN_PORT') === undefined ? undefined : Number(envValue(this.#env,'MOHO_ADMIN_PORT')));
     if(adminPortRaw!==undefined){const port=adminPortRaw;if(Number.isInteger(port)&&port>=1&&port<=65535)next.admin.port=port;else this.#log.warn({key:'admin.port'},'ignoring invalid admin port');}
 
-    next.ai = this.#applyAiEnv(next.ai, '');
+    // A data/config.json projection is authoritative for global ai too;
+    // legacy AI_* env vars only apply when there is no projection.
+    if (!this.#dataConfigAi) next.ai = this.#applyAiEnv(next.ai, '');
     return next;
   }
 
@@ -740,7 +774,18 @@ export class ConfigLoader {
 
   /**
    * Private AstrBot-compatible provider control plane. Only the explicitly
-   * selected default_provider_id is projected into MohoBot's AI config.
+   * selected default_provider_id is projected into MohoBot's AI config, and
+   * only the fields it declares: callers deep-merge the returned override
+   * over global/bot ai so multi-provider routing (options.profiles /
+   * taskRoutes / budget / defaultProfile) survives the projection.
+   *
+   * Keys may be `${ENV_NAME}` / `env:ENV_NAME` placeholders (the shape the
+   * providers domain persists) resolved against the loader env snapshot
+   * (data/.env* + process env). A placeholder whose env var is unset never
+   * becomes a literal API key: the whole projection is dropped with an
+   * error log and global/bot/env config applies instead. Historical
+   * plaintext keys still work but are warned about; the file is not
+   * rewritten.
    */
   async #loadDataConfigOverrides(): Promise<Record<string, unknown>> {
     const file = path.join(this.#rootDir, 'data', 'config.json');
@@ -766,31 +811,132 @@ export class ConfigLoader {
     }
     const sourceId = typeof selected['provider_source_id'] === 'string' ? selected['provider_source_id'] : '';
     const sources = Array.isArray(parsed['provider_sources']) ? parsed['provider_sources'] : [];
-    const source = sources.find((item) => isRecord(item) && item['id'] === sourceId && item['enable'] !== false);
-    if (!sourceId || !isRecord(source)) {
+    const foundSource = sources.find((item) => isRecord(item) && item['id'] === sourceId && item['enable'] !== false);
+    // A provider entry may carry its own endpoint (api_base + key/api_key)
+    // with no source at all. A declared-but-missing/disabled source still
+    // fails closed instead of silently using stale inline fields.
+    const source = isRecord(foundSource)
+      ? foundSource
+      : !sourceId && firstString(selected['api_base'], selected['baseUrl']) !== undefined
+        ? selected
+        : undefined;
+    if (!isRecord(source)) {
       this.#log.warn({ file, defaultProviderId: defaultId, sourceId: sourceId || undefined }, 'data config provider source is missing or disabled; ignoring it');
       return {};
     }
-    const key = strings(source['key'])[0] ?? '';
-    const baseUrl = typeof source['api_base'] === 'string' ? source['api_base'].trim() : '';
+    const baseUrl = firstString(source['api_base'], source['baseUrl'], selected['api_base'], selected['baseUrl']) ?? '';
     const model = typeof selected['model'] === 'string' ? selected['model'].trim() : '';
-    if (!key || !baseUrl || !model) {
-      this.#log.warn({ file, defaultProviderId: defaultId, hasKey: Boolean(key), hasBaseUrl: Boolean(baseUrl), hasModel: Boolean(model) }, 'data config default provider is incomplete; ignoring it');
+    if (!baseUrl || !model) {
+      this.#log.warn({ file, defaultProviderId: defaultId, hasBaseUrl: Boolean(baseUrl), hasModel: Boolean(model) }, 'data config default provider is incomplete; ignoring it');
       return {};
     }
-    const timeoutSeconds = numberValue(source['timeout']);
+    if (!AIConfigSchema.shape.baseUrl.safeParse(baseUrl).success) {
+      this.#log.warn({ file, defaultProviderId: defaultId }, 'data config default provider api_base is not a valid URL; ignoring it');
+      return {};
+    }
+    const apiKey = this.#resolveDataConfigKey(file, defaultId, sourceId, selected, source);
+    if (apiKey === undefined) return {};
+    const timeoutSeconds = numberValue(source['timeout']) ?? numberValue(selected['timeout']);
     const rateLimit = isRecord(parsed['platform_settings']) && isRecord(parsed['platform_settings']['rate_limit']) ? parsed['platform_settings']['rate_limit'] : {};
     const retries = numberValue(settings['request_max_retries']);
-    const sourceProvider = typeof source['provider'] === 'string' ? source['provider'].trim() : '';
+    const sourceProvider = firstString(source['provider'], selected['provider']) ?? '';
+    // Only explicitly declared fields enter the override: an absent
+    // provider/stream/timeout/retries leaves the global/bot value in place
+    // instead of resetting it to a projection default.
     const override: Record<string, unknown> = {
-      provider: sourceProvider === 'kilo' ? 'kilo' : 'openai-compatible', baseUrl, apiKey: key, model,
+      provider: sourceProvider ? (sourceProvider === 'kilo' ? 'kilo' : 'openai-compatible') : undefined,
+      baseUrl, apiKey, model,
       timeoutMs: timeoutSeconds && timeoutSeconds > 0 ? Math.round(timeoutSeconds * 1000) : undefined,
-      retries: retries && retries >= 0 ? Math.round(retries) : undefined,
-      stream: settings['streaming_response'] === true,
-      options: { dataConfig: { providerId: defaultId, sourceId, rateLimit: { time: numberValue(rateLimit['time']), count: numberValue(rateLimit['count']), strategy: rateLimit['strategy'] } } },
+      retries: retries !== undefined && retries >= 0 ? Math.min(10, Math.round(retries)) : undefined,
+      stream: typeof settings['streaming_response'] === 'boolean' ? settings['streaming_response'] : undefined,
+      options: { dataConfig: pruneUndefined({ providerId: defaultId, sourceId: sourceId || undefined, rateLimit: pruneUndefined({ time: numberValue(rateLimit['time']), count: numberValue(rateLimit['count']), strategy: rateLimit['strategy'] }) }) },
     };
-    this.#log.info({ file, providerId: defaultId, sourceId, model }, 'loaded selected data config provider');
+    this.#log.info({ file, providerId: defaultId, sourceId: sourceId || undefined, model }, 'loaded selected data config provider');
     return pruneUndefined(override);
+  }
+
+  /**
+   * Resolve the selected provider's key/api_key (provider entry first, then
+   * its source, mirroring the providers domain's endpoint resolution).
+   * Returns undefined when no usable key exists; the caller then drops the
+   * projection rather than mixing a foreign baseUrl/model with an inherited
+   * key or sending a placeholder literal upstream.
+   */
+  #resolveDataConfigKey(
+    file: string,
+    providerId: string,
+    sourceId: string,
+    selected: Record<string, unknown>,
+    source: Record<string, unknown>,
+  ): string | undefined {
+    const fields: Array<[string, unknown]> = [
+      ['provider.key', selected['key']],
+      ['provider.api_key', selected['api_key']],
+      ['provider.apiKey', selected['apiKey']],
+      ['provider_sources.key', source['key']],
+      ['provider_sources.api_key', source['api_key']],
+      ['provider_sources.apiKey', source['apiKey']],
+    ];
+    const candidates: Array<{ field: string; value: string }> = [];
+    for (const [field, raw] of fields) {
+      const values = typeof raw === 'string' ? [raw.trim()] : strings(raw);
+      for (const value of values) {
+        if (value !== '' && value !== REDACTED_KEY) candidates.push({ field, value });
+      }
+    }
+    if (candidates.length === 0) {
+      this.#log.warn({ file, defaultProviderId: providerId, sourceId: sourceId || undefined }, 'data config default provider has no key/api_key; ignoring it');
+      return undefined;
+    }
+    const missingEnv: string[] = [];
+    const warnSkipped = (): void => {
+      if (missingEnv.length > 0) {
+        this.#log.warn(
+          { file, defaultProviderId: providerId, sourceId: sourceId || undefined, missingEnv: [...new Set(missingEnv)] },
+          'skipped data config key candidate(s) referencing unset environment variable(s); using the next configured key',
+        );
+      }
+    };
+    for (const { field, value } of candidates) {
+      const placeholder = ENV_PLACEHOLDER_RE.exec(value) ?? ENV_REF_RE.exec(value);
+      if (placeholder) {
+        const resolved = envValue(this.#env, placeholder[1]!);
+        if (resolved !== undefined) {
+          registerSecret(resolved);
+          warnSkipped();
+          return resolved;
+        }
+        missingEnv.push(placeholder[1]!);
+        continue;
+      }
+      if (value.includes('${') || value.startsWith('env:')) {
+        // Embedded ${ENV} references resolve like provider.yaml; a malformed
+        // or unset reference must never be sent as a literal key.
+        const embedded = /\$\{([A-Z_][A-Z0-9_]*)\}/g;
+        const names = [...value.matchAll(embedded)].map((match) => match[1]!);
+        const missing = names.filter((name) => envValue(this.#env, name) === undefined);
+        if (names.length > 0 && missing.length === 0) {
+          const resolved = value.replace(embedded, (_match, name: string) => envValue(this.#env, name) ?? '');
+          registerSecret(resolved);
+          warnSkipped();
+          return resolved;
+        }
+        missingEnv.push(...(missing.length > 0 ? missing : [value.startsWith('env:') ? value.slice('env:'.length) : 'malformed ${ENV} placeholder']));
+        continue;
+      }
+      registerSecret(value);
+      this.#log.warn(
+        { file, defaultProviderId: providerId, sourceId: sourceId || undefined, field },
+        'plaintext API key in data/config.json - move it to the environment and reference it as ${ENV_NAME}; using it as-is and leaving the file unchanged',
+      );
+      warnSkipped();
+      return value;
+    }
+    this.#log.error(
+      { file, defaultProviderId: providerId, sourceId: sourceId || undefined, missingEnv: [...new Set(missingEnv)] },
+      'data config default provider key references unset environment variable(s); ignoring the data/config.json projection and falling back to global/bot/env config - set the variable(s) in data/.env.local or the process environment',
+    );
+    return undefined;
   }
 
   /**
