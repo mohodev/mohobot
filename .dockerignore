@@ -1,0 +1,60 @@
+# Keep secrets and runtime state out of the image. The tracked seed files
+# under data/ (config, prompts, characters) DO belong in the image; only
+# mutable state and credentials are excluded.
+
+# VCS / tooling
+.git
+.github
+.vscode
+.idea
+.DS_Store
+
+# Dependencies and build output (rebuilt inside the image)
+node_modules
+**/node_modules
+dist
+webui
+coverage
+*.tsbuildinfo
+
+# Secrets: never bake credentials into an image layer
+.env
+.env.*
+!.env.example
+data/.env
+data/.env.*
+!data/.env.example
+.secrets
+.secrets-inbox
+data/config.json
+data/provider.local.yaml
+data/provider.local.yml
+data/config/global.local.yaml
+data/config/bots/*.local.yaml
+data/config/bots/*.local.yml
+config/global.local.yaml
+config/bots/*.local.yaml
+config/bots/*.local.yml
+
+# Mutable runtime state (belongs on the /data volume, not in the image)
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/backups
+data/chat.migrated
+data/contexts
+data/emotion
+data/persona-ab
+data/bots
+data/world/*.json
+data/memory/*.json
+data/runtime/*
+!data/runtime/.gitkeep
+data/models/catalog.json
+data/storage/*.json
+logs
+*.log
+.mohobot-update.lock
+
+# Local scratch
+*_TODO.md
