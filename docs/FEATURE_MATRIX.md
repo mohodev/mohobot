@@ -1,6 +1,6 @@
 # MohoBot 功能现状矩阵
 
-最后核对：2026-12-12
+最后核对：2026-12-12（第二轮刷新，基线 `5855954`）
 核对对象：当前重建分支代码、API 路由策略、WebUI 导航与自动化测试。
 用途：这是当前功能状态的事实来源；历史审计文档保留历史上下文，不再代表当前代码状态。
 
@@ -45,7 +45,7 @@
 | Model Catalog / Health / Usage | 已实现 | `src/ai/`、model-catalog 插件、Model Operations | Provider 配置体验和自动化回归继续完善 |
 | OpenCode CLI | 已实现 | `src/ai/opencode-cli.ts` | 明确 CLI Agent / Provider / ACP 的契约边界 |
 | LLM Tool Calling | 已实现 | ChatToolRegistry、有界轮次和 allowlist | 扩展工具结果审计、超时与取消 |
-| MCP | 已实现 | stdio/HTTP transport、权限、审计、viewer bridge；默认关闭；经典与 React Dashboard 均有策略/Server/工具/脱敏审计视图，调用受 `mcp.call` RBAC + nonce + MCP tool policy 约束 | 新 UI 仍需补更多异常状态和 schema 表单体验 |
+| MCP | 已实现 | stdio/HTTP transport、权限、审计、viewer bridge；默认关闭；Vue Dashboard（AstrBot 移植版）有策略/Server/工具/脱敏审计视图，`/api/v1/mcp/*` 10/11 real 且 servers CRUD/enable/disable live 生效，调用受 `mcp.call` RBAC + nonce + MCP tool policy 约束 | 新 UI 仍需补更多异常状态和 schema 表单体验 |
 | ACP | 已实现 | `src/acp/` | 兼容性和恢复/取消行为继续完善 |
 | Operator Agent | 已实现 | 受控诊断/写操作暂存/确认，独立权限平面 | 增加工具执行 trace UI 和更细能力范围 |
 | 本地插件 | 已实现 | `plugins/<id>/plugin.json`、热加载、生命周期回收 | SDK 文档、manifest schema、兼容性契约 |
@@ -80,12 +80,12 @@
 |---|---|---|---|
 | Admin Auth / Setup | 已实现 | 首次部署、账号/口令、会话、临时令牌 | 增加登录限流与 E2E |
 | RBAC / Route Policy | 已实现 | `src/admin/rbac.ts`、`route-policy.ts`、审计、确认 nonce | 建立从路由到前端权限的自动契约校验 |
-| Admin API | 已实现 | `server.ts` 统一处理 HTTP/auth/RBAC/Route Policy/nonce/audit；`api-router.ts` 协调；`api-routes/` 按 Models/Ops/Config-Users/Characters-MCP/Memory/Knowledge/World 拆分；OpenAPI 3.0.3 规范见 `docs/openapi.yaml`（116 个操作，105 条路径），运行时经 `GET /api/openapi.json`（需登录）输出，契约测试 `src/admin/openapi-contract.test.ts` 强制 spec 与 Route Policy 一致（2026-11-22） | 后续生成 TypeScript client、补逐个 response schema contract |
-| 经典管理 WebUI | 已实现 | 原生 HTML/CSS/JS，23 个权限门控导航页，保留于 `/` | 继续作为完整回退入口；前端单体约 66 KB，后续逐页迁移后再退役 |
+| Admin API | 已实现 | `server.ts` 统一处理 HTTP/auth/RBAC/Route Policy/nonce/audit；`api-router.ts` 协调；`api-routes/` 按 Models/Ops/Config-Users/Characters-MCP/Memory/Knowledge/World 拆分；OpenAPI 规范见 `docs/openapi.yaml`（含 `/api/v1` 段 344 操作，由 `scripts/gen-openapi.mjs` 从注册表生成、CI `--check` 阻塞；旧 `/api` 段逐字节保留），运行时经 `GET /api/openapi.json`（需登录）输出；v1 注册表 344 条（real 220/degraded 123/unsupported 1）、SDK 334 差集零、棘轮 124（基线 `5855954` 实测） | 后续生成 TypeScript client、补逐个 response schema contract |
+| 经典管理 WebUI | 已退场（历史） | 原生经典控制台与旧 React 控制台均已退场，`/` 由 Vue Dashboard 托管（见 CONSOLE.md） | 无回退入口；MohoBot 专属页仍走旧 `/api/*`，退场标准见 ASTRBOT_PARITY.md |
 | Debug Chat | 已实现 | 单次模型调试、权限门控 | 不能当作面向用户的本地聊天产品 |
 | Model Operations UI | 已实现 | 模型健康、用量、fallback/circuit 事件等 | 增加筛选、时间区间和路由解释 |
-| 插件管理 UI | 已实现 | 经典 UI 与 React Dashboard 均显示按 Bot 分组的本地插件状态；重载由 `plugin.reload` + nonce + 审计保护 | 新 UI 仍需迁移插件配置表单；缺远程市场、签名、安装、升级和回滚 |
-| WebUI 新前端 | 已实现 | `dashboard/`：Vue 3 + Vuetify（AstrBot 移植版，2026-11-22 起取代 React 控制台，React 版保留在备份分支）；复用现有 Session Token（sessionStorage）、Admin API 与 RBAC；12 个 MohoBot 专属页面（世界、设备、记忆、表达/黑话、好感度、Bot、模型、会话、任务、用户、服务健康、调试聊天）+ AstrBot 基础页面；API client 由 OpenAPI 生成（`dashboard/src/api/generated/moho`）；确认流程经 `api/moho.ts` 的 `confirmed()`（输入“确认”→ 发 nonce → 带 `X-Admin-Confirmation` 头重放）；含首次部署向导 | 补浏览器 E2E 与逐页 response schema；经典控制台继续作为回退入口 |
+| 插件管理 UI | 已实现 | Vue Dashboard 显示本地插件状态，`/api/v1/plugins*` 35/55 real（上传安装+加载真）；重载由 `plugin.reload` + nonce + 审计保护 | 缺远程市场、签名、远程 git/url 安装、升级和回滚（对应路由 degraded） |
+| WebUI 新前端 | 已实现 | `dashboard/`：Vue 3 + Vuetify（AstrBot 移植版，2026-11-22 起取代旧 React 控制台——历史语境，React 版仅存于备份分支）；复用现有 Session Token（sessionStorage）、Admin API 与 RBAC；12 个 MohoBot 专属页面（世界、设备、记忆、表达/黑话、好感度、Bot、模型、会话、任务、用户、服务健康、调试聊天）+ AstrBot 基础页面；API client 由 OpenAPI 生成（`dashboard/src/api/generated/moho`）；确认流程经 `api/moho.ts` 的 `confirmed()`（输入“确认”→ 发 nonce → 带 `X-Admin-Confirmation` 头重放）；含首次部署向导 | 补浏览器 E2E 与逐页 response schema；专属页迁 v1 后旧 `/api/*` 退场 |
 | 生成式 API Client | 已实现 | `dashboard/src/api/generated/moho` 由 `docs/openapi.yaml` 经 `@hey-api/openapi-ts` 生成并提交入库；`npm run generate:api` 可重生成 | 后续补逐个 response schema 与契约测试 |
 | 浏览器 E2E | 未实现 | 主要是 API/contract/单元测试 + Dashboard jsdom 组件测试 | Playwright 覆盖登录、配置、聊天、角色、插件和危险确认 |
 
@@ -100,13 +100,19 @@
 
 ## 当前质量基线
 
-2026-11-14 在 Node.js v24.21.0 下，依赖安装后曾验证：
-- TypeScript typecheck 通过；
-- 后端 166 个 Vitest 文件、1,153 个测试通过；
-- React Dashboard 2 个测试文件、8 个用例通过；
-- React Dashboard 独立 TypeScript 检查通过；
-- SQLite preflight 通过；
-- secret scan 未发现密钥；
-- build 通过。
+2026-12-12 基线 `5855954` 实测（第二轮刷新）：
 
-后续重构必须以重建分支最新一次完整验证结果更新此处，不将历史数字作为永久保证。
+- `dashboard:test` 165/165 过（Vue Dashboard node 测试）；
+- 三个生成脚本 `--check` 全绿（barrel/degraded/openapi），CI contracts
+  job 中阻塞；
+- acceptance 爬虫（`scripts/acceptance-check.mjs`）爬 344 路由：
+  passed=203 / acceptable=92 / failed=49，payload fixtures 16/16；
+  CI 中暂非阻塞（收口中）；
+- 后端 vitest 在 CI 暂非阻塞（待全量复核后转阻塞并加入 `verify`）；
+  `npm run verify` 阻塞集 = typecheck + scan-secrets +
+  dashboard:typecheck + dashboard:test。
+
+（历史：2026-11-14 曾验证旧 React Dashboard 2 个测试文件 8 用例等，
+该前端已退场，数字不再代表现状。）
+
+后续重构必须以最新一次完整验证结果更新此处，不将历史数字作为永久保证。
