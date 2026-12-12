@@ -13,18 +13,26 @@
  * Streaming runs are real (chat-runs.ts): send / run-stream resume /
  * stop / regenerate / thread send execute through the formal pipeline
  * via the injected chat runner, and `active_runs` lists live runs.
- * Still degraded (explicit 501, never fake success): audio
- * transcription, chat websockets, project workspace files, chat configs
- * (unless deps.chatConfigs is wired). debug-chat.ts bypasses the
- * pipeline and is not used here.
+ * Chat configs are real: production wiring (AdminServer) serves the
+ * config-profiles store as `[{id, conf_id, name}]` via deps.chatConfigs
+ * (501 only when that dep is not wired, e.g. bare unit contexts).
+ * Transcriptions are real against a configured OpenAI-compatible
+ * speech_to_text provider (providers domain store); with none
+ * configured they fail explicitly instead of faking a transcript.
+ * Still degraded (explicit 501, never fake success): chat websockets
+ * and project workspace files; see the route comments for the exact
+ * blockers. debug-chat.ts bypasses the pipeline and is not used here.
  *
  * Ownership: sessions/projects/threads are scoped to the authenticated
  * principal (creator). Without a principal (local/dev wiring) the creator
  * is `guest` and only guest-owned rows are visible.
  */
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import {
-  ChatStoreError, bodyOf, depsOf, err, intOf, normalizeRecordContent, ok,
+  ChatStoreError, bodyOf, depsOf, err, intOf, normalizeRecordContent, ok, rec,
   paramsOf, principalIdOf, queryOf, storeFor, str, threadSessionKey,
   type ChatProjectRow, type ChatSessionRow, type ChatStore, type Rec, type Result,
 } from './chat-store.js';
@@ -383,7 +391,7 @@ async function deleteThread(ctx: V1Context): Promise<Result> {
   return ok({ deleted: true, thread_id: thread.thread_id });
 }
 
-/* ---------------- degraded ---------------- */
+/* ---------------- transcriptions / configs ---------------- */
 
 const RUNS_PENDING =
   'chat websockets are not available yet; use the SSE chat runs (POST /api/v1/chat)';
@@ -392,6 +400,167 @@ async function chatConfigs(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
   if (deps.chatConfigs) return ok(await deps.chatConfigs());
   return err(501, 'chat config profiles are not wired into the v1 chat domain (deps.chatConfigs)');
+}
+
+/**
+ * Audio transcription via a configured OpenAI-compatible STT provider.
+ *
+ * The providers domain stores speech_to_text entries (legacy type
+ * `openai_whisper_api`) in `<rootDir>/data/config.json`
+ * (`provider[]` + `provider_sources[]`); they are stored-only for the
+ * bot runtime, but the endpoint config (source `api_base`, env-placeholder
+ * key, model) is exactly what `POST {api_base}/audio/transcriptions`
+ * needs, so this handler consumes that store read-only. No provider
+ * configured / disabled / missing key env is an explicit error, never a
+ * fake transcript. Keys are resolved from env placeholders (legacy
+ * plaintext in the file is used internally only, never echoed), mirroring
+ * the providers domain secret rules.
+ */
+const MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024;
+const TRANSCRIPTION_TIMEOUT_MS = 120_000;
+const ENV_PLACEHOLDER_RE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/;
+const ENV_REF_RE = /^env:([A-Z_][A-Z0-9_]*)$/;
+
+interface TranscriptionDeps {
+  rootDir?: string;
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+  providersDomain?: { rootDir?: string; env?: Record<string, string | undefined>; fetchImpl?: typeof fetch };
+  opts?: { rootDir?: string; env?: Record<string, string | undefined>; fetchImpl?: typeof fetch };
+}
+
+function isRec(value: unknown): value is Rec {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function providerTypeOf(entry: Rec): string {
+  const explicit = str(entry.provider_type);
+  if (explicit) return explicit;
+  const type = str(entry.type);
+  if (type === 'openai_whisper_api') return 'speech_to_text';
+  return type || 'chat_completion';
+}
+
+function resolveSecret(value: unknown, env: Record<string, string | undefined>):
+  { key: string; keyEnv?: string } {
+  const first = Array.isArray(value)
+    ? value.find((v) => typeof v === 'string' && v.trim() !== '')
+    : value;
+  if (typeof first !== 'string' || first.trim() === '') return { key: '' };
+  const trimmed = first.trim();
+  const placeholder = ENV_PLACEHOLDER_RE.exec(trimmed) ?? ENV_REF_RE.exec(trimmed);
+  if (placeholder) return { key: env[placeholder[1]!] ?? '', keyEnv: placeholder[1] };
+  return { key: trimmed };
+}
+
+async function transcribeAudio(ctx: V1Context): Promise<Result> {
+  const body = rec(bodyOf(ctx));
+  const files = Array.isArray(body.files) ? body.files.filter(isRec) : [];
+  const fields = isRec(body.fields) ? body.fields : {};
+  const file = files.find((f) => f.name === 'file') ?? files[0];
+  if (!file || !Buffer.isBuffer(file.data)) {
+    return err(400, 'multipart audio file field is required');
+  }
+  if (file.data.length === 0) return err(400, 'audio file is empty');
+  if (file.data.length > MAX_TRANSCRIPTION_BYTES) {
+    return err(413, `audio file exceeds the ${MAX_TRANSCRIPTION_BYTES} byte transcription limit`);
+  }
+  const deps = depsOf(ctx) as TranscriptionDeps;
+  const rootDir = deps.providersDomain?.rootDir ?? deps.rootDir
+    ?? deps.opts?.rootDir ?? process.cwd();
+  const env = deps.providersDomain?.env ?? deps.env ?? deps.opts?.env ?? process.env;
+  const fetchImpl = deps.providersDomain?.fetchImpl ?? deps.fetchImpl
+    ?? deps.opts?.fetchImpl ?? fetch;
+
+  let root: Rec = {};
+  try {
+    const parsed: unknown = JSON.parse(
+      await readFile(path.join(rootDir, 'data', 'config.json'), 'utf8'),
+    );
+    if (isRec(parsed)) root = parsed;
+  } catch {
+    root = {};
+  }
+  const providers = Array.isArray(root.provider) ? root.provider.filter(isRec) : [];
+  const sources = Array.isArray(root.provider_sources)
+    ? root.provider_sources.filter(isRec) : [];
+  const sttProviders = providers.filter(
+    (entry) => providerTypeOf(entry) === 'speech_to_text',
+  );
+  const requestedId = str(fields.provider_id);
+  const entry = requestedId
+    ? sttProviders.find((candidate) => str(candidate.id) === requestedId)
+    : sttProviders.find((candidate) => candidate.enable !== false);
+  if (!entry) {
+    if (requestedId && providers.some((candidate) => str(candidate.id) === requestedId)) {
+      return err(422, `provider "${requestedId}" is not a speech_to_text provider`);
+    }
+    return err(501, requestedId
+      ? `speech_to_text provider "${requestedId}" is not configured`
+      : 'no speech_to_text provider is configured; add one in provider settings first');
+  }
+  if (entry.enable === false) {
+    return err(422, `speech_to_text provider "${str(entry.id)}" is disabled`);
+  }
+  const sourceId = str(entry.provider_source_id);
+  const source = sourceId
+    ? sources.find((candidate) => str(candidate.id) === sourceId)
+    : undefined;
+  const apiBaseRaw = str(entry.api_base) || str(entry.baseUrl)
+    || (source ? str(source.api_base) : '');
+  let apiBase = '';
+  try {
+    const url = new URL(apiBaseRaw);
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:')
+      || url.username || url.password) throw new Error('invalid');
+    apiBase = apiBaseRaw.replace(/\/+$/, '');
+  } catch {
+    return err(422, `speech_to_text provider "${str(entry.id)}" has no valid api_base configured`);
+  }
+  const model = str(entry.model);
+  if (!model) {
+    return err(422, `speech_to_text provider "${str(entry.id)}" has no model configured`);
+  }
+  const { key, keyEnv } = resolveSecret(
+    entry.key ?? entry.api_key ?? entry.apiKey ?? source?.key, env,
+  );
+  if (!key && keyEnv) {
+    return err(422, `API key env ${keyEnv} is not set in the runtime environment`);
+  }
+
+  const form = new FormData();
+  form.append('file', new Blob([file.data], {
+    type: str(file.contentType) || 'application/octet-stream',
+  }), str(file.filename) || 'audio.webm');
+  form.append('model', model);
+  form.append('response_format', 'json');
+  let response: Response;
+  try {
+    response = await fetchImpl(`${apiBase}/audio/transcriptions`, {
+      method: 'POST',
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      body: form,
+      signal: AbortSignal.timeout(TRANSCRIPTION_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const timedOut = error instanceof Error
+      && (error.name === 'TimeoutError' || error.name === 'AbortError');
+    return err(timedOut ? 504 : 502, timedOut
+      ? `transcription request timed out after ${TRANSCRIPTION_TIMEOUT_MS}ms`
+      : 'transcription request failed (network error)');
+  }
+  if (!response.ok) {
+    return err(502, `transcription provider returned HTTP ${response.status}`);
+  }
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return err(502, 'transcription provider returned invalid JSON');
+  }
+  const text = isRec(payload) && typeof payload.text === 'string' ? payload.text : '';
+  if (!text) return err(502, 'transcription provider returned no text');
+  return ok({ text, provider_id: str(entry.id) });
 }
 
 const read = { permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json' } as const;
@@ -411,9 +580,16 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'POST', path: '/api/v1/chat/transcriptions', action: 'v1.chat.transcriptions',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'multipart',
-    handler: async () => err(501, 'audio transcription is not available in the MohoBot backend'),
+    status: 'real', transport: 'multipart',
+    handler: (ctx: V1Context) => transcribeAudio(ctx),
   }),
+  // Degraded, blockers: the v1 transport has no wsHandler wired for the
+  // AstrBot chat socket protocol (frame shapes, run resume and stop
+  // semantics over one socket), and the frontend's live path is the SSE
+  // runs above. Faking an upgrade that drops messages would be worse
+  // than the explicit 501. live-chat additionally needs a realtime
+  // audio pipeline (streaming STT/TTS + VAD) that does not exist yet;
+  // unified-chat needs the multi-platform UMO routing protocol mapped.
   defineRoute({
     method: 'GET', path: '/api/v1/chat/ws', action: 'v1.chat.ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
@@ -484,10 +660,12 @@ export const routes: V1Route[] = [
     status: 'real', transport: 'sse',
     handler: (ctx: V1Context) => regenerateChatMessage(ctx),
   }),
+  // Real: AdminServer wires deps.chatConfigs to the config-profiles
+  // store ([{id, conf_id, name}]); the handler 501s only unwired.
   defineRoute({
     method: 'GET', path: '/api/v1/chat/configs', action: 'v1.chat.configs',
     permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'json',
+    status: 'real', transport: 'json',
     handler: (ctx: V1Context) => chatConfigs(ctx),
   }),
   defineRoute({
@@ -536,6 +714,12 @@ export const routes: V1Route[] = [
     action: 'v1.chat.projects.sessions', ...read,
     handler: (ctx: V1Context) => listProjectSessions(ctx),
   }),
+  // Degraded, blockers: no workspace directory is materialised for a
+  // project (workspace_type/path are stored metadata only), and the
+  // files domain has no project association or directory-tree/path
+  // semantics to map onto safely -- listing a principal's uploads as a
+  // project workspace would fake the semantics, and reading a custom
+  // workspace_path off disk needs a sandbox/containment design first.
   defineRoute({
     method: 'GET', path: '/api/v1/chat/projects/{project_id}/workspace/files',
     action: 'v1.chat.projects.workspace.files',

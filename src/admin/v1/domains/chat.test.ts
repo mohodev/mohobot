@@ -103,17 +103,27 @@ describe('v1 chat domain registration', () => {
       status: 'real', transport: 'sse',
     });
     expect(route('POST', '/api/v1/chat')).toMatchObject({ status: 'real', transport: 'sse' });
+    expect(route('POST', '/api/v1/chat/transcriptions')).toMatchObject({ status: 'real' });
+    expect(route('GET', '/api/v1/chat/configs')).toMatchObject({ status: 'real' });
     for (const [method, routePath] of [
-      ['POST', '/api/v1/chat/transcriptions'],
-      ['GET', '/api/v1/chat/configs'],
+      ['GET', '/api/v1/chat/ws'],
+      ['GET', '/api/v1/live-chat/ws'],
+      ['GET', '/api/v1/unified-chat/ws'],
       ['GET', '/api/v1/chat/projects/{project_id}/workspace/files'],
+      ['GET', '/api/v1/chat/projects/{project_id}/workspace/file'],
+      ['GET', '/api/v1/chat/projects/{project_id}/workspace/file/download'],
     ] as const) {
+      expect(route(method, routePath)).toMatchObject({ status: 'degraded' });
       const res = await call(method, routePath, {
         params: { session_id: 'x', message_id: '1', thread_id: 't', run_id: 'r', project_id: 'p' },
       });
       expect(res.status, `${method} ${routePath}`).toBe(501);
       expect(res.body.status).toBe('error');
     }
+    // Configs are real via deps.chatConfigs; unwired is an explicit 501.
+    expect((await call('GET', '/api/v1/chat/configs')).status).toBe(501);
+    // Transcriptions without an audio file are a 400, not a fake ok.
+    expect((await call('POST', '/api/v1/chat/transcriptions')).status).toBe(400);
     // Without a wired chat runner, sending streams an explicit error
     // event (never a fake reply); unknown run/session ids are 404.
     const session = await newSession();
@@ -356,11 +366,95 @@ describe('chat projects and threads CRUD', () => {
     })).status).toBe(404);
   });
 
-  it('chat configs are real only when deps.chatConfigs is wired', async () => {
+  it('chat configs serve config profiles via deps.chatConfigs', async () => {
+    expect(route('GET', '/api/v1/chat/configs')).toMatchObject({ status: 'real' });
     const wired = await call('GET', '/api/v1/chat/configs', {
-      deps: { chatStore: store, chatConfigs: () => [{ id: 'default', name: 'Default' }] },
+      deps: {
+        chatStore: store,
+        chatConfigs: () => [{ id: 'default', conf_id: 'default', name: 'Default' }],
+      },
     });
     expect(wired.status).toBe(200);
-    expect(wired.body.data).toEqual([{ id: 'default', name: 'Default' }]);
+    expect(wired.body.data).toEqual([{ id: 'default', conf_id: 'default', name: 'Default' }]);
+  });
+
+  it('transcriptions call the configured STT provider (mock fetch)', async () => {
+    fs.mkdirSync(path.join(rootDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(rootDir, 'data', 'config.json'), JSON.stringify({
+      provider: [{
+        id: 'whisper-1', provider_type: 'speech_to_text', type: 'openai_whisper_api',
+        model: 'whisper-1', provider_source_id: 'openai', enable: true,
+      }, {
+        id: 'chat-1', provider_type: 'chat_completion', model: 'gpt-x',
+        provider_source_id: 'openai', enable: true,
+      }],
+      provider_sources: [{
+        id: 'openai', api_base: 'https://api.example.test/v1', key: ['${STT_KEY}'],
+      }],
+    }));
+    const seen: Rec[] = [];
+    const fetchImpl = async (url: string, init: Rec) => {
+      seen.push({ url, init });
+      return {
+        ok: true, status: 200,
+        json: async () => ({ text: '你好世界' }),
+      };
+    };
+    const audioBody = (providerId: string): Rec => ({
+      fields: { provider_id: providerId },
+      files: [{
+        name: 'file', filename: 'voice.webm', contentType: 'audio/webm',
+        data: Buffer.from('fake-audio'),
+      }],
+    });
+    const res = await call('POST', '/api/v1/chat/transcriptions', {
+      deps: { chatStore: store, rootDir, env: { STT_KEY: 'test-key' }, fetchImpl },
+      body: audioBody('whisper-1'),
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ text: '你好世界', provider_id: 'whisper-1' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.url).toBe('https://api.example.test/v1/audio/transcriptions');
+    expect(seen[0]!.init.headers.authorization).toBe('Bearer test-key');
+    const form = seen[0]!.init.body as FormData;
+    expect(form.get('model')).toBe('whisper-1');
+    expect((form.get('file') as File).name).toBe('voice.webm');
+
+    // Wrong provider type, unknown provider and missing key env are
+    // explicit errors; nothing is transcribed or faked.
+    const wrongType = await call('POST', '/api/v1/chat/transcriptions', {
+      deps: { chatStore: store, rootDir, env: { STT_KEY: 'test-key' }, fetchImpl },
+      body: audioBody('chat-1'),
+    });
+    expect(wrongType.status).toBe(422);
+    const unknown = await call('POST', '/api/v1/chat/transcriptions', {
+      deps: { chatStore: store, rootDir, env: { STT_KEY: 'test-key' }, fetchImpl },
+      body: audioBody('nope'),
+    });
+    expect(unknown.status).toBe(501);
+    const noKey = await call('POST', '/api/v1/chat/transcriptions', {
+      deps: { chatStore: store, rootDir, env: {}, fetchImpl },
+      body: audioBody('whisper-1'),
+    });
+    expect(noKey.status).toBe(422);
+    expect(noKey.body.message).toContain('STT_KEY');
+    expect(seen).toHaveLength(1);
+  });
+
+  it('transcriptions without any STT provider are an explicit 501', async () => {
+    const fetchImpl = vi.fn(async () => { throw new Error('must not be called'); });
+    const res = await call('POST', '/api/v1/chat/transcriptions', {
+      deps: { chatStore: store, rootDir, env: {}, fetchImpl },
+      body: {
+        fields: { provider_id: '' },
+        files: [{
+          name: 'file', filename: 'voice.webm', contentType: 'audio/webm',
+          data: Buffer.from('fake-audio'),
+        }],
+      },
+    });
+    expect(res.status).toBe(501);
+    expect(res.body.message).toContain('speech_to_text');
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
