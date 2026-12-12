@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useRouterLoadingStore } from '@/stores/routerLoading';
 import {
   LOGIN_ROUTE,
+  masterTokenGateBlocks,
   POST_LOGIN_ROUTE,
   setupRedirectFor,
 } from '@/utils/authFlow.mjs';
@@ -27,6 +28,13 @@ router.beforeEach(async (to, from, next) => {
 
   const publicPages = [LOGIN_ROUTE, '/auth/setup'];
   const auth = useAuthStore();
+
+  // One-time master token gate: after first-run setup the token is shown
+  // once on the setup page and must be acknowledged before going anywhere
+  // else. Acknowledge/logout clear it first, so those navigations pass.
+  if (masterTokenGateBlocks(to.path, auth.masterToken)) {
+    return next(false);
+  }
 
   // First-run gate: an uninitialized deployment goes to setup from any
   // page; an initialized one may not sit on the setup page. Unknown

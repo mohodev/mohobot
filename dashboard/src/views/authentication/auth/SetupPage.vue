@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AuthSetup from '../authForms/AuthSetup.vue';
+import AuthSetupMasterToken from '../authForms/AuthSetupMasterToken.vue';
 import LanguageSwitcher from '@/components/shared/LanguageSwitcher.vue';
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -7,7 +8,7 @@ import { useCustomizerStore } from '@/stores/customizer';
 import { useModuleI18n } from '@/i18n/composables';
 import { useTheme } from 'vuetify';
 import { useAuthStore } from '@/stores/auth';
-import { setupRedirectFor } from '@/utils/authFlow.mjs';
+import { hasPendingMasterToken, setupRedirectFor } from '@/utils/authFlow.mjs';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -32,7 +33,17 @@ const currentThemeIcon = computed(() => {
   return 'mdi-white-balance-sunny';
 });
 
+const showMasterToken = computed(() =>
+  hasPendingMasterToken(authStore.masterToken),
+);
+
 onMounted(async () => {
+  // The one-time master token panel lives on this page after setup
+  // succeeds (setupInitialized is already true by then): never bounce
+  // away from it before the user has saved the token.
+  if (showMasterToken.value) {
+    return;
+  }
   // MohoBot: setup is only available before first-run initialization
   // (v1 setup-status via the auth store). Unknown status stays on the
   // setup page: the backend rejects setup once initialized, while
@@ -110,11 +121,16 @@ onMounted(async () => {
             </v-menu>
           </div>
         </div>
-        <div class="setup-title">{{ t('setup.title') }}</div>
-        <div class="setup-subtitle">{{ t('setup.subtitle') }}</div>
+        <div class="setup-title">
+          {{ showMasterToken ? t('setup.masterToken.title') : t('setup.title') }}
+        </div>
+        <div class="setup-subtitle">
+          {{ showMasterToken ? t('setup.masterToken.subtitle') : t('setup.subtitle') }}
+        </div>
       </v-card-title>
       <v-card-text>
-        <AuthSetup />
+        <AuthSetupMasterToken v-if="showMasterToken" />
+        <AuthSetup v-else />
       </v-card-text>
     </v-card>
   </div>
@@ -134,6 +150,9 @@ onMounted(async () => {
 
 .setup-card {
   width: 420px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   padding: 8px;
 }
 
