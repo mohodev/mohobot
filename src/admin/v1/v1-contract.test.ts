@@ -66,7 +66,6 @@ describe('v1 registry contract', () => {
       'POST /api/v1/t2i/render',
       'PUT /api/v1/auth/account',
       'PUT /api/v1/providers/default',
-      'PUT /api/v1/providers/default',
     ]);
   });
 
