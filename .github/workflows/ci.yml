@@ -1,0 +1,100 @@
+# MohoBot CI
+#
+# 阻塞集（必须绿）：backend 的 typecheck + scan-secrets、dashboard 的
+# typecheck + test。本地等价命令：`npm run verify`。
+#
+# 非阻塞项（continue-on-error，2026-12-12 integration e152abd 实测必红，
+# 均为并行接线未收口，不是本 workflow 能修的）：
+#   - backend vitest：190/192 文件、1489/1491 测试过。2 红为
+#     v1-contract「生成物新鲜度」（domains/index.ts、degraded-all.ts stale）
+#     与 webui-contract「d.capabilities」契约漂移。
+#   - contracts job：gen-openapi --check 因 registry 里 POST /api/v1/chat
+#     重复注册直接抛错；gen-domain-barrel / gen-degraded-all --check 报
+#     生成物 stale；acceptance-check 87 项失败（340 路由爬过 278）。
+# 移除条件：coordinator 去重 POST /api/v1/chat 并重跑三个 gen 脚本提交
+# 生成物、webui-contract 与 acceptance 契约收口后，删除对应
+# continue-on-error，并把 vitest 加入 package.json 的 verify 串联。
+# 在此之前不要为了让 CI 变绿而改断言或删检查。
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: backend (typecheck / scan-secrets / vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # 与 package.json engines ">=22.12.0" 对齐
+          node-version: 22
+          cache: npm
+      # ubuntu-latest 自带 python3/make/g++，better-sqlite3 无匹配预编译包时
+      # 可现场编译；package.json allowScripts 已批准
+      # better-sqlite3/esbuild/vue-demi 的 install scripts。
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck (tsc --noEmit)
+        run: npm run typecheck
+      - name: Scan secrets
+        run: npm run scan-secrets
+      - name: Vitest (backend, non-blocking for now)
+        # 见文件头：2 个已知契约红，收口后删除 continue-on-error。
+        continue-on-error: true
+        run: npx vitest run
+
+  dashboard:
+    name: dashboard (typecheck / test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Dashboard typecheck (vue-tsc --noEmit)
+        run: npm run dashboard:typecheck
+      - name: Dashboard tests
+        run: npm run dashboard:test
+
+  contracts:
+    name: contracts (gen --check / acceptance, non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      # 以下四步各自 continue-on-error，保证每项结果都可见；
+      # 原因与移除条件见文件头。
+      - name: gen-domain-barrel --check
+        continue-on-error: true
+        run: node scripts/gen-domain-barrel.mjs --check
+      - name: gen-degraded-all --check
+        continue-on-error: true
+        run: node scripts/gen-degraded-all.mjs --check
+      - name: gen-openapi --check
+        continue-on-error: true
+        run: node scripts/gen-openapi.mjs --check
+      - name: acceptance-check
+        continue-on-error: true
+        run: node scripts/acceptance-check.mjs

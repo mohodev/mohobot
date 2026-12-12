@@ -74,18 +74,41 @@ npm start                            # node app.js，加载 dist/ 编译产物
 
 ## 开发验证
 
+一条命令跑阻塞集（与 CI 阻塞 job 一致，失败即停并标明哪步）：
+
 ```bash
-npm run typecheck           # 后端 tsc --noEmit
-npm run dashboard:typecheck # 前端 vue-tsc --noEmit
-npm run dashboard:test      # 前端 node 测试
-npm test                    # 后端 vitest run + dashboard:test（串行，任一红则整体红）
+npm run verify   # typecheck + scan-secrets + dashboard:typecheck + dashboard:test
 ```
 
-2026-12-12 基线（integration `9b6e48b`，v1 域接线未完成时）实测：
-`dashboard:test` 147/147 过；后端 vitest 181/186 个测试文件过
-（5 个红，均为 v1 未接线/契约漂移）；`npm run typecheck` 有 6 个错误
-（auth/chat/misc 域）。接线收口后应全绿，届时更新本段；在此之前
-不要把红测试当成自己改动引入的，先对照基线。
+单项命令：
+
+```bash
+npm run typecheck           # 后端 tsc --noEmit
+npm run scan-secrets        # 扫 tracked 文件里的疑似真实密钥
+npm run dashboard:typecheck # 前端 vue-tsc --noEmit
+npm run dashboard:test      # 前端 node 测试
+npx vitest run              # 后端 vitest（当前非阻塞，见下）
+npm test                    # 后端 vitest run + dashboard:test（串行，任一红则整体红）
+node scripts/gen-domain-barrel.mjs --check  # 生成物新鲜度（当前非阻塞，见下）
+node scripts/gen-degraded-all.mjs --check
+node scripts/gen-openapi.mjs --check
+node scripts/acceptance-check.mjs           # /api/v1 验收爬虫（当前非阻塞，见下）
+```
+
+CI：`.github/workflows/ci.yml`，push/PR 触发，Node 22 + `npm ci`，
+三个 job——backend（typecheck + scan-secrets 阻塞，vitest 非阻塞）、
+dashboard（typecheck + test 阻塞）、contracts（三个 gen `--check` +
+acceptance，非阻塞）。
+
+2026-12-12 基线（integration `e152abd`）实测：阻塞集全绿
+（`dashboard:test` 157/157）。非阻塞项当前必红，均为并行接线未收口：
+后端 vitest 190/192 文件、1489/1491 测试过（红：v1-contract 生成物
+stale、webui-contract `d.capabilities` 契约漂移）；三个 gen `--check`
+红（`POST /api/v1/chat` 重复注册、barrel/degraded 生成物 stale）；
+acceptance 87 项失败（340 路由爬过 278）。coordinator 去重并重跑
+gen 脚本、契约收口后，把这些检查转阻塞（删 workflow 里的
+`continue-on-error`、把 vitest 加入 `verify`）并更新本段；在此之前
+不要把这些红当成自己改动引入的，先对照基线，也不要为变绿改断言。
 
 ## 生产更新
 

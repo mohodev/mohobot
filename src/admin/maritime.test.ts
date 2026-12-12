@@ -177,7 +177,7 @@ describe("maritime contract HTTP", () => {
       body: JSON.stringify({ message: "hi" }),
     });
     expect(res.status).toBe(200);
-    expect((await res.json()).response).toBe("local");
+    expect((await res.json() as Record<string, any>).response).toBe("local");
   });
 
   it("POST /chat rate limits per peer with retry-after", async () => {
