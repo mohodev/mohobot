@@ -34,7 +34,7 @@ describe('v1 registry contract', () => {
     // remaining legacy providers aliases, and the four knowledge
     // search/bindings mirrors of the old /api surface.
     expect(sdk.size).toBe(334);
-    expect(v1Registry.routes).toHaveLength(344);
+    expect(v1Registry.routes).toHaveLength(345);
     expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
     expect(missing).toEqual([]);
     expect(extra).toEqual([
@@ -47,6 +47,7 @@ describe('v1 registry contract', () => {
       'POST /api/v1/bots/{bot_id}/restart',
       'POST /api/v1/knowledge-bases/{kb_id}/bindings',
       'POST /api/v1/providers/enabled',
+      'POST /api/v1/t2i/render',
       'PUT /api/v1/auth/account',
     ]);
   });
@@ -58,7 +59,7 @@ describe('v1 registry contract', () => {
     expect(ratchet.expires).toBe('2027-01-31');
     // Ratchet history: 322 (framework) -> 243 (integration wire 1)
     // -> 140 (wire 2) -> 133 (bots write paths real).
-    expect(ratchet.count).toBe(95);
+    expect(ratchet.count).toBe(87);
     expect(ratchet.count).toBe(ratchet.routes.length);
     const degraded = v1Registry.routes
       .filter((route) => route.status === 'degraded' || route.status === 'unsupported')

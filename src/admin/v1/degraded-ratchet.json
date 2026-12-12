@@ -1,7 +1,7 @@
 {
   "description": "Degraded/unsupported /api/v1 routes. Count may only shrink; regenerate with scripts/gen-degraded-all.mjs.",
   "expires": "2027-01-31",
-  "count": 95,
+  "count": 87,
   "routes": [
     "DELETE /api/v1/plugin-sources/by-id",
     "DELETE /api/v1/plugin-sources/{source_id}",
@@ -10,7 +10,6 @@
     "DELETE /api/v1/plugins/{plugin_id}/config-files",
     "DELETE /api/v1/skills/by-name",
     "DELETE /api/v1/skills/{skill_name}",
-    "DELETE /api/v1/t2i/templates/{name}",
     "GET /api/v1/changelogs",
     "GET /api/v1/changelogs/{version}",
     "GET /api/v1/chat/projects/{project_id}/workspace/file",
@@ -35,9 +34,6 @@
     "GET /api/v1/skills/{skill_name}/archive",
     "GET /api/v1/skills/{skill_name}/files",
     "GET /api/v1/skills/{skill_name}/files/{file_path}",
-    "GET /api/v1/t2i/templates",
-    "GET /api/v1/t2i/templates/active",
-    "GET /api/v1/t2i/templates/{name}",
     "GET /api/v1/trace/history",
     "GET /api/v1/trace/settings",
     "GET /api/v1/trace/{trace_id}",
@@ -85,8 +81,6 @@
     "POST /api/v1/stats/pypi-index/speed",
     "POST /api/v1/stats/pypi-index/test",
     "POST /api/v1/system/restart",
-    "POST /api/v1/t2i/templates",
-    "POST /api/v1/t2i/templates/default/reset",
     "POST /api/v1/updates/core",
     "POST /api/v1/updates/dashboard",
     "POST /api/v1/webhooks/platforms/{webhook_uuid}",
@@ -95,8 +89,6 @@
     "PUT /api/v1/plugins/{plugin_id}/log-level",
     "PUT /api/v1/skills/file",
     "PUT /api/v1/skills/{skill_name}/files/{file_path}",
-    "PUT /api/v1/t2i/templates/active",
-    "PUT /api/v1/t2i/templates/{name}",
     "PUT /api/v1/trace/settings"
   ]
 }
