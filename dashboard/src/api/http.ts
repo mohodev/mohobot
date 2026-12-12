@@ -19,9 +19,19 @@ export const apiV1Client = axios.create({ baseURL: '/api/v1' });
 export const MOHO_SESSION_KEY = 'moho-admin-session';
 export const MOHO_SESSION_USER_KEY = 'moho-admin-user';
 
-function getToken(): string | null {
+/** Current MohoBot session token, or null when logged out / storage unavailable. */
+export function getSessionToken(): string | null {
   try {
     return sessionStorage.getItem(MOHO_SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Current signed-in username, or null outside an authenticated session. */
+export function getSessionUsername(): string | null {
+  try {
+    return sessionStorage.getItem(MOHO_SESSION_USER_KEY);
   } catch {
     return null;
   }
@@ -52,7 +62,7 @@ function attachAxiosHeaders(config: InternalAxiosRequestConfig) {
     return config;
   }
 
-  const token = getToken();
+  const token = getSessionToken();
   if (token) {
     setAxiosHeader(config.headers, AUTH_HEADER, `Bearer ${token}`);
   }
@@ -138,7 +148,7 @@ export function fetchWithAuth(input: RequestInfo | URL, init?: RequestInit) {
     return fetchImpl(input, init);
   }
 
-  const token = getToken();
+  const token = getSessionToken();
   const locale = getLocale();
 
   if (!token && !locale) {

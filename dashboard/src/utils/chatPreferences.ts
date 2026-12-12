@@ -53,7 +53,17 @@ export function chatPreferences(
       update?.(preferences);
       return preferences;
     }
-    const storedUsername = target.getItem("user")?.trim();
+    // MohoBot keeps the signed-in username in sessionStorage (see
+    // getSessionUsername in @/api/http); fall back to the injected storage's
+    // legacy "user" key only when a caller supplies custom storage in tests.
+    const sessionUsername = (() => {
+      try {
+        return globalThis.sessionStorage?.getItem("moho-admin-user")?.trim() ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    const storedUsername = sessionUsername || target.getItem("user")?.trim();
     const username = storedUsername || "guest";
     const raw = target.getItem(CHAT_PREFERENCES_KEY);
     let root: { version: number; users: Record<string, ChatPreferences> } = {

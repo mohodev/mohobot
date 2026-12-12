@@ -8,6 +8,10 @@ test('logged-in dashboard requests keep credentials on their own origin', async 
     globalThis,
     'localStorage'
   )
+  const originalSessionStorage = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'sessionStorage'
+  )
   const nativeFetch = globalThis.fetch
   t.after(() => {
     globalThis.fetch = nativeFetch
@@ -17,10 +21,17 @@ test('logged-in dashboard requests keep credentials on their own origin', async 
     if (originalStorage)
       Object.defineProperty(globalThis, 'localStorage', originalStorage)
     else delete globalThis.localStorage
+    if (originalSessionStorage)
+      Object.defineProperty(globalThis, 'sessionStorage', originalSessionStorage)
+    else delete globalThis.sessionStorage
   })
   const storage = new Map([
-    ['token', 'test-dashboard-token'],
+    ['moho-admin-session', 'test-dashboard-token'],
     ['astrbot-locale', 'zh-CN']
+  ])
+  const sessionStorage = new Map([
+    ['moho-admin-session', 'test-dashboard-token'],
+    ['moho-admin-user', 'tester']
   ])
   const requests = []
   const fetchStub = async (input, init) => {
@@ -45,6 +56,15 @@ test('logged-in dashboard requests keep credentials on their own origin', async 
       getItem: (key) => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, value),
       removeItem: (key) => storage.delete(key)
+    }
+  })
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: (key) => sessionStorage.get(key) ?? null,
+      setItem: (key, value) => sessionStorage.set(key, value),
+      removeItem: (key) => sessionStorage.delete(key)
     }
   })
   const { setupHttpClient, httpClient, apiV1Client } = await import(

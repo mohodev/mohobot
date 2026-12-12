@@ -1,5 +1,6 @@
 <script setup>
 import { logApi, pluginApi } from "@/api/v1";
+import { getSessionToken } from "@/api/http";
 import { useModuleI18n } from "@/i18n/composables";
 import { normalizeTextInput } from "@/utils/inputValue";
 import { EventSourcePolyfill } from "event-source-polyfill";
@@ -397,7 +398,7 @@ export default {
 
       console.log(`正在连接日志流... (尝试次数: ${this.retryAttempts})`);
 
-      const token = localStorage.getItem("token");
+      const token = getSessionToken();
 
       this.eventSource = new EventSourcePolyfill(logApi.liveUrl(), {
         headers: {

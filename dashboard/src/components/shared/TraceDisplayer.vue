@@ -24,6 +24,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { EventSourcePolyfill } from "event-source-polyfill";
 import { logApi, traceApi, pluginApi, sessionApi } from "@/api/v1";
+import { getSessionToken } from "@/api/http";
 import { useModuleI18n } from "@/i18n/composables";
 import { getPlatformIcon } from "@/utils/platformUtils";
 import defaultPluginIcon from "/favicon.svg";
@@ -634,7 +635,7 @@ watch([searchText, selectedFilters], () => {
 
 function connectSSE() {
   if (eventSource.value) eventSource.value.close();
-  const token = localStorage.getItem("token");
+  const token = getSessionToken();
   const source = new EventSourcePolyfill(logApi.liveUrl(), {
     headers: { Authorization: token ? `Bearer ${token}` : "" },
     heartbeatTimeout: 300000,

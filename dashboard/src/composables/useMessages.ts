@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, provide, reactive, ref, type Ref } from "vue";
 import { useI18n } from "@/i18n/composables";
 import { chatApi, fileApi } from "@/api/v1";
-import { fetchWithAuth } from "@/api/http";
+import { fetchWithAuth, getSessionToken } from "@/api/http";
 import type { Session } from "@/composables/useSessions";
 
 import { streamViewAction, viewActionKey } from "@/utils/chatViews";
@@ -1098,7 +1098,7 @@ export function useMessages(options: UseMessagesOptions) {
       return existing;
     }
 
-    const token = localStorage.getItem("token") || "";
+    const token = getSessionToken() || "";
     const ws = new WebSocket(chatApi.unifiedWebSocketUrl(token));
     chatWebSockets[sessionId] = ws;
 

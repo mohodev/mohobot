@@ -1,6 +1,6 @@
 # MohoBot 功能现状矩阵
 
-最后核对：2026-11-14
+最后核对：2026-12-12
 核对对象：当前重建分支代码、API 路由策略、WebUI 导航与自动化测试。
 用途：这是当前功能状态的事实来源；历史审计文档保留历史上下文，不再代表当前代码状态。
 
@@ -85,8 +85,8 @@
 | Debug Chat | 已实现 | 单次模型调试、权限门控 | 不能当作面向用户的本地聊天产品 |
 | Model Operations UI | 已实现 | 模型健康、用量、fallback/circuit 事件等 | 增加筛选、时间区间和路由解释 |
 | 插件管理 UI | 已实现 | 经典 UI 与 React Dashboard 均显示按 Bot 分组的本地插件状态；重载由 `plugin.reload` + nonce + 审计保护 | 新 UI 仍需迁移插件配置表单；缺远程市场、签名、安装、升级和回滚 |
-| WebUI 新前端 | 已实现 | `dashboard/`：React 19 + TypeScript + Vite；复用现有 Session Token、Admin API 与 RBAC；21 个权限门控页面（总览、Bot、Provider、模型、日志、角色、语义记忆、表达/黑话、知识库、世界、设备、好感度、任务、Future Tasks、插件、MCP、会话审计、管理员、配置发布、服务健康、调试）；共享 `lib/`（types/hooks/format/api）+ `components/ui` 契约 + jsdom 组件测试；含首次部署向导；视觉层重写为与经典控制台一致的 AstrBot 风格 Material 3 设计系统（浅色优先、主色 `#3C96CA`、`--md-*` token、`prefers-color-scheme` + `[data-theme="dark"]` 深色），21 个页面组件零改动 | 补浏览器 E2E、OpenAPI 生成的类型化 client 与页面级 response schema；经典控制台继续作为回退入口 |
-| 生成式 API Client | 未实现 | 前端请求路径手写 | OpenAPI 已输出（`docs/openapi.yaml` + `GET /api/openapi.json`，2026-11-22），下一步按 `docs/OPENAPI.md` §9 选生成器生成 TS client |
+| WebUI 新前端 | 已实现 | `dashboard/`：Vue 3 + Vuetify（AstrBot 移植版，2026-11-22 起取代 React 控制台，React 版保留在备份分支）；复用现有 Session Token（sessionStorage）、Admin API 与 RBAC；12 个 MohoBot 专属页面（世界、设备、记忆、表达/黑话、好感度、Bot、模型、会话、任务、用户、服务健康、调试聊天）+ AstrBot 基础页面；API client 由 OpenAPI 生成（`dashboard/src/api/generated/moho`）；确认流程经 `api/moho.ts` 的 `confirmed()`（输入“确认”→ 发 nonce → 带 `X-Admin-Confirmation` 头重放）；含首次部署向导 | 补浏览器 E2E 与逐页 response schema；经典控制台继续作为回退入口 |
+| 生成式 API Client | 已实现 | `dashboard/src/api/generated/moho` 由 `docs/openapi.yaml` 经 `@hey-api/openapi-ts` 生成并提交入库；`npm run generate:api` 可重生成 | 后续补逐个 response schema 与契约测试 |
 | 浏览器 E2E | 未实现 | 主要是 API/contract/单元测试 + Dashboard jsdom 组件测试 | Playwright 覆盖登录、配置、聊天、角色、插件和危险确认 |
 
 ## 非功能要求（重建期间不得退化）
