@@ -69,6 +69,8 @@ import {
 } from '../knowledge/embedding.js';
 import { KnowledgeVectorStore } from '../knowledge/vector-store.js';
 import type { KnowledgeVectorSearch } from '../knowledge/retrieve.js';
+import { DecisionProvider, decisionFlavorFor } from '../ai/decision.js';
+import type { PlannerDecisionBridge } from '../pipeline/message-planner.js';
 import { SkillsStore } from '../skills/store.js';
 import { LaneProvider } from '../ai/lane-provider.js';
 
@@ -608,6 +610,65 @@ export class BotRuntime implements Managed {
         },
       };
     }
+    // Optional decision provider for the message planner, only when the
+    // bot opted in (messagePlanner.enabled + useDecisionProvider).
+    // Resolved lazily with a short cache like rerank above so adding or
+    // changing a decision provider hot-applies; absent/unresolvable
+    // throws into the planner, which logs and falls back to the
+    // chat-provider planner — never a silent behavior change.
+    let plannerDecision: PlannerDecisionBridge | undefined;
+    if (cfg.messagePlanner.enabled && cfg.messagePlanner.useDecisionProvider) {
+      let cache: { at: number; provider?: DecisionProvider; providerId?: string; model?: string; error?: string } | undefined;
+      plannerDecision = {
+        shouldReply: async (input) => {
+          if (!cache || Date.now() - cache.at > 30_000) {
+            try {
+              const store = await loadConfiguredProviders({ rootDir: this.#deps.rootDir, dataDir: this.#deps.dataDir });
+              const endpoint = resolveCapabilityEndpoint(store, 'decision', cfg.messagePlanner.decisionProviderId);
+              cache = {
+                at: Date.now(),
+                providerId: endpoint.providerId,
+                model: endpoint.model,
+                provider: new DecisionProvider(
+                  {
+                    baseUrl: endpoint.apiBase,
+                    apiKey: endpoint.apiKey,
+                    model: endpoint.model,
+                    flavor: decisionFlavorFor(endpoint.legacyType, endpoint.apiBase),
+                    timeoutMs: endpoint.timeoutMs,
+                    maxConcurrency: endpoint.maxConcurrency,
+                    customHeaders: endpoint.customHeaders,
+                  },
+                  this.#logger,
+                ),
+              };
+            } catch (error) {
+              cache = { at: Date.now(), error: error instanceof Error ? error.message : String(error) };
+            }
+          }
+          if (!cache.provider) throw new Error(cache.error ?? 'no decision provider configured');
+          const answers = await cache.provider.decide({
+            state: input.state,
+            timeoutMs: input.timeoutMs,
+            signal: input.signal,
+            questions: {
+              should_reply: {
+                type: 'noul',
+                instructions:
+                  'Should the AI character reply to the current message in this group chat? Reply-worthy: substantive content, a question, an invitation to interact, something needing a response. Not reply-worthy: pure emoji/sticker spam, meaningless repetition, self-talk needing no response, conversation unrelated to the AI character.',
+                criteria: {
+                  true: 'The current message is worth an AI reply',
+                  false: 'The current message should be ignored',
+                },
+              },
+            },
+          });
+          const answer = answers['should_reply'];
+          if (!answer || answer.type !== 'noul') throw new Error('decision provider returned no noul answer');
+          return { probability: answer.probability, providerId: cache.providerId!, model: cache.model! };
+        },
+      };
+    }
     // Skill packs share the admin plane's <DATA_DIR>/skills directory, so
     // packs installed/enabled in the dashboard are the ones summarized here.
     // Constructed only when opted in (config.skills.enabled, default off);
@@ -626,6 +687,7 @@ export class BotRuntime implements Managed {
       knowledge,
       knowledgeReranker,
       knowledgeVectorSearch,
+      plannerDecision,
       skills,
       plugins: this.#plugins,
       events: this.#deps.events,

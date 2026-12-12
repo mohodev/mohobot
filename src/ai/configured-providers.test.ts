@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  PROVIDER_RUNTIME_SUPPORT,
   ProviderSelectionError,
   loadConfiguredProviders,
   resolveCapabilityEndpoint,
@@ -120,5 +121,53 @@ describe('configured providers resolution', () => {
     const store = await loadConfiguredProviders({ rootDir, env: {} });
     expect(store.existed).toBe(true);
     expect(validateDefaultProjection(store).apiKey).toBe('dotenv-secret');
+  });
+});
+
+describe('decision provider resolution', () => {
+  it('reports decision as runtime with the opt-in consumer named', () => {
+    expect(PROVIDER_RUNTIME_SUPPORT['decision']?.support).toBe('runtime');
+    expect(PROVIDER_RUNTIME_SUPPORT['decision']?.detail).toContain('useDecisionProvider');
+  });
+
+  it('resolves legacy type, total_timeout, max_concurrency and sanitized custom_headers', () => {
+    const store = storeFromRoot(
+      {
+        provider: [
+          {
+            id: 'decide/jev', enable: true, provider_source_id: 'typesafe', model: 'jev-latest',
+            type: 'system_one_decision', provider_type: 'decision',
+            total_timeout: 3, max_concurrency: 2,
+            custom_headers: { 'x-team': 'moho', authorization: 'Bearer nope', 'bad name': 'x' },
+          },
+        ],
+        provider_sources: [
+          {
+            id: 'typesafe', enable: true, api_base: 'https://api.typesafe.ai/v1',
+            key: ['${TEST_KEY}'], type: 'system_one_decision', timeout: 30,
+          },
+        ],
+        provider_settings: { default_decision_provider_id: 'decide/jev' },
+      },
+      true,
+      { TEST_KEY: 'secret-value' },
+      '/root',
+      '/root/data',
+    );
+    const endpoint = resolveCapabilityEndpoint(store, 'decision');
+    expect(endpoint).toMatchObject({
+      providerId: 'decide/jev',
+      providerType: 'decision',
+      legacyType: 'system_one_decision',
+      model: 'jev-latest',
+      timeoutMs: 3000,
+      maxConcurrency: 2,
+      customHeaders: { 'x-team': 'moho' },
+    });
+  });
+
+  it('fails explicitly when no decision provider is configured', () => {
+    expect(() => resolveCapabilityEndpoint(makeStore(), 'decision'))
+      .toThrowError(/no enabled decision provider is configured/);
   });
 });

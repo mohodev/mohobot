@@ -589,7 +589,7 @@ describe('providers domain hot-apply selection', () => {
     expect(runtime.model).toBe('deepseek-reasoner');
   });
 
-  it('non-chat types report runtime support truthfully; stt/tts probe, decision degraded', async () => {
+  it('non-chat types report runtime support truthfully; stt/tts/decision probe for real', async () => {
     const seed = twoProviderSeed();
     (seed['provider'] as Row[]).push(
       { id: 'tts/voice', enable: true, provider_source_id: 'openai', model: 'tts-1', provider_type: 'text_to_speech' },
@@ -598,7 +598,11 @@ describe('providers domain hot-apply selection', () => {
       { id: 'openai/text-embedding-3-small', enable: true, provider_source_id: 'openai', model: 'text-embedding-3-small', provider_type: 'embedding', type: 'openai_embedding' },
     );
     const rootDir = await makeRoot(seed);
-    const { fetchImpl } = fakeFetch(() => ({ status: 200, json: { data: [] } }));
+    const { fetchImpl, calls } = fakeFetch((url) =>
+      url.endsWith('/systemone')
+        ? { status: 200, json: { model: 'decide-1', answers: { probe: { type: 'noul', noul: 0.9 } } } }
+        : { status: 200, json: { data: [] } },
+    );
     const deps = makeDeps(rootDir, { fetchImpl });
     const list = await call(deps, 'GET', '/api/v1/providers');
     const byId = new Map((list['providers'] as Row[]).map((entry) => [entry['id'], entry]));
@@ -609,14 +613,21 @@ describe('providers domain hot-apply selection', () => {
     expect(String(byId.get('openai/text-embedding-3-small')?.['runtime_support_detail'])).toContain('knowledge');
     expect(byId.get('tts/voice')).toMatchObject({ runtime_support: 'runtime' });
     expect(String(byId.get('tts/voice')?.['runtime_support_detail'])).toContain('/api/v1/chat/tts');
-    expect(byId.get('decide/one')).toMatchObject({ runtime_support: 'stored-only' });
+    expect(byId.get('decide/one')).toMatchObject({ runtime_support: 'runtime' });
+    expect(String(byId.get('decide/one')?.['runtime_support_detail'])).toContain('useDecisionProvider');
 
     const sttProbe = await call(deps, 'POST', '/api/v1/providers/test', { body: { provider_id: 'whisper/whisper-1' } });
     expect(sttProbe).toMatchObject({ status: 'ok' });
     const ttsProbe = await call(deps, 'POST', '/api/v1/providers/test', { body: { provider_id: 'tts/voice' } });
     expect(ttsProbe).toMatchObject({ status: 'ok' });
     const decisionProbe = await call(deps, 'POST', '/api/v1/providers/test', { body: { provider_id: 'decide/one' } });
-    expect(decisionProbe).toMatchObject({ status: 'error', runtime_support: 'stored-only' });
-    expect(String(decisionProbe['error'])).toContain('stored-only');
+    expect(decisionProbe).toMatchObject({ status: 'ok', error: null });
+    const decisionCall = calls.find((c) => c.url.endsWith('/systemone'));
+    expect(decisionCall?.url).toBe('https://api.openai.com/v1/systemone');
+    const decisionBody = JSON.parse(String(decisionCall?.init.body)) as Row;
+    expect(decisionBody['model']).toBe('decide-1');
+    expect(Object.keys(decisionBody['questions'] as Row)).toEqual(['probe']);
+    expect((decisionCall?.init.headers as Record<string, string>)['authorization']).toBe('Bearer env-secret-value');
+    expect(JSON.stringify(decisionProbe)).not.toContain('env-secret-value');
   });
 });

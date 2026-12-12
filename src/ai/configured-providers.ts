@@ -10,8 +10,8 @@
  *    only entries already configured here may be selected — the request can
  *    never introduce a new endpoint or credential;
  *  - capability consumers (STT transcriptions, TTS speech, knowledge rerank,
- *    knowledge embedding indexing/retrieval): pick the enabled entry of
- *    that provider_type.
+ *    knowledge embedding indexing/retrieval, opt-in message-planner
+ *    decision): pick the enabled entry of that provider_type.
  *
  * Secret rules mirror the loader: keys are `${ENV_NAME}` / `env:ENV_NAME`
  * placeholders resolved against the same env layers the loader reads
@@ -93,9 +93,9 @@ export const PROVIDER_RUNTIME_SUPPORT: Record<string, ProviderRuntimeSupport> = 
       'Consumed as the optional knowledge-retrieval reranker: when a bot has knowledge retrieval enabled, the first enabled rerank entry reorders retrieved chunks via {api_base}/rerank (failure keeps keyword order).',
   },
   decision: {
-    support: 'stored-only',
+    support: 'runtime',
     detail:
-      'Stored-only: no decision-model call site exists (social/planner decisions run on the chat provider) and no decision wire protocol is defined, so this entry is never called.',
+      'Consumed only when a bot opts in with messagePlanner.enabled + messagePlanner.useDecisionProvider: the message planner asks the first enabled decision entry (or default_decision_provider_id / messagePlanner.decisionProviderId) a noul should-reply question via {api_base}/systemone (system_one_decision) or {api_base}/decisions (openai_decision), falling back to the chat-provider planner on any failure. With the opt-in off this entry is never called. The providers test probe sends one minimal decision request.',
   },
 };
 
@@ -237,6 +237,12 @@ export interface ResolvedProviderEndpoint {
   voice?: string;
   /** Provider implementation name declared on the source/entry, if any. */
   providerName?: string;
+  /** Legacy AstrBot `type` declared on the entry/source, if any. */
+  legacyType?: string;
+  /** Decision concurrency cap (`max_concurrency`), when configured. */
+  maxConcurrency?: number;
+  /** Extra request headers (`custom_headers`), when configured. */
+  customHeaders?: Record<string, string>;
 }
 
 function keyCandidates(entry: JsonRecord, source: JsonRecord | undefined): string[] {
@@ -347,10 +353,19 @@ function endpoint(
   keyEnv: string | undefined,
   model: string,
 ): ResolvedProviderEndpoint {
+  // Decision entries declare `total_timeout` (whole-request budget);
+  // it wins over the generic `timeout` when both are present.
   const timeoutSeconds =
-    typeof source?.['timeout'] === 'number' ? source['timeout']
+    typeof entry['total_timeout'] === 'number' ? entry['total_timeout']
+    : typeof source?.['total_timeout'] === 'number' ? source['total_timeout']
+    : typeof source?.['timeout'] === 'number' ? source['timeout']
     : typeof entry['timeout'] === 'number' ? entry['timeout']
     : undefined;
+  const maxConcurrencyRaw =
+    typeof entry['max_concurrency'] === 'number' ? entry['max_concurrency']
+    : typeof source?.['max_concurrency'] === 'number' ? source['max_concurrency']
+    : undefined;
+  const customHeaders = parseCustomHeaders(entry['custom_headers'] ?? source?.['custom_headers']);
   const voice = asString(entry['voice']) ?? asString(entry['voice_id']) ?? asString(entry['tts_voice'])
     ?? asString(source?.['voice']) ?? asString(source?.['voice_id']) ?? asString(source?.['tts_voice']);
   return {
@@ -364,7 +379,30 @@ function endpoint(
     ...(timeoutSeconds && timeoutSeconds > 0 ? { timeoutMs: Math.round(timeoutSeconds * 1000) } : {}),
     ...(voice ? { voice } : {}),
     providerName: asString(source?.['provider']) ?? asString(entry['provider']),
+    legacyType: asString(entry['type']) ?? asString(source?.['type']),
+    ...(maxConcurrencyRaw && maxConcurrencyRaw > 0
+      ? { maxConcurrency: Math.floor(maxConcurrencyRaw) }
+      : {}),
+    ...(customHeaders ? { customHeaders } : {}),
   };
+}
+
+/**
+ * `custom_headers` from provider config: string->string only, bounded.
+ * Authorization/content-type are dropped here so config can never
+ * override the resolved credential or the JSON content type.
+ */
+export function parseCustomHeaders(raw: unknown): Record<string, string> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(raw).slice(0, 16)) {
+    if (typeof value !== 'string') continue;
+    const lower = name.toLowerCase();
+    if (lower === 'authorization' || lower === 'content-type') continue;
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(name) || value.length > 512) continue;
+    out[name] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /**
@@ -489,7 +527,7 @@ export function resolveChatSelection(
 }
 
 /**
- * Resolve the endpoint for a capability consumer (speech_to_text, text_to_speech, rerank, embedding).
+ * Resolve the endpoint for a capability consumer (speech_to_text, text_to_speech, rerank, embedding, decision).
  * Explicit providerId wins; then `provider_settings.default_<capability>_provider_id`;
  * then the first enabled entry of that type. Throws with the blocker when
  * nothing usable is configured.
