@@ -2,11 +2,10 @@
  * Storage module surface: interfaces, drivers, factory and namespacing helper.
  */
 
-import path from 'node:path';
-
 import type { StorageConfig } from '../config/schema.js';
 import type { Logger } from '../core/logger.js';
 import { registries, type MemoryFactory, type StorageFactory } from '../core/registries.js';
+import { rebaseDataPath } from '../core/data-dir.js';
 import { SqliteStorage } from './sqlite.js';
 import { nullMemoryAdapter, type QueryFilter, type ScopedStorage, type Storage, type StoredRecord } from './types.js';
 import { SemanticMemoryAdapter } from '../memory/semantic-memory.js';
@@ -18,8 +17,15 @@ export * from './memory.js';
 export * from './chatlog.js';
 
 export interface CreateStorageOptions {
-  /** Project root used to resolve a relative storage path. */
+  /** Project root (APP_ROOT) used to resolve a relative storage path. */
   rootDir: string;
+  /**
+   * Resolved DATA_DIR. A configured path inside the historical in-tree
+   * `data/` (the `./data/mohobot.db` default) is rebased onto it; see
+   * rebaseDataPath in core/data-dir.ts. Absent = MOHO_DATA_DIR env or
+   * `<rootDir>/data`, i.e. the historical location.
+   */
+  dataDir?: string;
   logger: Logger;
 }
 
@@ -30,10 +36,10 @@ export const EXPRESSION_MEMORY_ADAPTER = 'expression';
 
 const sqliteFactory: StorageFactory = (cfg, deps) => {
   const raw = typeof cfg.path === 'string' && cfg.path.trim().length > 0 ? cfg.path.trim() : './data/mohobot.db';
-  const resolved = raw === ':memory:' || path.isAbsolute(raw) ? raw : path.resolve(deps.rootDir, raw);
+  const resolved = rebaseDataPath(raw, { rootDir: deps.rootDir, dataDir: deps.dataDir });
   const configuredBackupDir = typeof cfg.options['backupDir'] === 'string' ? cfg.options['backupDir'].trim() : '';
   const backupDir = configuredBackupDir
-    ? (path.isAbsolute(configuredBackupDir) ? configuredBackupDir : path.resolve(deps.rootDir, configuredBackupDir))
+    ? rebaseDataPath(configuredBackupDir, { rootDir: deps.rootDir, dataDir: deps.dataDir })
     : undefined;
   return new SqliteStorage({ path: resolved, logger: deps.logger, backupDir });
 };

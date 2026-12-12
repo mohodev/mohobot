@@ -37,6 +37,8 @@ export type GatewayFactory = (cfg: ResolvedBotConfig, deps: GatewayFactoryDeps) 
 
 export interface StorageFactoryDeps {
   rootDir: string;
+  /** Resolved DATA_DIR (core/data-dir.ts); absent means <rootDir>/data. */
+  dataDir?: string;
   logger: Logger;
 }
 export type StorageFactory = (cfg: StorageConfig, deps: StorageFactoryDeps) => Storage;

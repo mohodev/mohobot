@@ -35,6 +35,8 @@ import path from 'node:path';
 
 import Database from 'better-sqlite3';
 
+import { resolveDataDir } from '../../../core/data-dir.js';
+
 export const DEFAULT_MAX_FILE_BYTES = 512 * 1024 * 1024;
 export const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
 export const DEFAULT_UPLOAD_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -247,12 +249,8 @@ export class FilesStore {
   readonly #db: InstanceType<typeof Database>;
 
   constructor(opts: FilesStoreOptions = {}) {
-    this.dataDir = path.resolve(
-      opts.dataDir
-      ?? (opts.rootDir ? path.join(opts.rootDir, 'data') : undefined)
-      ?? process.env['MOHO_DATA_DIR']
-      ?? path.join(process.env['MOHO_ROOT'] ?? process.cwd(), 'data'),
-    );
+    // Explicit dataDir > MOHO_DATA_DIR > <rootDir>/data (core/data-dir.ts).
+    this.dataDir = resolveDataDir({ dataDir: opts.dataDir, rootDir: opts.rootDir });
     this.filesDir = path.join(this.dataDir, 'files');
     this.objectsDir = path.join(this.filesDir, 'objects');
     this.#tmpDir = path.join(this.filesDir, 'tmp');

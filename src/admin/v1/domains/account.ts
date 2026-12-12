@@ -53,6 +53,7 @@
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import { AdminAuthService, type PublicAdminUser } from '../../auth-service.js';
 import type { Storage } from '../../../storage/types.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
 import {
   ApiKeysStore, ApiKeysStoreError,
   type ApiKeyRecord, type ApiKeyScope,
@@ -115,7 +116,7 @@ const authByStorage = new WeakMap<Storage, AdminAuthService>();
 function storeFor(deps: AccountDeps | undefined): ApiKeysStore {
   const injected = deps?.apiKeysStore ?? deps?.apiKeys;
   if (injected) return injected;
-  const key = deps?.dataDir ?? deps?.rootDir ?? '(default)';
+  const key = resolveDataDir({ dataDir: deps?.dataDir, rootDir: deps?.rootDir });
   let store = storeCache.get(key);
   if (!store) {
     store = new ApiKeysStore({ dataDir: deps?.dataDir, rootDir: deps?.rootDir, now: deps?.now });

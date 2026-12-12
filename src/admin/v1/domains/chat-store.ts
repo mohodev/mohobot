@@ -23,6 +23,7 @@ import path from 'node:path';
 
 import Database from 'better-sqlite3';
 
+import { resolveDataDir } from '../../../core/data-dir.js';
 import type { ChatLogRow } from '../../../storage/chatlog.js';
 import type { Storage } from '../../../storage/types.js';
 import type { OpsControlFacade } from '../../ops-control.js';
@@ -140,7 +141,7 @@ export function storeFor(ctx: unknown): ChatStore {
   if (deps.chatStore) return deps.chatStore;
   const dataDir = deps.dataDir ?? deps.opts?.dataDir;
   const rootDir = deps.rootDir ?? deps.opts?.rootDir;
-  const key = dataDir ?? rootDir ?? '(default)';
+  const key = resolveDataDir({ dataDir, rootDir });
   let store = storeCache.get(key);
   if (!store) {
     store = new ChatStore({ dataDir, rootDir });
@@ -407,12 +408,8 @@ export class ChatStore {
   readonly #now: () => number;
 
   constructor(opts: ChatStoreOptions = {}) {
-    this.dataDir = path.resolve(
-      opts.dataDir
-      ?? (opts.rootDir ? path.join(opts.rootDir, 'data') : undefined)
-      ?? process.env['MOHO_DATA_DIR']
-      ?? path.join(process.env['MOHO_ROOT'] ?? process.cwd(), 'data'),
-    );
+    // Explicit dataDir > MOHO_DATA_DIR > <rootDir>/data (core/data-dir.ts).
+    this.dataDir = resolveDataDir({ dataDir: opts.dataDir, rootDir: opts.rootDir });
     const dbPath = opts.dbPath ?? path.join(this.dataDir, 'chat', 'chat.db');
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     this.#db = new Database(dbPath);

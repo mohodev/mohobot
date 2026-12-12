@@ -5,9 +5,12 @@ import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { SqliteStorage } from './storage/sqlite.js';
 import { createNullLogger } from './core/logger.js';
+import { resolveDataDir, seedDataDir } from './core/data-dir.js';
 
 export interface SetupOptions {
   rootDir?: string;
+  /** DATA_DIR override; default MOHO_DATA_DIR env, then `<rootDir>/data`. */
+  dataDir?: string;
   nonInteractive?: boolean;
   force?: boolean;
   input?: NodeJS.ReadableStream;
@@ -16,6 +19,7 @@ export interface SetupOptions {
 
 export interface SetupResult {
   rootDir: string;
+  dataDir: string;
   envFile: string;
   envCreated: boolean;
   adminToken: string;
@@ -24,19 +28,24 @@ export interface SetupResult {
   sqliteInitialized: boolean;
 }
 
-const DIRECTORIES = [
-  'data/config/bots',
-  'data/admin',
-  'data/characters',
-  'data/external-prompts',
-  'data/memory',
-  'data/models',
-  'data/prompts',
-  'data/runtime',
-  'data/world',
-  'logs',
-  '.secrets',
+/** Mutable-state directories, relative to DATA_DIR. */
+const DATA_DIRECTORIES = [
+  'config/bots',
+  'admin',
+  'characters',
+  'external-prompts',
+  'memory',
+  'models',
+  'prompts',
+  'runtime',
+  'world',
 ] as const;
+
+/**
+ * Still APP_ROOT-relative for now (see docs/DATA_DIR.md pending list):
+ * `logs/` and `.secrets/` have not migrated to DATA_DIR yet.
+ */
+const ROOT_DIRECTORIES = ['logs', '.secrets'] as const;
 
 function token(): string {
   return `moho_${crypto.randomBytes(32).toString('base64url')}`;
@@ -71,11 +80,21 @@ async function confirm(question: string, inputStream: NodeJS.ReadableStream, out
 
 export async function runSetup(options: SetupOptions = {}): Promise<SetupResult> {
   const rootDir = path.resolve(options.rootDir ?? process.cwd());
-  const envFile = path.join(rootDir, 'data', '.env.local');
-  const sqlitePath = path.join(rootDir, 'data', 'mohobot.db');
+  const dataDir = resolveDataDir({ dataDir: options.dataDir, rootDir });
+  const inTree = dataDir === path.join(rootDir, 'data');
+  const envFile = path.join(dataDir, '.env.local');
+  const sqlitePath = path.join(dataDir, 'mohobot.db');
   const directoriesCreated: string[] = [];
 
-  for (const relative of DIRECTORIES) {
+  for (const relative of DATA_DIRECTORIES) {
+    const full = path.join(dataDir, relative);
+    const existed = await exists(full);
+    await fs.mkdir(full, { recursive: true });
+    // Historical labels in the default layout; absolute paths when the
+    // data directory lives on an external volume.
+    if (!existed) directoriesCreated.push(inTree ? `data/${relative}` : full);
+  }
+  for (const relative of ROOT_DIRECTORIES) {
     const full = path.join(rootDir, relative);
     const existed = await exists(full);
     await fs.mkdir(full, { recursive: true });
@@ -86,15 +105,15 @@ export async function runSetup(options: SetupOptions = {}): Promise<SetupResult>
   // carries everything mutable. Move, never copy: two copies of a secret or an
   // overlay is how drift starts. Existing files in data/ always win.
   const migrations: Array<[string, string]> = [
-    [path.join(rootDir, '.env'), path.join(rootDir, 'data', '.env')],
-    [path.join(rootDir, '.env.local'), path.join(rootDir, 'data', '.env.local')],
-    [path.join(rootDir, 'config', 'global.yaml'), path.join(rootDir, 'data', 'config', 'global.yaml')],
-    [path.join(rootDir, 'config', 'global.local.yaml'), path.join(rootDir, 'data', 'config', 'global.local.yaml')],
+    [path.join(rootDir, '.env'), path.join(dataDir, '.env')],
+    [path.join(rootDir, '.env.local'), path.join(dataDir, '.env.local')],
+    [path.join(rootDir, 'config', 'global.yaml'), path.join(dataDir, 'config', 'global.yaml')],
+    [path.join(rootDir, 'config', 'global.local.yaml'), path.join(dataDir, 'config', 'global.local.yaml')],
   ];
   const legacyBots = path.join(rootDir, 'config', 'bots');
   for (const name of await fs.readdir(legacyBots).catch(() => [] as string[])) {
     if (name.endsWith('.yaml') || name.endsWith('.yml')) {
-      migrations.push([path.join(legacyBots, name), path.join(rootDir, 'data', 'config', 'bots', name)]);
+      migrations.push([path.join(legacyBots, name), path.join(dataDir, 'config', 'bots', name)]);
     }
   }
   for (const [from, to] of migrations) {
@@ -112,6 +131,12 @@ export async function runSetup(options: SetupOptions = {}): Promise<SetupResult>
   for (const dir of [legacyBots, legacyRoot]) {
     await fs.rmdir(dir).catch(() => {/* not empty or already gone */});
   }
+
+  // Seed tracked templates into an external DATA_DIR (fill-missing only,
+  // never overwrites; no-op in the default in-tree layout). Runs after
+  // the legacy migration above so a migrated user file always wins over
+  // a seed template. See docs/DATA_DIR.md.
+  await seedDataDir({ dataDir, rootDir });
 
   let envCreated = false;
   let adminToken: string;
@@ -137,14 +162,14 @@ export async function runSetup(options: SetupOptions = {}): Promise<SetupResult>
 
   // Machine-owned YAML lives only in ignored overlays, so upstream template
   // updates never conflict with production edits.
-  const globalLocal=path.join(rootDir,'data','config','global.local.yaml');
+  const globalLocal=path.join(dataDir,'config','global.local.yaml');
   if(!await exists(globalLocal))await fs.writeFile(globalLocal,'# Machine-local overrides. This file is ignored by Git.\nversion: 1\n',{encoding:'utf8',flag:'wx',mode:0o600});
-  const botLocal=path.join(rootDir,'data','config','bots','main.local.yaml');
+  const botLocal=path.join(dataDir,'config','bots','main.local.yaml');
   if(!await exists(botLocal))await fs.writeFile(botLocal,'# Machine-local overrides for bot main.\n',{encoding:'utf8',flag:'wx',mode:0o600});
 
   const storage = new SqliteStorage({ path: sqlitePath, logger: createNullLogger() });
   await storage.init();
   await storage.close();
 
-  return { rootDir, envFile, envCreated, adminToken, directoriesCreated, sqlitePath, sqliteInitialized: true };
+  return { rootDir, dataDir, envFile, envCreated, adminToken, directoriesCreated, sqlitePath, sqliteInitialized: true };
 }

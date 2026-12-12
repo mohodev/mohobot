@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import { runtimeMetrics } from '../../../core/runtime-metrics.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
 import type { BotSnapshot } from '../../../bot/runtime.js';
 
 export interface StatsDeps {
@@ -64,7 +65,7 @@ function rootDirOf(deps: StatsDeps): string {
   return deps.opts?.rootDir ?? deps.rootDir ?? process.env.MOHO_ROOT ?? process.cwd();
 }
 function dataDirOf(deps: StatsDeps): string {
-  return deps.opts?.dataDir ?? deps.dataDir ?? path.join(rootDirOf(deps), 'data');
+  return resolveDataDir({ dataDir: deps.opts?.dataDir ?? deps.dataDir, rootDir: rootDirOf(deps) });
 }
 
 /** 进程真实启动时刻（epoch 毫秒）。模块加载时锚定，避免 uptime 漂移。 */

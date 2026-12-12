@@ -38,6 +38,7 @@
  */
 
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
 import {
   FilesStore, FilesStoreError, fileKind,
   type FileMetadata, type UploadSession,
@@ -78,7 +79,7 @@ const storeCache = new Map<string, FilesStore>();
 function storeFor(ctx: FilesContext): FilesStore {
   const injected = ctx.deps?.filesStore ?? ctx.deps?.files;
   if (injected) return injected;
-  const key = ctx.deps?.dataDir ?? ctx.deps?.rootDir ?? '(default)';
+  const key = resolveDataDir({ dataDir: ctx.deps?.dataDir, rootDir: ctx.deps?.rootDir });
   let store = storeCache.get(key);
   if (!store) {
     store = new FilesStore({ dataDir: ctx.deps?.dataDir, rootDir: ctx.deps?.rootDir });
