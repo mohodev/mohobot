@@ -263,13 +263,56 @@ describe('v1 stats domain', () => {
     expect(bad.status).toBe(400);
   });
 
-  it('system/restart stays dangerous+confirmation and never fake-succeeds', async () => {
+  it('system/restart: dangerous+confirmation, default refusal, opt-in graceful signal', async () => {
     expect(route('POST', '/api/v1/system/restart')).toMatchObject({
-      permission: 'runtime.restart', risk: 'dangerous', confirmation: true,
+      permission: 'runtime.restart', risk: 'dangerous', confirmation: true, status: 'real',
     });
-    const res = await call('POST', '/api/v1/system/restart', { deps: deps() });
-    expect(res.status).toBe(409);
-    expect(res.body.status).toBe('error');
+    // 默认（opt-in 关）：409 拒绝并明示监督者语义，绝不假装成功。
+    const signals: string[] = [];
+    const offDeps = {
+      opts: {
+        ...deps().opts,
+        restart: { env: {}, signal: (sig: string) => signals.push(sig), delayMs: 0 },
+      },
+    };
+    const refused = await call('POST', '/api/v1/system/restart', {
+      deps: offDeps, body: { confirmed: true },
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body.status).toBe('error');
+    expect(refused.body.data.opt_in).toMatchObject({
+      env: 'MOHO_ALLOW_DASHBOARD_RESTART', enabled: false,
+    });
+    expect(refused.body.data.notes.join(' ')).toContain('on-failure');
+    expect(signals).toEqual([]);
+
+    // opt-in 开但未 confirmed：400，仍不发信号。
+    const onDeps = {
+      opts: {
+        ...deps().opts,
+        restart: {
+          env: { MOHO_ALLOW_DASHBOARD_RESTART: '1' },
+          signal: (sig: string) => signals.push(sig),
+          delayMs: 0,
+        },
+      },
+    };
+    const unconfirmed = await call('POST', '/api/v1/system/restart', { deps: onDeps, body: {} });
+    expect(unconfirmed.status).toBe(400);
+    expect(signals).toEqual([]);
+
+    // opt-in + confirmed：202 后对自身发 SIGTERM（mock 捕获，不真发）。
+    const res = await call('POST', '/api/v1/system/restart', {
+      deps: onDeps, body: { confirmed: true },
+    });
+    expect(res.status).toBe(202);
+    expect(res.body.data).toMatchObject({
+      restarting: true, signal: 'SIGTERM', exit_code: 0,
+      graceful: true, supervisor_required: true,
+    });
+    expect(res.body.data.notes.join(' ')).toContain('maritime');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(signals).toEqual(['SIGTERM']);
   });
 });
 

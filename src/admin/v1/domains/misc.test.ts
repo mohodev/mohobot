@@ -538,7 +538,7 @@ describe('config-routes / session rules / groups', () => {
 });
 
 describe('updates / trace / t2i / bridge surface', () => {
-  it('updates reads are real, apply/pip writes refused; trace is real (see trace.test.ts)', async () => {
+  it('updates reads are real, apply refused by default (opt-in off), pip refused; trace is real (see trace.test.ts)', async () => {
     const { deps } = await makeDeps();
     // tmp root 不是 git checkout：check 如实报 state，不编造 has_update。
     const check = await call('GET', '/api/v1/updates/check', { deps });
@@ -570,17 +570,22 @@ describe('updates / trace / t2i / bridge surface', () => {
       deps, params: { version: '1.0.0' },
     });
     expect(changelog.status).toBe(404);
-    // 路由 status：读 real，apply/pip 保持 degraded + dangerous + confirmation。
+    // 路由 status：读 real；apply opt-in 受控执行 real（默认拒绝见上），
+    // pip 无 Python 消费者保持 degraded；三者均 dangerous + confirmation。
     for (const pathName of [
       '/api/v1/updates/check', '/api/v1/updates/releases',
       '/api/v1/updates/progress/{task_id}', '/api/v1/changelogs', '/api/v1/changelogs/{version}',
     ]) expect(route('GET', pathName).status, pathName).toBe('real');
-    for (const pathName of ['/api/v1/updates/core', '/api/v1/updates/dashboard', '/api/v1/pip/install']) {
+    for (const pathName of ['/api/v1/updates/core', '/api/v1/updates/dashboard']) {
       const r = route('POST', pathName);
-      expect(r.status, pathName).toBe('degraded');
+      expect(r.status, pathName).toBe('real');
       expect(r.risk, pathName).toBe('dangerous');
       expect(r.confirmation, pathName).toBe(true);
     }
+    const pipRoute = route('POST', '/api/v1/pip/install');
+    expect(pipRoute.status).toBe('degraded');
+    expect(pipRoute.risk).toBe('dangerous');
+    expect(pipRoute.confirmation).toBe(true);
     const history = await call('GET', '/api/v1/trace/history', { deps, query: { page: 1 } });
     expect(history.body.data.traces).toEqual([]);
     expect(history.body.data.degraded).toBeUndefined();

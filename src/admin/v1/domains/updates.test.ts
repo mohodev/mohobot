@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  applyUpdate,
   checkForUpdates,
   clearUpdateCheckCache,
   compareSemver,
@@ -11,11 +12,13 @@ import {
   listChangelogs,
   listReleases,
   parseChangelog,
+  pipInstallRefusal,
   sanitizeGitError,
   updateApplyRefusal,
   updateProgress,
   type UpdateGitResult,
   type UpdateGitRunner,
+  type UpdateSpawnSpec,
 } from './updates.js';
 
 type Rec = Record<string, any>;
@@ -298,6 +301,172 @@ describe('updates progress / apply', () => {
       expect(res.body.data.controlled_flow.join(' ')).toContain('npm run update');
       expect(res.body.data.check_endpoint).toContain('/api/v1/updates/check');
     }
+  });
+});
+
+describe('updates apply (opt-in controlled, all mocked)', () => {
+  const OPT_IN = { MOHO_ALLOW_DASHBOARD_UPDATE: '1' };
+
+  function applyRoot(withScript = true): { root: string; dataDir: string } {
+    const root = tmpRoot();
+    const dataDir = path.join(root, 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    if (withScript) {
+      fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'scripts', 'update.ts'), '// mock');
+      fs.mkdirSync(path.join(root, 'node_modules', 'tsx', 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs'), '// mock');
+    }
+    return { root, dataDir };
+  }
+  function mockSpawner(pid = 7777) {
+    const specs: UpdateSpawnSpec[] = [];
+    let exitCb: ((code: number | null) => void) | null = null;
+    return {
+      specs,
+      fireExit: (code: number | null) => exitCb?.(code),
+      spawnUpdate: (spec: UpdateSpawnSpec) => {
+        specs.push(spec);
+        return { pid, onExit: (cb: (code: number | null) => void) => { exitCb = cb; } };
+      },
+    };
+  }
+
+  it('default refusal: opt-in off never spawns, even with confirmed=true', async () => {
+    const { root, dataDir } = applyRoot();
+    const { runner } = mockGit(gitTable());
+    const spawner = mockSpawner();
+    const res = await applyUpdate(root, dataDir, 'core', { confirmed: true },
+      { runner, env: {}, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(res.status).toBe(409);
+    expect(res.body.data).toMatchObject({
+      degraded: true, kind: 'core',
+      opt_in: { env: 'MOHO_ALLOW_DASHBOARD_UPDATE', enabled: false },
+    });
+    expect(spawner.specs).toHaveLength(0);
+    // 非 1/true/yes 的值一律视为关。
+    const res2 = await applyUpdate(root, dataDir, 'dashboard', { confirmed: true },
+      { runner, env: { MOHO_ALLOW_DASHBOARD_UPDATE: 'on' }, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(res2.status).toBe(409);
+    expect(spawner.specs).toHaveLength(0);
+  });
+
+  it('opt-in on but confirmed missing -> 400, no spawn', async () => {
+    const { root, dataDir } = applyRoot();
+    const { runner } = mockGit(gitTable());
+    const spawner = mockSpawner();
+    const res = await applyUpdate(root, dataDir, 'core', {},
+      { runner, env: OPT_IN, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(res.status).toBe(400);
+    expect(spawner.specs).toHaveLength(0);
+  });
+
+  it('image deployment (no git tree / update script) -> 409 deployment=image', async () => {
+    const { root, dataDir } = applyRoot(false);
+    const { runner } = mockGit(gitTable());
+    const spawner = mockSpawner();
+    const res = await applyUpdate(root, dataDir, 'core', { confirmed: true },
+      { runner, env: OPT_IN, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(res.status).toBe(409);
+    expect(res.body.data.deployment).toBe('image');
+    expect(res.body.message).toContain('rebuild the image');
+    expect(spawner.specs).toHaveLength(0);
+  });
+
+  it('dirty tree / ahead / diverged / lock present all refuse before spawn', async () => {
+    const { root, dataDir } = applyRoot();
+    const spawner = mockSpawner();
+    const dirty = mockGit(gitTable({
+      'status --porcelain --untracked-files=no': { stdout: ' M src/index.ts\n' },
+    }));
+    const dirtyRes = await applyUpdate(root, dataDir, 'core', { confirmed: true },
+      { runner: dirty.runner, env: OPT_IN, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(dirtyRes.status).toBe(409);
+    expect(dirtyRes.body.message).toContain('dirty');
+
+    const diverged = mockGit(gitTable({
+      'rev-list --left-right --count HEAD...@{u}': { stdout: '1\t2\n' },
+    }));
+    const divRes = await applyUpdate(root, dataDir, 'core', { confirmed: true },
+      { runner: diverged.runner, env: OPT_IN, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(divRes.status).toBe(409);
+    expect(divRes.body.message).toContain('diverged');
+
+    const ahead = mockGit(gitTable({
+      'rev-list --left-right --count HEAD...@{u}': { stdout: '2\t0\n' },
+    }));
+    const aheadRes = await applyUpdate(root, dataDir, 'core', { confirmed: true },
+      { runner: ahead.runner, env: OPT_IN, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(aheadRes.status).toBe(409);
+    expect(aheadRes.body.message).toContain('ahead');
+
+    fs.mkdirSync(path.join(root, '.mohobot-update.lock'));
+    const clean = mockGit(gitTable());
+    const lockRes = await applyUpdate(root, dataDir, 'core', { confirmed: true },
+      { runner: clean.runner, env: OPT_IN, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(lockRes.status).toBe(409);
+    expect(lockRes.body.message).toContain('already running');
+    expect(spawner.specs).toHaveLength(0);
+  });
+
+  it('happy path: spawns guarded script detached, task record + progress lifecycle', async () => {
+    const { root, dataDir } = applyRoot();
+    const { runner } = mockGit(gitTable({
+      'rev-list --left-right --count HEAD...@{u}': { stdout: '0\t3\n' },
+    }));
+    const spawner = mockSpawner();
+    const res = await applyUpdate(root, dataDir, 'dashboard', { confirmed: true },
+      { runner, env: OPT_IN, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(res.status).toBe(202);
+    expect(res.body.data).toMatchObject({
+      task_id: '7777', kind: 'dashboard', status: 'running', pid: 7777,
+      pre_head: HEAD, behind: 3, auto_restart: false,
+      restart_required_after_update: true, degraded: false,
+    });
+    expect(spawner.specs).toHaveLength(1);
+    const spec = spawner.specs[0]!;
+    expect(spec.command).toBe(process.execPath);
+    expect(spec.args[0]).toContain(path.join('node_modules', 'tsx', 'dist', 'cli.mjs'));
+    expect(spec.args[1]).toBe(path.join(root, 'scripts', 'update.ts'));
+    expect(spec.args[2]).toBe(`--data-dir=${dataDir}`);
+    expect(spec.cwd).toBe(root);
+    expect(spec.logFile).toContain(path.join(dataDir, 'logs', 'update-'));
+
+    // 任务记录落盘；progress（无锁）按 pid 存活报 running。
+    const record = JSON.parse(fs.readFileSync(path.join(dataDir, 'update-task.json'), 'utf8'));
+    expect(record).toMatchObject({ task_id: '7777', status: 'running', kind: 'dashboard' });
+    const running = updateProgress(root, '7777', { pidAlive: () => true }, dataDir) as Rec;
+    expect(running.body.data).toMatchObject({ status: 'running', kind: 'dashboard', progress: null });
+    const gone = updateProgress(root, 'current', { pidAlive: () => false }, dataDir) as Rec;
+    expect(gone.body.data.status).toBe('unknown');
+
+    // 子进程成功退出 -> completed + restart_required，绝不自动重启。
+    spawner.fireExit(0);
+    const done = updateProgress(root, '7777', { pidAlive: () => false }, dataDir) as Rec;
+    expect(done.body.data).toMatchObject({
+      status: 'completed', exit_code: 0, restart_required: true,
+    });
+    expect(done.body.data.note).toContain('explicit restart');
+  });
+
+  it('failed updater is reported as failed with recovery note, not success', async () => {
+    const { root, dataDir } = applyRoot();
+    const { runner } = mockGit(gitTable());
+    const spawner = mockSpawner(8888);
+    const res = await applyUpdate(root, dataDir, 'core', { confirmed: true },
+      { runner, env: OPT_IN, spawnUpdate: spawner.spawnUpdate }) as Rec;
+    expect(res.status).toBe(202);
+    spawner.fireExit(1);
+    const done = updateProgress(root, '8888', { pidAlive: () => false }, dataDir) as Rec;
+    expect(done.body.data).toMatchObject({ status: 'failed', exit_code: 1, restart_required: false });
+    expect(done.body.data.note).toContain('no automatic reset');
+  });
+
+  it('pip refusal argues no Python consumer', () => {
+    const res = pipInstallRefusal() as Rec;
+    expect(res.status).toBe(409);
+    expect(res.body.data).toMatchObject({ degraded: true, reason: 'no_python_consumer' });
+    expect(res.body.data.alternatives.join(' ')).toContain('npm');
   });
 });
 
