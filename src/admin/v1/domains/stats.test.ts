@@ -110,6 +110,33 @@ describe('v1 stats domain', () => {
     expect(res.body.data.traces).toMatchObject({ size_bytes: 0, file_count: 0, exists: false });
     expect(res.body.data.total_bytes).toBe(1150);
     expect(res.body.data.cleanable_bytes).toBe(150);
+    expect(res.body.data.files).toMatchObject({ size_bytes: 0, exists: false });
+    expect(res.body.data.files_quota).toBeNull();
+  });
+
+  it('storage surfaces files-domain usage and quota', async () => {
+    await fs.mkdir(path.join(root, 'data', 'files', 'objects'), { recursive: true });
+    await fs.writeFile(path.join(root, 'data', 'files', 'objects', 'a.txt'), 'x'.repeat(30));
+    await fs.writeFile(path.join(root, 'data', 'files', 'files.db'), 'y'.repeat(10));
+    const filesStore = {
+      quotaStatus: () => ({
+        bytes: 30, files: 1, pendingBytes: 5, pendingSessions: 1,
+        quotaBytesTotal: 8000, quotaBytesPerOwner: 0,
+      }),
+    };
+    const res = await call('GET', '/api/v1/stats/storage',
+      { deps: { ...deps(), filesStore } });
+    expect(res.body.data.files).toMatchObject({ size_bytes: 40, file_count: 2, exists: true });
+    // Files bytes are already inside the recursive data total.
+    expect(res.body.data.total_bytes).toBe(40);
+    expect(res.body.data.files_quota).toEqual({
+      used_bytes: 30, file_count: 1, pending_bytes: 5, pending_sessions: 1,
+      quota_total_bytes: 8000, quota_per_owner_bytes: null,
+    });
+    // Files are user content: not a cleanup target.
+    const invalid = await call('POST', '/api/v1/stats/storage/cleanup',
+      { deps: deps(), body: { target: 'files' } });
+    expect(invalid.status).toBe(400);
   });
 
   it('cleanup really deletes only allowlisted categories and reports real amounts', async () => {

@@ -16,7 +16,18 @@
  *   DELETE /api/v1/files/{attachment_id}          delete (dangerous+confirm)
  *   GET    /api/v1/files/{attachment_id}/content  binary download
  * The frontend has no file-list route, so none is invented here; other
- * domains use FilesStore.list() directly.
+ * domains use FilesStore.list() directly. Likewise the frontend client
+ * only builds token URLs from an already-known token (filesApi.tokenUrl)
+ * and has no token-mint call, so minting stays an internal FilesStore
+ * operation (owner-checked by its callers, TTL-capped in the store)
+ * rather than an invented HTTP route.
+ *
+ * Downloads stream: handlers return a ranged fs.ReadStream body, which
+ * the transport pumps chunk-by-chunk for binary routes -- a 512 MiB
+ * object is never buffered whole. Quota (per-owner + global, 413
+ * quota_exceeded) and expiry/orphan cleanup live in FilesStore; write
+ * paths drive its timer-free cleanupIfDue(), so Maritime pollOnce
+ * wakes that touch files also reclaim expired state.
  *
  * Transport contract assumed from the framework package:
  * - multipart bodies arrive parsed as
@@ -181,7 +192,7 @@ function sessionData(session: UploadSession): Record<string, unknown> {
   };
 }
 
-function download(ctx: FilesContext, meta: FileMetadata, data: Buffer): HandlerResult {
+function download(ctx: FilesContext, store: FilesStore, meta: FileMetadata): HandlerResult {
   const headers: Record<string, string> = {
     'content-type': meta.contentType,
     'content-disposition':
@@ -193,6 +204,7 @@ function download(ctx: FilesContext, meta: FileMetadata, data: Buffer): HandlerR
     'cache-control': 'private, max-age=3600',
     'accept-ranges': 'bytes',
   };
+  const size = meta.size;
   const range = headerValue(ctx, 'range');
   const match = range?.match(/^bytes=(\d*)-(\d*)$/);
   if (match && (match[1] !== '' || match[2] !== '')) {
@@ -200,31 +212,36 @@ function download(ctx: FilesContext, meta: FileMetadata, data: Buffer): HandlerR
     let end: number;
     if (match[1] === '') {
       const suffix = Number(match[2]);
-      start = Math.max(0, data.length - suffix);
-      end = data.length - 1;
+      start = Math.max(0, size - suffix);
+      end = size - 1;
     } else {
       start = Number(match[1]);
-      end = match[2] === '' ? data.length - 1 : Math.min(Number(match[2]), data.length - 1);
+      end = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1);
     }
-    if (start > end || start >= data.length) {
+    if (start > end || start >= size) {
       return {
         status: 416,
         body: { status: 'error', message: 'range not satisfiable', data: {} },
-        headers: { 'content-range': `bytes */${data.length}` },
+        headers: { 'content-range': `bytes */${size}` },
       };
     }
-    const slice = data.subarray(start, end + 1);
+    const opened = store.openStream(meta, { start, end });
     return {
       status: 206,
-      body: slice,
+      body: opened.stream,
       headers: {
         ...headers,
-        'content-length': String(slice.length),
-        'content-range': `bytes ${start}-${end}/${data.length}`,
+        'content-length': String(end - start + 1),
+        'content-range': `bytes ${start}-${end}/${size}`,
       },
     };
   }
-  return { status: 200, body: data, headers: { ...headers, 'content-length': String(data.length) } };
+  const opened = store.openStream(meta);
+  return {
+    status: 200,
+    body: opened.stream,
+    headers: { ...headers, 'content-length': String(opened.size) },
+  };
 }
 
 const uploadSingle = guard((ctx) => {
@@ -371,8 +388,10 @@ export const routes: V1Route[] = [
     handler: guard((ctx) => {
       const id = queryValue(ctx, 'attachment_id');
       if (!id) throw new FilesStoreError(400, 'bad_request', 'attachment_id is required');
-      const { metadata, data } = storeFor(ctx).read(id);
-      return download(ctx, metadata, data);
+      const store = storeFor(ctx);
+      const metadata = store.get(id);
+      if (!metadata) throw new FilesStoreError(404, 'not_found', 'file not found');
+      return download(ctx, store, metadata);
     }),
   }),
   // Literal segments precede /files/{attachment_id} so order-sensitive
@@ -388,8 +407,10 @@ export const routes: V1Route[] = [
     status: 'real',
     transport: 'binary',
     handler: guard((ctx) => {
-      const { metadata, data } = storeFor(ctx).readByName(queryValue(ctx, 'filename'));
-      return download(ctx, metadata, data);
+      const store = storeFor(ctx);
+      const metadata = store.getByName(queryValue(ctx, 'filename'));
+      if (!metadata) throw new FilesStoreError(404, 'not_found', 'file not found');
+      return download(ctx, store, metadata);
     }),
   }),
   defineRoute({
@@ -402,8 +423,8 @@ export const routes: V1Route[] = [
     status: 'real',
     transport: 'binary',
     handler: guard((ctx) => {
-      const { metadata, data } = storeFor(ctx).readByToken(ctx.params['file_token']);
-      return download(ctx, metadata, data);
+      const store = storeFor(ctx);
+      return download(ctx, store, store.getByToken(ctx.params['file_token']));
     }),
   }),
   defineRoute({
@@ -451,8 +472,10 @@ export const routes: V1Route[] = [
     status: 'real',
     transport: 'binary',
     handler: guard((ctx) => {
-      const { metadata, data } = storeFor(ctx).read(ctx.params['attachment_id'] ?? '');
-      return download(ctx, metadata, data);
+      const store = storeFor(ctx);
+      const metadata = store.get(ctx.params['attachment_id'] ?? '');
+      if (!metadata) throw new FilesStoreError(404, 'not_found', 'file not found');
+      return download(ctx, store, metadata);
     }),
   }),
 ];
