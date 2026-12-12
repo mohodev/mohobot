@@ -20,6 +20,7 @@ import type { EmbedCard, EmbedField, MohoMessage } from '../../src/core/types.js
 import type { Session, SessionManagerLike } from '../../src/session/types.js';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
+import { resolveAppRoot, resolveDataDir } from '../../src/core/data-dir.js';
 
 /** Hard cap on `!bench` iterations - a debug command must not become a load test. */
 export const MAX_BENCH_RUNS = 5;
@@ -51,6 +52,9 @@ export interface DevtoolsDeps {
   /** Max characters of an AI reply echoed back. */
   replyLimit?: number;
   /** Live session store, exposed read-only for inspect commands (e.g. !记忆). */
+  /** APP_ROOT / DATA_DIR overrides for the persona prompt listing (tests). */
+  rootDir?: string;
+  dataDir?: string;
   sessions?: SessionManagerLike;
   /** Live pipeline handle, used to re-feed a synthetic command (e.g. !清空 -> !clear). */
   pipeline?: { handle(message: MohoMessage): Promise<void> };
@@ -385,15 +389,21 @@ export async function cmdMemory(deps: DevtoolsDeps, message: MohoMessage): Promi
  */
 export function cmdSwitchPersona(deps: DevtoolsDeps, args: string[]): EmbedCard {
   const current = deps.botConfig.systemPromptFile ?? '(inline systemPrompt - 未使用文件)';
-  let files: string[] = [];
-  try {
-    const dir = path.join(process.cwd(), 'data', 'prompts');
-    files = readdirSync(dir)
-      .filter((f) => f.endsWith('.md'))
-      .sort();
-  } catch {
-    files = [];
+  // User prompts live in <DATA_DIR>/prompts; the tracked persona library
+  // stays in <APP_ROOT>/data/prompts (read-only seed, not yet seeded into
+  // an external DATA_DIR). List the union, DATA_DIR entries winning.
+  const rootDir = resolveAppRoot({ rootDir: deps.rootDir });
+  const dirs = [...new Set([
+    path.join(resolveDataDir({ dataDir: deps.dataDir, rootDir }), 'prompts'),
+    path.join(rootDir, 'data', 'prompts'),
+  ])];
+  const seen = new Set<string>();
+  for (const dir of dirs) {
+    try {
+      for (const f of readdirSync(dir)) if (f.endsWith('.md')) seen.add(f);
+    } catch { /* missing dir contributes nothing */ }
   }
+  const files = [...seen].sort();
   if (files.length === 0) {
     return card(`[换人] 可用人格目录 data/prompts/ 为空或不可读。当前人格：${current}`, { title: '换人' });
   }

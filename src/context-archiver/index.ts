@@ -2,7 +2,7 @@
  * Context Archiver - JSONL session context archive with compression & TTL.
  * 
  * Stores conversation history as JSONL files per bot/channel:
- *   data/contexts/<bot_id>/<channel_id>.jsonl
+ *   <DATA_DIR>/contexts/<bot_id>/<channel_id>.jsonl (default <rootDir>/data/contexts)
  * 
  * Features:
  * - Line-by-line JSONL format (append-only, efficient)
@@ -20,6 +20,7 @@ import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 
 import type { Logger } from '../core/logger.js';
+import { resolveDataDir } from '../core/data-dir.js';
 
 const gzipAsync = promisify(gzip);
 
@@ -34,6 +35,8 @@ export interface ContextEntry {
 
 export interface ContextArchiverOptions {
   rootDir: string;
+  /** Explicit DATA_DIR; default MOHO_DATA_DIR env, then `<rootDir>/data`. */
+  dataDir?: string;
   logger: Logger;
   maxTurnsPerFile?: number;      // default: 40 turns before compression
   archiveAgeHours?: number;      // default: 24 hours before archiving
@@ -41,14 +44,14 @@ export interface ContextArchiverOptions {
 }
 
 export class ContextArchiver {
-  readonly #rootDir: string;
+  readonly #dataDir: string;
   readonly #logger: Logger;
   readonly #maxTurnsPerFile: number;
   readonly #archiveAgeHours: number;
   readonly #compressArchived: boolean;
 
   constructor(opts: ContextArchiverOptions) {
-    this.#rootDir = opts.rootDir;
+    this.#dataDir = resolveDataDir({ dataDir: opts.dataDir, rootDir: opts.rootDir });
     this.#logger = opts.logger;
     this.#maxTurnsPerFile = opts.maxTurnsPerFile ?? 40;
     this.#archiveAgeHours = opts.archiveAgeHours ?? 24;
@@ -59,7 +62,7 @@ export class ContextArchiver {
    * Get the context directory for a specific bot.
    */
   #getContextDir(botId: string): string {
-    return path.join(this.#rootDir, 'data', 'contexts', botId);
+    return path.join(this.#dataDir, 'contexts', botId);
   }
 
   /**
@@ -150,8 +153,7 @@ export class ContextArchiver {
 
     // Write compressed summary
     const summaryPath = path.join(
-      this.#rootDir,
-      'data',
+      this.#dataDir,
       'contexts',
       'archived',
       `${botId}-${channelId}-${Date.now()}.jsonl.gz`,
@@ -183,7 +185,7 @@ export class ContextArchiver {
    * Returns the number of channels processed.
    */
   async sweep(): Promise<number> {
-    const contextsDir = path.join(this.#rootDir, 'data', 'contexts');
+    const contextsDir = path.join(this.#dataDir, 'contexts');
     if (!fs.existsSync(contextsDir)) {
       return 0;
     }
@@ -207,8 +209,7 @@ export class ContextArchiver {
         // Archive if old enough
         if (ageHours >= this.#archiveAgeHours) {
           const archivePath = path.join(
-            this.#rootDir,
-            'data',
+            this.#dataDir,
             'contexts',
             'archived',
             `${botId}-${channelId}-${stats.mtimeMs}.jsonl.gz`,
@@ -241,7 +242,7 @@ export class ContextArchiver {
    * Get statistics for all channels.
    */
   async stats(): Promise<Record<string, { channels: number; totalEntries: number }>> {
-    const contextsDir = path.join(this.#rootDir, 'data', 'contexts');
+    const contextsDir = path.join(this.#dataDir, 'contexts');
     if (!fs.existsSync(contextsDir)) {
       return {};
     }
@@ -275,7 +276,7 @@ export class ContextArchiver {
    * Delete all archived files older than specified hours.
    */
   async clearArchived(olderThanHours: number = 30 * 24): Promise<number> {
-    const archivedDir = path.join(this.#rootDir, 'data', 'contexts', 'archived');
+    const archivedDir = path.join(this.#dataDir, 'contexts', 'archived');
     if (!fs.existsSync(archivedDir)) {
       return 0;
     }

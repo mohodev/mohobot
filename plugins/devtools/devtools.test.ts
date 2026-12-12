@@ -7,6 +7,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 import type { AIProvider, AIResponse, ChatOptions } from '../../src/ai/types.js';
 import { AIError } from '../../src/ai/types.js';
@@ -27,6 +30,7 @@ import {
   cmdBench,
   cmdDiag,
   cmdModels,
+  cmdSwitchPersona,
   isMockMode,
   redactHeaders,
   requestPreview,
@@ -266,5 +270,24 @@ describe('!bench', () => {
   it('exposes the raw benchmark result for programmatic use', async () => {
     const result = await benchmark(makeDeps(new FakeProvider()), 2, 'ping');
     expect(result).toMatchObject({ runs: 2, ok: 2, failed: 0, minMs: 10, maxMs: 10, avgMs: 10 });
+  });
+});
+
+describe('cmdSwitchPersona prompt listing (DATA_DIR)', () => {
+  it('unions <DATA_DIR>/prompts with the tracked <APP_ROOT>/data/prompts library', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'moho-devtools-root-'));
+    const data = await fs.mkdtemp(path.join(os.tmpdir(), 'moho-devtools-data-'));
+    try {
+      await fs.mkdir(path.join(root, 'data', 'prompts'), { recursive: true });
+      await fs.writeFile(path.join(root, 'data', 'prompts', 'library.md'), 'lib');
+      await fs.mkdir(path.join(data, 'prompts'), { recursive: true });
+      await fs.writeFile(path.join(data, 'prompts', 'mine.md'), 'mine');
+      const card = cmdSwitchPersona(makeDeps(new FakeProvider(), { rootDir: root, dataDir: data }), []);
+      expect(card.description).toContain('library.md');
+      expect(card.description).toContain('mine.md');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(data, { recursive: true, force: true });
+    }
   });
 });

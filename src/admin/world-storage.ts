@@ -2,12 +2,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Logger } from '../core/logger.js';
 import { createNullLogger } from '../core/logger.js';
+import { resolveDataDir } from '../core/data-dir.js';
 import { SqliteStorage } from '../storage/sqlite.js';
 import type { Storage } from '../storage/types.js';
 import type { WorldState } from './world.js';
 
 export interface WorldStorageOptions {
   rootDir: string;
+  /** Explicit DATA_DIR; default MOHO_DATA_DIR env, then `<rootDir>/data`. */
+  dataDir?: string;
   botId?: string;
   storage?: Storage;
   logger?: Logger;
@@ -22,14 +25,15 @@ export class WorldStorage {
   #ready?: Promise<void>;
 
   constructor(options: WorldStorageOptions, defaultValue: () => WorldState) {
+    const dataDir = resolveDataDir({ dataDir: options.dataDir, rootDir: options.rootDir });
     this.#storage = options.storage ?? new SqliteStorage({
-      path: path.join(options.rootDir, 'data', 'mohobot.db'),
+      path: path.join(dataDir, 'mohobot.db'),
       logger: options.logger ?? createNullLogger(),
     });
     this.#key = `world:${options.botId ?? 'default'}`;
     this.#legacyFile = options.botId
-      ? path.join(options.rootDir, 'data', 'bots', options.botId, 'world', 'state.json')
-      : path.join(options.rootDir, 'data', 'world', 'state.json');
+      ? path.join(dataDir, 'bots', options.botId, 'world', 'state.json')
+      : path.join(dataDir, 'world', 'state.json');
     this.#default = defaultValue;
   }
 

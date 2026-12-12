@@ -2,7 +2,7 @@ import { runSetup } from '../setup.js';
 import { AdminAuthError, type AdminAuthService, type AuthenticatedAdmin } from './auth-service.js';
 
 export interface SetupStatus {
-  /** true once a deployment master token exists (data/.env.local MOHO_ADMIN_TOKEN). */
+  /** true once a deployment master token exists (<DATA_DIR>/.env.local MOHO_ADMIN_TOKEN). */
   initialized: boolean;
   /** number of admin accounts in the directory. */
   users: number;
@@ -22,13 +22,15 @@ export interface SetupInitResult {
   auth: AuthenticatedAdmin;
   /**
    * The generated deployment master token (break-glass recovery credential,
-   * persisted to data/.env.local). Returned exactly once, at initialization.
+   * persisted to <DATA_DIR>/.env.local). Returned exactly once, at initialization.
    */
   masterToken: string;
 }
 
 export interface SetupControlOptions {
   rootDir: string;
+  /** Resolved DATA_DIR; absent = MOHO_DATA_DIR env, then `<rootDir>/data`. */
+  dataDir?: string;
   auth: AdminAuthService;
   /** live read of the deployment master token (empty string before setup). */
   token: () => string;
@@ -66,7 +68,7 @@ export class SetupControl {
     }
     let masterToken: string;
     try {
-      const result = await runSetup({ rootDir: this.#opts.rootDir, nonInteractive: true });
+      const result = await runSetup({ rootDir: this.#opts.rootDir, dataDir: this.#opts.dataDir, nonInteractive: true });
       masterToken = result.adminToken;
     } catch (error) {
       // runSetup writes .env.local with flag wx: a concurrent initializer loses

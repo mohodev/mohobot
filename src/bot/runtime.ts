@@ -52,6 +52,7 @@ import { ExpressionDeletionSink } from '../memory/expression-deletion-sink.js';
 import { SemanticDeletionSink } from '../memory/semantic-deletion-sink.js';
 import { SqliteTalkGovernorStateStore } from '../pipeline/talk-governor-sqlite-store.js';
 import { JargonMemory } from '../memory/jargon-memory.js';
+import { rebaseDataPath } from '../core/data-dir.js';
 import { KnowledgeBaseStore } from '../knowledge/store.js';
 import { LaneProvider } from '../ai/lane-provider.js';
 
@@ -59,6 +60,8 @@ export interface BotRuntimeDeps {
   config: ResolvedBotConfig;
   global: GlobalConfig;
   rootDir: string;
+  /** Resolved DATA_DIR; absent = MOHO_DATA_DIR env, then `<rootDir>/data`. */
+  dataDir?: string;
   events: EventBus;
   logger: Logger;
   tasks: TaskManager;
@@ -170,7 +173,7 @@ export class BotRuntime implements Managed {
       memory,
     });
 
-    this.#gateway = createGateway(cfg, { events: this.#deps.events, logger: this.#logger, rootDir: this.#deps.rootDir, registries: this.#deps.registries });
+    this.#gateway = createGateway(cfg, { events: this.#deps.events, logger: this.#logger, rootDir: this.#deps.rootDir, dataDir: this.#deps.dataDir, registries: this.#deps.registries });
 
     // Maritime contract turns reply into a collector instead of the
     // gateway; every other channel keeps the normal gateway path.
@@ -273,12 +276,13 @@ export class BotRuntime implements Managed {
     }
 
     const reflection = this.#deps.storage ? new ProfileReflectionWorker(this.#deps.storage, this.#logger) : undefined;
-    const publicRelationships = await PublicRelationshipStore.load(this.#deps.rootDir, cfg.id);
+    const publicRelationships = await PublicRelationshipStore.load(this.#deps.rootDir, cfg.id, { dataDir: this.#deps.dataDir });
     // Relationship tracking (favor/intimacy/mood). Off unless the bot enables
     // it, and it owns its own debounced JSON store under data/emotion/<botId>.
     const emotion = cfg.emotion.enabled
       ? new EmotionManager({
         rootDir: this.#deps.rootDir,
+        dataDir: this.#deps.dataDir,
         botId: cfg.id,
         logger: this.#logger,
         config: {
@@ -362,6 +366,7 @@ export class BotRuntime implements Managed {
     const personaAb = cfg.personaAb.enabled
       ? new PersonaAbService({
         rootDir: this.#deps.rootDir,
+        dataDir: this.#deps.dataDir,
         botId: cfg.id,
         config: {
           enabled: true,
@@ -372,7 +377,9 @@ export class BotRuntime implements Managed {
           pendingSeconds: cfg.personaAb.pendingSeconds,
         },
         loadPrompt: async (file) => {
-          const text = await fs.readFile(path.join(this.#deps.rootDir, file), 'utf8');
+          // `data/...` prompt paths rebase onto DATA_DIR (user prompts live
+          // on the volume); other relative paths stay APP_ROOT-relative.
+          const text = await fs.readFile(rebaseDataPath(file, { rootDir: this.#deps.rootDir, dataDir: this.#deps.dataDir }), 'utf8');
           if (!text.trim()) throw new Error(`persona prompt file is empty: ${file}`);
           return text;
         },
@@ -390,6 +397,7 @@ export class BotRuntime implements Managed {
     }
     this.#archiver = new ContextArchiver({
       rootDir: this.#deps.rootDir,
+      dataDir: this.#deps.dataDir,
       logger: this.#logger,
       maxTurnsPerFile: 40,
       archiveAgeHours: 24,
@@ -460,6 +468,8 @@ export class BotRuntime implements Managed {
       provider: this.#provider,
       sessions: this.#sessions,
       storage: this.#deps.storage,
+      stateRoot: this.#deps.rootDir,
+      dataDir: this.#deps.dataDir,
       jargonMemory,
       knowledge,
       plugins: this.#plugins,
@@ -631,7 +641,7 @@ export class BotRuntime implements Managed {
     );
 
     this.#worldTickTaskId = this.#deps.tasks.spawn(
-      async () => { await new WorldStore(this.#deps.rootDir, cfg.id).tick(); },
+      async () => { await new WorldStore(this.#deps.rootDir, cfg.id, { dataDir: this.#deps.dataDir, storage: this.#deps.storage }).tick(); },
       { name: `${this.name}:world-tick`, intervalMs: 60_000, timeoutMs: 5_000 },
     );
 

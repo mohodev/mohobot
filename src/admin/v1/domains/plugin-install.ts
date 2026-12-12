@@ -73,6 +73,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
 
 export interface PluginInstallLimits {
   /** Whole uploaded zip. Transport already caps multipart at 64 MiB. */
@@ -163,7 +164,8 @@ function rootDirOf(deps: PluginInstallDeps): string {
   return deps.opts?.rootDir ?? deps.rootDir ?? process.cwd();
 }
 function dataDirOf(deps: PluginInstallDeps): string {
-  return path.resolve(deps.dataDir ?? deps.opts?.dataDir ?? path.join(rootDirOf(deps), 'data'));
+  // Explicit > MOHO_DATA_DIR (relative to APP_ROOT, not cwd) > <root>/data.
+  return resolveDataDir({ dataDir: deps.dataDir ?? deps.opts?.dataDir, rootDir: rootDirOf(deps) });
 }
 function installRootOf(deps: PluginInstallDeps): string {
   const explicit = deps.pluginInstallDir ?? deps.opts?.pluginInstallDir;

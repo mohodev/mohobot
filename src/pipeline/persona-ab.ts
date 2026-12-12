@@ -22,6 +22,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { resolveDataDir } from '../core/data-dir.js';
 
 export type AbSide = 'baseline' | 'test';
 export const AB_VOTES = ['A', 'B', '平局', '都不好', '跳过'] as const;
@@ -97,8 +98,8 @@ export class PersonaAbRepository {
   readonly #root: string;
   readonly #now: () => number;
 
-  constructor(rootDir: string, now: () => number = Date.now) {
-    this.#root = path.join(rootDir, 'data', 'persona-ab');
+  constructor(rootDir: string, now: () => number = Date.now, opts: { dataDir?: string } = {}) {
+    this.#root = path.join(resolveDataDir({ dataDir: opts.dataDir, rootDir }), 'persona-ab');
     this.#now = now;
   }
 
@@ -204,6 +205,8 @@ export class PersonaAbRepository {
 
 export interface PersonaAbDeps {
   rootDir: string;
+  /** Explicit DATA_DIR; default MOHO_DATA_DIR env, then `<rootDir>/data`. */
+  dataDir?: string;
   botId: string;
   config: PersonaAbConfig;
   /** Resolves a prompt file (relative to the project root) to its text. */
@@ -265,7 +268,7 @@ export class PersonaAbService {
 
   constructor(deps: PersonaAbDeps) {
     this.#deps = deps;
-    this.#repo = new PersonaAbRepository(deps.rootDir, deps.now ?? Date.now);
+    this.#repo = new PersonaAbRepository(deps.rootDir, deps.now ?? Date.now, { dataDir: deps.dataDir });
     this.#now = deps.now ?? Date.now;
     this.#shuffle = deps.shuffle ?? (<T>(items: T[]): T[] => {
       const out = [...items];

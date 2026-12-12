@@ -5,8 +5,9 @@
  * manager}.py` (astrbot-plugin-emotionai_pro). One directory per bot holds the
  * user states and the significant-interaction timeline:
  *
- *   <rootDir>/data/emotion/<botId>/user_states.json
- *   <rootDir>/data/emotion/<botId>/memory.json
+ *   <DATA_DIR>/emotion/<botId>/user_states.json
+ *   <DATA_DIR>/emotion/<botId>/memory.json
+ * (DATA_DIR defaults to <rootDir>/data; see core/data-dir.ts)
  *
  * Writes are debounced through a dirty set and flushed by the task supervisor,
  * so a chatty room costs one file write per flush interval, not per turn.
@@ -16,6 +17,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Logger } from '../core/logger.js';
+import { resolveDataDir } from '../core/data-dir.js';
 import {
   ATTITUDE_TEXT_MAX,
   clamp,
@@ -120,6 +122,8 @@ function analyzeKeywords(userMessage: string, threshold: number): { match: boole
 
 export interface EmotionManagerOptions {
   rootDir: string;
+  /** Explicit DATA_DIR; default MOHO_DATA_DIR env, then `<rootDir>/data`. */
+  dataDir?: string;
   botId: string;
   logger: Logger;
   /** Second-pass model call; analysis is a small JSON task. */
@@ -174,7 +178,7 @@ export interface EmotionRankEntry {
 }
 
 export class EmotionManager {
-  readonly #rootDir: string;
+  readonly #dataDir: string;
   readonly #botId: string;
   readonly #logger: Logger;
   readonly #config: EmotionRuntimeConfig;
@@ -189,7 +193,7 @@ export class EmotionManager {
   #inflight = new Set<Promise<void>>();
 
   constructor(options: EmotionManagerOptions) {
-    this.#rootDir = options.rootDir;
+    this.#dataDir = resolveDataDir({ dataDir: options.dataDir, rootDir: options.rootDir });
     this.#botId = options.botId;
     this.#logger = options.logger.child({ component: options.component ?? `emotion:${options.botId}` });
     this.#config = { ...DEFAULT_EMOTION_CONFIG, ...options.config };
@@ -204,8 +208,8 @@ export class EmotionManager {
 
   get enabled(): boolean { return this.#config.enabled; }
 
-  /** Per-bot state directory: <rootDir>/data/emotion/<botId>. */
-  get dir(): string { return path.join(this.#rootDir, 'data', 'emotion', this.#botId); }
+  /** Per-bot state directory: <DATA_DIR>/emotion/<botId>. */
+  get dir(): string { return path.join(this.#dataDir, 'emotion', this.#botId); }
 
   async #ensureLoaded(): Promise<void> {
     if (this.#loaded) return;

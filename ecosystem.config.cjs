@@ -17,7 +17,18 @@
  *  - MOHO_ROOT pins the project root absolutely so config discovery never depends
  *    on the pm2 daemon's cwd (which can differ from this app's cwd after a daemon
  *    restart and would otherwise break bot config loading).
+ *  - MOHO_DATA_DIR (process env at `pm2 start` time, e.g.
+ *    `MOHO_DATA_DIR=/data pm2 start ecosystem.config.cjs`) moves all mutable
+ *    state - including the pm2 log files below - onto that volume
+ *    (`<DATA_DIR>/logs/`). Unset keeps the historical in-tree layout
+ *    (`<APP_ROOT>/data` state, `<APP_ROOT>/logs` pm2 logs) byte-for-byte.
+ *    It must be a process env var: the app resolves DATA_DIR before reading
+ *    any .env file, so putting it in data/.env.local has no effect.
  */
+const MOHO_DATA_DIR = (process.env.MOHO_DATA_DIR || '').trim() || undefined;
+const LOG_DIR = MOHO_DATA_DIR
+  ? require('node:path').resolve('/home/workspace/Projects/mohobot', MOHO_DATA_DIR, 'logs')
+  : '/home/workspace/Projects/mohobot/logs';
 module.exports = {
   apps: [
     {
@@ -47,12 +58,13 @@ module.exports = {
       env: {
         MOHO_ADAPTER: 'discord',
         MOHO_ROOT: '/home/workspace/Projects/mohobot',
+        ...(MOHO_DATA_DIR ? { MOHO_DATA_DIR } : {}),
       },
 
       time: true,
       merge_logs: true,
-      out_file: '/home/workspace/Projects/mohobot/logs/mohobot-out.log',
-      error_file: '/home/workspace/Projects/mohobot/logs/mohobot-err.log',
+      out_file: `${LOG_DIR}/mohobot-out.log`,
+      error_file: `${LOG_DIR}/mohobot-err.log`,
     },
   ],
 };

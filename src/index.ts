@@ -189,7 +189,7 @@ export class Runtime {
       this.#futureRunner.register('world.tick', async (task) => {
         const botId = task.payload.botId;
         if (typeof botId !== 'string' || !this.#bots.has(botId)) throw new Error('unknown botId for world.tick');
-        const world = new WorldStore(ROOT_DIR, botId);
+        const world = new WorldStore(ROOT_DIR, botId, { dataDir: DATA_DIR, storage: this.#storage });
         try { return await world.tick(); } finally { await world.close(); }
       });
       this.#futureRunner.register('discord.deliver', async (task) => {
@@ -477,6 +477,7 @@ export class Runtime {
       config: botConfig,
       global,
       rootDir: ROOT_DIR,
+      dataDir: DATA_DIR,
       events: this.#events,
       logger: this.#logger,
       tasks: this.#tasks,

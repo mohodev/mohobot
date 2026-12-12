@@ -8,7 +8,7 @@ export interface CatalogRefreshResult { ok: boolean; pages: number; models: numb
 export class ModelCatalogRefresher {
   readonly #store: ModelCatalogStore;
   readonly #logger: Logger;
-  constructor(rootDir: string, logger: Logger) { this.#store = new ModelCatalogStore(rootDir); this.#logger = logger.child({ component: 'model-catalog' }); }
+  constructor(rootDir: string, logger: Logger, opts: { dataDir?: string } = {}) { this.#store = new ModelCatalogStore(rootDir, opts); this.#logger = logger.child({ component: 'model-catalog' }); }
 
   async refresh(fetcher: CatalogFetcher, maxPages = 20): Promise<CatalogRefreshResult> {
     const all: CatalogModel[] = [];

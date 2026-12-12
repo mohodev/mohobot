@@ -15,7 +15,14 @@ const execAsync = promisify(exec);
 
 class DatabaseMonitor {
   constructor() {
-    this.dbPath = path.join(process.cwd(), 'data', 'mohobot.db');
+    // Mirror src/core/data-dir.ts (this script is plain JS and cannot import
+    // the TS module): APP_ROOT = MOHO_ROOT ?? cwd; DATA_DIR = MOHO_DATA_DIR
+    // (relative to APP_ROOT) ?? <APP_ROOT>/data.
+    const rootDir = path.resolve(process.env.MOHO_ROOT || process.cwd());
+    const dataDir = process.env.MOHO_DATA_DIR?.trim()
+      ? path.resolve(rootDir, process.env.MOHO_DATA_DIR.trim())
+      : path.join(rootDir, 'data');
+    this.dbPath = path.join(dataDir, 'mohobot.db');
     this.maxDbSize = 10 * 1024 * 1024; // 10MB
     this.maxWalSize = 5 * 1024 * 1024; // 5MB
     this.checkInterval = 60000; // 1 minute
@@ -47,7 +54,7 @@ class DatabaseMonitor {
 
   async cleanupWAL() {
     try {
-      await execAsync('node -e "import Database from \'better-sqlite3\'; const db = new Database(\'./data/mohobot.db\'); db.pragma(\'wal_checkpoint(FULL)\'); db.close();"');
+      await execAsync(`node -e "import Database from 'better-sqlite3'; const db = new Database(${JSON.stringify(this.dbPath)}); db.pragma('wal_checkpoint(FULL)'); db.close();"`);
       console.log('WAL cleanup completed');
     } catch (error) {
       console.error('WAL cleanup failed:', error);
@@ -56,7 +63,7 @@ class DatabaseMonitor {
 
   async optimizeDatabase() {
     try {
-      await execAsync('node -e "import Database from \'better-sqlite3\'; const db = new Database(\'./data/mohobot.db\'); db.exec(\'VACUUM\'); db.close();"');
+      await execAsync(`node -e "import Database from 'better-sqlite3'; const db = new Database(${JSON.stringify(this.dbPath)}); db.exec('VACUUM'); db.close();"`);
       console.log('Database optimization completed');
     } catch (error) {
       console.error('Database optimization failed:', error);

@@ -32,6 +32,8 @@ export interface GatewayFactoryDeps {
   logger: Logger;
   /** Project state root for gateway-owned projections. */
   rootDir?: string;
+  /** Resolved DATA_DIR for gateway-owned state; absent = env / `<rootDir>/data`. */
+  dataDir?: string;
 }
 export type GatewayFactory = (cfg: ResolvedBotConfig, deps: GatewayFactoryDeps) => Gateway;
 

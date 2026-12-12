@@ -3,6 +3,7 @@ import path from 'node:path';
 import { SqliteStorage } from '../storage/sqlite.js';
 import type { Storage } from '../storage/types.js';
 import { createNullLogger } from '../core/logger.js';
+import { resolveDataDir } from '../core/data-dir.js';
 
 export type AffinityDeltaReason = 'helpful' | 'kind' | 'shared-interest' | 'conflict' | 'ignored' | 'manual';
 export interface AffinityRecord { botId: string; userId: string; score: number; interactions: number; lastReason: AffinityDeltaReason; updatedAt: string; notes: string[]; }
@@ -41,7 +42,7 @@ function legacyPayload(value: unknown, file: string): unknown {
 /**
  * Affinity persistence backed by the shared SQLite KV store.
  *
- * The old data/memory/affinity.json file is a read-only migration source. It is
+ * The old <DATA_DIR>/memory/affinity.json file is a read-only migration source. It is
  * deliberately never rewritten or deleted, so downgrade/recovery remains possible.
  */
 export class AffinityStore {
@@ -50,13 +51,14 @@ export class AffinityStore {
   readonly #legacyFile: string;
   #ready?: Promise<void>;
 
-  constructor(rootDir: string, storage?: Storage) {
+  constructor(rootDir: string, storage?: Storage, opts: { dataDir?: string } = {}) {
+    const dataDir = resolveDataDir({ dataDir: opts.dataDir, rootDir });
     this.#storage = storage ?? new SqliteStorage({
-      path: path.join(rootDir, 'data', 'mohobot.db'),
+      path: path.join(dataDir, 'mohobot.db'),
       logger: createNullLogger(),
     });
     this.#ownsStorage = storage === undefined;
-    this.#legacyFile = path.join(rootDir, 'data', 'memory', 'affinity.json');
+    this.#legacyFile = path.join(dataDir, 'memory', 'affinity.json');
   }
 
   async get(botId: string, userId: string): Promise<AffinityRecord> {

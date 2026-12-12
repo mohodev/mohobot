@@ -23,6 +23,8 @@ export interface GatewayDeps {
   logger: Logger;
   /** Project state root used by adapter-owned projections. */
   rootDir?: string;
+  /** Resolved DATA_DIR for adapter-owned state; absent = env / `<rootDir>/data`. */
+  dataDir?: string;
   /** Runtime-scoped registry; defaults to the process-wide registry. */
   registries?: Pick<Registries, 'gateways'>;
 }
@@ -31,7 +33,7 @@ export const DISCORD_GATEWAY = 'discord';
 export const CONSOLE_GATEWAY = 'console';
 
 const discordFactory: GatewayFactory = (cfg, deps) =>
-  new DiscordGateway({ botId: cfg.id, config: cfg, events: deps.events, logger: deps.logger, rootDir: deps.rootDir });
+  new DiscordGateway({ botId: cfg.id, config: cfg, events: deps.events, logger: deps.logger, rootDir: deps.rootDir, dataDir: deps.dataDir });
 const consoleFactory: GatewayFactory = (cfg, deps) =>
   new ConsoleGateway({ botId: cfg.id, config: cfg, events: deps.events, logger: deps.logger });
 

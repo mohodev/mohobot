@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createNullLogger } from '../core/logger.js';
+import { resolveDataDir } from '../core/data-dir.js';
 import { SqliteStorage } from '../storage/sqlite.js';
 import type { Storage } from '../storage/types.js';
 
@@ -16,22 +17,33 @@ function normalizeDevice(value: unknown): DeviceState {
   return { ...DEFAULT, ...row, habits: { ...DEFAULT.habits, ...(row.habits ?? {}), ignoresNotificationsWhile: [...(row.habits?.ignoresNotificationsWhile ?? DEFAULT.habits.ignoresNotificationsWhile)] }, battery: clamp(typeof row.battery === 'number' ? row.battery : DEFAULT.battery) };
 }
 
+export interface DeviceStoreOptions {
+  /** Explicit DATA_DIR; default MOHO_DATA_DIR env, then `<rootDir>/data`. */
+  dataDir?: string;
+  /** Shared main Storage (used when it supports compareAndSet; see WorldStoreOptions). */
+  storage?: Storage;
+}
+
 export class DeviceStore {
   readonly #storage: Storage;
+  readonly #ownsStorage: boolean;
   readonly #key: string;
   readonly #legacyFile: string;
   readonly #snapshots = new WeakMap<DeviceState, unknown>();
   #ready?: Promise<void>;
 
-  constructor(rootDir: string, botId?: string) {
-    this.#storage = new SqliteStorage({
-      path: path.join(rootDir, 'data', 'mohobot.db'),
+  constructor(rootDir: string, botId?: string, opts: DeviceStoreOptions = {}) {
+    const dataDir = resolveDataDir({ dataDir: opts.dataDir, rootDir });
+    const shared = opts.storage?.compareAndSet ? opts.storage : undefined;
+    this.#storage = shared ?? new SqliteStorage({
+      path: path.join(dataDir, 'mohobot.db'),
       logger: createNullLogger(),
     });
+    this.#ownsStorage = shared === undefined;
     this.#key = `device:${botId ?? 'default'}`;
     this.#legacyFile = botId
-      ? path.join(rootDir, 'data', 'bots', botId, 'world', 'device.json')
-      : path.join(rootDir, 'data', 'world', 'device.json');
+      ? path.join(dataDir, 'bots', botId, 'world', 'device.json')
+      : path.join(dataDir, 'world', 'device.json');
   }
 
   /** Every read reaches SQLite; the returned object is tracked as a CAS snapshot. */
@@ -91,7 +103,7 @@ export class DeviceStore {
     throw new Error('device state update contention exceeded retry limit');
   }
 
-  async close(): Promise<void> { await this.#storage.close(); }
+  async close(): Promise<void> { if (this.#ownsStorage) await this.#storage.close(); }
 
   #compareAndSet(expected: unknown, value: DeviceState): Promise<boolean> {
     if (!this.#storage.compareAndSet) throw new Error('DeviceStore requires a storage driver with compareAndSet support');
