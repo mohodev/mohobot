@@ -63,7 +63,7 @@ describe('v1 misc route table', () => {
       'GET /api/v1/config-routes', 'PUT /api/v1/config-routes/{umo}',
       'GET /api/v1/cron/jobs', 'POST /api/v1/cron/jobs/{job_id}/run',
       'GET /api/v1/backups', 'POST /api/v1/backups/{filename}/import',
-      'GET /api/v1/commands', 'GET /api/v1/tools', 'GET /api/v1/skills',
+      'GET /api/v1/commands', 'GET /api/v1/tools',
       'GET /api/v1/session-groups', 'GET /api/v1/sessions/rules',
       'GET /api/v1/updates/check', 'GET /api/v1/t2i/templates',
       'GET /api/v1/trace/history',
@@ -331,7 +331,7 @@ describe('backups', () => {
   });
 });
 
-describe('commands / tools / skills', () => {
+describe('commands / tools', () => {
   it('lists real operator commands and tools; writes are degraded refusals', async () => {
     const { deps } = await makeDeps();
     const commands = await call('GET', '/api/v1/commands', { deps });
@@ -373,13 +373,6 @@ describe('commands / tools / skills', () => {
     });
     expect(perm.status).toBe(409);
 
-    const skills = await call('GET', '/api/v1/skills', { deps });
-    expect(skills.body.data).toEqual([]);
-    const upload = await call('POST', '/api/v1/skills', { deps, body: { fields: {}, files: [] } });
-    expect(upload.status).toBe(409);
-    const neo = await call('GET', '/api/v1/skills/neo/candidates', { deps });
-    expect(neo.body.data.items).toEqual([]);
-    expect(neo.body.data.degraded).toBe(true);
   });
 });
 

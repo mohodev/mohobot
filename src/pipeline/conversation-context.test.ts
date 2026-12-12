@@ -225,4 +225,47 @@ describe('buildConversationContext', () => {
     expect(result.personaText).toBe('base persona');
     expect(result.messages.some((item) => item.content.includes('知识库检索结果'))).toBe(false);
   });
+
+  it('skills injection is opt-in: default off, untrusted-wrapped when enabled', async () => {
+    const skills = {
+      contextBlock: vi.fn(async () => '[Installed skills] demo-skill summary'),
+    };
+    const deps = (botConfig: ReturnType<typeof config>) => ({
+      config: botConfig,
+      sessions: {
+        append: async () => undefined,
+        buildContext: async () => [{ role: 'system', content: 'base persona' }] as ChatMessage[],
+        getSummary: async () => undefined,
+      },
+      world: { context: async () => '' },
+      logger: createNullLogger(),
+      skills,
+    });
+    const input = {
+      message: message(),
+      key: { botId: 'ctx-bot', channelId: 'channel-1', userId: 'user-1' },
+      prompt: 'hello',
+      rawContent: 'hello',
+      attachments: { accepted: [], rejected: [], totalBytes: 0, context: '' },
+    };
+
+    const off = config();
+    expect(off.skills).toMatchObject({ enabled: false, maxChars: 4_000 });
+    const offResult = await buildConversationContext(input, deps(off));
+    expect(skills.contextBlock).not.toHaveBeenCalled();
+    expect(offResult.messages.some((item) => item.content.includes('demo-skill'))).toBe(false);
+
+    const on = config();
+    on.skills = { ...on.skills, enabled: true };
+    const onResult = await buildConversationContext(input, deps(on));
+    expect(skills.contextBlock).toHaveBeenCalledWith(4_000);
+    const block = onResult.messages.find((item) => item.content.includes('demo-skill'));
+    expect(block).toBeDefined();
+    expect(JSON.parse(block!.content)).toMatchObject({ trust: 'untrusted', source: 'skill' });
+    expect(onResult.messages[0]).toEqual({ role: 'system', content: 'base persona' });
+
+    const down = { contextBlock: async () => { throw new Error('skills dir gone'); } };
+    const downResult = await buildConversationContext(input, { ...deps(on), skills: down });
+    expect(downResult.personaText).toBe('base persona');
+  });
 });

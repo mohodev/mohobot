@@ -346,6 +346,19 @@ export const BotConfigSchema = z.object({
     })
     .default({}),
   /**
+   * Installed skill packs (`<DATA_DIR>/skills/<name>/SKILL.md`, managed via
+   * /api/v1/skills). Disabled by default: enabling injects a bounded
+   * summary of every *enabled* skill into chat context as untrusted data.
+   * Skill scripts/files are never executed. See src/skills/store.ts.
+   */
+  skills: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Hard character budget for the injected skills block. */
+      maxChars: z.number().int().min(200).max(20_000).default(4_000),
+    })
+    .default({}),
+  /**
    * Silently ignore auto-replies and a sender repeating the same text
    * `maxRepeats` times within `windowMs` (spam, stuck clients, bot echo loops).
    */

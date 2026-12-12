@@ -1,6 +1,6 @@
 import { redactUntrustedText } from './provenance.js';
 
-export type UntrustedSource = 'user' | 'ocr' | 'vlm' | 'mcp' | 'tool' | 'memory' | 'knowledge';
+export type UntrustedSource = 'user' | 'ocr' | 'vlm' | 'mcp' | 'tool' | 'memory' | 'knowledge' | 'skill';
 
 export interface UntrustedData {
   readonly trust: 'untrusted';

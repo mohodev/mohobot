@@ -58,6 +58,7 @@ import { rebaseDataPath } from '../core/data-dir.js';
 import { KnowledgeBaseStore } from '../knowledge/store.js';
 import { loadConfiguredProviders, resolveCapabilityEndpoint } from '../ai/configured-providers.js';
 import { OpenAIRerankProvider } from '../ai/rerank.js';
+import { SkillsStore } from '../skills/store.js';
 import { LaneProvider } from '../ai/lane-provider.js';
 
 export interface BotRuntimeDeps {
@@ -514,6 +515,13 @@ export class BotRuntime implements Managed {
         },
       };
     }
+    // Skill packs share the admin plane's <DATA_DIR>/skills directory, so
+    // packs installed/enabled in the dashboard are the ones summarized here.
+    // Constructed only when opted in (config.skills.enabled, default off);
+    // skill scripts are never executed.
+    const skills = cfg.skills.enabled
+      ? SkillsStore.forDataDir(resolveDataDir({ dataDir: this.#deps.dataDir, rootDir: this.#deps.rootDir }))
+      : undefined;
     this.#pipeline = new MessagePipeline({
       config: cfg,
       provider: this.#provider,
@@ -524,6 +532,7 @@ export class BotRuntime implements Managed {
       jargonMemory,
       knowledge,
       knowledgeReranker,
+      skills,
       plugins: this.#plugins,
       events: this.#deps.events,
       logger: this.#logger,

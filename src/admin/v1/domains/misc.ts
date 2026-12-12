@@ -1,7 +1,7 @@
 /**
  * AstrBot `/api/v1` misc 收口域（第三波 26-30）：
  * config-routes / sessions 规则 / session-groups、cron/jobs、backups、
- * commands / tools / skills、updates / changelogs / pip、trace、t2i，
+ * commands / tools、updates / changelogs / pip、trace、t2i，
  * 以及 plugins/page-bridge-sdk.js。
  *
  * 做真原则：
@@ -23,7 +23,7 @@
  * - commands/tools 列表接真实注册表（operator tools、admin 命令别名、
  *   MCP tools、可注入的 plugin commands）；启停/改名/权限在运行时没有
  *   对应开关，写操作明确 409 degraded，绝不存一份假 override。
- * - skills 无对应子系统：列表为真实空集，写操作 409 degraded。
+ * - skills 已迁出到 domains/skills.ts（src/skills/ 真子系统）。
  * - config-routes / session 规则 / session-groups 持久化到 SQLite KV
  *   （`v1-misc:` 前缀）且运行时真消费（src/pipeline/session-policy.ts：
  *   profile 路由、id_blacklist、rate_limit、unique_session、
@@ -1845,20 +1845,6 @@ async function setToolPermission(ctx: V1Context): Promise<Result> {
   throw degraded('per-tool permission overrides are not supported by the MohoBot tool registries');
 }
 
-/* skills：无对应子系统，空集为真，写操作拒绝。 */
-async function listSkills(): Promise<Result> {
-  return ok([]);
-}
-function skillsDegraded(): never {
-  throw degraded('MohoBot has no skills subsystem; skill packs cannot be installed or edited');
-}
-async function skillNotFound(): Promise<Result> {
-  throw notFound('skill not found (MohoBot has no skills subsystem)');
-}
-async function neoEmptyList(): Promise<Result> {
-  return ok({ items: [], total: 0, degraded: true, note: 'MohoBot has no skills subsystem' });
-}
-
 /* ------------------------------------------- updates / changelogs / pip */
 
 /* 实现在 updates.ts：check/releases/changelogs/progress 做真，
@@ -2114,7 +2100,7 @@ function route(
 ): V1Route {
   return defineRoute({
     // 类型标注级断言（运行时不变）：本域若干 permission 字面量
-    // （skills.write / updates.* / trace.* / commands.write /
+    // （updates.* / trace.* / commands.write /
     // sessions.write / tools.write）尚不在 AdminPermission 联合内，
     // 补进 rbac 联合与角色 grants 属域主人的逻辑决策，待收口后
     // 把 RouteMeta.permission / method 收紧为真类型并删掉断言。
@@ -2186,31 +2172,6 @@ export const routes: V1Route[] = [
   route('GET', '/api/v1/tools', 'v1.tools.list', read('tools.read'), listTools),
   route('PATCH', '/api/v1/tools/{tool_id}/enabled', 'v1.tools.enabled', write('tools.write', 'degraded'), setToolEnabled),
   route('PATCH', '/api/v1/tools/{tool_id}/permission', 'v1.tools.permission', write('tools.write', 'degraded'), setToolPermission),
-  // skills（无子系统：空集 + 写拒绝；字面量段先于 {skill_name}）
-  route('GET', '/api/v1/skills', 'v1.skills.list', read('skills.read', 'degraded'), listSkills),
-  route('POST', '/api/v1/skills', 'v1.skills.upload', { ...write('skills.write', 'degraded'), transport: 'multipart' }, skillsDegraded),
-  route('POST', '/api/v1/skills/batch', 'v1.skills.batch', { ...write('skills.write', 'degraded'), transport: 'multipart' }, skillsDegraded),
-  route('PATCH', '/api/v1/skills/by-name', 'v1.skills.by-name.update', write('skills.write', 'degraded'), skillsDegraded),
-  route('DELETE', '/api/v1/skills/by-name', 'v1.skills.by-name.delete', danger('skills.write', 'degraded'), skillsDegraded),
-  route('GET', '/api/v1/skills/archive', 'v1.skills.by-name.archive', { ...read('skills.read', 'degraded'), transport: 'binary' }, skillNotFound),
-  route('GET', '/api/v1/skills/files', 'v1.skills.by-name.files', read('skills.read', 'degraded'), skillNotFound),
-  route('GET', '/api/v1/skills/file', 'v1.skills.by-name.file', read('skills.read', 'degraded'), skillNotFound),
-  route('PUT', '/api/v1/skills/file', 'v1.skills.by-name.file.update', write('skills.write', 'degraded'), skillsDegraded),
-  route('GET', '/api/v1/skills/neo/candidates', 'v1.skills.neo.candidates', read('skills.read', 'degraded'), neoEmptyList),
-  route('GET', '/api/v1/skills/neo/releases', 'v1.skills.neo.releases', read('skills.read', 'degraded'), neoEmptyList),
-  route('GET', '/api/v1/skills/neo/payload', 'v1.skills.neo.payload', read('skills.read', 'degraded'), skillNotFound),
-  route('POST', '/api/v1/skills/neo/evaluate', 'v1.skills.neo.evaluate', write('skills.write', 'degraded'), skillsDegraded),
-  route('POST', '/api/v1/skills/neo/promote', 'v1.skills.neo.promote', write('skills.write', 'degraded'), skillsDegraded),
-  route('POST', '/api/v1/skills/neo/rollback', 'v1.skills.neo.rollback', write('skills.write', 'degraded'), skillsDegraded),
-  route('POST', '/api/v1/skills/neo/sync', 'v1.skills.neo.sync', write('skills.write', 'degraded'), skillsDegraded),
-  route('POST', '/api/v1/skills/neo/candidates/delete', 'v1.skills.neo.candidates.delete', danger('skills.write', 'degraded'), skillsDegraded),
-  route('POST', '/api/v1/skills/neo/releases/delete', 'v1.skills.neo.releases.delete', danger('skills.write', 'degraded'), skillsDegraded),
-  route('PATCH', '/api/v1/skills/{skill_name}', 'v1.skills.update', write('skills.write', 'degraded'), skillsDegraded),
-  route('DELETE', '/api/v1/skills/{skill_name}', 'v1.skills.delete', danger('skills.write', 'degraded'), skillsDegraded),
-  route('GET', '/api/v1/skills/{skill_name}/archive', 'v1.skills.archive', { ...read('skills.read', 'degraded'), transport: 'binary' }, skillNotFound),
-  route('GET', '/api/v1/skills/{skill_name}/files', 'v1.skills.files', read('skills.read', 'degraded'), skillNotFound),
-  route('GET', '/api/v1/skills/{skill_name}/files/{file_path}', 'v1.skills.file', read('skills.read', 'degraded'), skillNotFound),
-  route('PUT', '/api/v1/skills/{skill_name}/files/{file_path}', 'v1.skills.file.update', write('skills.write', 'degraded'), skillsDegraded),
   // updates / changelogs（读做真 real；apply/pip 写保持 degraded 受控拒绝）
   route('GET', '/api/v1/updates/check', 'v1.updates.check', read('updates.read'), checkUpdate),
   route('GET', '/api/v1/updates/releases', 'v1.updates.releases', read('updates.read'), listReleases),

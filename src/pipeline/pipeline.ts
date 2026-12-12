@@ -59,6 +59,7 @@ import { chatWithTools } from './chat-with-tools.js';
 import { deliverReply, deliverReplyPlan } from './reply-delivery.js';
 import type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAbBridge } from './bridges.js';
 import type { KnowledgeReranker, KnowledgeSearchStore } from '../knowledge/retrieve.js';
+import type { SkillsStore } from '../skills/store.js';
 export type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAbBridge } from './bridges.js';
 export { buildContextAnchor, buildHistorySummaryBlock } from './context-prompts.js';
 export { ADMIN_COMMAND_ALIASES, normalizeAbVote } from './command-tokens.js';
@@ -98,6 +99,11 @@ export interface PipelineDeps {
   knowledge?: KnowledgeSearchStore;
   /** Optional configured rerank provider for knowledge retrieval. */
   knowledgeReranker?: KnowledgeReranker;
+  /**
+   * Installed skill packs for opt-in context injection. Only consulted
+   * when `config.skills.enabled`; omitted = feature off.
+   */
+  skills?: Pick<SkillsStore, 'contextBlock'>;
   /** Explicit public-only relation facts; never derived from affinity or DMs. */
   publicRelationships?: PublicRelationshipStore;
   reflection?: Pick<ProfileReflectionWorker, 'reflect'>;
@@ -659,6 +665,7 @@ export class MessagePipeline {
         jargonMemory: this.#deps.jargonMemory,
         knowledge: this.#deps.knowledge,
         knowledgeReranker: this.#deps.knowledgeReranker,
+        skills: this.#deps.skills,
         plugins: this.#deps.plugins,
       },
     );
