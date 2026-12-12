@@ -1,9 +1,15 @@
 import { defineStore } from "pinia";
 import { mohoApi } from "@/api/moho";
+import { httpClient } from "@/api/http";
+import { normalizeVersion, versionFromStatsPayload } from "@/brand.mjs";
 
 export const useCommonStore = defineStore("common", {
   state: () => ({
     startTime: -1,
+    // MohoBot 真实版本（GET /api/v1/stats/version）。
+    // astrbotVersion 是历史字段名（插件版本兼容检查在用），与 version 同步；
+    // 新代码请读 version。
+    version: "",
     astrbotVersion: "",
     dashboardVersion: "",
 
@@ -27,13 +33,27 @@ export const useCommonStore = defineStore("common", {
       }
     },
     setAstrBotVersion(version, dashboardVersion = "") {
-      this.astrbotVersion = String(version || "").replace(/^v/i, "");
-      this.dashboardVersion = String(dashboardVersion || "");
+      const normalized = normalizeVersion(version);
+      this.version = normalized;
+      this.astrbotVersion = normalized;
+      this.dashboardVersion = normalizeVersion(dashboardVersion);
     },
-    // MohoBot has no version endpoint (GET /api/status carries no version),
-    // so the sidebar version stays blank until the backend adds one.
+    // 真实版本号：读后端 /api/v1/stats/version（package.json 版本），
+    // 不再恒空。失败时保持已有值并返回它，调用方决定是否提示。
     async fetchAstrBotVersion(force = false) {
-      return this.astrbotVersion;
+      if (this.version && !force) {
+        return this.version;
+      }
+      const res = await httpClient.get("/api/v1/stats/version");
+      const { version, dashboardVersion } = versionFromStatsPayload(res.data);
+      if (version) {
+        this.setAstrBotVersion(version, dashboardVersion);
+      }
+      return this.version;
+    },
+    // 新代码入口，与 fetchAstrBotVersion 同义。
+    async fetchVersion(force = false) {
+      return this.fetchAstrBotVersion(force);
     },
     getStartTime() {
       if (this.startTime !== -1) {

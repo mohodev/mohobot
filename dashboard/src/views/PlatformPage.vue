@@ -7,17 +7,27 @@
             <div class="bot-list-panel">
               <div class="bot-list-panel__head">
                 <h3 class="bot-list-panel__title">平台</h3>
-                <v-btn
-                  color="primary"
-                  prepend-icon="mdi-refresh"
-                  size="small"
-                  variant="text"
-                  rounded="xl"
-                  :loading="loading"
-                  @click="load"
-                >
-                  刷新
-                </v-btn>
+                <div class="d-flex ga-1">
+                  <v-btn
+                    size="small"
+                    variant="text"
+                    rounded="xl"
+                    @click="showUnsupported('create')"
+                  >
+                    新增平台
+                  </v-btn>
+                  <v-btn
+                    color="primary"
+                    prepend-icon="mdi-refresh"
+                    size="small"
+                    variant="text"
+                    rounded="xl"
+                    :loading="loading"
+                    @click="load()"
+                  >
+                    刷新
+                  </v-btn>
+                </div>
                 <v-progress-linear
                   v-if="loading"
                   class="bot-list-panel__progress"
@@ -108,7 +118,7 @@
                 >
                 <p>暂无已配置的平台</p>
                 <p class="text-caption">
-                  平台在配置文件中定义，新增与编辑请走配置发布。
+                  平台在配置文件中定义（data/config/bots），新增后重启进程。
                 </p>
               </div>
             </div>
@@ -138,6 +148,23 @@
                 >
                   {{ selectedBot.running ? "运行中" : "已停止" }}
                 </v-chip>
+                <v-switch
+                  :model-value="selectedBot.running"
+                  :loading="toggling"
+                  color="success"
+                  density="compact"
+                  hide-details
+                  :label="selectedBot.running ? '运行中' : '已停止'"
+                  @update:model-value="toggleEnabled(selectedBot, $event)"
+                />
+                <v-btn
+                  size="small"
+                  variant="tonal"
+                  :loading="testing"
+                  @click="testConnection(selectedBot)"
+                >
+                  测试连接
+                </v-btn>
                 <v-btn
                   size="small"
                   variant="tonal"
@@ -147,7 +174,35 @@
                 >
                   重启
                 </v-btn>
+                <v-btn size="small" variant="text" @click="showUnsupported('update')">
+                  编辑
+                </v-btn>
+                <v-btn size="small" variant="text" color="error" @click="showUnsupported('delete')">
+                  删除
+                </v-btn>
               </div>
+
+              <v-alert
+                v-if="notice"
+                type="info"
+                variant="tonal"
+                class="mb-4"
+                closable
+                @click:close="notice = ''"
+              >
+                {{ notice }}
+              </v-alert>
+              <v-alert
+                v-if="testResult"
+                :type="testResult.ok ? 'success' : 'warning'"
+                variant="tonal"
+                class="mb-4"
+                closable
+                @click:close="testResult = null"
+              >
+                测试连接：{{ testResult.label }}
+                <span v-if="testResult.detail">（{{ testResult.detail }}）</span>
+              </v-alert>
 
               <v-alert
                 v-if="error"
@@ -196,6 +251,17 @@
                         <td class="text-medium-emphasis">重连次数</td>
                         <td>{{ selectedGateway?.reconnects ?? "—" }}</td>
                       </tr>
+                      <tr>
+                        <td class="text-medium-emphasis">模型供应商 / 模型</td>
+                        <td>
+                          {{ selectedBot.provider || "—" }} /
+                          {{ selectedBot.model || "—" }}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td class="text-medium-emphasis">会话数</td>
+                        <td>{{ selectedBot.sessions }}</td>
+                      </tr>
                     </tbody>
                   </v-table>
                 </v-card-text>
@@ -231,7 +297,10 @@
               </v-card>
 
               <v-alert type="info" variant="tonal">
-                平台的新增、编辑与删除暂无独立接口，通过配置发布管理（见配置页）。
+                本页可启用已停止的平台、重启与测试连接（/api/v1/bots）。
+                新增 / 编辑 / 删除与停用运行中的平台暂无后端能力，由配置文件
+                （data/config/bots）管理，改后重启进程。插件重载与服务器清单见
+                <router-link to="/bots">机器人页</router-link>。
               </v-alert>
             </div>
 
@@ -259,9 +328,21 @@
 </template>
 
 <script setup lang="ts">
+// 平台页（AstrBot 平台页的最小改造）：原 AddNewPlatform / PlatformEditor
+// 死组件（约 3.4k 行）依赖 AstrBot 配置表单与 create/update/delete 接口，
+// 而 MohoBot bots 域对这三者明确 409（配置文件驱动），复活只会假装可编辑；
+// 故保留现有列表+详情布局，接 v1 真接口：list / get / enabled / test / restart。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { confirmed, mohoApi } from "@/api/moho";
+import { botApi } from "@/api/v1";
 import { getPlatformIcon } from "@/utils/platformUtils";
+import { askForConfirmation, useConfirmDialog } from "@/utils/confirmDialog";
+import {
+  botTestOutcome,
+  botTogglePlan,
+  botUnsupportedMessage,
+  normalizeBot,
+  pageErrorMessage,
+} from "@/utils/mohoPages.mjs";
 
 interface GatewayView {
   connected?: boolean;
@@ -273,26 +354,37 @@ interface GatewayView {
 
 interface BotRow {
   id: string;
-  name?: string;
-  adapter?: string;
-  running?: boolean;
-  gateway?: GatewayView;
-  plugins?: { id: string; state: string; errors: number }[];
+  name: string;
+  adapter: string;
+  type: string;
+  provider: string | null;
+  model: string | null;
+  running: boolean;
+  enabled: boolean;
+  sessions: number;
+  gateway: GatewayView;
+  plugins: { id: string; state: string; errors: number }[];
   modelHealth?: unknown;
-  [key: string]: unknown;
 }
 
+const confirmDialog = useConfirmDialog();
 const loading = ref(false);
 const restarting = ref(false);
+const toggling = ref(false);
+const testing = ref(false);
 const error = ref("");
+const notice = ref("");
+const testResult = ref<{ ok: boolean; label: string; detail: string } | null>(null);
 const bots = ref<BotRow[]>([]);
 const selectedBotId = ref<string | null>(null);
-const selectedGateway = ref<GatewayView | null>(null);
 const snackbar = ref({ show: false, message: "", color: "success" });
 let refreshInterval: number | null = null;
 
 const selectedBot = computed(
   () => bots.value.find((bot) => bot.id === selectedBotId.value) || null,
+);
+const selectedGateway = computed<GatewayView | null>(
+  () => selectedBot.value?.gateway ?? null,
 );
 
 const botOptions = computed(() =>
@@ -312,7 +404,7 @@ const pluginHeaders = [
 
 onMounted(() => {
   load();
-  refreshInterval = window.setInterval(load, 5000);
+  refreshInterval = window.setInterval(() => load(true), 5000);
 });
 
 onBeforeUnmount(() => {
@@ -322,15 +414,17 @@ onBeforeUnmount(() => {
 });
 
 watch(selectedBotId, () => {
-  loadGateway();
+  testResult.value = null;
+  loadDetail();
 });
 
-async function load() {
-  loading.value = true;
+async function load(silent = false) {
+  if (!silent) loading.value = true;
   try {
-    const res = await mohoApi.botsList();
-    const d = (res.data ?? {}) as Record<string, unknown>;
-    const list = Array.isArray(d.bots) ? (d.bots as BotRow[]) : [];
+    const res = await botApi.list();
+    const list = (res.data?.data?.bots ?? []).map((bot) =>
+      normalizeBot(bot),
+    ) as BotRow[];
     bots.value = list;
     if (
       selectedBotId.value &&
@@ -341,48 +435,81 @@ async function load() {
     if (!selectedBotId.value && list.length) {
       selectedBotId.value = list[0].id;
     }
-    if (selectedBotId.value) {
-      await loadGateway();
-    }
+    if (!silent) error.value = "";
   } catch (e) {
-    error.value = e instanceof Error ? e.message : "读取平台列表失败";
+    if (!silent) error.value = pageErrorMessage(e, "读取平台列表失败");
   } finally {
-    loading.value = false;
+    if (!silent) loading.value = false;
   }
 }
 
-async function loadGateway() {
+async function loadDetail() {
   const botId = selectedBotId.value;
-  if (!botId) {
-    selectedGateway.value = null;
+  if (!botId) return;
+  try {
+    const res = await botApi.get(botId);
+    const detail = res.data?.data?.bot;
+    if (!detail) return;
+    const normalized = normalizeBot(detail) as BotRow;
+    const index = bots.value.findIndex((bot) => bot.id === botId);
+    if (index >= 0) bots.value.splice(index, 1, normalized);
+  } catch (e) {
+    // 详情失败不清空列表已有数据，只提示。
+    error.value = pageErrorMessage(e, "读取平台详情失败");
+  }
+}
+
+function showUnsupported(action: "create" | "update" | "delete") {
+  notice.value = botUnsupportedMessage(action);
+}
+
+async function toggleEnabled(bot: BotRow, next: boolean | null) {
+  const plan = botTogglePlan(bot, Boolean(next));
+  if (plan.kind === "noop") return;
+  if (plan.kind === "unsupported-disable") {
+    notice.value = plan.message;
     return;
   }
+  toggling.value = true;
+  error.value = "";
   try {
-    const res = await mohoApi.gatewayRead({ path: { botId } });
-    const d = (res.data ?? {}) as Record<string, unknown>;
-    selectedGateway.value = (d.gateway ?? d) as GatewayView;
+    await botApi.setEnabled(bot.id, { enabled: true });
+    showToast(`平台 ${bot.name} 已启用。`, "success");
+    await load(true);
   } catch (e) {
-    console.warn("Failed to load gateway status:", e);
-    selectedGateway.value = selectedBot.value?.gateway ?? null;
+    error.value = pageErrorMessage(e, "启用平台失败");
+  } finally {
+    toggling.value = false;
+  }
+}
+
+async function testConnection(bot: BotRow) {
+  testing.value = true;
+  error.value = "";
+  try {
+    const res = await botApi.test(bot.id);
+    testResult.value = botTestOutcome(res.data?.data ?? {});
+  } catch (e) {
+    error.value = pageErrorMessage(e, "测试连接失败");
+  } finally {
+    testing.value = false;
   }
 }
 
 async function restart(bot: BotRow) {
+  const confirmed = await askForConfirmation(
+    `重启平台 ${bot.name || bot.id}？进行中的会话会被打断。`,
+    confirmDialog,
+  );
+  if (!confirmed) return;
   restarting.value = true;
   error.value = "";
   try {
-    await confirmed(
-      `重启机器人 ${bot.name || bot.id}`,
-      "POST",
-      `/api/bots/${encodeURIComponent(bot.id)}/restart`,
-      {},
-      (h) => mohoApi.runtimeRestart({ path: { botId: bot.id }, headers: h }),
-    );
-    showToast("机器人重启请求已发送。", "success");
-    await load();
+    await botApi.restart(bot.id);
+    showToast("平台重启请求已发送。", "success");
+    await load(true);
   } catch (e) {
-    if (e instanceof Error && e.message === "操作已取消") return;
-    error.value = e instanceof Error ? e.message : "重启失败";
+    error.value = pageErrorMessage(e, "重启失败");
   } finally {
     restarting.value = false;
   }

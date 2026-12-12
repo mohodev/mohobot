@@ -56,7 +56,7 @@ const sidebarItem: menu[] = [
   {
     title: 'core.navigation.platforms',
     icon: markRaw(Bot),
-    to: '/bots',
+    to: '/platforms',
   },
   {
     title: 'core.navigation.providers',

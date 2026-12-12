@@ -1,57 +1,248 @@
 <template>
   <v-container fluid class="pa-4">
-    <div class="d-flex align-center mb-4">
+    <div class="d-flex align-center flex-wrap ga-2 mb-4">
       <h1 class="text-h5">模型提供商</h1>
       <v-spacer />
-      <v-text-field v-model="search" label="搜索" variant="outlined" density="compact" hide-details class="mr-2" style="max-width: 240px" prepend-inner-icon="mdi-magnify" />
-      <v-select v-model="keyFilter" :items="keyFilterItems" label="密钥" variant="outlined" density="compact" hide-details class="mr-2" style="max-width: 140px" />
-      <v-select v-model="probeFilter" :items="probeFilterItems" label="探测" variant="outlined" density="compact" hide-details class="mr-2" style="max-width: 140px" />
+      <v-text-field
+        v-model="search"
+        label="搜索"
+        variant="outlined"
+        density="compact"
+        hide-details
+        style="max-width: 240px"
+        prepend-inner-icon="mdi-magnify"
+      />
+      <v-btn variant="tonal" @click="openSourceDialog()">新增模型商</v-btn>
+      <v-btn variant="tonal" @click="openProviderDialog()">新增模型</v-btn>
       <v-btn variant="tonal" :loading="loading" @click="load">刷新</v-btn>
     </div>
-    <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
+
+    <v-alert v-if="error" type="error" variant="tonal" class="mb-4" closable @click:close="error = ''">
+      {{ error }}
+    </v-alert>
+    <v-alert v-if="notice" type="success" variant="tonal" class="mb-4" closable @click:close="notice = ''">
+      {{ notice }}
+    </v-alert>
     <v-alert type="info" variant="tonal" class="mb-4">
-      MohoBot 的供应商配置来自后端配置文件（config），本页仅展示与探测；新增 / 修改 / 启用 / 删除供应商请通过配置文件完成。
+      模型商与模型经 /api/v1/providers* 真实落盘（data/config.json，热重载生效；
+      非默认模型选为默认后才影响运行时）。
+      <strong>密钥只接受环境变量占位</strong>（如 <code>${AI_API_KEY}</code> 或
+      <code>env:AI_API_KEY</code>），明文 key 会被拒绝；请把明文放进后端环境变量。
+      标为 bot-config 的条目是从机器人配置投影的：可编辑物化为可管理条目，但不可在此删除。
     </v-alert>
 
     <v-row class="mb-4">
       <v-col v-for="stat in stats" :key="stat.label" cols="6" md="3">
-        <v-card><v-card-text>
-          <div class="text-caption text-medium-emphasis">{{ stat.label }}</div>
-          <div class="text-h5">{{ stat.value }}</div>
-        </v-card-text></v-card>
+        <v-card>
+          <v-card-text>
+            <div class="text-caption text-medium-emphasis">{{ stat.label }}</div>
+            <div class="text-h5">{{ stat.value }}</div>
+          </v-card-text>
+        </v-card>
       </v-col>
     </v-row>
 
-    <v-card>
-      <v-data-table :headers="headers" :items="filtered" :loading="loading" density="compact" :items-per-page="20">
-        <template #item.apiKeyConfigured="{ item }">
-          <v-chip size="small" :color="item.apiKeyConfigured ? 'success' : 'warning'">
-            {{ item.apiKeyConfigured ? '已配置' : '未配置' }}
-          </v-chip>
+    <v-card class="mb-4">
+      <v-card-title>模型商（Provider Sources）</v-card-title>
+      <v-data-table
+        :headers="sourceHeaders"
+        :items="filteredSources"
+        :loading="loading"
+        density="compact"
+        :items-per-page="20"
+      >
+        <template #item.key="{ item }">
+          <v-chip v-if="item.keyEnv" size="small" color="success">{{ '${' + item.keyEnv + '}' }}</v-chip>
+          <v-chip v-else-if="item.keyConfigured" size="small" color="success">已配置（env）</v-chip>
+          <v-chip v-else size="small" color="warning">未配置</v-chip>
         </template>
-        <template #item.probe="{ item }">
-          <v-chip v-if="probeState(item).label" size="small" :color="probeState(item).color">{{ probeState(item).label }}</v-chip>
-          <span v-else class="text-medium-emphasis">未探测</span>
+        <template #item.managedBy="{ item }">
+          <v-chip v-if="item.managedBy === 'bot-config'" size="small" color="info">bot-config 投影</v-chip>
+          <span v-else class="text-medium-emphasis">config</span>
+        </template>
+        <template #item.enabled="{ item }">
+          <v-switch
+            :model-value="item.enabled"
+            :loading="busyId === `source:${item.id}`"
+            color="success"
+            density="compact"
+            hide-details
+            @update:model-value="toggleSource(item, $event)"
+          />
         </template>
         <template #item.actions="{ item }">
-          <v-btn size="small" variant="text" :loading="probing[item.botId]" @click="probe(item)">探测</v-btn>
-          <v-btn size="small" variant="text" @click="showRoutes(item)">任务路由</v-btn>
+          <v-btn size="small" variant="text" @click="openSourceDialog(item)">编辑</v-btn>
+          <v-btn size="small" variant="text" color="error" @click="deleteSource(item)">删除</v-btn>
         </template>
       </v-data-table>
     </v-card>
 
-    <v-dialog v-model="routesDialog" max-width="640">
+    <v-card>
+      <v-card-title>模型（Providers）</v-card-title>
+      <v-data-table
+        :headers="providerHeaders"
+        :items="filteredProviders"
+        :loading="loading"
+        density="compact"
+        :items-per-page="20"
+      >
+        <template #item.id="{ item }">
+          {{ item.id }}
+          <v-chip v-if="item.isDefault" size="small" color="primary" class="ml-1">默认</v-chip>
+          <v-chip v-if="item.managedBy === 'bot-config'" size="small" color="info" class="ml-1">
+            bot-config 投影
+          </v-chip>
+        </template>
+        <template #item.key="{ item }">
+          <v-chip v-if="item.keyEnv" size="small" color="success">{{ '${' + item.keyEnv + '}' }}</v-chip>
+          <v-chip v-else-if="item.keyConfigured" size="small" color="success">已配置（env）</v-chip>
+          <v-chip v-else size="small" color="warning">未配置</v-chip>
+        </template>
+        <template #item.enabled="{ item }">
+          <v-switch
+            :model-value="item.enabled"
+            :loading="busyId === `provider:${item.id}`"
+            color="success"
+            density="compact"
+            hide-details
+            @update:model-value="toggleProvider(item, $event)"
+          />
+        </template>
+        <template #item.test="{ item }">
+          <v-chip
+            v-if="testResults[item.id]"
+            size="small"
+            :color="testResults[item.id].ok ? 'success' : 'error'"
+            :title="testResults[item.id].detail"
+          >
+            {{ testResults[item.id].label }}
+          </v-chip>
+          <span v-else class="text-medium-emphasis">未测试</span>
+        </template>
+        <template #item.actions="{ item }">
+          <v-btn
+            size="small"
+            variant="text"
+            :loading="busyId === `test:${item.id}`"
+            @click="testProvider(item)"
+          >
+            测试
+          </v-btn>
+          <v-btn size="small" variant="text" @click="openProviderDialog(item)">编辑</v-btn>
+          <v-btn size="small" variant="text" color="error" @click="deleteProvider(item)">删除</v-btn>
+        </template>
+      </v-data-table>
+    </v-card>
+
+    <!-- 模型商编辑 -->
+    <v-dialog v-model="sourceDialog" max-width="560">
       <v-card>
-        <v-card-title class="text-h6">任务路由：{{ routesTarget?.botId }}</v-card-title>
+        <v-card-title>{{ sourceForm.editingId ? '编辑模型商' : '新增模型商' }}</v-card-title>
         <v-card-text>
-          <v-table v-if="routeEntries.length" density="compact">
-            <tbody>
-              <tr v-for="[task, value] in routeEntries" :key="task"><td>{{ task }}</td><td>{{ value }}</td></tr>
-            </tbody>
-          </v-table>
-          <p v-else class="text-medium-emphasis">无任务路由。</p>
+          <v-alert v-if="dialogError" type="error" variant="tonal" class="mb-4">{{ dialogError }}</v-alert>
+          <v-text-field v-model="sourceForm.id" label="模型商 ID" variant="outlined" density="compact" class="mb-3" />
+          <v-text-field
+            v-model="sourceForm.provider"
+            label="运行时 Provider"
+            hint="MohoBot 注册的 provider 名，如 openai-compatible"
+            persistent-hint
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-select
+            v-model="sourceForm.providerType"
+            :items="providerTypeItems"
+            label="能力类型"
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-text-field
+            v-model="sourceForm.apiBase"
+            label="API Base URL"
+            placeholder="https://api.openai.com/v1"
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-text-field
+            v-model="sourceForm.keyEnv"
+            label="密钥（env 占位）"
+            placeholder="${AI_API_KEY}"
+            hint="只填环境变量占位，不要填明文 key；留空表示保留原值/未配置"
+            persistent-hint
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-switch v-model="sourceForm.enabled" label="启用" color="success" density="compact" hide-details />
         </v-card-text>
-        <v-card-actions><v-spacer /><v-btn variant="text" @click="routesDialog = false">关闭</v-btn></v-card-actions>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="sourceDialog = false">取消</v-btn>
+          <v-btn color="primary" variant="tonal" :loading="saving" @click="saveSource">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- 模型编辑 -->
+    <v-dialog v-model="providerDialog" max-width="560">
+      <v-card>
+        <v-card-title>{{ providerForm.editingId ? '编辑模型' : '新增模型' }}</v-card-title>
+        <v-card-text>
+          <v-alert v-if="dialogError" type="error" variant="tonal" class="mb-4">{{ dialogError }}</v-alert>
+          <v-text-field
+            v-model="providerForm.id"
+            label="模型 ID"
+            hint="留空时按 模型商/模型名 自动生成"
+            persistent-hint
+            :disabled="Boolean(providerForm.editingId)"
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-text-field v-model="providerForm.model" label="模型名" variant="outlined" density="compact" class="mb-3" />
+          <v-select
+            v-model="providerForm.sourceId"
+            :items="sourceItems"
+            label="所属模型商"
+            clearable
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-select
+            v-model="providerForm.providerType"
+            :items="providerTypeItems"
+            label="能力类型"
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-text-field
+            v-model="providerForm.modalities"
+            label="Modalities（逗号分隔）"
+            placeholder="text, image, tool_use"
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-text-field
+            v-model.number="providerForm.maxContextTokens"
+            label="最大上下文 tokens（0 = 未知）"
+            type="number"
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-switch v-model="providerForm.enabled" label="启用" color="success" density="compact" hide-details />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="providerDialog = false">取消</v-btn>
+          <v-btn color="primary" variant="tonal" :loading="saving" @click="saveProvider">保存</v-btn>
+        </v-card-actions>
       </v-card>
     </v-dialog>
   </v-container>
@@ -59,131 +250,365 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { mohoApi } from '@/api/moho';
+import { providerApi } from '@/api/v1';
+import { askForConfirmation, useConfirmDialog } from '@/utils/confirmDialog';
+import {
+  buildProviderConfig,
+  buildProviderSourceConfig,
+  effectiveNote,
+  normalizeProvider,
+  normalizeProviderSource,
+  pageErrorMessage,
+  providerTestOutcome,
+  REDACTED_KEY,
+} from '@/utils/mohoPages.mjs';
 
-interface ProviderRecord {
-  botId: string; provider: string; model: string;
-  baseUrlConfigured?: boolean; apiKeyConfigured?: boolean;
-  taskRoutes?: Record<string, string>;
+interface SourceRow {
+  id: string;
+  provider: string;
+  providerType: string;
+  type: string;
+  apiBase: string;
+  keyEnv: string;
+  keyConfigured: boolean;
+  enabled: boolean;
+  managedBy: string;
   [key: string]: unknown;
 }
-interface ProbeEntry { pending: boolean; probe?: { ok: boolean; detail?: string }; error?: string }
+interface ProviderRow {
+  id: string;
+  model: string;
+  providerType: string;
+  capability: string;
+  sourceId: string;
+  apiBase: string;
+  keyEnv: string;
+  keyConfigured: boolean;
+  enabled: boolean;
+  isDefault: boolean;
+  managedBy: string;
+  deletable: boolean;
+  modalities: string[];
+  maxContextTokens: number;
+  [key: string]: unknown;
+}
 
+const confirmDialog = useConfirmDialog();
 const loading = ref(false);
+const saving = ref(false);
+const busyId = ref('');
 const error = ref('');
+const notice = ref('');
+const dialogError = ref('');
 const search = ref('');
-const keyFilter = ref('all');
-const probeFilter = ref('all');
-const routesDialog = ref(false);
-const routesTarget = ref<ProviderRecord | null>(null);
-const providers = ref<ProviderRecord[]>([]);
-const probes = reactive<Record<string, ProbeEntry>>({});
-const probing = reactive<Record<string, boolean>>({});
+const sources = ref<SourceRow[]>([]);
+const providers = ref<ProviderRow[]>([]);
+const testResults = reactive<Record<string, { ok: boolean; label: string; detail: string }>>({});
 
-const headers = [
-  { title: 'Bot', key: 'botId' },
-  { title: '供应商', key: 'provider' },
-  { title: '模型', key: 'model' },
-  { title: 'Base URL', key: 'baseUrlConfigured' },
-  { title: 'API Key', key: 'apiKeyConfigured' },
-  { title: '探测', key: 'probe', sortable: false },
+const sourceDialog = ref(false);
+const providerDialog = ref(false);
+const sourceForm = reactive({
+  editingId: '',
+  id: '',
+  provider: 'openai-compatible',
+  providerType: 'chat_completion',
+  apiBase: '',
+  keyEnv: '',
+  enabled: true,
+});
+const providerForm = reactive({
+  editingId: '',
+  id: '',
+  model: '',
+  sourceId: '' as string | null,
+  providerType: 'chat_completion',
+  modalities: 'text',
+  maxContextTokens: 0,
+  enabled: true,
+});
+
+const providerTypeItems = [
+  { title: 'chat_completion（对话）', value: 'chat_completion' },
+  { title: 'embedding（向量）', value: 'embedding' },
+  { title: 'speech_to_text', value: 'speech_to_text' },
+  { title: 'text_to_speech', value: 'text_to_speech' },
+  { title: 'rerank', value: 'rerank' },
+  { title: 'decision', value: 'decision' },
+];
+
+const sourceHeaders = [
+  { title: 'ID', key: 'id' },
+  { title: 'Provider', key: 'provider' },
+  { title: 'API Base', key: 'apiBase' },
+  { title: '密钥（env）', key: 'key', sortable: false },
+  { title: '来源', key: 'managedBy', sortable: false },
+  { title: '启用', key: 'enabled', sortable: false },
   { title: '操作', key: 'actions', sortable: false },
 ];
-const keyFilterItems = [
-  { title: '全部', value: 'all' },
-  { title: '已配置密钥', value: 'configured' },
-  { title: '未配置密钥', value: 'missing' },
-];
-const probeFilterItems = [
-  { title: '全部', value: 'all' },
-  { title: '探测通过', value: 'ok' },
-  { title: '探测失败', value: 'failed' },
-  { title: '未探测', value: 'untested' },
+const providerHeaders = [
+  { title: 'ID', key: 'id' },
+  { title: '模型', key: 'model' },
+  { title: '模型商', key: 'sourceId' },
+  { title: '能力', key: 'capability' },
+  { title: '密钥（env）', key: 'key', sortable: false },
+  { title: '启用', key: 'enabled', sortable: false },
+  { title: '测试', key: 'test', sortable: false },
+  { title: '操作', key: 'actions', sortable: false },
 ];
 
 const stats = computed(() => [
-  { label: '供应商', value: providers.value.length },
-  { label: '已配置密钥', value: providers.value.filter((p) => p.apiKeyConfigured).length },
-  { label: '探测通过', value: Object.values(probes).filter((p) => p.probe?.ok).length },
-  { label: '探测失败', value: Object.values(probes).filter((p) => p.probe && !p.probe.ok).length },
+  { label: '模型', value: providers.value.length },
+  { label: '模型商', value: sources.value.length },
+  { label: '已启用模型', value: providers.value.filter((p) => p.enabled).length },
+  {
+    label: '默认模型',
+    value: providers.value.find((p) => p.isDefault)?.id || '—',
+  },
 ]);
 
-const filtered = computed(() => {
-  const q = search.value.trim().toLowerCase();
-  return providers.value.filter((p) => {
-    if (keyFilter.value === 'configured' && !p.apiKeyConfigured) return false;
-    if (keyFilter.value === 'missing' && p.apiKeyConfigured) return false;
-    const ps = probeStatus(probes[p.botId]);
-    if (probeFilter.value === 'ok' && ps !== 'ok') return false;
-    if (probeFilter.value === 'failed' && ps !== 'failed' && ps !== 'error') return false;
-    if (probeFilter.value === 'untested' && ps !== 'idle') return false;
-    if (!q) return true;
-    return [p.botId, p.provider, p.model, ...Object.keys(p.taskRoutes ?? {})]
-      .join(' ').toLowerCase().includes(q);
-  });
-});
-const routeEntries = computed((): Array<[string, string]> => {
-  const routes = routesTarget.value?.taskRoutes;
-  if (!routes || typeof routes !== 'object') return [];
-  return Object.entries(routes).map(([task, value]) => [task, routeLabel(value)]);
-});
+const sourceItems = computed(() =>
+  sources.value
+    .filter((s) => s.managedBy !== 'bot-config')
+    .map((s) => ({ title: s.id, value: s.id })),
+);
 
-function routeLabel(value: unknown): string {
-  if (typeof value === 'string') return value || '—';
-  if (value && typeof value === 'object') {
-    return Object.entries(value as Record<string, unknown>)
-      .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`).join('，') || '—';
-  }
-  return value == null ? '—' : String(value);
+function matches(row: Record<string, unknown>): boolean {
+  const q = search.value.trim().toLowerCase();
+  if (!q) return true;
+  return Object.values(row)
+    .filter((v) => typeof v === 'string')
+    .join(' ')
+    .toLowerCase()
+    .includes(q);
 }
-function probeStatus(entry?: ProbeEntry): string {
-  if (!entry) return 'idle';
-  if (entry.pending) return 'pending';
-  if (entry.error) return 'error';
-  if (entry.probe) return entry.probe.ok ? 'ok' : 'failed';
-  return 'idle';
-}
-function probeState(item: ProviderRecord): { label: string; color: string } {
-  const s = probeStatus(probes[item.botId]);
-  if (s === 'pending') return { label: '探测中', color: 'info' };
-  if (s === 'ok') return { label: '通过', color: 'success' };
-  if (s === 'failed') return { label: '失败', color: 'error' };
-  if (s === 'error') return { label: '出错', color: 'error' };
-  return { label: '', color: '' };
-}
+const filteredSources = computed(() => sources.value.filter((s) => matches(s)));
+const filteredProviders = computed(() => providers.value.filter((p) => matches(p)));
 
 async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const res = await mohoApi.providersList();
-    const d = (res.data ?? {}) as Record<string, unknown>;
-    providers.value = Array.isArray(d.providers) ? d.providers : [];
+    const [providerRes, sourceRes] = await Promise.allSettled([
+      providerApi.list(),
+      providerApi.sources(),
+    ]);
+    if (providerRes.status === 'rejected' && sourceRes.status === 'rejected') {
+      throw providerRes.reason;
+    }
+    const sourceRows =
+      sourceRes.status === 'fulfilled'
+        ? (sourceRes.value.data?.data?.provider_sources ?? [])
+        : [];
+    sources.value = sourceRows.map((s) => normalizeProviderSource(s)) as SourceRow[];
+    const byId = Object.fromEntries(sources.value.map((s) => [s.id, s]));
+    const providerRows =
+      providerRes.status === 'fulfilled'
+        ? (providerRes.value.data?.data?.providers ?? [])
+        : [];
+    providers.value = providerRows.map((p) => normalizeProvider(p, byId)) as ProviderRow[];
+    if (providerRes.status === 'rejected') {
+      error.value = pageErrorMessage(providerRes.reason, '读取模型列表失败');
+    } else if (sourceRes.status === 'rejected') {
+      error.value = pageErrorMessage(sourceRes.reason, '读取模型商列表失败');
+    }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '读取模型供应商失败';
+    error.value = pageErrorMessage(e, '读取模型提供商失败');
   } finally {
     loading.value = false;
   }
 }
 
-async function probe(item: ProviderRecord) {
-  probes[item.botId] = { pending: true };
-  probing[item.botId] = true;
+function reportWrite(action: string, data: unknown) {
+  const note = effectiveNote(data);
+  notice.value = note ? `${action}。${note}` : `${action}。`;
+}
+
+function openSourceDialog(item?: SourceRow) {
+  dialogError.value = '';
+  Object.assign(sourceForm, {
+    editingId: item?.id ?? '',
+    id: item?.id ?? '',
+    provider: item?.provider ?? 'openai-compatible',
+    providerType: item?.providerType ?? 'chat_completion',
+    apiBase: item?.apiBase ?? '',
+    // 已知 env 名回填占位；只知已配置（历史脱敏）时留空 = 保留原值。
+    keyEnv: item?.keyEnv ? `\${${item.keyEnv}}` : '',
+    enabled: item?.enabled ?? true,
+  });
+  sourceDialog.value = true;
+}
+
+async function saveSource() {
+  dialogError.value = '';
+  let config;
   try {
-    const res = await mohoApi.providersProbe({ path: { providerId: item.botId } });
-    const d = (res.data ?? {}) as Record<string, unknown>;
-    const probe = (d.probe ?? d) as { ok?: boolean; detail?: string };
-    probes[item.botId] = { pending: false, probe: { ok: Boolean(probe.ok), detail: typeof probe.detail === 'string' ? probe.detail : undefined } };
+    config = buildProviderSourceConfig(sourceForm);
   } catch (e) {
-    probes[item.botId] = { pending: false, error: e instanceof Error ? e.message : '探测失败' };
+    dialogError.value = pageErrorMessage(e, '表单不合法');
+    return;
+  }
+  saving.value = true;
+  try {
+    const res = sourceForm.editingId
+      ? await providerApi.upsertSource(sourceForm.editingId, config)
+      : await providerApi.createSource(config);
+    sourceDialog.value = false;
+    reportWrite(sourceForm.editingId ? '模型商已保存' : '模型商已创建', res.data?.data);
+    await load();
+  } catch (e) {
+    dialogError.value = pageErrorMessage(e, '保存模型商失败');
   } finally {
-    probing[item.botId] = false;
+    saving.value = false;
   }
 }
 
-function showRoutes(item: ProviderRecord) {
-  routesTarget.value = item;
-  routesDialog.value = true;
+async function toggleSource(item: SourceRow, next: boolean | null) {
+  if (Boolean(next) === item.enabled) return;
+  if (!item.apiBase) {
+    notice.value =
+      '该模型商是 bot-config 投影且未暴露 API Base：请点“编辑”补齐 API Base 与 env 密钥占位，物化后再启停。';
+    return;
+  }
+  busyId.value = `source:${item.id}`;
+  error.value = '';
+  try {
+    const config = buildProviderSourceConfig({
+      id: item.id,
+      provider: item.provider,
+      providerType: item.providerType,
+      apiBase: item.apiBase,
+      keyEnv: item.keyEnv ? `\${${item.keyEnv}}` : item.keyConfigured ? REDACTED_KEY : '',
+      enabled: Boolean(next),
+    });
+    const res = await providerApi.upsertSource(item.id, config);
+    reportWrite(`模型商 ${item.id} 已${next ? '启用' : '停用'}`, res.data?.data);
+    await load();
+  } catch (e) {
+    error.value = pageErrorMessage(e, '切换模型商启用状态失败');
+  } finally {
+    busyId.value = '';
+  }
+}
+
+async function deleteSource(item: SourceRow) {
+  if (item.managedBy === 'bot-config') {
+    notice.value =
+      '该模型商是从机器人配置投影的，不能在此删除；请改机器人配置（data/config/bots），或先编辑物化为可管理条目。';
+    return;
+  }
+  const confirmed = await askForConfirmation(
+    `删除模型商 ${item.id}？其下模型也会一并删除。`,
+    confirmDialog,
+  );
+  if (!confirmed) return;
+  busyId.value = `source:${item.id}`;
+  error.value = '';
+  try {
+    const res = await providerApi.deleteSource(item.id);
+    reportWrite(`模型商 ${item.id} 已删除`, res.data?.data);
+    await load();
+  } catch (e) {
+    error.value = pageErrorMessage(e, '删除模型商失败');
+  } finally {
+    busyId.value = '';
+  }
+}
+
+function openProviderDialog(item?: ProviderRow) {
+  dialogError.value = '';
+  Object.assign(providerForm, {
+    editingId: item?.id ?? '',
+    id: item?.id ?? '',
+    model: item?.model ?? '',
+    sourceId: item?.sourceId || null,
+    providerType: item?.providerType ?? 'chat_completion',
+    modalities: item?.modalities?.join(', ') ?? 'text',
+    maxContextTokens: item?.maxContextTokens ?? 0,
+    enabled: item?.enabled ?? true,
+  });
+  providerDialog.value = true;
+}
+
+async function saveProvider() {
+  dialogError.value = '';
+  let config;
+  try {
+    config = buildProviderConfig({
+      ...providerForm,
+      sourceId: providerForm.sourceId ?? '',
+    });
+  } catch (e) {
+    dialogError.value = pageErrorMessage(e, '表单不合法');
+    return;
+  }
+  saving.value = true;
+  try {
+    const res = providerForm.editingId
+      ? await providerApi.update(providerForm.editingId, config)
+      : await providerApi.create(config);
+    providerDialog.value = false;
+    reportWrite(providerForm.editingId ? '模型已保存' : '模型已创建', res.data?.data);
+    await load();
+  } catch (e) {
+    dialogError.value = pageErrorMessage(e, '保存模型失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function toggleProvider(item: ProviderRow, next: boolean | null) {
+  if (Boolean(next) === item.enabled) return;
+  busyId.value = `provider:${item.id}`;
+  error.value = '';
+  try {
+    const res = await providerApi.setEnabled(item.id, { enabled: Boolean(next) });
+    reportWrite(`模型 ${item.id} 已${next ? '启用' : '停用'}`, res.data?.data);
+    await load();
+  } catch (e) {
+    error.value = pageErrorMessage(e, '切换模型启用状态失败');
+  } finally {
+    busyId.value = '';
+  }
+}
+
+async function deleteProvider(item: ProviderRow) {
+  if (!item.deletable) {
+    notice.value =
+      '该模型是从机器人配置投影的，不能在此删除；请改机器人配置（data/config/bots），或创建可管理模型后选为默认。';
+    return;
+  }
+  const confirmed = await askForConfirmation(`删除模型 ${item.id}？`, confirmDialog);
+  if (!confirmed) return;
+  busyId.value = `provider:${item.id}`;
+  error.value = '';
+  try {
+    const res = await providerApi.delete(item.id);
+    delete testResults[item.id];
+    reportWrite(`模型 ${item.id} 已删除`, res.data?.data);
+    await load();
+  } catch (e) {
+    error.value = pageErrorMessage(e, '删除模型失败');
+  } finally {
+    busyId.value = '';
+  }
+}
+
+async function testProvider(item: ProviderRow) {
+  busyId.value = `test:${item.id}`;
+  error.value = '';
+  try {
+    const res = await providerApi.test(item.id);
+    const outcome = providerTestOutcome(res.data?.data ?? {});
+    testResults[item.id] = outcome;
+    if (!outcome.ok && outcome.detail) {
+      error.value = `测试 ${item.id} 失败：${outcome.detail}`;
+    }
+  } catch (e) {
+    testResults[item.id] = { ok: false, label: '失败', detail: pageErrorMessage(e, '') };
+    error.value = pageErrorMessage(e, '测试模型失败');
+  } finally {
+    busyId.value = '';
+  }
 }
 
 onMounted(load);

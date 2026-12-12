@@ -1,5 +1,5 @@
 <script setup>
-import { ref, shallowRef, computed, watch } from 'vue';
+import { ref, shallowRef, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useCustomizerStore } from '../../../stores/customizer';
 import { useMobileDrawerStore } from '@/stores/mobileDrawer';
@@ -11,6 +11,7 @@ import { useDisplay } from 'vuetify';
 import { ArrowLeft, ChevronDown, ChevronRight, MessageCircle, PanelLeft, Settings } from '@lucide/vue';
 import ChatUILogo from '@/components/chat/ChatUILogo.vue';
 import { useCommonStore } from '@/stores/common';
+import { APP_NAME, formatVersionLabel } from '@/brand.mjs';
 
 const { t } = useI18n();
 
@@ -187,7 +188,12 @@ const visibleMenu = computed(() => {
   }
   return result;
 });
-const botVersion = computed(() => commonStore.astrbotVersion ? `v${commonStore.astrbotVersion}` : '');
+const botVersion = computed(() => formatVersionLabel(commonStore.version));
+
+// 版本号来自后端 /api/v1/stats/version，侧边栏挂载时拉一次（store 内缓存）。
+onMounted(() => {
+  commonStore.fetchVersion().catch(() => {});
+});
 
 async function openChat() {
   if (isChatNavigation.value) {
@@ -248,7 +254,7 @@ function toggleSidebar() {
             <ChatUILogo class="dashboard-sidebar-brand-logo" />
           </button>
           <span class="dashboard-sidebar-brand-copy">
-            <span class="dashboard-sidebar-brand-name">AstrBot</span>
+            <span class="dashboard-sidebar-brand-name">{{ APP_NAME }}</span>
           </span>
         </div>
         <v-btn
