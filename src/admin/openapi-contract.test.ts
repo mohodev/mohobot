@@ -93,14 +93,14 @@ describe('OpenAPI contract', () => {
         expect(found, `${method} ${segments.join('/')} (action ${policy.action}) missing from docs/openapi.yaml`).toBeDefined();
       }
     }
-    // 111 legacy policy ops (expanded) + 344 v1 registry operations.
-    expect(policyOpCount).toBe(455);
+    // 111 legacy policy ops (expanded) + 392 v1 registry operations.
+    expect(policyOpCount).toBe(503);
     // Every pre-auth operation must be in the spec.
     for (const pre of PRE_AUTH) {
       expect(specOps).toContainEqual(pre);
     }
-    // No extra operations: 455 policy ops + 5 pre-auth = 460.
-    expect(specOps).toHaveLength(460);
+    // No extra operations: 503 policy ops + 5 pre-auth = 508.
+    expect(specOps).toHaveLength(508);
     // /api/openapi.json itself is intentionally not an operation (docs/OPENAPI.md §3).
     expect(specOps.some((op) => op.path === '/api/openapi.json')).toBe(false);
   });
@@ -139,7 +139,7 @@ describe('OpenAPI contract', () => {
       }
     }
     expect(new Set(ids).size).toBe(ids.length);
-expect(ids).toHaveLength(460);
+    expect(ids).toHaveLength(508);
   });
 
   it('resolves every $ref', async () => {

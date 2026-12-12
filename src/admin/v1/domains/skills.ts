@@ -167,7 +167,20 @@ async function uploadSkillsBatch(ctx: V1Context): Promise<Result> {
     }
   }
   const failed = results.length - installed;
-  return ok({ results, installed, failed, total: results.length }, installed > 0 ? 200 : 400);
+  if (installed === 0) {
+    // Nothing installed: an error envelope (with the per-file results in
+    // data), not a 400 wrapped in an ok envelope with no message for the
+    // frontend error path to display.
+    return {
+      status: 400,
+      body: {
+        status: 'error',
+        message: 'no skill packs could be installed',
+        data: { results, installed, failed, total: results.length },
+      },
+    };
+  }
+  return ok({ results, installed, failed, total: results.length });
 }
 
 /* ------------------------------------------------------- update / delete */
