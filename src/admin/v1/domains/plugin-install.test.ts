@@ -4,7 +4,7 @@ import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { routes } from './plugin-install.js';
+import { comparePluginVersions, inspectPluginZip, routes } from './plugin-install.js';
 
 type Rec = Record<string, any>;
 
@@ -410,5 +410,84 @@ describe('v1 plugin-install domain', () => {
       expect(result.body.status).toBe('error');
       expect(result.body.message).toContain('cannot register HTTP extension routes');
     }
+  });
+});
+
+describe('v1 plugin-install: re-upload update + inspect', () => {
+  async function uploadUpdate(zip: Buffer, ctx: Rec = {}): Promise<Rec> {
+    return call('POST', '/api/v1/plugins/install/upload', {
+      body: {
+        fields: { update: 'true' },
+        files: [{ name: 'file', field: 'file', filename: 'demo-plugin.zip', contentType: 'application/zip', data: zip }],
+      },
+      ...ctx,
+    });
+  }
+
+  it('comparePluginVersions orders releases and prereleases', () => {
+    expect(comparePluginVersions('1.2.3', '1.2.3')).toBe(0);
+    expect(comparePluginVersions('1.2.4', '1.2.3')).toBe(1);
+    expect(comparePluginVersions('1.2.3', '1.3.0')).toBe(-1);
+    expect(comparePluginVersions('2.0.0', '2.0.0-beta.1')).toBe(1);
+    expect(comparePluginVersions('2.0.0-beta.2', '2.0.0-beta.10')).toBe(-1);
+    expect(comparePluginVersions('1.0.0+build', '1.0.0')).toBe(0);
+  });
+
+  it('inspectPluginZip reports conflicts without writing', async () => {
+    const fresh = await inspectPluginZip(deps(), pluginZip());
+    expect(fresh.status).toBe(200);
+    expect((fresh.body as Rec).data).toMatchObject({
+      plugin_id: 'demo-plugin', version: '1.2.3', already_installed: false, bundled_conflict: false,
+    });
+    await expect(fs.stat(path.join(installDir(), 'demo-plugin'))).rejects.toThrow();
+    const bundled = await inspectPluginZip(deps(), pluginZip({ name: 'ping' }));
+    expect((bundled.body as Rec).data.bundled_conflict).toBe(true);
+    const garbage = await inspectPluginZip(deps(), Buffer.from('not a zip'));
+    expect(garbage.status).toBe(400);
+  });
+
+  it('re-upload with update=true replaces only with a newer version of the same id', async () => {
+    expect((await upload(pluginZip())).status).toBe(201);
+    // Without update=true the existing install is never replaced.
+    expect((await upload(pluginZip({ version: '1.3.0' }))).status).toBe(409);
+    // Same / older version with update=true: refused.
+    const same = await uploadUpdate(pluginZip());
+    expect(same.status).toBe(409);
+    expect(same.body.message).toContain('not newer');
+    expect((await uploadUpdate(pluginZip({ version: '1.2.2' }))).status).toBe(409);
+    // Different id: that plugin is not installed, so no update.
+    expect((await uploadUpdate(pluginZip({ name: 'other-plugin', version: '9.9.9' }))).status).toBe(409);
+    // Newer version replaces in place.
+    const updated = await uploadUpdate(pluginZip({ version: '1.3.0' }, [
+      { name: 'new-file.txt', data: 'new\n' },
+    ]));
+    expect(updated.status).toBe(200);
+    expect(updated.body.data).toMatchObject({
+      plugin_id: 'demo-plugin', version: '1.3.0', previous_version: '1.2.3', updated: true,
+    });
+    const dir = path.join(installDir(), 'demo-plugin');
+    await expect(fs.readFile(path.join(dir, 'new-file.txt'), 'utf8')).resolves.toBe('new\n');
+    const receipt = JSON.parse(await fs.readFile(path.join(dir, '.mohobot-install.json'), 'utf8'));
+    expect(receipt).toMatchObject({ install_method: 'upload', previous_version: '1.2.3' });
+    expect(await fs.readdir(installDir())).toEqual(['demo-plugin']);
+  });
+
+  it('update=true for a not-installed plugin and loaded plugin without unload both 409', async () => {
+    const notInstalled = await uploadUpdate(pluginZip());
+    expect(notInstalled.status).toBe(409);
+    expect(notInstalled.body.message).toContain('not installed');
+    expect((await upload(pluginZip())).status).toBe(201);
+    const loadedDeps = deps({ snapshots: () => [{ plugins: [{ id: 'demo-plugin' }] }] });
+    const loaded = await uploadUpdate(pluginZip({ version: '1.3.0' }), { deps: loadedDeps });
+    expect(loaded.status).toBe(409);
+    expect(loaded.body.message).toContain('no live unload capability');
+    let unloaded = '';
+    const unloadDeps = deps({
+      snapshots: () => [{ plugins: [{ id: 'demo-plugin' }] }],
+      unloadPlugin: async (id: string) => { unloaded = id; return true; },
+    });
+    const okRes = await uploadUpdate(pluginZip({ version: '1.3.0' }), { deps: unloadDeps });
+    expect(okRes.status).toBe(200);
+    expect(unloaded).toBe('demo-plugin');
   });
 });

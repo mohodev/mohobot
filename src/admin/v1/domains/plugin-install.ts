@@ -29,6 +29,12 @@
  *   place. The bundled `plugins/` tree is never written or overwritten,
  *   and an existing install is never replaced (409; no silent update).
  *   Extracted modes are forced to 0644/0755 regardless of zip metadata.
+ * - The same zip pipeline (`installPluginZip`) backs the plugins domain's
+ *   remote URL/GitHub-archive install and its update-by-replacement flow
+ *   (same id, strictly newer version, staging + backup rename); the
+ *   upload route additionally accepts `update=true` as a multipart field
+ *   for re-upload overwrite. `inspectPluginZip` validates a package
+ *   (manifest + conflicts) without writing anything.
  * - Install does NOT load the plugin. The response says so explicitly
  *   (`loaded: false`, `restart_required: true`): the code only runs
  *   after an operator restart, or a reload/enable through the plugins
@@ -607,68 +613,199 @@ interface MultipartFile {
   data: Buffer;
 }
 
-async function installUpload(ctx: V1Context): Promise<Result> {
-  const deps = depsOf(ctx);
+/** Compare two `x.y.z[-pre][+build]` versions; -1 / 0 / 1. */
+export function comparePluginVersions(a: string, b: string): number {
+  const parse = (v: string): { core: number[]; pre: string[] } => {
+    const noBuild = v.split('+')[0]!;
+    const dash = noBuild.indexOf('-');
+    const corePart = dash === -1 ? noBuild : noBuild.slice(0, dash);
+    const prePart = dash === -1 ? undefined : noBuild.slice(dash + 1);
+    const core = corePart.split('.').map((n) => Number.parseInt(n, 10) || 0);
+    while (core.length < 3) core.push(0);
+    return { core, pre: prePart ? prePart.split('.') : [] };
+  };
+  const left = parse(a);
+  const right = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (left.core[i]! !== right.core[i]!) return left.core[i]! < right.core[i]! ? -1 : 1;
+  }
+  if (left.pre.length === 0 && right.pre.length === 0) return 0;
+  if (left.pre.length === 0) return 1; // release > prerelease
+  if (right.pre.length === 0) return -1;
+  for (let i = 0; i < Math.max(left.pre.length, right.pre.length); i += 1) {
+    const l = left.pre[i];
+    const r = right.pre[i];
+    if (l === undefined) return -1;
+    if (r === undefined) return 1;
+    const ln = /^\d+$/.test(l) ? Number(l) : undefined;
+    const rn = /^\d+$/.test(r) ? Number(r) : undefined;
+    if (ln !== undefined && rn !== undefined) {
+      if (ln !== rn) return ln < rn ? -1 : 1;
+    } else if (l !== r) {
+      return l < r ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+interface ParsedPackage {
+  cdOffset: number;
+  relative: Map<string, ZipEntry>;
+  validated: ValidatedManifest;
+}
+
+/** Parse + manifest-validate a plugin zip; writes nothing, runs nothing. */
+function parsePluginPackage(zip: Buffer, limits: PluginInstallLimits): ParsedPackage {
+  const { entries, cdOffset } = parseCentralDirectory(zip, limits);
+  const fileEntries = entries.filter((e) => !e.isDirectory);
+  // Plugin root: zip root, or one wrapper directory (GitHub archives).
+  let prefix = '';
+  if (!fileEntries.some((e) => e.name === 'plugin.json')) {
+    const wrappers = fileEntries
+      .map((e) => e.name.match(/^([^/]+)\/plugin\.json$/)?.[1])
+      .filter((name): name is string => Boolean(name));
+    if (wrappers.length !== 1 || !entries.every((e) => e.name.startsWith(`${wrappers[0]}/`))) {
+      reject(400, 'plugin.json must be at the zip root or inside a single top-level folder '
+        + '(MohoBot plugins are Node packages with a plugin.json manifest; '
+        + 'AstrBot Python plugins are not compatible)');
+    }
+    prefix = `${wrappers[0]}/`;
+  }
+  const relative = new Map<string, ZipEntry>();
+  for (const entry of fileEntries) {
+    const rel = entry.name.slice(prefix.length);
+    if (!rel) reject(400, `zip entry has no path inside the plugin: ${entry.name}`);
+    if (rel === RECEIPT_NAME) reject(400, `zip must not contain the reserved file ${RECEIPT_NAME}`);
+    relative.set(rel, entry);
+  }
+  const manifestRaw = extractEntry(zip, relative.get('plugin.json')!, cdOffset);
+  const validated = validateManifest(manifestRaw, limits, new Set(relative.keys()));
+  return { cdOffset, relative, validated };
+}
+
+export interface InstallPluginZipOptions {
+  sourceFilename?: string | null;
+  /** Credential-free source URL the zip was fetched from (receipt only). */
+  sourceUrl?: string | null;
+  installMethod?: 'upload' | 'url' | 'github';
+  /**
+   * Replace an already-installed plugin (update): the manifest id must
+   * match and its version must be strictly newer than `currentVersion`.
+   * The caller is responsible for unloading a live plugin first; this
+   * function only swaps directories (staging + backup rename) and still
+   * executes nothing.
+   */
+  replace?: { pluginId: string; currentVersion: string };
+}
+
+/**
+ * Validate a plugin zip and report its manifest + install conflicts
+ * without installing. Backs `POST /api/v1/plugins/validate/repo`.
+ */
+export async function inspectPluginZip(deps: PluginInstallDeps, zip: Buffer): Promise<Result> {
   const limits = limitsOf(deps);
-  const body = rec((ctx as { body?: unknown }).body);
-  const files = (Array.isArray(body['files']) ? body['files'] : []) as MultipartFile[];
-  if (files.length === 0) return err(400, 'multipart file upload required (form field "file")');
-  if (files.length > 1) return err(400, 'upload exactly one plugin zip file');
-  const file = files.find((f) => f.name === 'file') ?? files[0]!;
-  const zip = Buffer.isBuffer(file.data) ? file.data : Buffer.from(file.data ?? []);
-  if (zip.length === 0) return err(400, 'uploaded plugin file is empty');
+  if (zip.length === 0) return err(400, 'plugin zip is empty');
   if (zip.length > limits.maxArchiveBytes) {
     return err(413, `plugin zip is too large (${zip.length} > ${limits.maxArchiveBytes} bytes)`);
   }
-  if (file.filename && !file.filename.toLowerCase().endsWith('.zip')) {
-    return err(400, 'plugin upload must be a .zip file');
+  try {
+    const { relative, validated } = parsePluginPackage(zip, limits);
+    const { id, version, main, manifest } = validated;
+    let bundledConflict = false;
+    for (const dir of bundledDirsOf(deps)) {
+      if ((await listSubdirs(dir)).some((name) => name.toLowerCase() === id)) bundledConflict = true;
+    }
+    const installedDir = path.join(installRootOf(deps), id);
+    const alreadyInstalled = await pathExists(installedDir);
+    let installedVersion: string | undefined;
+    if (alreadyInstalled) {
+      try {
+        const raw = await fs.readFile(path.join(installedDir, 'plugin.json'), 'utf8');
+        installedVersion = str(rec(JSON.parse(raw))['version']) || undefined;
+      } catch { /* unreadable installed manifest: version unknown */ }
+    }
+    return ok({
+      name: id,
+      plugin_id: id,
+      version,
+      main,
+      description: str(manifest['description']),
+      author: str(manifest['author']),
+      display_name: str(manifest['display_name']) || id,
+      file_count: relative.size,
+      total_bytes: [...relative.values()].reduce((sum, e) => sum + e.uncompressedSize, 0),
+      zip_sha256: crypto.createHash('sha256').update(zip).digest('hex'),
+      bundled_conflict: bundledConflict,
+      already_installed: alreadyInstalled,
+      ...(installedVersion ? { installed_version: installedVersion } : {}),
+      loaded: loadedPluginIds(deps).has(id),
+      update_available: Boolean(
+        alreadyInstalled && installedVersion && comparePluginVersions(version, installedVersion) > 0,
+      ),
+      warnings: validated.warnings,
+    }, `plugin package '${id}' ${version} is a valid MohoBot plugin zip (not installed)`);
+  } catch (error) {
+    if (error instanceof InstallError) return err(error.status, error.message);
+    throw error;
   }
+}
 
+/**
+ * Install (or, with `options.replace`, update) a plugin from zip bytes.
+ * Shared by upload install and the plugins domain's remote install /
+ * update routes so every path gets identical zip safety checks. Never
+ * executes, imports, or spawns anything from the archive.
+ */
+export async function installPluginZip(
+  deps: PluginInstallDeps,
+  zip: Buffer,
+  options: InstallPluginZipOptions = {},
+): Promise<Result> {
+  const limits = limitsOf(deps);
+  if (zip.length === 0) return err(400, 'plugin zip is empty');
+  if (zip.length > limits.maxArchiveBytes) {
+    return err(413, `plugin zip is too large (${zip.length} > ${limits.maxArchiveBytes} bytes)`);
+  }
+  const replace = options.replace;
   try {
     return await withInstallLock(async () => {
-      const { entries, cdOffset } = parseCentralDirectory(zip, limits);
-
-      const fileEntries = entries.filter((e) => !e.isDirectory);
-      // Plugin root: zip root, or one wrapper directory (GitHub archives).
-      let prefix = '';
-      if (!fileEntries.some((e) => e.name === 'plugin.json')) {
-        const wrappers = fileEntries
-          .map((e) => e.name.match(/^([^/]+)\/plugin\.json$/)?.[1])
-          .filter((name): name is string => Boolean(name));
-        if (wrappers.length !== 1 || !entries.every((e) => e.name.startsWith(`${wrappers[0]}/`))) {
-          reject(400, 'plugin.json must be at the zip root or inside a single top-level folder');
-        }
-        prefix = `${wrappers[0]}/`;
-      }
-      const relative = new Map<string, ZipEntry>();
-      for (const entry of fileEntries) {
-        const rel = entry.name.slice(prefix.length);
-        if (!rel) reject(400, `zip entry has no path inside the plugin: ${entry.name}`);
-        if (rel === RECEIPT_NAME) reject(400, `zip must not contain the reserved file ${RECEIPT_NAME}`);
-        relative.set(rel, entry);
-      }
-
-      const manifestEntry = relative.get('plugin.json')!;
-      const manifestRaw = extractEntry(zip, manifestEntry, cdOffset);
-      const validated = validateManifest(manifestRaw, limits, new Set(relative.keys()));
+      const { cdOffset, relative, validated } = parsePluginPackage(zip, limits);
       const { id, version } = validated;
       const warnings = [...validated.warnings];
 
-      // Conflicts: bundled, already installed, or currently loaded. An
-      // upload never overwrites any of them.
+      if (replace && replace.pluginId !== id) {
+        reject(400, `update package is for plugin '${id}', not '${replace.pluginId}'; refusing to replace a different plugin`);
+      }
+      if (replace && comparePluginVersions(version, replace.currentVersion) <= 0) {
+        reject(409, `update version ${version} is not newer than the installed version ${replace.currentVersion} of plugin '${id}'`);
+      }
+
+      // Conflicts: bundled plugins are never overwritten, in either mode.
       for (const dir of bundledDirsOf(deps)) {
         const bundled = await listSubdirs(dir);
         if (bundled.some((name) => name.toLowerCase() === id)) {
-          reject(409, `plugin id '${id}' conflicts with a bundled plugin; upload install never overwrites bundled plugins`);
+          reject(409, `plugin id '${id}' conflicts with a bundled plugin; install never overwrites bundled plugins`);
         }
       }
-      if (loadedPluginIds(deps).has(id)) {
-        reject(409, `plugin id '${id}' is already loaded; upload install never replaces a loaded plugin`);
+      if (!replace && loadedPluginIds(deps).has(id)) {
+        reject(409, `plugin id '${id}' is already loaded; install never replaces a loaded plugin`);
       }
       const installRoot = installRootOf(deps);
       const target = path.join(installRoot, id);
-      if (await pathExists(target)) {
-        reject(409, `plugin '${id}' is already installed; remove it before uploading a new version (no in-place update)`);
+      const targetExists = await pathExists(target);
+      if (!replace && targetExists) {
+        reject(409, `plugin '${id}' is already installed; update it with a newer-version package `
+          + '(POST /api/v1/plugins/{plugin_id}/update with a zip URL, or re-upload with update=true), '
+          + 'or remove it first');
+      }
+      if (replace && !targetExists) {
+        reject(409, `plugin '${id}' is not installed; there is nothing to update (install it first)`);
+      }
+      if (replace) {
+        const stat = await fs.lstat(target);
+        if (stat.isSymbolicLink() || !stat.isDirectory()) {
+          reject(409, `installed path for plugin '${id}' is not a real directory; refusing to replace it`);
+        }
       }
 
       const packageJson = relative.get('package.json');
@@ -702,6 +839,7 @@ async function installUpload(ctx: V1Context): Promise<Result> {
         reject(500, 'plugin install directory is not a real directory');
       }
       const staging = path.join(installRoot, `.staging-${id}-${crypto.randomBytes(6).toString('hex')}`);
+      const backup = path.join(installRoot, `.backup-${id}-${crypto.randomBytes(6).toString('hex')}`);
       try {
         await fs.mkdir(staging, { mode: 0o755 });
         for (const rel of [...extracted.keys()].sort()) {
@@ -717,7 +855,10 @@ async function installUpload(ctx: V1Context): Promise<Result> {
         const receipt = {
           plugin_id: id,
           version,
-          source_filename: file.filename || null,
+          install_method: options.installMethod ?? 'upload',
+          source_filename: options.sourceFilename || null,
+          source_url: options.sourceUrl || null,
+          ...(replace ? { previous_version: replace.currentVersion } : {}),
           zip_sha256: crypto.createHash('sha256').update(zip).digest('hex'),
           zip_bytes: zip.length,
           file_count: extracted.size,
@@ -729,10 +870,25 @@ async function installUpload(ctx: V1Context): Promise<Result> {
           flag: 'wx',
           mode: 0o644,
         });
-        if (await pathExists(target)) {
-          reject(409, `plugin '${id}' is already installed; remove it before uploading a new version (no in-place update)`);
+        if (!replace) {
+          if (await pathExists(target)) {
+            reject(409, `plugin '${id}' is already installed; update it with a newer-version package or remove it first`);
+          }
+          await fs.rename(staging, target);
+        } else {
+          // Swap via a backup sibling so a failed rename restores the
+          // previous version instead of leaving no plugin at all.
+          await fs.rename(target, backup);
+          try {
+            await fs.rename(staging, target);
+          } catch (error) {
+            await fs.rename(backup, target).catch(() => undefined);
+            throw error;
+          }
+          // A leftover .backup-* sibling is ignored by the loader scan;
+          // failing to remove it must not fail a completed update.
+          await fs.rm(backup, { recursive: true, force: true }).catch(() => undefined);
         }
-        await fs.rename(staging, target);
       } catch (error) {
         await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
         throw error;
@@ -745,12 +901,20 @@ async function installUpload(ctx: V1Context): Promise<Result> {
         'the plugin loader scans plugins-installed at bot start (bundled ids win conflicts, '
         + 'the deny list applies); restart the bot/process or reload/enable the plugin to load it now',
       );
+      if (replace) {
+        warnings.push(
+          'the new package plugin.json (including its "config") replaced the old one; '
+          + 'config files stored under the data directory are preserved',
+        );
+      }
       return ok(
         {
           name: id,
           plugin_id: id,
           version,
-          repo: '',
+          ...(replace ? { previous_version: replace.currentVersion, updated: true } : { updated: false }),
+          repo: options.sourceUrl || '',
+          install_method: options.installMethod ?? 'upload',
           installed: true,
           loaded: false,
           restart_required: true,
@@ -761,16 +925,78 @@ async function installUpload(ctx: V1Context): Promise<Result> {
           zip_sha256: crypto.createHash('sha256').update(zip).digest('hex'),
           warnings,
         },
-        `plugin '${id}' installed but NOT loaded; no plugin code was executed. `
-        + 'Restart the bot/process, or reload/enable it via the plugins API, to load it — '
-        + 'on load it will run in-process with full plugin privileges.',
-        201,
+        replace
+          ? `plugin '${id}' updated ${replace.currentVersion} -> ${version} but NOT loaded; no plugin code was executed. `
+            + 'Restart the bot/process, or reload/enable it via the plugins API, to load the new version.'
+          : `plugin '${id}' installed but NOT loaded; no plugin code was executed. `
+            + 'Restart the bot/process, or reload/enable it via the plugins API, to load it — '
+            + 'on load it will run in-process with full plugin privileges.',
+        replace ? 200 : 201,
       );
     });
   } catch (error) {
     if (error instanceof InstallError) return err(error.status, error.message);
     throw error;
   }
+}
+
+async function installUpload(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const limits = limitsOf(deps);
+  const body = rec((ctx as { body?: unknown }).body);
+  const files = (Array.isArray(body['files']) ? body['files'] : []) as MultipartFile[];
+  if (files.length === 0) return err(400, 'multipart file upload required (form field "file")');
+  if (files.length > 1) return err(400, 'upload exactly one plugin zip file');
+  const file = files.find((f) => f.name === 'file') ?? files[0]!;
+  const zip = Buffer.isBuffer(file.data) ? file.data : Buffer.from(file.data ?? []);
+  if (zip.length === 0) return err(400, 'uploaded plugin file is empty');
+  if (zip.length > limits.maxArchiveBytes) {
+    return err(413, `plugin zip is too large (${zip.length} > ${limits.maxArchiveBytes} bytes)`);
+  }
+  if (file.filename && !file.filename.toLowerCase().endsWith('.zip')) {
+    return err(400, 'plugin upload must be a .zip file');
+  }
+
+  // Re-upload overwrite: multipart field update=true (or replace=true)
+  // replaces an installed plugin with a strictly newer version of the
+  // same id. Without it, an existing install is a 409 (never silent).
+  const fields = rec(body['fields']);
+  const wantsUpdate = fields['update'] === true || fields['update'] === 'true'
+    || fields['replace'] === true || fields['replace'] === 'true';
+  if (!wantsUpdate) {
+    return installPluginZip(deps, zip, { sourceFilename: file.filename || null, installMethod: 'upload' });
+  }
+  const inspected = await inspectPluginZip(deps, zip);
+  if (inspected.status !== 200) return inspected;
+  const info = rec(rec(inspected.body)['data']);
+  const id = str(info['plugin_id']);
+  if (info['bundled_conflict'] === true) {
+    return err(409, `plugin id '${id}' conflicts with a bundled plugin; upload never overwrites bundled plugins`);
+  }
+  if (info['already_installed'] !== true) {
+    return err(409, `plugin '${id}' is not installed; upload without update=true to install it`);
+  }
+  const currentVersion = str(info['installed_version']);
+  if (!currentVersion) {
+    return err(409, `installed plugin '${id}' has no readable version; refusing to overwrite it blindly`);
+  }
+  if (info['loaded'] === true) {
+    const unload = deps['unloadPlugin'];
+    if (typeof unload !== 'function') {
+      return err(409, `plugin '${id}' is loaded and no live unload capability is wired; `
+        + 'disable it or restart the bot/process before updating');
+    }
+    try {
+      await (unload as (pluginId: string) => Promise<unknown>)(id);
+    } catch (error) {
+      return err(502, `failed to unload plugin '${id}' before update: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return installPluginZip(deps, zip, {
+    sourceFilename: file.filename || null,
+    installMethod: 'upload',
+    replace: { pluginId: id, currentVersion },
+  });
 }
 
 // ---------------------------------------------------------------------------

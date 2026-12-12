@@ -58,14 +58,52 @@
  *   outside the install root are refused) and any deny-list entry is
  *   cleaned up best-effort so a later reinstall is not silently denied.
  *   Bundled plugins stay 409: they are removed from the repository.
- *   Update, market, remote install (github/git/url), repo validation,
- *   source binding and plugin sources are castrated/degraded: MohoBot
- *   has no plugin market. Market/source reads return shape-correct
- *   empty states; writes return explicit 409.
- * - Per-plugin log level has no backend consumer: 409 degraded.
- * - Config-file items do not exist in MohoBot plugin config (no `file`
- *   type is ever generated): listing is a real empty list, upload/delete
- *   are 409 degraded.
+ * - Remote install is real for https zip archives: `install/url` and
+ *   `install/github` (GitHub archive zip for owner/repo) fetch through
+ *   an SSRF guard (https only, default port, no credentials, every DNS
+ *   answer must be public via knowledge-import's `isPublicIp`, pinned
+ *   connection, redirects re-validated, archive size cap) and then go
+ *   through the exact upload-install zip pipeline (`installPluginZip`):
+ *   dangerous + confirmation (framework), nothing executed on install.
+ *   `validate/repo` fetches + inspects the same way without installing.
+ *   `install/git` stays degraded: cloning arbitrary repos would bypass
+ *   the zip limits and add credential-helper/submodule SSRF surface;
+ *   archive-zip install covers the legitimate cases.
+ * - There is no MohoBot plugin market/index, and AstrBot market plugins
+ *   are Python (incompatible with MohoBot Node plugins), so market and
+ *   market/categories return the real empty set with that reason, and
+ *   plugin-sources list is a real empty list. Creating/replacing/
+ *   deleting sources and binding a source to a plugin stay degraded:
+ *   nothing would ever fetch or check them, so storing them would be
+ *   fake state. Remote installs record `source_url` in the install
+ *   receipt instead.
+ * - Update is real for installed plugins: `POST /plugins/{id}/update`
+ *   (and the batch route with a single plugin_id) takes an explicit
+ *   https zip URL / download_url / GitHub repository, requires the same
+ *   manifest id and a strictly newer version, unloads live when wired
+ *   (409 when activated without an unload capability), swaps the
+ *   directory via staging+backup, and reloads when possible. Without a
+ *   source URL it is an explicit 409 (no market to fetch from);
+ *   re-upload with `update=true` is the other overwrite path. Bundled
+ *   plugins stay 409.
+ * - Version-support check is real: a constraint from the request
+ *   (`astrbot_version`/`mohobot_version`) or the plugin manifest
+ *   (`engines.mohobot`, `mohobot_version`, `astrbot_version`) is judged
+ *   against the running MohoBot version (package.json); `engines.node`
+ *   is judged against the Node runtime when present.
+ * - Per-plugin log level stays degraded: plugin loggers are children of
+ *   the single global pino logger (level fixed at creation) and the log
+ *   buffer has no per-plugin filter consumer, so persisting a level
+ *   would change nothing. The handler validates plugin + level, then
+ *   returns an explicit 409 naming that blocker.
+ * - Config files are real operator-managed attachments stored under
+ *   `<dataDir>/plugin-config-files/<pluginId>/<configKey>/` (survive
+ *   plugin update, removed on uninstall): list/upload/delete with the
+ *   files domain's filename/type validation (plus text-config
+ *   extensions), a per-file size cap, symlink refusal, and atomic
+ *   writes. MohoBot manifest config generates no `file`-typed items and
+ *   plugin code does not auto-consume these files; they are the
+ *   dashboard file-config surface, stored truthfully.
  *
  * Handler contract (frozen): return `{ status, body }` where body already
  * carries the AstrBot envelope `{ status:'ok', message?, data }` /
@@ -73,7 +111,10 @@
  * List data is a bare array and detail/config/readme data are bare objects,
  * matching what the dashboard actually consumes (`res.data.data`).
  */
+import { promises as dns } from 'node:dns';
 import fs from 'node:fs/promises';
+import https from 'node:https';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import { BotControlError, type BotControlFacade } from '../../bot-control.js';
@@ -84,7 +125,16 @@ import {
   type ConfigDomainStore,
 } from './config-store.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
-import { listPluginViews } from './plugin-install.js';
+import {
+  comparePluginVersions,
+  inspectPluginZip,
+  installPluginZip,
+  listPluginViews,
+  PLUGIN_INSTALL_LIMITS,
+  type PluginInstallDeps,
+} from './plugin-install.js';
+import { FilesStoreError, validateUploadName } from './files-store.js';
+import { isPublicIp, type ImportUrlDeps, type ResolvedAddress } from '../../../knowledge/import.js';
 
 export interface PluginsDeps {
   opts?: {
@@ -99,6 +149,10 @@ export interface PluginsDeps {
     setPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<boolean>;
     reloadPlugin?: (pluginId: string) => Promise<boolean>;
     unloadPlugin?: (pluginId: string) => Promise<boolean>;
+    /** SSRF-guarded remote-zip fetch seams (tests); see fetchPluginZip. */
+    pluginUrlFetch?: ImportUrlDeps;
+    /** Running MohoBot version override (tests); default package.json. */
+    mohobotVersion?: string;
   };
   rootDir?: string;
   /** DATA_DIR; uploaded plugins live under `<dataDir>/plugins-installed`. */
@@ -130,6 +184,10 @@ export interface PluginsDeps {
    * activated plugin keeps running until restart (reported honestly).
    */
   unloadPlugin?: (pluginId: string) => Promise<boolean>;
+  /** SSRF-guarded remote-zip fetch seams (tests); see fetchPluginZip. */
+  pluginUrlFetch?: ImportUrlDeps;
+  /** Running MohoBot version override (tests); default package.json. */
+  mohobotVersion?: string;
 }
 
 type Result = { status: number; body: unknown };
@@ -246,6 +304,8 @@ interface DiskPlugin {
   id: string;
   dir: string;
   manifest: Rec;
+  /** Install receipt (.mohobot-install.json) for uploaded/remote installs. */
+  receipt?: Rec;
   manifestError?: string;
   hasManifest: boolean;
   source: 'bundled' | 'installed';
@@ -286,7 +346,14 @@ async function scanPluginsDir(
         manifestError = error instanceof Error ? error.message : String(error);
       }
     }
-    out.push({ id: entry.name, dir: pluginDir, manifest, manifestError, hasManifest, source });
+    let receipt: Rec | undefined;
+    if (source === 'installed') {
+      try {
+        const parsed: unknown = JSON.parse(await fs.readFile(path.join(pluginDir, '.mohobot-install.json'), 'utf8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) receipt = parsed as Rec;
+      } catch { /* receipt is advisory metadata */ }
+    }
+    out.push({ id: entry.name, dir: pluginDir, manifest, receipt, manifestError, hasManifest, source });
   }
   return out;
 }
@@ -420,9 +487,13 @@ async function pluginViews(deps: PluginsDeps): Promise<PluginView[]> {
       marketplace_name: id,
       online_version: '',
       has_update: false,
-      updates_enabled: false,
+      // Installed plugins can be updated from an explicit zip URL /
+      // re-upload; there is no market checker, so has_update stays false.
+      updates_enabled: source === 'installed',
       install_source: {
-        install_method: source === 'installed' ? 'upload' : source === 'bundled' ? 'bundled' : 'unknown',
+        install_method: str(onDisk?.receipt?.['install_method'])
+          || (source === 'installed' ? 'upload' : source === 'bundled' ? 'bundled' : 'unknown'),
+        ...(str(onDisk?.receipt?.['source_url']) ? { source_url: str(onDisk?.receipt?.['source_url']) } : {}),
       },
       bots,
       extensions: extensionContributions(deps, id),
@@ -780,8 +851,6 @@ async function pluginDocument(ctx: V1Context, id: string, kind: 'readme' | 'chan
   return ok({ content: '' });
 }
 
-const MARKET_DISABLED =
-  'MohoBot has no plugin market or remote plugin installation; plugins are bundled with the repository';
 const BUNDLED =
   'MohoBot plugins are bundled with the repository (reserved); remove or update them in the repo and restart';
 
@@ -846,6 +915,14 @@ async function uninstallPlugin(ctx: V1Context, id: string): Promise<Result> {
     );
   }
 
+  // Stored config files belong to the installed plugin; remove them too
+  // (best effort: the plugin directory is already gone).
+  let configFilesRemoved = false;
+  try {
+    await fs.rm(path.join(dataDirOf(deps), 'plugin-config-files', id), { recursive: true, force: true });
+    configFilesRemoved = true;
+  } catch { /* best effort only */ }
+
   // Best-effort deny cleanup: a reinstall of the same id must not be
   // silently denied by a leftover entry. Failure here does not undo
   // the uninstall, which has already happened.
@@ -872,6 +949,7 @@ async function uninstallPlugin(ctx: V1Context, id: string): Promise<Result> {
       plugin_id: id,
       name: id,
       uninstalled: true,
+      config_files_removed: configFilesRemoved,
       live_unloaded: liveUnloaded,
       deny_removed: denyRemoved,
       restart_required: restartRequired,
@@ -892,6 +970,867 @@ async function degradedWrite(ctx: V1Context, id: string | undefined, message: st
     if (!plugin) return err(404, 'plugin not found');
   }
   return err(409, message);
+}
+
+const MARKET_EMPTY =
+  'MohoBot has no compatible plugin market: there is no MohoBot plugin index, and AstrBot market '
+  + 'plugins are Python packages that cannot run in MohoBot (Node plugins with plugin.json). '
+  + 'Install a MohoBot plugin zip via upload, POST /api/v1/plugins/install/url, or '
+  + 'POST /api/v1/plugins/install/github instead';
+const SOURCES_DISABLED =
+  'plugin sources are not supported: there is no MohoBot plugin market/index for a source to feed, '
+  + 'so a stored source would never be fetched. Remote installs record source_url in the install '
+  + 'receipt, and updates take an explicit zip URL';
+const GIT_DISABLED =
+  'git clone install is not supported: cloning arbitrary repositories would bypass the plugin zip '
+  + 'size/entry limits and add credential-helper, submodule, and SSRF surface. Use '
+  + 'POST /api/v1/plugins/install/github (GitHub archive zip) or POST /api/v1/plugins/install/url '
+  + 'with an https zip archive URL instead';
+const SOURCE_BIND_DISABLED =
+  'binding a market source is not supported: no market or update checker consumes it. Remote '
+  + 'installs record source_url in the install receipt, and updates take an explicit zip URL';
+const LOG_LEVEL_DISABLED =
+  'per-plugin log level is not supported by the MohoBot backend: plugin loggers are children of '
+  + 'the single global logger whose level is fixed at creation (global logLevel), and the log '
+  + 'buffer has no per-plugin filter consumer, so persisting a level would change nothing. '
+  + 'Change the global logLevel in system config instead';
+
+// ---------------------------------------------------------------------------
+// Remote plugin zip fetch (SSRF-guarded, https only)
+//
+// Mirrors knowledge-import's URL guard, adapted for a binary archive:
+// https on the default port only, no embedded credentials, the hostname
+// is resolved first and *every* answer must be a public address
+// (`isPublicIp`), and the connection pins those validated addresses so
+// DNS rebinding cannot substitute another one (Host/SNI/cert still use
+// the hostname). Redirects are followed manually (max 5), each hop
+// re-validated; https-only makes downgrades impossible. The body is
+// streamed under the plugin archive size cap with an overall deadline.
+// Resolver/fetcher are dependency-injected for tests
+// (`deps.pluginUrlFetch`, same shape as knowledge-import); there is no
+// switch to disable the SSRF checks, and a `proxy` request field is
+// refused rather than silently ignored.
+// ---------------------------------------------------------------------------
+
+class RemoteFetchError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function installDepsOf(deps: PluginsDeps): PluginInstallDeps {
+  return deps as unknown as PluginInstallDeps;
+}
+function urlFetchDepsOf(deps: PluginsDeps): ImportUrlDeps {
+  return deps.pluginUrlFetch ?? deps.opts?.pluginUrlFetch ?? {};
+}
+
+function parseHttpsZipUrl(raw: string): URL {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new RemoteFetchError(400, `invalid plugin zip url: ${raw}`);
+  }
+  if (url.protocol !== 'https:') {
+    throw new RemoteFetchError(400, `plugin zip url must use https (got ${url.protocol}); plain http and other schemes are refused`);
+  }
+  if (url.username || url.password) {
+    throw new RemoteFetchError(400, 'plugin zip url must not contain credentials');
+  }
+  if (!url.hostname) throw new RemoteFetchError(400, 'plugin zip url has no host');
+  if (url.port && url.port !== '443') {
+    throw new RemoteFetchError(400, `plugin zip url port is not allowed: ${url.port} (default 443 only)`);
+  }
+  return url;
+}
+
+async function validatedPublicAddresses(
+  url: URL,
+  lookup: (hostname: string) => Promise<ResolvedAddress[]>,
+): Promise<ResolvedAddress[]> {
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  let addresses: ResolvedAddress[];
+  if (isIP(hostname)) {
+    addresses = [{ address: hostname, family: isIP(hostname) }];
+  } else {
+    try {
+      addresses = await lookup(hostname);
+    } catch (error) {
+      throw new RemoteFetchError(502, `cannot resolve plugin zip url host ${hostname}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (addresses.length === 0) {
+    throw new RemoteFetchError(502, `cannot resolve plugin zip url host ${hostname}: no addresses`);
+  }
+  for (const { address } of addresses) {
+    if (!isPublicIp(address)) {
+      throw new RemoteFetchError(400, `plugin zip url host ${hostname} resolves to a non-public address (${address}); refusing to fetch`);
+    }
+  }
+  return addresses;
+}
+
+function pinnedHttpsRequest(
+  url: URL,
+  addresses: ResolvedAddress[],
+  signal: AbortSignal,
+): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: AsyncIterable<Uint8Array> }> {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      url,
+      {
+        method: 'GET',
+        signal,
+        headers: {
+          accept: 'application/zip, application/octet-stream;q=0.9',
+          'accept-encoding': 'identity',
+          'user-agent': 'MohoBot plugin install',
+        },
+        lookup: (_hostname, options, callback) => {
+          const wanted = typeof options === 'object' && options !== null ? options.family : undefined;
+          const usable = wanted ? addresses.filter((a) => a.family === wanted) : addresses;
+          const chosen = usable.length > 0 ? usable : addresses;
+          if (typeof options === 'object' && options !== null && options.all) {
+            callback(null, chosen.map((a) => ({ address: a.address, family: a.family })));
+          } else {
+            callback(null, chosen[0]!.address, chosen[0]!.family);
+          }
+        },
+      },
+      (res) => {
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, body: res as AsyncIterable<Uint8Array> });
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function discardRemoteBody(body: AsyncIterable<Uint8Array>): Promise<void> {
+  try {
+    let total = 0;
+    for await (const chunk of body) {
+      total += chunk.byteLength;
+      if (total > 256 * 1024) break;
+    }
+  } catch { /* ignore */ }
+}
+
+/** Fetch one https zip archive under the SSRF/size/timeout rules above. */
+async function fetchPluginZip(
+  deps: PluginsDeps,
+  rawUrl: string,
+): Promise<{ zip: Buffer; finalUrl: string }> {
+  const seams = urlFetchDepsOf(deps);
+  const lookup = seams.lookup ?? (async (hostname: string) => {
+    const rows = await dns.lookup(hostname, { all: true, verbatim: true });
+    return rows.map((row) => ({ address: row.address, family: row.family }));
+  });
+  const request = seams.request ?? pinnedHttpsRequest;
+  const timeoutMs = seams.timeoutMs ?? 30_000;
+  const maxBytes = Math.min(seams.maxBytes ?? PLUGIN_INSTALL_LIMITS.maxArchiveBytes, PLUGIN_INSTALL_LIMITS.maxArchiveBytes);
+  const maxRedirects = seams.maxRedirects ?? 5;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs);
+  timer.unref?.();
+  try {
+    let url = parseHttpsZipUrl(rawUrl);
+    for (let hop = 0; ; hop += 1) {
+      const addresses = await validatedPublicAddresses(url, lookup);
+      let response;
+      try {
+        response = await request(url, addresses, controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw new RemoteFetchError(504, `plugin zip fetch timed out after ${timeoutMs}ms: ${url.href}`);
+        }
+        throw new RemoteFetchError(502, `plugin zip fetch failed for ${url.href}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (response.status >= 300 && response.status < 400) {
+        await discardRemoteBody(response.body);
+        const location = response.headers['location'];
+        const target = Array.isArray(location) ? location[0] : location;
+        if (!target) {
+          throw new RemoteFetchError(502, `plugin zip url returned ${response.status} without a Location header: ${url.href}`);
+        }
+        if (hop >= maxRedirects) {
+          throw new RemoteFetchError(502, `plugin zip url exceeded ${maxRedirects} redirects: ${rawUrl}`);
+        }
+        // Re-validated (https-only, public addresses) on the next hop.
+        url = parseHttpsZipUrl(new URL(target, url).href);
+        continue;
+      }
+      if (response.status !== 200) {
+        await discardRemoteBody(response.body);
+        throw new RemoteFetchError(502, `plugin zip url returned HTTP ${response.status}: ${url.href}`);
+      }
+      const encoding = String(response.headers['content-encoding'] ?? '').trim().toLowerCase();
+      if (encoding && encoding !== 'identity') {
+        await discardRemoteBody(response.body);
+        throw new RemoteFetchError(502, `plugin zip url uses unsupported content-encoding: ${encoding} (${url.href})`);
+      }
+      const declared = Number(response.headers['content-length']);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        await discardRemoteBody(response.body);
+        throw new RemoteFetchError(413, `plugin zip is too large: ${url.href} declares ${declared} bytes (max ${maxBytes})`);
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      try {
+        for await (const chunk of response.body) {
+          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buffer.byteLength;
+          if (total > maxBytes) {
+            controller.abort(new Error('response too large'));
+            throw new RemoteFetchError(413, `plugin zip is too large: ${url.href} exceeds ${maxBytes} bytes`);
+          }
+          chunks.push(buffer);
+        }
+      } catch (error) {
+        if (error instanceof RemoteFetchError) throw error;
+        if (controller.signal.aborted) {
+          throw new RemoteFetchError(504, `plugin zip fetch timed out after ${timeoutMs}ms: ${url.href}`);
+        }
+        throw new RemoteFetchError(502, `plugin zip fetch failed for ${url.href}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      const zip = Buffer.concat(chunks);
+      if (zip.length === 0) throw new RemoteFetchError(502, `plugin zip url returned an empty body: ${url.href}`);
+      // Report origin+path only: a signed download URL's query may carry a token.
+      return { zip, finalUrl: `${url.origin}${url.pathname}` };
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** GitHub owner/repo (+ optional ref) -> archive zip URL, or undefined. */
+function githubArchiveUrl(repository: string, ref: string): string | undefined {
+  let owner = '';
+  let repo = '';
+  const shorthand = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(repository);
+  const ssh = /^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(repository);
+  if (shorthand) {
+    [, owner, repo] = shorthand as unknown as [string, string, string];
+  } else if (ssh) {
+    [, owner, repo] = ssh as unknown as [string, string, string];
+  } else {
+    let url: URL;
+    try {
+      url = new URL(repository);
+    } catch {
+      return undefined;
+    }
+    if (url.protocol !== 'https:' || url.hostname !== 'github.com') return undefined;
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts.length < 2) return undefined;
+    [owner, repo] = parts as [string, string];
+    repo = repo.replace(/\.git$/, '');
+    // A /tree/<ref> page URL names the branch/tag to archive.
+    if (!ref && parts[2] === 'tree' && parts.length > 3) ref = parts.slice(3).join('/');
+    else if (parts.length > 2 && parts[2] !== 'tree') return undefined;
+  }
+  if (!owner || !repo || owner === '.' || owner === '..' || repo === '.' || repo === '..') return undefined;
+  if (ref) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) || ref.includes('..') || ref.endsWith('/')) return undefined;
+    const encoded = ref.split('/').map((part) => encodeURIComponent(part)).join('/');
+    // Branch archive; a tag with the same name resolves via refs/tags on
+    // GitHub's side only when the branch does not exist is NOT guaranteed,
+    // so the ref is documented as a branch name.
+    return `https://codeload.github.com/${owner}/${repo}/zip/refs/heads/${encoded}`;
+  }
+  return `https://github.com/${owner}/${repo}/archive/HEAD.zip`;
+}
+
+type RemoteSource = { zipUrl: string; method: 'url' | 'github' };
+
+/**
+ * Resolve an install/validate/update request body to one https zip URL.
+ * Accepts `download_url`, `repository` (GitHub shorthand/page/ssh form,
+ * optional `ref` branch), or `url` (direct zip, or a GitHub repo page).
+ * A non-empty `proxy` is refused: silently ignoring it would fetch from
+ * a different origin than the operator asked for.
+ */
+function remoteSourceOf(body: Rec, kind: 'url' | 'github'): RemoteSource | Result {
+  if (str(body['proxy'])) {
+    return err(400, 'proxy is not supported for plugin install; the zip is fetched directly over https');
+  }
+  const downloadUrl = str(body['download_url']);
+  if (downloadUrl) return { zipUrl: downloadUrl, method: kind };
+  const repository = str(body['repository']);
+  if (repository) {
+    const archive = githubArchiveUrl(repository, str(body['ref']));
+    if (!archive) {
+      return err(400, `unsupported repository locator: ${repository} `
+        + '(expected GitHub owner/repo, an https://github.com/owner/repo page, or a direct https zip url)');
+    }
+    return { zipUrl: archive, method: 'github' };
+  }
+  const url = str(body['url']);
+  if (url) {
+    const archive = githubArchiveUrl(url, str(body['ref']));
+    if (archive) return { zipUrl: archive, method: 'github' };
+    return { zipUrl: url, method: kind };
+  }
+  return err(400, 'url, download_url, or repository (GitHub owner/repo) is required');
+}
+
+async function fetchRemoteZip(
+  deps: PluginsDeps,
+  body: Rec,
+  kind: 'url' | 'github',
+): Promise<{ zip: Buffer; finalUrl: string; method: 'url' | 'github' } | Result> {
+  const source = remoteSourceOf(body, kind);
+  if (!('zipUrl' in source)) return source;
+  try {
+    const { zip, finalUrl } = await fetchPluginZip(deps, source.zipUrl);
+    return { zip, finalUrl, method: source.method };
+  } catch (error) {
+    if (error instanceof RemoteFetchError) return err(error.status, error.message);
+    throw error;
+  }
+}
+
+async function installRemote(ctx: V1Context, kind: 'url' | 'github'): Promise<Result> {
+  const deps = depsOf(ctx);
+  const fetched = await fetchRemoteZip(deps, bodyOf(ctx), kind);
+  if (!('zip' in fetched)) return fetched;
+  return installPluginZip(installDepsOf(deps), fetched.zip, {
+    sourceUrl: fetched.finalUrl,
+    installMethod: fetched.method,
+  });
+}
+
+async function validateRepo(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const fetched = await fetchRemoteZip(deps, bodyOf(ctx), 'url');
+  if (!('zip' in fetched)) return fetched;
+  const inspected = await inspectPluginZip(installDepsOf(deps), fetched.zip);
+  if (inspected.status !== 200) return inspected;
+  const body = rec(inspected.body);
+  return ok(
+    { ...rec(body['data']), source_url: fetched.finalUrl, install_method: fetched.method },
+    str(body['message']),
+  );
+}
+
+/**
+ * Update an installed plugin from an explicit remote zip: same manifest
+ * id, strictly newer version, live unload first when activated. There is
+ * no market to discover updates from, so a missing source is a 409 that
+ * names the two real paths (zip URL here, or re-upload with update=true).
+ */
+async function updatePlugin(ctx: V1Context, id: string): Promise<Result> {
+  const invalid = pluginIdOrError(id);
+  if (invalid) return invalid;
+  const deps = depsOf(ctx);
+  const plugin = await findPlugin(deps, id);
+  if (!plugin) return err(404, 'plugin not found');
+  const onDisk = await diskPluginFor(deps, id);
+  if (!onDisk) {
+    return err(409, `cannot update plugin '${id}': it has no on-disk plugin directory (live state only)`);
+  }
+  if (onDisk.source === 'bundled') {
+    return err(409, `cannot update plugin '${id}': ${BUNDLED}`);
+  }
+  const body = bodyOf(ctx);
+  if (!str(body['url']) && !str(body['download_url']) && !str(body['repository'])) {
+    return err(409, `no update source for plugin '${id}': MohoBot has no plugin market to fetch updates from. `
+      + 'Pass url/download_url (https zip) or repository (GitHub owner/repo) with a newer version, '
+      + 'or re-upload the zip with update=true');
+  }
+  const currentVersion = str(onDisk.manifest['version']) || '0.0.0';
+  const fetched = await fetchRemoteZip(deps, body, 'url');
+  if (!('zip' in fetched)) return fetched;
+
+  // Validate identity + version before touching the live plugin.
+  const inspected = await inspectPluginZip(installDepsOf(deps), fetched.zip);
+  if (inspected.status !== 200) return inspected;
+  const info = rec(rec(inspected.body)['data']);
+  if (str(info['plugin_id']) !== id) {
+    return err(400, `update package is for plugin '${str(info['plugin_id'])}', not '${id}'; refusing to replace a different plugin`);
+  }
+  if (comparePluginVersions(str(info['version']), currentVersion) <= 0) {
+    return err(409, `update version ${str(info['version'])} is not newer than the installed version ${currentVersion} of plugin '${id}'`);
+  }
+
+  const wasActivated = plugin.activated;
+  if (wasActivated) {
+    const unloadCap = unloadCapOf(deps);
+    if (!unloadCap) {
+      return err(409, `plugin '${id}' is loaded and no live unload capability is wired; `
+        + 'disable it or restart the bot/process before updating');
+    }
+    try {
+      await unloadCap(id);
+    } catch (error) {
+      return err(502, `failed to unload plugin '${id}' before update: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  const replaced = await installPluginZip(installDepsOf(deps), fetched.zip, {
+    sourceUrl: fetched.finalUrl,
+    installMethod: fetched.method,
+    replace: { pluginId: id, currentVersion },
+  });
+  if (replaced.status !== 200) return replaced;
+
+  // Reload the new version when it was live and a capability exists;
+  // report the true state either way.
+  let loaded = false;
+  let reloadError: string | undefined;
+  if (wasActivated && reloadCapOf(deps)) {
+    const outcome = await reloadPluginEverywhere(deps, id);
+    loaded = outcome.reloadedBots.length > 0 && outcome.failures.length === 0;
+    if (!loaded) {
+      reloadError = outcome.unavailable
+        ?? outcome.failures.map((f) => `${f.bot_id} (${f.error})`).join(', ');
+    }
+  }
+  const data = {
+    ...rec(rec(replaced.body)['data']),
+    loaded,
+    restart_required: !loaded,
+    requires_restart: !loaded,
+    ...(reloadError ? { reload_error: reloadError } : {}),
+  };
+  return ok(
+    data,
+    loaded
+      ? `plugin '${id}' updated ${currentVersion} -> ${str(info['version'])} and reloaded`
+      : `plugin '${id}' updated ${currentVersion} -> ${str(info['version'])} but NOT loaded; `
+        + 'restart the bot/process, or reload/enable it via the plugins API, to load the new version',
+  );
+}
+
+async function updatePluginsBatch(ctx: V1Context): Promise<Result> {
+  const body = bodyOf(ctx);
+  const ids = Array.isArray(body['plugin_ids'])
+    ? body['plugin_ids'].filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+    : [];
+  const single = str(body['plugin_id']) || (ids.length === 1 ? ids[0]! : '');
+  if (!single) {
+    if (ids.length > 1) {
+      return err(409, 'batch update of multiple plugins is not supported: there is no market to fetch '
+        + 'updates from, and each update needs its own explicit zip source and confirmation; '
+        + 'update one plugin at a time');
+    }
+    return err(400, 'plugin_id is required');
+  }
+  return updatePlugin(ctx, single);
+}
+
+// ---------------------------------------------------------------------------
+// Version-support check
+// ---------------------------------------------------------------------------
+
+async function currentMohobotVersion(deps: PluginsDeps): Promise<string> {
+  const override = deps.mohobotVersion ?? deps.opts?.mohobotVersion;
+  if (override) return override;
+  try {
+    const raw = await fs.readFile(path.join(rootDirOf(deps), 'package.json'), 'utf8');
+    const version = str(rec(JSON.parse(raw))['version']);
+    if (version) return version;
+  } catch { /* fall through */ }
+  return '0.0.0';
+}
+
+/**
+ * Judge a version constraint (`>=1.0,<2`, `~=1.2`, `^1.2.3`, `==1.2`,
+ * bare `1.2.3`, comma/space = AND) against a concrete version.
+ * Returns undefined for an unparseable constraint.
+ */
+function satisfiesConstraint(version: string, constraint: string): boolean | undefined {
+  const tokens = constraint.split(',').flatMap((part) => part.trim().split(/\s+/)).filter(Boolean);
+  if (tokens.length === 0) return undefined;
+  // Re-join an operator separated from its version by a space (">= 1.2").
+  const comparators: string[] = [];
+  for (const token of tokens) {
+    if (/^(>=|<=|==|!=|~=|>|<|=|\^|~)$/.test(token)) comparators.push(token);
+    else if (comparators.length > 0 && /^(>=|<=|==|!=|~=|>|<|=|\^|~)$/.test(comparators[comparators.length - 1]!)) {
+      comparators[comparators.length - 1] += token;
+    } else comparators.push(token);
+  }
+  for (const comparator of comparators) {
+    const match = /^(>=|<=|==|!=|~=|>|<|=|\^|~)?(\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?)$/.exec(comparator);
+    if (!match) return undefined;
+    const op = match[1] ?? '==';
+    const target = match[2]!;
+    const parts = target.split('-')[0]!.split('.').map((n) => Number(n));
+    const padded = [...parts, 0, 0, 0].slice(0, 3).join('.') + (target.includes('-') ? `-${target.split('-').slice(1).join('-')}` : '');
+    const cmp = comparePluginVersions(version, padded);
+    // Upper bound for partial equality / ~= / ^ / ~ ranges.
+    const bump = (index: number): string => {
+      const core = [...parts, 0, 0, 0].slice(0, 3);
+      core[index] = core[index]! + 1;
+      for (let i = index + 1; i < 3; i += 1) core[i] = 0;
+      return core.join('.');
+    };
+    let satisfied: boolean;
+    switch (op) {
+      case '>=': satisfied = cmp >= 0; break;
+      case '<=': satisfied = cmp <= 0; break;
+      case '>': satisfied = cmp > 0; break;
+      case '<': satisfied = cmp < 0; break;
+      case '==':
+      case '=':
+        satisfied = parts.length >= 3
+          ? cmp === 0
+          : cmp >= 0 && comparePluginVersions(version, bump(parts.length - 1)) < 0;
+        break;
+      case '!=':
+        satisfied = parts.length >= 3
+          ? cmp !== 0
+          : !(cmp >= 0 && comparePluginVersions(version, bump(parts.length - 1)) < 0);
+        break;
+      case '~=': // PEP 440 compatible release: ~=1.2 -> >=1.2.0,<2.0.0; ~=1.2.3 -> <1.3.0
+        satisfied = cmp >= 0 && comparePluginVersions(version, bump(Math.max(parts.length - 2, 0))) < 0;
+        break;
+      case '^':
+        satisfied = cmp >= 0 && comparePluginVersions(version, bump(parts[0]! > 0 ? 0 : 1)) < 0;
+        break;
+      case '~':
+        satisfied = cmp >= 0 && comparePluginVersions(version, bump(parts.length === 1 ? 0 : 1)) < 0;
+        break;
+      default:
+        return undefined;
+    }
+    if (!satisfied) return false;
+  }
+  return true;
+}
+
+async function checkVersionSupport(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const body = bodyOf(ctx);
+  const currentVersion = await currentMohobotVersion(deps);
+  const pluginId = str(body['plugin_id']);
+  let constraint = str(body['mohobot_version']) || str(body['astrbot_version'])
+    || str(body['version_constraint']) || str(body['constraint']);
+  let constraintSource = constraint ? 'request' : '';
+  let nodeCheck: Rec | undefined;
+  if (pluginId) {
+    const invalid = pluginIdOrError(pluginId);
+    if (invalid) return invalid;
+    const onDisk = await diskPluginFor(deps, pluginId);
+    if (!onDisk) {
+      if (!(await findPlugin(deps, pluginId))) return err(404, 'plugin not found');
+    } else {
+      const engines = rec(onDisk.manifest['engines']);
+      if (!constraint) {
+        constraint = str(engines['mohobot']) || str(onDisk.manifest['mohobot_version'])
+          || str(onDisk.manifest['astrbot_version']);
+        if (constraint) constraintSource = 'manifest';
+      }
+      const nodeConstraint = str(engines['node']);
+      if (nodeConstraint) {
+        const nodeVersion = process.version.replace(/^v/, '');
+        const nodeSupported = satisfiesConstraint(nodeVersion, nodeConstraint);
+        nodeCheck = {
+          constraint: nodeConstraint,
+          current_version: nodeVersion,
+          supported: nodeSupported ?? false,
+          ...(nodeSupported === undefined ? { invalid_constraint: true } : {}),
+        };
+      }
+    }
+  }
+  if (!constraint) {
+    if (!pluginId) {
+      return err(400, 'astrbot_version/mohobot_version constraint or plugin_id is required');
+    }
+    return ok({
+      supported: nodeCheck ? nodeCheck['supported'] === true : true,
+      checked: Boolean(nodeCheck),
+      plugin_id: pluginId,
+      current_version: currentVersion,
+      constraint: null,
+      ...(nodeCheck ? { node: nodeCheck } : {}),
+    }, `plugin '${pluginId}' declares no MohoBot engine version constraint`);
+  }
+  const supported = satisfiesConstraint(currentVersion, constraint);
+  if (supported === undefined) {
+    return ok({
+      supported: false,
+      checked: true,
+      ...(pluginId ? { plugin_id: pluginId } : {}),
+      current_version: currentVersion,
+      constraint,
+      constraint_source: constraintSource,
+      invalid_constraint: true,
+      ...(nodeCheck ? { node: nodeCheck } : {}),
+    }, `invalid version constraint: ${constraint} (use a range like >=1.0,<2)`);
+  }
+  const overall = supported && (!nodeCheck || nodeCheck['supported'] === true);
+  return ok({
+    supported: overall,
+    checked: true,
+    ...(pluginId ? { plugin_id: pluginId } : {}),
+    current_version: currentVersion,
+    constraint,
+    constraint_source: constraintSource,
+    ...(nodeCheck ? { node: nodeCheck } : {}),
+  }, overall
+    ? `MohoBot ${currentVersion} satisfies ${constraint}`
+    : `MohoBot ${currentVersion} does not satisfy ${constraint}`);
+}
+
+// ---------------------------------------------------------------------------
+// Plugin config files (operator-managed attachments under the data dir)
+// ---------------------------------------------------------------------------
+
+const CONFIG_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const CONFIG_FILE_MAX_BYTES = 16 * 1024 * 1024;
+const CONFIG_FILE_MAX_COUNT = 64;
+/**
+ * Text-config extensions the generic files allowlist does not carry.
+ * Filename safety still comes from `validateUploadName` (it rejects
+ * traversal/control names with 400 before the 415 type check, so a 415
+ * here means the name itself was clean); these files are stored, never
+ * executed or served by MohoBot.
+ */
+const CONFIG_TEXT_EXTENSIONS = new Set(['yaml', 'yml', 'toml', 'ini', 'conf', 'cfg', 'properties', 'xml']);
+
+function configFilesDir(deps: PluginsDeps, pluginId: string, configKey?: string): string {
+  const base = path.join(dataDirOf(deps), 'plugin-config-files', pluginId);
+  return configKey ? path.join(base, configKey) : base;
+}
+
+/** Refuse a symlinked/non-directory config-files path component. */
+async function assertRealDir(dir: string): Promise<Result | undefined> {
+  try {
+    const stat = await fs.lstat(dir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      return err(409, `plugin config-files path is not a real directory; refusing to use it: ${dir}`);
+    }
+  } catch {
+    // Missing is fine; callers create or report empty.
+  }
+  return undefined;
+}
+
+async function configFileTarget(
+  ctx: V1Context,
+  pluginId: string,
+  configKey: string,
+): Promise<{ deps: PluginsDeps } | Result> {
+  const invalid = pluginIdOrError(pluginId);
+  if (invalid) return invalid;
+  if (!configKey || !CONFIG_KEY_RE.test(configKey) || configKey === '.' || configKey === '..') {
+    return err(400, `invalid config_key: ${configKey || '(missing)'}`);
+  }
+  const deps = depsOf(ctx);
+  if (!(await findPlugin(deps, pluginId))) return err(404, 'plugin not found');
+  return { deps };
+}
+
+async function listConfigFiles(ctx: V1Context, pluginId: string, configKey: string): Promise<Result> {
+  const deps = depsOf(ctx);
+  const invalid = pluginIdOrError(pluginId);
+  if (invalid) return invalid;
+  if (!(await findPlugin(deps, pluginId))) return err(404, 'plugin not found');
+  const keys = configKey ? [configKey] : undefined;
+  if (configKey && (!CONFIG_KEY_RE.test(configKey) || configKey === '.' || configKey === '..')) {
+    return err(400, `invalid config_key: ${configKey}`);
+  }
+  const pluginDir = configFilesDir(deps, pluginId);
+  const badPluginDir = await assertRealDir(pluginDir);
+  if (badPluginDir) return badPluginDir;
+  let keyNames = keys;
+  if (!keyNames) {
+    try {
+      const entries = await fs.readdir(pluginDir, { withFileTypes: true });
+      keyNames = entries.filter((e) => e.isDirectory() && CONFIG_KEY_RE.test(e.name)).map((e) => e.name).sort();
+    } catch {
+      keyNames = [];
+    }
+  }
+  const files: string[] = [];
+  for (const key of keyNames) {
+    const dir = configFilesDir(deps, pluginId, key);
+    const bad = await assertRealDir(dir);
+    if (bad) return bad;
+    try {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      for (const entry of entries.filter((e) => e.isFile()).sort((a, b) => a.name.localeCompare(b.name))) {
+        files.push(`${key}/${entry.name}`);
+      }
+    } catch { /* no files for this key yet */ }
+  }
+  return ok({ files, plugin_id: pluginId, config_key: configKey || null });
+}
+
+interface ConfigMultipartFile {
+  name: string;
+  filename: string;
+  contentType: string;
+  data: Buffer;
+}
+
+async function uploadConfigFiles(ctx: V1Context, pluginId: string, configKey: string): Promise<Result> {
+  const body = rec((ctx as { body?: unknown }).body);
+  const fields = rec(body['fields']);
+  const id = pluginId || str(fields['plugin_id']) || str(queryOf(ctx)['plugin_id']);
+  const key = configKey || str(fields['config_key']) || str(queryOf(ctx)['config_key']);
+  const target = await configFileTarget(ctx, id, key);
+  if (!('deps' in target)) return target;
+  const deps = target.deps;
+  const files = (Array.isArray(body['files']) ? body['files'] : []) as ConfigMultipartFile[];
+  if (files.length === 0) return err(400, 'multipart file upload required');
+  if (files.length > CONFIG_FILE_MAX_COUNT) {
+    return err(400, `too many config files in one upload (${files.length} > ${CONFIG_FILE_MAX_COUNT})`);
+  }
+
+  // Validate every file before writing any of them.
+  const validated: Array<{ filename: string; data: Buffer }> = [];
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  for (const file of files) {
+    const data = Buffer.isBuffer(file.data) ? file.data : Buffer.from(file.data ?? []);
+    let filename = '';
+    try {
+      filename = validateUploadName(file.filename, file.contentType).originalName;
+    } catch (error) {
+      const ext = str(file.filename).split('.').pop()?.toLowerCase() ?? '';
+      if (error instanceof FilesStoreError && error.status === 415 && CONFIG_TEXT_EXTENSIONS.has(ext)) {
+        filename = str(file.filename);
+      } else {
+        errors.push(`${str(file.filename) || '(unnamed)'}: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+    }
+    if (seen.has(filename.toLowerCase())) {
+      errors.push(`${filename}: duplicate filename in one upload`);
+      continue;
+    }
+    seen.add(filename.toLowerCase());
+    if (data.length > CONFIG_FILE_MAX_BYTES) {
+      errors.push(`${filename}: file is too large (${data.length} > ${CONFIG_FILE_MAX_BYTES} bytes)`);
+      continue;
+    }
+    validated.push({ filename, data });
+  }
+  if (validated.length === 0) {
+    return err(400, `no config files were uploaded: ${errors.join('; ')}`, { uploaded: [], errors });
+  }
+
+  const dir = configFilesDir(deps, id, key);
+  for (const component of [configFilesDir(deps, id), dir]) {
+    const bad = await assertRealDir(component);
+    if (bad) return bad;
+  }
+  await fs.mkdir(dir, { recursive: true, mode: 0o755 });
+  for (const component of [configFilesDir(deps, id), dir]) {
+    const bad = await assertRealDir(component);
+    if (bad) return bad;
+  }
+  const uploaded: string[] = [];
+  for (const { filename, data } of validated) {
+    const destination = path.join(dir, filename);
+    if (path.dirname(destination) !== dir) {
+      errors.push(`${filename}: invalid filename`);
+      continue;
+    }
+    try {
+      const existing = await fs.lstat(destination).catch(() => undefined);
+      if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+        errors.push(`${filename}: existing path is not a regular file; refusing to overwrite`);
+        continue;
+      }
+      const tmp = path.join(dir, `.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`);
+      await fs.writeFile(tmp, data, { mode: 0o644 });
+      await fs.chmod(tmp, 0o644);
+      await fs.rename(tmp, destination);
+      uploaded.push(`${key}/${filename}`);
+    } catch (error) {
+      errors.push(`${filename}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (uploaded.length === 0) {
+    return err(502, `no config files were uploaded: ${errors.join('; ')}`, { uploaded, errors });
+  }
+  return ok(
+    { uploaded, errors, plugin_id: id, config_key: key },
+    `uploaded ${uploaded.length} config file(s) for plugin '${id}'`,
+  );
+}
+
+async function deleteConfigFile(ctx: V1Context, pluginId: string): Promise<Result> {
+  const body = bodyOf(ctx);
+  const query = queryOf(ctx);
+  const id = pluginId || str(body['plugin_id']) || str(query['plugin_id']);
+  const invalid = pluginIdOrError(id);
+  if (invalid) return invalid;
+  const deps = depsOf(ctx);
+  if (!(await findPlugin(deps, id))) return err(404, 'plugin not found');
+  // Dashboard sends { path: "<config_key>/<filename>" }; also accept an
+  // explicit config_key + filename/path pair.
+  let configKey = str(body['config_key']) || str(query['config_key']);
+  let filename = str(body['filename']);
+  const rawPath = str(body['path']) || str(query['path']);
+  if (!filename && rawPath) {
+    const slash = rawPath.indexOf('/');
+    if (slash > 0 && !configKey) {
+      configKey = rawPath.slice(0, slash);
+      filename = rawPath.slice(slash + 1);
+    } else {
+      filename = rawPath;
+    }
+  }
+  if (!configKey || !CONFIG_KEY_RE.test(configKey) || configKey === '.' || configKey === '..') {
+    return err(400, `invalid config_key: ${configKey || '(missing)'}`);
+  }
+  let cleanName = '';
+  try {
+    cleanName = validateUploadName(filename).originalName;
+  } catch (error) {
+    const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+    if (error instanceof FilesStoreError && error.status === 415 && CONFIG_TEXT_EXTENSIONS.has(ext)
+      && filename === path.basename(filename)) {
+      cleanName = filename;
+    } else {
+      return err(400, `invalid config file path: ${rawPath || filename}`);
+    }
+  }
+  const dir = configFilesDir(deps, id, configKey);
+  const bad = await assertRealDir(dir);
+  if (bad) return bad;
+  const destination = path.join(dir, cleanName);
+  let stat;
+  try {
+    stat = await fs.lstat(destination);
+  } catch {
+    return err(404, 'config file not found');
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return err(409, 'config file path is not a regular file; refusing to delete');
+  }
+  await fs.unlink(destination);
+  return ok(
+    { deleted: true, plugin_id: id, config_key: configKey, path: `${configKey}/${cleanName}` },
+    `deleted config file ${configKey}/${cleanName} for plugin '${id}'`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Per-plugin log level (degraded: no backend consumer, see header)
+// ---------------------------------------------------------------------------
+
+const PLUGIN_LOG_LEVELS = new Set(['TRACE', 'DEBUG', 'INFO', 'WARNING', 'WARN', 'ERROR', 'CRITICAL', 'FATAL']);
+
+async function setPluginLogLevel(ctx: V1Context, id: string): Promise<Result> {
+  const invalid = pluginIdOrError(id);
+  if (invalid) return invalid;
+  if (!(await findPlugin(depsOf(ctx), id))) return err(404, 'plugin not found');
+  const level = bodyOf(ctx)['level'];
+  if (level !== null && level !== undefined
+    && (typeof level !== 'string' || !PLUGIN_LOG_LEVELS.has(level.trim().toUpperCase()))) {
+    return err(400, 'level must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL, or null');
+  }
+  return err(409, LOG_LEVEL_DISABLED);
 }
 
 const read = { permission: 'plugin.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' } as const;
@@ -925,24 +1864,20 @@ export const routes: V1Route[] = [
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/plugins/config-files', action: 'v1.plugins.config-files.list', ...read, status: 'real',
-    handler: async (ctx: V1Context) => {
-      const id = str(queryOf(ctx)['plugin_id']);
-      const invalid = pluginIdOrError(id);
-      if (invalid) return invalid;
-      if (!(await findPlugin(depsOf(ctx), id))) return err(404, 'plugin not found');
-      // MohoBot plugin config has no file-typed items, so this is a real
-      // empty list, not a stub.
-      return ok([]);
-    },
+    handler: (ctx: V1Context) => listConfigFiles(
+      ctx, str(queryOf(ctx)['plugin_id']), str(queryOf(ctx)['config_key']),
+    ),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/plugins/config-files', action: 'v1.plugins.config-files.upload',
-    ...writeImpact, status: 'degraded', transport: 'multipart',
-    handler: async () => err(409, 'MohoBot plugin config has no file-typed items; config file upload is not supported'),
+    ...writeImpact, status: 'real', transport: 'multipart',
+    handler: (ctx: V1Context) => uploadConfigFiles(
+      ctx, str(queryOf(ctx)['plugin_id']), str(queryOf(ctx)['config_key']),
+    ),
   }),
   defineRoute({
-    method: 'DELETE', path: '/api/v1/plugins/config-files', action: 'v1.plugins.config-files.delete', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, 'MohoBot plugin config has no file-typed items; there are no config files to delete'),
+    method: 'DELETE', path: '/api/v1/plugins/config-files', action: 'v1.plugins.config-files.delete', ...writeDangerous, status: 'real',
+    handler: (ctx: V1Context) => deleteConfigFile(ctx, str(queryOf(ctx)['plugin_id'])),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/plugins/readme', action: 'v1.plugins.readme', ...read, status: 'real',
@@ -974,36 +1909,40 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => reloadPlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/plugins/install/github', action: 'v1.plugins.install.github', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, MARKET_DISABLED),
+    method: 'POST', path: '/api/v1/plugins/install/github', action: 'v1.plugins.install.github', ...writeDangerous, status: 'real',
+    handler: (ctx: V1Context) => installRemote(ctx, 'github'),
   }),
+  // Degraded by decision: git clone would bypass the zip limits and add
+  // credential-helper/submodule SSRF surface; archive-zip install covers it.
   defineRoute({
     method: 'POST', path: '/api/v1/plugins/install/git', action: 'v1.plugins.install.git', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, MARKET_DISABLED),
+    handler: async () => err(409, GIT_DISABLED),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/plugins/install/url', action: 'v1.plugins.install.url', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, MARKET_DISABLED),
+    method: 'POST', path: '/api/v1/plugins/install/url', action: 'v1.plugins.install.url', ...writeDangerous, status: 'real',
+    handler: (ctx: V1Context) => installRemote(ctx, 'url'),
+  }),
+  // Real empty set: no MohoBot market/index exists and AstrBot market
+  // plugins are Python, so the complete compatible catalogue is empty.
+  defineRoute({
+    method: 'GET', path: '/api/v1/plugins/market', action: 'v1.plugins.market.list', ...read, status: 'real',
+    handler: async () => ok([], MARKET_EMPTY),
   }),
   defineRoute({
-    method: 'GET', path: '/api/v1/plugins/market', action: 'v1.plugins.market.list', ...read, status: 'degraded',
-    handler: async () => ok([], MARKET_DISABLED),
+    method: 'GET', path: '/api/v1/plugins/market/categories', action: 'v1.plugins.market.categories', ...read, status: 'real',
+    handler: async () => ok([], MARKET_EMPTY),
   }),
   defineRoute({
-    method: 'GET', path: '/api/v1/plugins/market/categories', action: 'v1.plugins.market.categories', ...read, status: 'degraded',
-    handler: async () => ok([], MARKET_DISABLED),
+    method: 'POST', path: '/api/v1/plugins/update', action: 'v1.plugins.update-batch', ...writeDangerous, status: 'real',
+    handler: (ctx: V1Context) => updatePluginsBatch(ctx),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/plugins/update', action: 'v1.plugins.update-batch', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, BUNDLED),
+    method: 'POST', path: '/api/v1/plugins/version-support/check', action: 'v1.plugins.version-support.check', ...writeImpact, status: 'real',
+    handler: (ctx: V1Context) => checkVersionSupport(ctx),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/plugins/version-support/check', action: 'v1.plugins.version-support.check', ...writeImpact, status: 'degraded',
-    handler: async () => err(409, 'MohoBot has no AstrBot version-constraint concept for bundled plugins'),
-  }),
-  defineRoute({
-    method: 'POST', path: '/api/v1/plugins/validate/repo', action: 'v1.plugins.validate-repo', ...writeImpact, status: 'degraded',
-    handler: async () => err(409, MARKET_DISABLED),
+    method: 'POST', path: '/api/v1/plugins/validate/repo', action: 'v1.plugins.validate-repo', ...writeImpact, status: 'real',
+    handler: (ctx: V1Context) => validateRepo(ctx),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/plugins/{plugin_id}', action: 'v1.plugins.get-by-path', ...read, status: 'real',
@@ -1021,13 +1960,11 @@ export const routes: V1Route[] = [
     method: 'PUT', path: '/api/v1/plugins/{plugin_id}/config', action: 'v1.plugins.config.update-by-path', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => updatePluginConfig(ctx, str(paramsOf(ctx)['plugin_id']), bodyOf(ctx)),
   }),
+  // Degraded: no per-plugin log consumer exists (global pino level only);
+  // the handler validates plugin + level, then 409s with the blocker.
   defineRoute({
     method: 'PUT', path: '/api/v1/plugins/{plugin_id}/log-level', action: 'v1.plugins.log-level', ...writeImpact, status: 'degraded',
-    handler: (ctx: V1Context) => degradedWrite(
-      ctx,
-      str(paramsOf(ctx)['plugin_id']),
-      'per-plugin log level is not supported by the MohoBot backend (only the global logLevel)',
-    ),
+    handler: (ctx: V1Context) => setPluginLogLevel(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/plugins/{plugin_id}/config/schema', action: 'v1.plugins.config.schema-by-path', ...read, status: 'real',
@@ -1035,22 +1972,26 @@ export const routes: V1Route[] = [
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/plugins/{plugin_id}/config-files/{config_key}', action: 'v1.plugins.config-files.list-by-path', ...read, status: 'real',
-    handler: async (ctx: V1Context) => {
-      const id = str(paramsOf(ctx)['plugin_id']);
-      const invalid = pluginIdOrError(id);
-      if (invalid) return invalid;
-      if (!(await findPlugin(depsOf(ctx), id))) return err(404, 'plugin not found');
-      return ok([]);
-    },
+    handler: (ctx: V1Context) => listConfigFiles(
+      ctx,
+      str(paramsOf(ctx)['plugin_id']) || str(queryOf(ctx)['plugin_id']),
+      str(paramsOf(ctx)['config_key']) || str(queryOf(ctx)['config_key']),
+    ),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/plugins/{plugin_id}/config-files/{config_key}', action: 'v1.plugins.config-files.upload-by-path',
-    ...writeImpact, status: 'degraded', transport: 'multipart',
-    handler: async () => err(409, 'MohoBot plugin config has no file-typed items; config file upload is not supported'),
+    ...writeImpact, status: 'real', transport: 'multipart',
+    handler: (ctx: V1Context) => uploadConfigFiles(
+      ctx,
+      str(paramsOf(ctx)['plugin_id']) || str(queryOf(ctx)['plugin_id']),
+      str(paramsOf(ctx)['config_key']) || str(queryOf(ctx)['config_key']),
+    ),
   }),
   defineRoute({
-    method: 'DELETE', path: '/api/v1/plugins/{plugin_id}/config-files', action: 'v1.plugins.config-files.delete-by-path', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, 'MohoBot plugin config has no file-typed items; there are no config files to delete'),
+    method: 'DELETE', path: '/api/v1/plugins/{plugin_id}/config-files', action: 'v1.plugins.config-files.delete-by-path', ...writeDangerous, status: 'real',
+    handler: (ctx: V1Context) => deleteConfigFile(
+      ctx, str(paramsOf(ctx)['plugin_id']) || str(queryOf(ctx)['plugin_id']),
+    ),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/plugins/{plugin_id}/readme', action: 'v1.plugins.readme-by-path', ...read, status: 'real',
@@ -1064,36 +2005,39 @@ export const routes: V1Route[] = [
     method: 'POST', path: '/api/v1/plugins/{plugin_id}/reload', action: 'v1.plugins.reload-by-path', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => reloadPlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
+  // Degraded: nothing consumes a bound market source (no market/checker).
   defineRoute({
     method: 'POST', path: '/api/v1/plugins/{plugin_id}/source', action: 'v1.plugins.source.bind', ...writeImpact, status: 'degraded',
-    handler: (ctx: V1Context) => degradedWrite(ctx, str(paramsOf(ctx)['plugin_id']), MARKET_DISABLED),
+    handler: (ctx: V1Context) => degradedWrite(ctx, str(paramsOf(ctx)['plugin_id']), SOURCE_BIND_DISABLED),
   }),
   defineRoute({
     method: 'PATCH', path: '/api/v1/plugins/{plugin_id}/enabled', action: 'v1.plugins.set-enabled-by-path', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => setPluginEnabled(ctx, str(paramsOf(ctx)['plugin_id']), bodyOf(ctx)['enabled']),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/plugins/{plugin_id}/update', action: 'v1.plugins.update', ...writeDangerous, status: 'degraded',
-    handler: (ctx: V1Context) => degradedWrite(ctx, str(paramsOf(ctx)['plugin_id']), BUNDLED),
+    method: 'POST', path: '/api/v1/plugins/{plugin_id}/update', action: 'v1.plugins.update', ...writeDangerous, status: 'real',
+    handler: (ctx: V1Context) => updatePlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
+  // Real empty list (no market/index exists); writes stay degraded
+  // because a stored source would never be fetched by anything.
   defineRoute({
-    method: 'GET', path: '/api/v1/plugin-sources', action: 'v1.plugin-sources.list', ...read, status: 'degraded',
-    handler: async () => ok({ sources: [] }, MARKET_DISABLED),
+    method: 'GET', path: '/api/v1/plugin-sources', action: 'v1.plugin-sources.list', ...read, status: 'real',
+    handler: async () => ok({ sources: [] }, SOURCES_DISABLED),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/plugin-sources', action: 'v1.plugin-sources.create', ...writeImpact, status: 'degraded',
-    handler: async () => err(409, MARKET_DISABLED),
+    handler: async () => err(409, SOURCES_DISABLED),
   }),
   defineRoute({
     method: 'PUT', path: '/api/v1/plugin-sources', action: 'v1.plugin-sources.replace', ...writeImpact, status: 'degraded',
-    handler: async () => err(409, MARKET_DISABLED),
+    handler: async () => err(409, SOURCES_DISABLED),
   }),
   defineRoute({
     method: 'DELETE', path: '/api/v1/plugin-sources/by-id', action: 'v1.plugin-sources.delete-by-id', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, MARKET_DISABLED),
+    handler: async () => err(409, SOURCES_DISABLED),
   }),
   defineRoute({
     method: 'DELETE', path: '/api/v1/plugin-sources/{source_id}', action: 'v1.plugin-sources.delete', ...writeDangerous, status: 'degraded',
-    handler: async () => err(409, MARKET_DISABLED),
+    handler: async () => err(409, SOURCES_DISABLED),
   }),
 ];
