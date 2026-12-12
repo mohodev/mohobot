@@ -93,11 +93,74 @@ function scrubDeep(value: unknown, depth = 0): unknown {
   return value;
 }
 
-function wrap(base: PinoLogger, sink?: LogSink, bindings: Record<string, unknown> = {}): Logger {
+/* ------------------------------------------------------------------ */
+/* Per-plugin log levels (v1 plugins log-level route)                   */
+/*                                                                     */
+/* Plugin loggers are children bound with `{ plugin: <id> }`            */
+/* (PluginManager.#makeContext). A level registered here gates that    */
+/* plugin's logger at call time, so changes apply to already-loaded    */
+/* plugins without a reload: entries below the override reach neither  */
+/* the log-buffer sink nor pino. Overrides looser than the global      */
+/* level also work: plugin children are created at pino level 'trace'  */
+/* and this gate enforces the effective level (override, else the      */
+/* global level the root logger was created with). With no override    */
+/* the sink keeps receiving every level, exactly as before; only the   */
+/* pino side is gated, by the global level pino itself would apply.    */
+/* Persistence lives in config `mohobot.plugins.logLevels`; the host   */
+/* applies it at boot / config reload via applyPluginLogLevels, and    */
+/* the v1 route applies single changes via setPluginLogLevel.          */
+/* ------------------------------------------------------------------ */
+
+const LEVEL_RANK: Record<LogLevel, number> = {
+  trace: 10, debug: 20, info: 30, warn: 40, error: 50, fatal: 60,
+};
+
+const pluginLogLevels = new Map<string, LogLevel>();
+
+function isLogLevel(value: unknown): value is LogLevel {
+  return typeof value === 'string' && value in LEVEL_RANK;
+}
+
+/** Set (or with null, clear) one plugin's level override, effective now. */
+export function setPluginLogLevel(pluginId: string, level: LogLevel | null): void {
+  if (level === null) pluginLogLevels.delete(pluginId);
+  else pluginLogLevels.set(pluginId, level);
+}
+
+export function getPluginLogLevel(pluginId: string): LogLevel | null {
+  return pluginLogLevels.get(pluginId) ?? null;
+}
+
+/**
+ * Replace all overrides from a persisted `mohobot.plugins.logLevels`
+ * record. Null / unknown values mean "follow global" and are dropped.
+ */
+export function applyPluginLogLevels(record: Record<string, unknown> | undefined | null): void {
+  pluginLogLevels.clear();
+  if (!record || typeof record !== 'object') return;
+  for (const [pluginId, level] of Object.entries(record)) {
+    if (isLogLevel(level)) pluginLogLevels.set(pluginId, level);
+  }
+}
+
+function wrap(
+  base: PinoLogger,
+  sink?: LogSink,
+  bindings: Record<string, unknown> = {},
+  globalLevel: LogLevel = 'info',
+): Logger {
   const call = (level: LogLevel) => (obj: unknown, msg?: string) => {
+    const pluginId = typeof bindings['plugin'] === 'string' ? bindings['plugin'] : undefined;
+    const override = pluginId ? pluginLogLevels.get(pluginId) : undefined;
+    // Below the plugin override: dropped everywhere (sink + console).
+    if (override && LEVEL_RANK[level] < LEVEL_RANK[override]) return;
     const safeMsg = typeof msg === 'string' ? scrub(msg) : undefined;
     const safeObj = typeof obj === 'string' ? undefined : scrubDeep(obj);
     sink?.write({ level, bindings: scrubDeep(bindings) as Record<string, unknown>, message: typeof obj === 'string' ? scrub(obj) : safeMsg, data: safeObj });
+    // Pino side: plugin children run at 'trace' (see child below), so
+    // enforce the effective level here; non-plugin loggers keep pino's
+    // own global filtering, which this duplicates harmlessly.
+    if (LEVEL_RANK[level] < LEVEL_RANK[override ?? globalLevel]) return;
     if (typeof obj === 'string') {
       base[level](scrub(obj));
       return;
@@ -113,7 +176,13 @@ function wrap(base: PinoLogger, sink?: LogSink, bindings: Record<string, unknown
     fatal: call('fatal'),
     child: (childBindings) => {
       const safe = scrubDeep(childBindings) as Record<string, unknown>;
-      return wrap(base.child(safe), sink, { ...bindings, ...safe });
+      // Plugin-bound children must be able to emit below the global
+      // level when an override asks for it; the call gate above is
+      // what actually filters them.
+      const childBase = typeof safe['plugin'] === 'string'
+        ? base.child(safe, { level: 'trace' })
+        : base.child(safe);
+      return wrap(childBase, sink, { ...bindings, ...safe }, globalLevel);
     },
   };
 }
@@ -141,7 +210,7 @@ export function createLogger(options: LoggerOptions = {}): Logger {
         }
       : {}),
   });
-  return wrap(base, options.sink, options.name ? { component: options.name } : {});
+  return wrap(base, options.sink, options.name ? { component: options.name } : {}, isLogLevel(level) ? level : 'info');
 }
 
 /** Silent logger for tests. */

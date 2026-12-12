@@ -516,6 +516,12 @@ export const GlobalConfigSchema = z.object({
       /** Empty = load every plugin found. */
       allow: z.array(z.string()).default([]),
       deny: z.array(z.string()).default([]),
+      /**
+       * Per-plugin log-level overrides (v1 plugins log-level route).
+       * Null = follow the global logLevel. Applied to the logger
+       * registry at boot / config reload and live by the route.
+       */
+      logLevels: z.record(z.string(), LogLevelSchema.nullable()).default({}),
       /** A plugin exceeding this many ms on one hook is considered faulty. */
       hookTimeoutMs: z.number().int().positive().default(5000),
       /** Disable a plugin after this many consecutive errors. */

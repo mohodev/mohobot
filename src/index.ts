@@ -19,7 +19,7 @@ import { ConfigLoader } from './config/loader.js';
 import type { ResolvedConfig } from './config/schema.js';
 import { EventBus } from './core/event.js';
 import { HotReloader, type ReloadEvent } from './core/hot-reload.js';
-import { createLogger, type Logger } from './core/logger.js';
+import { applyPluginLogLevels, createLogger, type Logger } from './core/logger.js';
 import { LogBuffer } from './core/log-buffer.js';
 import { discordChatLog } from './core/discord-chat-log.js';
 import { registries } from './core/registries.js';
@@ -122,6 +122,7 @@ export class Runtime {
     this.#config = await this.#loader.load();
 
     this.#logger = createLogger({ name: 'mohobot', level: this.#config.global.logLevel, sink: this.#logs });
+    applyPluginLogLevels(this.#config.global.plugins.logLevels);
     discordChatLog.configure(this.#config.global.chatLog);
     this.#logger.info(
       { root: ROOT_DIR, dataDir: DATA_DIR, bots: this.#config.bots.length, storage: this.#config.global.storage.driver },
@@ -540,6 +541,7 @@ export class Runtime {
         await this.#supervisor.restartComponent(bot.name);
       }
       this.#config = next;
+      applyPluginLogLevels(next.global.plugins.logLevels);
       return;
     }
 

@@ -12,6 +12,7 @@ import {
   type ConfigHandlerContext,
   type ConfigKv,
 } from './config-store.js';
+import { resolveTraceStore } from './trace-store.js';
 
 /** In-memory stand-in with the same structural shape as the SQLite Storage KV. */
 class FakeKv implements ConfigKv {
@@ -314,6 +315,110 @@ describe('system-config file write-back', () => {
     const reread = dataOf(await configHandlers.getSystem(ctx(fresh)));
     expect(reread.config.log_level).toBe('warn');
     expect(reread.config.mohobot.ai.options.profiles.cheap.model).toBe('model-b');
+  });
+});
+
+describe('system-config trace fields (trace settings authority)', () => {
+  let root: string | undefined;
+  afterEach(async () => {
+    if (root) await fs.rm(root, { recursive: true, force: true });
+    root = undefined;
+  });
+  async function freshRoot(): Promise<string> {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'mohobot-config-trace-'));
+    return root;
+  }
+
+  it('defaults align with trace settings; removed fields are gone', async () => {
+    const store = new ConfigDomainStore(new FakeKv());
+    const schema = dataOf(await configHandlers.systemSchema(ctx(store)));
+    // Recording defaults ON in the trace store; the config view must
+    // not claim otherwise (it used to default trace_enable=false).
+    expect(schema.config.trace_enable).toBe(true);
+    expect(schema.config.trace_retention_days).toBe(30);
+    expect(schema.config).not.toHaveProperty('trace_db_path');
+    expect(schema.config).not.toHaveProperty('trace_db_max_mb');
+    const items = schema.metadata.system_group.metadata.system.items;
+    expect(items.trace_enable).toBeDefined();
+    expect(items.trace_retention_days).toBeDefined();
+    expect(items.trace_db_path).toBeUndefined();
+    expect(items.trace_db_max_mb).toBeUndefined();
+  });
+
+  it('reads report trace defaults without creating trace.db', async () => {
+    const dir = await freshRoot();
+    const store = new ConfigDomainStore(new FakeKv(), { rootDir: dir });
+    const got = dataOf(await configHandlers.getSystem(ctx(store)));
+    expect(got.config.trace_enable).toBe(true);
+    expect(got.config.trace_retention_days).toBe(30);
+    await expect(fs.stat(path.join(dir, 'data', 'trace'))).rejects.toThrow();
+  });
+
+  it('explicit trace patch writes through to the trace store; settings endpoint wins on read', async () => {
+    const dir = await freshRoot();
+    const dataDir = path.join(dir, 'data');
+    const store = new ConfigDomainStore(new FakeKv(), { rootDir: dir });
+    const result = dataOf(await configHandlers.updateSystem(ctx(store, {}, {
+      trace_enable: false,
+      trace_retention_days: 7,
+      // Stale-client leftovers migrate silently.
+      trace_db_path: 'data/trace.db',
+      trace_db_max_mb: 100,
+    })));
+    expect(result.applied.traceSettings).toBe(true);
+    expect(result.config.trace_enable).toBe(false);
+    expect(result.config.trace_retention_days).toBe(7);
+    expect(result.config).not.toHaveProperty('trace_db_path');
+    expect(result.config).not.toHaveProperty('trace_db_max_mb');
+
+    const trace = resolveTraceStore({ dataDir });
+    expect(trace.getSettings()).toMatchObject({ enabled: false, retention_days: 7 });
+    expect(trace.record({ source: 'chat', status: 'ok', startedAt: Date.now() })).toBeNull();
+
+    // Change via the authoritative settings surface: the next config
+    // read reflects it, not the stored snapshot (false/7).
+    trace.updateSettings({ enabled: true, retention_days: 14 });
+    const reread = dataOf(await configHandlers.getSystem(ctx(store)));
+    expect(reread.config.trace_enable).toBe(true);
+    expect(reread.config.trace_retention_days).toBe(14);
+  });
+
+  it('legacy stored overlay migrates: dead fields stripped, false superseded by real setting', async () => {
+    const dir = await freshRoot();
+    const dataDir = path.join(dir, 'data');
+    resolveTraceStore({ dataDir }).updateSettings({ enabled: true, retention_days: 30 });
+    const kv = new FakeKv();
+    await kv.save('v1-config:system', {
+      trace_enable: false, trace_db_path: 'data/trace.db', trace_db_max_mb: 100,
+    });
+    const store = new ConfigDomainStore(kv, { rootDir: dir });
+    const got = dataOf(await configHandlers.getSystem(ctx(store)));
+    // The stored false never took effect; recording is on and says so.
+    expect(got.config.trace_enable).toBe(true);
+    expect(got.config).not.toHaveProperty('trace_db_path');
+    expect(got.config).not.toHaveProperty('trace_db_max_mb');
+  });
+
+  it('validates trace fields and reports overlay-only mode honestly', async () => {
+    const dir = await freshRoot();
+    const store = new ConfigDomainStore(new FakeKv(), { rootDir: dir });
+    await expect(configHandlers.updateSystem(ctx(store, {}, { trace_enable: 'yes' })))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(configHandlers.updateSystem(ctx(store, {}, { trace_retention_days: 0 })))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(configHandlers.updateSystem(ctx(store, {}, { trace_retention_days: 1.5 })))
+      .rejects.toMatchObject({ status: 400 });
+
+    const overlayOnly = new ConfigDomainStore(new FakeKv());
+    const result = dataOf(await configHandlers.updateSystem(
+      ctx(overlayOnly, {}, { trace_enable: false }),
+    ));
+    expect(result.applied.traceSettings).toBe(false);
+    const runtime = dataOf(await configHandlers.systemRuntime(ctx(overlayOnly)));
+    expect(runtime.runtime.stored_only_fields).toContain('trace_enable');
+    const wiredRuntime = dataOf(await configHandlers.systemRuntime(ctx(store)));
+    expect(wiredRuntime.runtime.stored_only_fields).not.toContain('trace_enable');
+    expect(wiredRuntime.runtime.stored_only_fields).not.toContain('trace_*');
   });
 });
 

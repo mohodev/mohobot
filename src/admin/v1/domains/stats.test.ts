@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../registry.js', () => ({ defineRoute: (route: unknown) => route }));
 
 import { routes } from './stats.js';
+import { TraceStore } from './trace-store.js';
 import type { BotSnapshot } from '../../../bot/runtime.js';
 
 type Rec = Record<string, any>;
@@ -107,7 +108,9 @@ describe('v1 stats domain', () => {
     const res = await call('GET', '/api/v1/stats/storage', { deps: deps() });
     expect(res.body.data.logs).toMatchObject({ size_bytes: 100, file_count: 1, exists: true });
     expect(res.body.data.cache).toMatchObject({ size_bytes: 50, file_count: 1, exists: true });
-    expect(res.body.data.traces).toMatchObject({ size_bytes: 0, file_count: 0, exists: false });
+    expect(res.body.data.traces).toMatchObject({ size_bytes: 0, file_count: 0, exists: false, entries: 0 });
+    // A storage read must not create the trace store as a side effect.
+    await expect(fs.stat(path.join(root, 'data', 'trace'))).rejects.toThrow();
     expect(res.body.data.total_bytes).toBe(1150);
     expect(res.body.data.cleanable_bytes).toBe(150);
     expect(res.body.data.files).toMatchObject({ size_bytes: 0, exists: false });
@@ -160,11 +163,74 @@ describe('v1 stats domain', () => {
     expect(all.body.data).toMatchObject({ removed_bytes: 50, processed_files: 1 });
 
     const empty = await call('POST', '/api/v1/stats/storage/cleanup', { deps: deps(), body: { target: 'traces' } });
-    expect(empty.body.data).toMatchObject({ removed_bytes: 0, processed_files: 0 });
+    expect(empty.body.data).toMatchObject({ removed_bytes: 0, processed_files: 0, removed_traces: 0 });
 
     const invalid = await call('POST', '/api/v1/stats/storage/cleanup', { deps: deps(), body: { target: 'data' } });
     expect(invalid.status).toBe(400);
     expect(invalid.body.status).toBe('error');
+  });
+
+  it('traces category reports the real trace.db and cleanup prunes expired rows', async () => {
+    const dataDir = path.join(root, 'data');
+    const t0 = Date.now() - 40 * 86_400_000;
+    // Seed at t0 (retention 30d: rows are fresh then), then hand stats a
+    // store whose clock is now, so the same rows are expired at cleanup.
+    const seed = new TraceStore({ dataDir, now: () => t0 });
+    for (const id of ['old-1', 'old-2', 'old-3']) {
+      seed.record({ id, source: 'chat', status: 'ok', startedAt: t0 });
+    }
+    seed.close();
+    // Legacy traces/ leftovers count and clean as files.
+    await fs.mkdir(path.join(dataDir, 'traces'), { recursive: true });
+    await fs.writeFile(path.join(dataDir, 'traces', 'legacy.txt'), 'x'.repeat(25));
+
+    const store = new TraceStore({ dataDir });
+    try {
+      const traceDeps = { ...deps(), dataDir, traceStore: store };
+      const status = await call('GET', '/api/v1/stats/storage', { deps: traceDeps });
+      expect(status.body.data.traces.exists).toBe(true);
+      expect(status.body.data.traces.entries).toBe(3);
+      expect(status.body.data.traces.db_bytes).toBeGreaterThan(0);
+      expect(status.body.data.traces.size_bytes).toBeGreaterThan(25);
+      expect(status.body.data.traces.legacy_bytes).toBe(25);
+      // trace.db bytes are inside the data total but not promised cleanable.
+      expect(status.body.data.cleanable_bytes).toBe(25);
+
+      const cleaned = await call('POST', '/api/v1/stats/storage/cleanup',
+        { deps: traceDeps, body: { target: 'traces' } });
+      expect(cleaned.status).toBe(200);
+      expect(cleaned.body.data).toMatchObject({
+        target: 'traces', removed_traces: 3, removed_bytes: 25, processed_files: 1,
+      });
+      expect(cleaned.body.data.status.traces.entries).toBe(0);
+      expect(store.count()).toBe(0);
+      // The db itself survives (settings + future rows live there).
+      await expect(fs.stat(path.join(dataDir, 'trace', 'trace.db'))).resolves.toBeTruthy();
+      await expect(fs.stat(path.join(dataDir, 'traces', 'legacy.txt'))).rejects.toThrow();
+
+      const again = await call('POST', '/api/v1/stats/storage/cleanup',
+        { deps: traceDeps, body: { target: 'traces' } });
+      expect(again.body.data).toMatchObject({ removed_traces: 0, removed_bytes: 0 });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('traces cleanup failure is an explicit 502 and deletes nothing', async () => {
+    const dataDir = path.join(root, 'data');
+    await fs.mkdir(path.join(dataDir, 'traces'), { recursive: true });
+    await fs.writeFile(path.join(dataDir, 'traces', 'legacy.txt'), 'x'.repeat(10));
+    const brokenStore = {
+      prune: () => { throw new Error('db corrupt'); },
+      storageInfo: () => { throw new Error('db corrupt'); },
+    };
+    const res = await call('POST', '/api/v1/stats/storage/cleanup', {
+      deps: { ...deps(), dataDir, traceStore: brokenStore },
+      body: { target: 'all' },
+    });
+    expect(res.status).toBe(502);
+    expect(res.body.message).toContain('trace cleanup failed');
+    await expect(fs.stat(path.join(dataDir, 'traces', 'legacy.txt'))).resolves.toBeTruthy();
   });
 
   it('cleanup route requires confirmation (destructive)', () => {

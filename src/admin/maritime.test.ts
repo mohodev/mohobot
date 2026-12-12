@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNullLogger } from "../core/logger.js";
 import { TaskManager } from "../core/task-manager.js";
 import { MemoryStorage } from "../storage/memory.js";
@@ -108,7 +108,7 @@ describe("maritime contract HTTP", () => {
   let tasks: TaskManager | undefined;
   let base = "";
 
-  async function start(maritime: MaritimeOptions, snapshots: unknown[] = []) {
+  async function start(maritime: MaritimeOptions, snapshots: unknown[] = [], extra: Record<string, unknown> = {}) {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "mohobot-maritime-"));
     await fs.mkdir(path.join(root, "webui"), { recursive: true });
     await fs.writeFile(path.join(root, "webui", "index.html"), "<h1>console</h1>");
@@ -121,6 +121,7 @@ describe("maritime contract HTTP", () => {
       storage, snapshots: () => snapshots as never,
       taskControl: new TaskControlFacade({ tasks }),
       maritime,
+      ...extra,
     });
     await server.start();
     base = `http://127.0.0.1:${server.port}`;
@@ -213,6 +214,45 @@ describe("maritime contract HTTP", () => {
     ]));
     expect(JSON.stringify(body)).not.toContain("private-body");
     expect(wakes).toBe(1);
+  });
+
+  it("wake path runs files cleanupIfDue alongside onWake; cleanup failure blocks neither", async () => {
+    let wakes = 0;
+    const cleanupIfDue = vi.fn(() => { throw new Error("cleanup boom"); });
+    await start(
+      { token: "tok", schedulerMode: "maritime", onWake: () => { wakes += 1; }, chat: async () => "hi" },
+      [],
+      { v1FilesStore: { cleanupIfDue } },
+    );
+    const schedules = await fetch(`${base}/schedules`, { headers: { "x-maritime-token": "tok" } });
+    expect(schedules.status).toBe(200);
+    expect(wakes).toBe(1);
+    expect(cleanupIfDue).toHaveBeenCalledTimes(1);
+
+    const chat = await fetch(`${base}/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-maritime-token": "tok" },
+      body: JSON.stringify({ message: "hi" }),
+    });
+    expect(chat.status).toBe(200);
+    expect(wakes).toBe(2);
+    expect(cleanupIfDue).toHaveBeenCalledTimes(2);
+
+    // /health and /readyz are not wake paths: no poll, no cleanup.
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+    // 503 = no bot running in this fixture; still not a wake path.
+    expect((await fetch(`${base}/readyz`, { headers: { "x-maritime-token": "tok" } })).status).toBe(503);
+    expect(wakes).toBe(2);
+    expect(cleanupIfDue).toHaveBeenCalledTimes(2);
+  });
+
+  it("wake without a files store or files dir creates nothing", async () => {
+    let wakes = 0;
+    await start({ token: "tok", schedulerMode: "maritime", onWake: () => { wakes += 1; }, chat: async () => "hi" });
+    const res = await fetch(`${base}/schedules`, { headers: { "x-maritime-token": "tok" } });
+    expect(res.status).toBe(200);
+    expect(wakes).toBe(1);
+    await expect(fs.stat(path.join(root, "data", "files"))).rejects.toThrow();
   });
 
   it("GET /readyz is gated and reports bot readiness", async () => {

@@ -5,7 +5,11 @@
  * src 与 dist 深度一致），start-time 取进程真实启动时刻，
  * provider-tokens 聚合各 bot snapshot 上的 UsageRecorder，
  * storage 递归统计 data 目录真实占用，cleanup 只删白名单子目录
- * （data/logs|cache|traces）内的普通文件并回报真实删除量。
+ * （data/logs|cache）内的普通文件并回报真实删除量。traces 类别
+ * 对齐 trace store 的真实落点 `<dataDir>/trace/trace.db`（含 WAL）：
+ * 统计含其占用与条数，cleanup 对它跑 trace store 的保留策略清理
+ * （过期/超量真删，removed_traces 如实计数）；旧版 `<dataDir>/traces`
+ * 目录若仍有残留文件，一并计入统计并在 cleanup 时删除。
  * system/restart 保持现有行为：dangerous + confirmation，handler
  * 明确 409（重启由宿主进程管理），不假装成功。
  *
@@ -27,6 +31,7 @@ import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import { runtimeMetrics } from '../../../core/runtime-metrics.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
 import { isPublicIp, type ImportUrlDeps, type ImportUrlResponse, type ResolvedAddress } from '../../../knowledge/import.js';
+import { resolveTraceStore, type TraceStore } from './trace-store.js';
 import type { BotSnapshot } from '../../../bot/runtime.js';
 
 /** Probe seams: same shape as knowledge-import, plus batch limits. */
@@ -44,6 +49,7 @@ export interface StatsDeps {
     dataDir?: string;
     storage?: unknown;
     mirrorProbe?: MirrorProbeDeps;
+    traceStore?: TraceStore;
   };
   snapshots?: () => BotSnapshot[];
   rootDir?: string;
@@ -55,6 +61,8 @@ export interface StatsDeps {
   /** Files-domain store, for quota/usage reporting in storage status. */
   filesStore?: FilesQuotaLike;
   files?: FilesQuotaLike;
+  /** Trace store override (tests); default resolves per dataDir. */
+  traceStore?: TraceStore;
 }
 
 /** Structural slice of FilesStore (avoids a hard import cycle). */
@@ -203,11 +211,73 @@ function dirStat(dir: string): DirStat {
 const CLEANABLE = ['logs', 'cache', 'traces'] as const;
 type CleanableTarget = (typeof CLEANABLE)[number];
 
+/**
+ * The trace store for this dataDir, or undefined when no trace data
+ * exists yet. A storage *read* must not create `<dataDir>/trace/` as a
+ * side effect, so the shared store is only resolved once trace.db is
+ * on disk (an injected store always wins).
+ */
+function traceStoreOf(deps: StatsDeps, dataDir: string): TraceStore | undefined {
+  const injected = deps.traceStore ?? deps.opts?.traceStore;
+  if (injected) return injected;
+  if (!existsSync(path.join(dataDir, 'trace', 'trace.db'))) return undefined;
+  try {
+    return resolveTraceStore({ dataDir });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * traces category = trace store dir (`<dataDir>/trace`, db + WAL) plus
+ * any legacy `<dataDir>/traces` leftovers. `entries` is the real trace
+ * row count when the store is readable, else null (never invented).
+ */
+function tracesStat(deps: StatsDeps, dataDir: string): Rec {
+  const storeDir = dirStat(path.join(dataDir, 'trace'));
+  const legacy = dirStat(path.join(dataDir, 'traces'));
+  let entries: number | null = null;
+  let dbBytes: number | null = null;
+  const store = traceStoreOf(deps, dataDir);
+  if (store) {
+    try {
+      const info = store.storageInfo();
+      entries = info.entries;
+      dbBytes = info.db_bytes;
+    } catch {
+      entries = null;
+      dbBytes = null;
+    }
+  } else if (!storeDir.exists && !legacy.exists) {
+    entries = 0;
+  }
+  return {
+    size_bytes: storeDir.size_bytes + legacy.size_bytes,
+    file_count: storeDir.file_count + legacy.file_count,
+    path: path.join(dataDir, 'trace'),
+    exists: storeDir.exists || legacy.exists,
+    entries,
+    db_bytes: dbBytes,
+    legacy_bytes: legacy.size_bytes,
+    legacy_file_count: legacy.file_count,
+  };
+}
+
 function storageStatus(deps: StatsDeps): Rec {
   const dataDir = dataDirOf(deps);
-  const categories = Object.fromEntries(CLEANABLE.map((key) => [key, dirStat(path.join(dataDir, key))]));
+  const categories: Record<string, Rec> = {
+    logs: { ...dirStat(path.join(dataDir, 'logs')) },
+    cache: { ...dirStat(path.join(dataDir, 'cache')) },
+    traces: tracesStat(deps, dataDir),
+  };
   const data = dirStat(dataDir);
-  const cleanableBytes = CLEANABLE.reduce((n, key) => n + (categories[key] as DirStat).size_bytes, 0);
+  // Cleanable = bytes a cleanup actually frees as files: logs + cache
+  // + legacy traces leftovers. The live trace.db is pruned by row, not
+  // deleted, so its size is reported in the traces category but never
+  // promised as cleanable bytes.
+  const cleanableBytes = (categories['logs'] as unknown as DirStat).size_bytes
+    + (categories['cache'] as unknown as DirStat).size_bytes
+    + Number(categories['traces']?.['legacy_bytes'] ?? 0);
   // Files domain (<dataDir>/files: objects + tmp + metadata db) is part
   // of the recursive data total already; surface it as its own category
   // plus live quota usage when the store is wired into deps. Files are
@@ -1029,10 +1099,36 @@ export const routes: V1Route[] = [
       }
       const targets: CleanableTarget[] = target === 'all' ? [...CLEANABLE] : [target as CleanableTarget];
       const dataDir = dataDirOf(deps);
+      // traces: run the trace store's retention prune first (expired /
+      // over-cap rows really deleted, counted in removed_traces). If
+      // the store cannot be pruned, fail before deleting anything so
+      // the response never claims a cleanup that did not happen. The
+      // db file itself stays (settings + surviving rows live there),
+      // so its bytes are not counted in removed_bytes.
+      let removedTraces = 0;
+      if (targets.includes('traces')) {
+        const store = traceStoreOf(deps, dataDir);
+        if (!store && existsSync(path.join(dataDir, 'trace', 'trace.db'))) {
+          // Trace data exists but the store would not open: reporting
+          // removed_traces=0 would be a fake success.
+          return err(502, 'trace cleanup failed: trace store unavailable');
+        }
+        if (store) {
+          try {
+            removedTraces = store.prune();
+          } catch (error) {
+            return err(502, `trace cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      }
       let removedBytes = 0;
       let processedFiles = 0;
       for (const key of targets) {
-        const result = cleanDir(path.join(dataDir, key));
+        // traces files = legacy `<dataDir>/traces` leftovers only; the
+        // live store under `<dataDir>/trace` is pruned above, never
+        // file-deleted out from under the open database.
+        const dir = path.join(dataDir, key);
+        const result = cleanDir(dir);
         removedBytes += result.removed_bytes;
         processedFiles += result.processed_files;
       }
@@ -1041,9 +1137,7 @@ export const routes: V1Route[] = [
         cleaned: true,
         removed_bytes: removedBytes,
         processed_files: processedFiles,
-        // MohoBot 没有独立 trace 存储，traces 目录清理只删文件，
-        // 没有「条数」概念，明确报 0 而不是编造。
-        removed_traces: 0,
+        removed_traces: removedTraces,
         status: storageStatus(deps),
       });
     },

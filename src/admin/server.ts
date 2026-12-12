@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
@@ -531,7 +532,7 @@ export class AdminServer {
         });
       }
       if (pathname === '/schedules') {
-        this.#opts.maritime?.onWake?.();
+        this.#wake();
         const future = await this.#futureTasks.list({ status: 'pending', limit: 200 });
         const interval = (this.#opts.taskControl?.list() ?? []).map((task) => ({
           id: task.id, name: task.controlName, paused: task.paused, state: task.state,
@@ -550,7 +551,7 @@ export class AdminServer {
         return json(res, 429, { error: 'rate limited' }, { 'retry-after': String(rate.retryAfterSec) });
       }
       const input = parseMaritimeChatBody(await readBody(req));
-      this.#opts.maritime?.onWake?.();
+      this.#wake();
       const result = await this.#maritimeChat.submit(input);
       await this.#auditSafely(undefined, method, pathname, 200, 'allowed', result.pending ? 'maritime chat pending' : 'maritime chat');
       return json(res, 200, { response: result.response, conversation_id: input.conversationId, pending: result.pending });
@@ -562,6 +563,40 @@ export class AdminServer {
       const mapped = this.#mapError(error);
       this.#opts.logger.warn({ method, path: pathname, error: mapped.message }, 'maritime contract request failed');
       return json(res, mapped.status, { error: mapped.message });
+    }
+  }
+
+  /**
+   * Maritime wake path (authenticated /chat + /schedules): fire the
+   * host wake hook (FutureTaskRunner.pollOnce in maritime scheduler
+   * mode) and explicitly run files-domain cleanupIfDue, so a process
+   * that only wakes for maritime traffic still reaps expired upload
+   * sessions / orphan objects without waiting for a file write.
+   * Cleanup is throttled inside the store and fully isolated: a
+   * failure (or a throwing wake hook) never blocks the other half or
+   * the request. The store is only materialised when one is already
+   * wired or `<dataDir>/files` exists, so wakes on a deployment that
+   * never used files create nothing.
+   */
+  #wake(): void {
+    try {
+      this.#opts.maritime?.onWake?.();
+    } catch (error) {
+      this.#opts.logger.warn(
+        { error: error instanceof Error ? error.message : String(error) },
+        'maritime wake hook failed',
+      );
+    }
+    try {
+      if (this.#opts.v1FilesStore || this.#v1FilesStore
+        || existsSync(path.join(this.#dataDir, 'files'))) {
+        this.#filesStore()?.cleanupIfDue();
+      }
+    } catch (error) {
+      this.#opts.logger.warn(
+        { error: error instanceof Error ? error.message : String(error) },
+        'files cleanup on maritime wake failed',
+      );
     }
   }
 
@@ -595,6 +630,10 @@ export class AdminServer {
       return resolveConfigStore({
         storage: this.#opts.storage,
         rootDir: this.#opts.rootDir,
+        // Same resolved DATA_DIR the v1 deps carry, so config
+        // global.yaml and the trace store it writes through to live
+        // under one directory even with an explicit v1DataDir.
+        dataDir: this.#dataDir,
         configPublication: this.#opts.configPublication,
       });
     } catch {

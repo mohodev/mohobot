@@ -91,11 +91,14 @@
  *   (`engines.mohobot`, `mohobot_version`, `astrbot_version`) is judged
  *   against the running MohoBot version (package.json); `engines.node`
  *   is judged against the Node runtime when present.
- * - Per-plugin log level stays degraded: plugin loggers are children of
- *   the single global pino logger (level fixed at creation) and the log
- *   buffer has no per-plugin filter consumer, so persisting a level
- *   would change nothing. The handler validates plugin + level, then
- *   returns an explicit 409 naming that blocker.
+ * - Per-plugin log level is real: the override persists in config
+ *   `mohobot.plugins.logLevels` (null = follow global) through the
+ *   config domain and applies immediately to the core/logger registry
+ *   that gates every `{ plugin: <id> }`-bound logger (sink + console,
+ *   stricter and looser than the global level alike), so loaded
+ *   plugins change verbosity without a reload; boot / config reload
+ *   re-apply the persisted map. Without a config store the write is
+ *   an explicit 409 rather than runtime-only fake state.
  * - Config files are real operator-managed attachments stored under
  *   `<dataDir>/plugin-config-files/<pluginId>/<configKey>/` (survive
  *   plugin update, removed on uninstall): list/upload/delete with the
@@ -125,6 +128,7 @@ import {
   type ConfigDomainStore,
 } from './config-store.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
+import { setPluginLogLevel, type LogLevel } from '../../../core/logger.js';
 import {
   comparePluginVersions,
   inspectPluginZip,
@@ -280,10 +284,12 @@ interface GlobalPluginsConfig {
   dir?: string;
   deny: string[];
   allow: string[];
+  /** Persisted per-plugin log levels (pino spelling); null/absent = global. */
+  logLevels: Record<string, LogLevel | null>;
 }
 
 async function globalPluginsConfig(deps: PluginsDeps): Promise<GlobalPluginsConfig> {
-  const fallback: GlobalPluginsConfig = { enabled: true, deny: [], allow: [] };
+  const fallback: GlobalPluginsConfig = { enabled: true, deny: [], allow: [], logLevels: {} };
   const store = configStoreOf(deps);
   if (!store) return fallback;
   try {
@@ -294,10 +300,31 @@ async function globalPluginsConfig(deps: PluginsDeps): Promise<GlobalPluginsConf
       dir: str(plugins['dir']) || undefined,
       deny: Array.isArray(plugins['deny']) ? plugins['deny'].filter((x): x is string => typeof x === 'string') : [],
       allow: Array.isArray(plugins['allow']) ? plugins['allow'].filter((x): x is string => typeof x === 'string') : [],
+      logLevels: parsePluginLogLevels(plugins['logLevels']),
     };
   } catch {
     return fallback;
   }
+}
+
+const PINO_LOG_LEVELS = new Set<string>(['trace', 'debug', 'info', 'warn', 'error', 'fatal']);
+
+/** Keep only well-typed persisted levels; anything else follows global. */
+function parsePluginLogLevels(value: unknown): Record<string, LogLevel | null> {
+  const out: Record<string, LogLevel | null> = {};
+  for (const [id, level] of Object.entries(rec(value))) {
+    if (level === null) out[id] = null;
+    else if (typeof level === 'string' && PINO_LOG_LEVELS.has(level)) out[id] = level as LogLevel;
+  }
+  return out;
+}
+
+/** AstrBot/frontend spelling (WARNING/CRITICAL) for a persisted level. */
+function frontendLogLevel(level: LogLevel | null | undefined): string | null {
+  if (!level) return null;
+  if (level === 'warn') return 'WARNING';
+  if (level === 'fatal') return 'CRITICAL';
+  return level.toUpperCase();
 }
 
 interface DiskPlugin {
@@ -482,7 +509,7 @@ async function pluginViews(deps: PluginsDeps): Promise<PluginView[]> {
       tags: [],
       pages: pageInfos.map((page) => page.name),
       views: pageInfos.map((page) => ({ name: page.name, title: page.title })),
-      log_level: null,
+      log_level: frontendLogLevel(global.logLevels[id]),
       repo: '',
       marketplace_name: id,
       online_version: '',
@@ -750,11 +777,12 @@ async function getPluginConfig(ctx: V1Context, id: string): Promise<Result> {
   if (!plugin) return err(404, 'plugin not found');
   const onDisk = await diskPluginFor(deps, id);
   const config = rec(onDisk?.manifest['config']);
+  const global = await globalPluginsConfig(deps);
   return ok({
     metadata: configMetadata(id, config),
     config: structuredClone(config),
     i18n: {},
-    log_level: null,
+    log_level: frontendLogLevel(global.logLevels[id]),
   });
 }
 
@@ -989,11 +1017,6 @@ const GIT_DISABLED =
 const SOURCE_BIND_DISABLED =
   'binding a market source is not supported: no market or update checker consumes it. Remote '
   + 'installs record source_url in the install receipt, and updates take an explicit zip URL';
-const LOG_LEVEL_DISABLED =
-  'per-plugin log level is not supported by the MohoBot backend: plugin loggers are children of '
-  + 'the single global logger whose level is fixed at creation (global logLevel), and the log '
-  + 'buffer has no per-plugin filter consumer, so persisting a level would change nothing. '
-  + 'Change the global logLevel in system config instead';
 
 // ---------------------------------------------------------------------------
 // Remote plugin zip fetch (SSRF-guarded, https only)
@@ -1816,21 +1839,64 @@ async function deleteConfigFile(ctx: V1Context, pluginId: string): Promise<Resul
 }
 
 // ---------------------------------------------------------------------------
-// Per-plugin log level (degraded: no backend consumer, see header)
+// Per-plugin log level (real: persisted + applied live, see header)
 // ---------------------------------------------------------------------------
 
-const PLUGIN_LOG_LEVELS = new Set(['TRACE', 'DEBUG', 'INFO', 'WARNING', 'WARN', 'ERROR', 'CRITICAL', 'FATAL']);
+/** Frontend/AstrBot spellings -> pino levels. */
+const PLUGIN_LOG_LEVEL_INPUT: Record<string, LogLevel> = {
+  TRACE: 'trace', DEBUG: 'debug', INFO: 'info',
+  WARNING: 'warn', WARN: 'warn', ERROR: 'error',
+  CRITICAL: 'fatal', FATAL: 'fatal',
+};
 
-async function setPluginLogLevel(ctx: V1Context, id: string): Promise<Result> {
+async function updatePluginLogLevel(ctx: V1Context, id: string): Promise<Result> {
   const invalid = pluginIdOrError(id);
   if (invalid) return invalid;
-  if (!(await findPlugin(depsOf(ctx), id))) return err(404, 'plugin not found');
-  const level = bodyOf(ctx)['level'];
-  if (level !== null && level !== undefined
-    && (typeof level !== 'string' || !PLUGIN_LOG_LEVELS.has(level.trim().toUpperCase()))) {
+  const deps = depsOf(ctx);
+  if (!(await findPlugin(deps, id))) return err(404, 'plugin not found');
+  const raw = bodyOf(ctx)['level'];
+  let level: LogLevel | null;
+  if (raw === null || raw === undefined) {
+    level = null;
+  } else if (typeof raw === 'string' && PLUGIN_LOG_LEVEL_INPUT[raw.trim().toUpperCase()]) {
+    level = PLUGIN_LOG_LEVEL_INPUT[raw.trim().toUpperCase()]!;
+  } else {
     return err(400, 'level must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL, or null');
   }
-  return err(409, LOG_LEVEL_DISABLED);
+  const store = configStoreOf(deps);
+  if (!store) {
+    return err(409, 'plugin log level unavailable: config store (storage) is not wired, '
+      + 'so the level could not be persisted');
+  }
+  // Persist first (null = follow global; deep-merge cannot delete keys,
+  // so clearing writes an explicit null), then apply to the live logger
+  // registry. A persist failure changes nothing at runtime.
+  let applied: unknown;
+  try {
+    const result = await store.updateSystemConfig(
+      { mohobot: { plugins: { logLevels: { [id]: level } } } },
+      (ctx as { principal?: unknown }).principal,
+    );
+    applied = result.applied;
+  } catch (error) {
+    const status = error && typeof error === 'object' && 'status' in error
+      ? Number((error as { status: unknown }).status) || 502
+      : 502;
+    return err(status, `failed to persist plugin log level: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  setPluginLogLevel(id, level);
+  return ok(
+    {
+      plugin_id: id,
+      log_level: frontendLogLevel(level),
+      persisted: true,
+      applied_live: true,
+      applied,
+    },
+    level
+      ? `plugin '${id}' log level set to ${frontendLogLevel(level)}`
+      : `plugin '${id}' log level follows the global level`,
+  );
 }
 
 const read = { permission: 'plugin.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' } as const;
@@ -1960,11 +2026,9 @@ export const routes: V1Route[] = [
     method: 'PUT', path: '/api/v1/plugins/{plugin_id}/config', action: 'v1.plugins.config.update-by-path', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => updatePluginConfig(ctx, str(paramsOf(ctx)['plugin_id']), bodyOf(ctx)),
   }),
-  // Degraded: no per-plugin log consumer exists (global pino level only);
-  // the handler validates plugin + level, then 409s with the blocker.
   defineRoute({
-    method: 'PUT', path: '/api/v1/plugins/{plugin_id}/log-level', action: 'v1.plugins.log-level', ...writeImpact, status: 'degraded',
-    handler: (ctx: V1Context) => setPluginLogLevel(ctx, str(paramsOf(ctx)['plugin_id'])),
+    method: 'PUT', path: '/api/v1/plugins/{plugin_id}/log-level', action: 'v1.plugins.log-level', ...writeImpact, status: 'real',
+    handler: (ctx: V1Context) => updatePluginLogLevel(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/plugins/{plugin_id}/config/schema', action: 'v1.plugins.config.schema-by-path', ...read, status: 'real',

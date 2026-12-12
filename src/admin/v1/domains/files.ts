@@ -26,8 +26,10 @@
  * the transport pumps chunk-by-chunk for binary routes -- a 512 MiB
  * object is never buffered whole. Quota (per-owner + global, 413
  * quota_exceeded) and expiry/orphan cleanup live in FilesStore; write
- * paths drive its timer-free cleanupIfDue(), so Maritime pollOnce
- * wakes that touch files also reclaim expired state.
+ * paths drive its timer-free cleanupIfDue(), and the admin server's
+ * Maritime wake path (/chat + /schedules, alongside pollOnce) calls
+ * it explicitly, so wakes reclaim expired state even without a
+ * file write.
  *
  * Transport contract assumed from the framework package:
  * - multipart bodies arrive parsed as
