@@ -35,6 +35,7 @@ async function call(method: string, routePath: string, ctx: Rec = {}): Promise<R
   return route(method, routePath).handler({
     deps: { chatStore: store },
     params: {}, query: {}, body: {}, principal: { id: 'alice' }, headers: {},
+    signal: new AbortController().signal,
     ...ctx,
   });
 }
@@ -152,6 +153,45 @@ describe('chat send streaming run', () => {
     expect(resumed[0]!.data.content.message[0].text).toBe('partial');
     expect(resumed[1]!.data).toBe(' done');
     expect(store.allMessages(sessionId).map((r) => r.content.type)).toEqual(['user', 'bot']);
+  });
+
+  it('request signal abort unsubscribes the stream but never cancels the run', async () => {
+    const sessionId = newSession();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const runner: ChatRunner = async (input) => {
+      input.emit({ type: 'plain', data: 'partial' });
+      await gate;
+      input.emit({ type: 'plain', data: ' done' });
+      return { text: 'partial done' };
+    };
+    const controller = new AbortController();
+    const res = await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: runner },
+      body: sendBody(sessionId, 'slow'),
+      signal: controller.signal,
+    });
+    const iterator = (res.body as AsyncIterable<Rec>)[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    const runId = first.value.data.run_id;
+    await vi.waitFor(() => {
+      expect(activeRunsForSession(sessionId, 'alice')).toHaveLength(1);
+    });
+    controller.abort();
+    // Stream ends promptly (queued events may drain first); run lives on.
+    let step = await iterator.next();
+    for (let i = 0; i < 10 && !step.done; i += 1) step = await iterator.next();
+    expect(step.done).toBe(true);
+    expect(activeRunsForSession(sessionId, 'alice')).toHaveLength(1);
+    release();
+    await vi.waitFor(() => {
+      expect(activeRunsForSession(sessionId, 'alice')).toEqual([]);
+    });
+    const resumed = await collect(await call('GET', '/api/v1/chat/runs/{run_id}/stream', {
+      params: { run_id: runId },
+    }));
+    expect(types(resumed)).toEqual(['run_snapshot', 'complete', 'message_saved', 'end']);
+    expect(resumed[1]!.data).toBe('partial done');
   });
 
   it('skip_user_history does not duplicate the user turn', async () => {

@@ -11,8 +11,10 @@
  * （content-disposition + text/plain），禁止 `{ url: null }` 假装。
  * LogBuffer 入库前已脱敏，redact=false 也无法还原原文，导出头里明说。
  *
- * live 先登记 `status: 'degraded'` + `transport: 'sse'`，handler 返回
- * 明确 501，等框架包 transport SSE 落地后接 {@link formatSseLogEvent}。
+ * live 是真 SSE：订阅 LogBuffer（其无 push 接口，按 seq 轮询
+ * query），逐条推送 {@link formatSseLogEvent} 帧；`after` /
+ * `Last-Event-ID` 续传，`ctx.signal` 断开即退订。未注入 LogBuffer
+ * 时明确 501，不假流。
  *
  * deps 形状：与现有 AdminApiRouterDeps 对齐（`deps.opts.logs`），
  * 同时容忍扁平形状（`deps.logs` / `deps.logBuffer`）。
@@ -224,6 +226,92 @@ async function exportLogs(ctx: V1Context): Promise<Result> {
   };
 }
 
+const LIVE_POLL_MS = 250;
+const LIVE_HEARTBEAT_MS = 15_000;
+
+function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    function done(): void {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
+/**
+ * GET /api/v1/logs/live — real SSE over the LogBuffer.
+ * LogBuffer has no push/subscribe API, so this polls `query({after})`
+ * by seq (bounded capacity, cheap) and yields formatSseLogEvent
+ * frames. Without an explicit cursor (`after` query or
+ * `Last-Event-ID` header) only entries arriving after connect are
+ * pushed; with one, the retained backlog replays first. Aborting
+ * `ctx.signal` (client disconnect) ends the generator and unsubscribes.
+ * No wired buffer -> explicit 501, never a fake stream.
+ */
+async function live(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const query = queryOf(ctx);
+  const wired = bufferOf(deps);
+  if (!wired) return err(501, 'live log streaming unavailable: log buffer is not wired');
+  const buffer: LogBuffer = wired;
+
+  let level: string | undefined;
+  const levelRaw = str(query.level);
+  if (levelRaw) {
+    level = LEVEL_FROM_ASTRBOT[levelRaw.toUpperCase()] ?? levelRaw.toLowerCase();
+    if (!LEVELS.has(level)) return err(400, 'invalid level');
+  }
+  const component = str(query.component) || undefined;
+  if (component && component.length > 64) return err(400, 'invalid component');
+
+  const headers = (ctx as { headers?: Record<string, unknown> }).headers ?? {};
+  const cursorRaw = query.after ?? headers['last-event-id'];
+  let cursor: number | undefined;
+  if (cursorRaw !== undefined) {
+    cursor = intOf(cursorRaw);
+    if (cursor === undefined || cursor < 0) return err(400, 'invalid after');
+  }
+  const signal = (ctx as { signal?: AbortSignal }).signal;
+
+  async function* stream(): AsyncGenerator<string> {
+    let after = cursor ?? buffer.query({ limit: 1 }).latestSeq;
+    let lastYieldAt = Date.now();
+    while (!signal?.aborted) {
+      const page = buffer.query({
+        after,
+        limit: 500,
+        level: level as BufferedLogEntry['level'] | undefined,
+        component,
+      });
+      if (page.gap) {
+        yield `: gap: entries after seq ${after} were evicted; resuming at seq ${page.oldestSeq}\n\n`;
+        after = page.oldestSeq - 1;
+        lastYieldAt = Date.now();
+        continue;
+      }
+      for (const entry of page.items) {
+        if (signal?.aborted) return;
+        after = entry.seq;
+        lastYieldAt = Date.now();
+        yield formatSseLogEvent(entry);
+      }
+      if (page.items.length >= 500) continue;
+      if (Date.now() - lastYieldAt >= LIVE_HEARTBEAT_MS) {
+        lastYieldAt = Date.now();
+        yield ': keep-alive\n\n';
+        continue;
+      }
+      await sleepUnlessAborted(LIVE_POLL_MS, signal);
+    }
+  }
+  return { status: 200, body: stream() };
+}
+
 const read = { permission: 'logs.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' } as const;
 
 export const routes: V1Route[] = [
@@ -238,9 +326,7 @@ export const routes: V1Route[] = [
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/logs/live', action: 'v1.logs.live',
-    permission: 'logs.read', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'sse',
-    // 等框架包 transport SSE：届时 handler 改为订阅 LogBuffer 并用
-    // formatSseLogEvent 逐条推送（id=seq 支持 Last-Event-ID 续传）。
-    handler: async () => err(501, 'live log streaming is not available yet (transport SSE pending); use /api/v1/logs/history'),
+    permission: 'logs.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'sse',
+    handler: (ctx: V1Context) => live(ctx),
   }),
 ];

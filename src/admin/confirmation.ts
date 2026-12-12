@@ -7,6 +7,15 @@ export interface ConfirmationRequest {
   permission: AdminPermission;
   action: string;
   payload?: unknown;
+  /**
+   * The caller already authorized this principal for the target route
+   * by API-key scope (apikey principals carry the viewer role, so the
+   * role check below can never pass for them). Only the AdminServer
+   * scope gate may set this, after verifying the key's scopes cover
+   * the exact target route; the nonce stays bound to principal id +
+   * permission + action + payload, single-use and short-lived.
+   */
+  scopeAuthorized?: boolean;
 }
 
 export interface ConfirmationChallenge {
@@ -84,7 +93,7 @@ export class ConfirmationStore {
   }
 
   issue(request: ConfirmationRequest, ttlMs = this.#ttlMs): ConfirmationChallenge {
-    if (!can(request.principal, request.permission)) throw new Error('forbidden');
+    if (!request.scopeAuthorized && !can(request.principal, request.permission)) throw new Error('forbidden');
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0) throw new Error('confirmation ttl must be a positive safe integer');
     const nonce = `mohoc_${this.#randomBytes(32).toString('base64url')}`;
     const nonceHash = this.#hash(nonce);
@@ -115,7 +124,7 @@ export class ConfirmationStore {
       this.#entries.delete(nonceHash);
       return false;
     }
-    if (!can(request.principal, request.permission)) return false;
+    if (!request.scopeAuthorized && !can(request.principal, request.permission)) return false;
     const digest = actionDigest(request);
     if (
       entry.principalId !== request.principal.id ||

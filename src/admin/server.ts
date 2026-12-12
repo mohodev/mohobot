@@ -55,7 +55,7 @@ import { HttpError } from './api-errors.js';
 import { v1Registry } from './v1/domains/index.js';
 import { normalizeV1Result, type V1Context, type V1Deps, type V1Method } from './v1/registry.js';
 import { isV1Path, v1ErrorBody } from './v1/envelope.js';
-import { parseV1Body, writeV1Result, wsBearerToken } from './v1/transport.js';
+import { createV1RequestSignal, parseV1Body, writeV1Result, wsBearerToken } from './v1/transport.js';
 import { v1AuthHookFor, type V1AuthHooks } from './v1/auth.js';
 import { createDefaultFacades, type V1Facades } from './v1/facades.js';
 import { verifyApiKey } from './v1/domains/account.js';
@@ -361,7 +361,14 @@ export class AdminServer {
     const server = this.#server;
     this.#server = undefined;
     if (!server) return;
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      // Shutdown must not stall on idle keep-alive sockets or live
+      // SSE streams (Node counts an aborted stream's socket as active
+      // until keepAliveTimeout). Streams are resumable by design
+      // (chat run resume, logs Last-Event-ID), so close everything.
+      server.closeAllConnections();
+    });
   }
 
   async #handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -384,6 +391,13 @@ export class AdminServer {
       if (method === 'POST' && pathname === '/api/auth/login') return await this.#login(res, input, method, pathname);
       if (method === 'GET' && pathname === '/api/setup/status') return await this.#setupStatus(res);
       if (method === 'POST' && pathname === '/api/setup/init') return await this.#setupInit(res, input, method, pathname);
+
+      // API keys never satisfy legacy routes, with one controlled
+      // exception: confirmation issuance for v1 write routes they are
+      // scope-authorized for (see #issueApiKeyConfirmation).
+      if (method === 'POST' && pathname === '/api/confirmations' && bearer(req).startsWith(API_KEY_PREFIX)) {
+        return await this.#issueApiKeyConfirmation(req, res, input);
+      }
 
       const token = bearer(req);
       const authenticated = await this.#auth.authenticate(token);
@@ -656,6 +670,7 @@ export class AdminServer {
 
   async #v1Fail(res: ServerResponse, auth: AuthenticatedAdmin | undefined, method: string, pathname: string, status: number, message: string): Promise<void> {
     await this.#audit(auth, method, pathname, status, 'denied', message).catch(() => {});
+    if (res.destroyed || res.writableEnded) return;
     json(res, status, v1ErrorBody(message));
   }
 
@@ -669,6 +684,7 @@ export class AdminServer {
   async #handleV1(req: IncomingMessage, res: ServerResponse, method: string, url: URL): Promise<void> {
     const pathname = url.pathname;
     let auditAuth: AuthenticatedAdmin | undefined;
+    const requestSignal = createV1RequestSignal(req, res);
     try {
       const match = v1Registry.match(method, pathname);
       if (!match) return await this.#v1Fail(res, undefined, method, pathname, 404, 'route not found');
@@ -698,6 +714,9 @@ export class AdminServer {
             permission: route.permission,
             action: `${route.action}:${method}:${pathname}`,
             payload: parsed.confirmationPayload,
+            // API-key principals were scope-checked against this exact
+            // route above; their viewer role can never pass can().
+            scopeAuthorized: Boolean(authResult?.apiKeyScopes),
           });
           if (!valid) return await this.#v1Fail(res, authenticated, method, pathname, 409, 'confirmation required');
         }
@@ -715,17 +734,23 @@ export class AdminServer {
         pathname,
         url,
         token: token || undefined,
+        signal: requestSignal.signal,
       };
       const hook = v1AuthHookFor(route, this.#opts.v1Auth);
       const value = hook ? await hook(ctx) : await route.handler(ctx);
       const result = normalizeV1Result(route, value);
       await this.#auditSafely(authenticated, method, pathname, result.status, 'allowed', route.action);
-      await writeV1Result(res, route, result, securityHeaders());
+      await writeV1Result(res, route, result, securityHeaders(), requestSignal.signal);
     } catch (error) {
+      // Client disconnected mid-request (incl. body read): nothing to
+      // report to, and writing an error envelope would hit a dead socket.
+      if (requestSignal.signal.aborted || res.destroyed) return;
       const mapped = this.#mapError(error);
       this.#opts.logger.warn({ method, path: pathname, error: mapped.message }, 'admin v1 request failed');
       if (!res.headersSent) await this.#v1Fail(res, auditAuth, method, pathname, mapped.status, mapped.message);
       else res.destroy();
+    } finally {
+      requestSignal.dispose();
     }
   }
 
@@ -769,6 +794,8 @@ export class AdminServer {
         await this.#auditSafely(authenticated, 'GET', pathname, 501, 'denied', `${route.action} websocket not implemented`);
         return refuse(501, `${route.action} websocket is not supported by MohoBot yet`);
       }
+      const wsController = new AbortController();
+      socket.once('close', () => wsController.abort());
       const ctx: V1Context = {
         deps: this.#v1Deps(),
         params,
@@ -781,6 +808,7 @@ export class AdminServer {
         pathname,
         url,
         token: token || undefined,
+        signal: wsController.signal,
       };
       await this.#auditSafely(authenticated, 'GET', pathname, 101, 'allowed', route.action);
       await route.wsHandler(ctx, req, socket, head);
@@ -856,7 +884,37 @@ export class AdminServer {
     }
   }
 
-  #issueConfirmation(auth: AuthenticatedAdmin, input: Record<string, unknown>): ApiResult {
+  /**
+   * POST /api/confirmations with a Bearer <redacted> key: the only legacy
+   * path an API key may reach. Issuance is scope-gated in
+   * #issueConfirmation; every attempt is audited under the apikey id.
+   */
+  async #issueApiKeyConfirmation(req: IncomingMessage, res: ServerResponse, input: Record<string, unknown>): Promise<void> {
+    const authResult = await this.#authenticateV1(bearer(req));
+    if (!authResult?.apiKeyScopes) {
+      await this.#audit(undefined, 'POST', '/api/confirmations', 401, 'denied', 'confirmation.issue invalid api key').catch(() => {});
+      return json(res, 401, { ok: false, error: 'unauthorized' });
+    }
+    const apiKeyId = authResult.auth.principal.id;
+    try {
+      const result = this.#issueConfirmation(authResult.auth, input, authResult.apiKeyScopes);
+      const target = (result.body as { target?: { action?: string } }).target;
+      await this.#auditSafely(
+        authResult.auth, 'POST', '/api/confirmations', result.status, 'allowed',
+        `confirmation.issue ${apiKeyId} target=${target?.action ?? 'unknown'}`,
+      );
+      json(res, result.status, result.body);
+    } catch (error) {
+      const mapped = this.#mapError(error);
+      await this.#auditSafely(
+        authResult.auth, 'POST', '/api/confirmations', mapped.status, 'denied',
+        `confirmation.issue ${apiKeyId} ${mapped.message}`,
+      );
+      json(res, mapped.status, { ok: false, error: mapped.message });
+    }
+  }
+
+  #issueConfirmation(auth: AuthenticatedAdmin, input: Record<string, unknown>, apiKeyScopes?: string[]): ApiResult {
     const method = String(input.method ?? '').toUpperCase();
     const rawPath = String(input.path ?? '');
     const pathname = rawPath.startsWith('/api/') ? rawPath : `/api${rawPath.startsWith('/') ? rawPath : `/${rawPath}`}`;
@@ -867,8 +925,27 @@ export class AdminServer {
     const v1Target = isV1Path(pathname) ? v1Registry.match(method, pathname)?.route : undefined;
     const target = v1Target ?? routePolicy(method, pathname);
     if (!target || !target.confirmation || !target.permission) throw new HttpError(403, 'target is not confirmable');
-    if (!can(auth.principal, target.permission)) throw new HttpError(403, 'forbidden');
-    const challenge = this.#confirmations.issue({ principal: auth.principal, permission: target.permission, action: `${target.action}:${method}:${pathname}`, payload });
+    if (apiKeyScopes) {
+      // Controlled API-key channel: v1 targets only, and the key's
+      // scopes must cover the target route exactly as the write
+      // itself would require. Legacy targets stay session-only.
+      if (!v1Target) throw new HttpError(403, 'api keys may only confirm v1 routes');
+      const allowed = apiKeyScopesFor(v1Target);
+      if (!allowed || !allowed.some((scope) => apiKeyScopes.includes(scope))) {
+        throw new HttpError(403, 'forbidden: api key scope');
+      }
+    } else if (!can(auth.principal, target.permission)) throw new HttpError(403, 'forbidden');
+    const challenge = this.#confirmations.issue(
+      {
+        principal: auth.principal,
+        permission: target.permission,
+        action: `${target.action}:${method}:${pathname}`,
+        payload,
+        scopeAuthorized: Boolean(apiKeyScopes),
+      },
+      // API-key nonces are single-use like session ones, but shorter-lived.
+      apiKeyScopes ? 60_000 : undefined,
+    );
     return { status: 201, body: { ok: true, confirmation: challenge, target: { method, path: pathname, action: target.action } } };
   }
 

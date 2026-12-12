@@ -374,7 +374,11 @@ export function chatRunSnapshot(runId: string): Rec | undefined {
  * iterable ends after the run's terminal `end` event; abandoning it
  * (client disconnect) only unsubscribes, the run itself continues.
  */
-async function* subscribeRun(run: ChatRun, fromRevision: number): AsyncGenerator<StreamEvent> {
+async function* subscribeRun(
+  run: ChatRun,
+  fromRevision: number,
+  signal?: AbortSignal,
+): AsyncGenerator<StreamEvent> {
   const queue: StreamEvent[] = [];
   let wake: (() => void) | undefined;
   const listener = (event: StreamEvent): void => {
@@ -382,15 +386,23 @@ async function* subscribeRun(run: ChatRun, fromRevision: number): AsyncGenerator
     wake?.();
     wake = undefined;
   };
+  // Client disconnect only unsubscribes this stream; the run itself
+  // is never aborted here and stays resumable.
+  const onAbort = (): void => {
+    wake?.();
+    wake = undefined;
+  };
   run.listeners.add(listener);
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
     let index = fromRevision;
     for (;;) {
+      if (signal?.aborted) return;
       while (index < run.events.length) {
         const event = run.events[index]!;
         index += 1;
         yield event;
-        if (event.type === 'end') return;
+        if (event.type === 'end' || signal?.aborted) return;
       }
       if (run.status !== 'running') return;
       await new Promise<void>((resolve) => {
@@ -398,6 +410,7 @@ async function* subscribeRun(run: ChatRun, fromRevision: number): AsyncGenerator
       });
     }
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     run.listeners.delete(listener);
   }
 }
@@ -793,8 +806,8 @@ async function executeRun(run: ChatRun, input: StartRunInput, body: Rec): Promis
   }
 }
 
-function sseResult(run: ChatRun): Result {
-  return { status: 200, body: subscribeRun(run, 0) };
+function sseResult(run: ChatRun, signal?: AbortSignal): Result {
+  return { status: 200, body: subscribeRun(run, 0, signal) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -823,7 +836,7 @@ export async function sendChatMessage(ctx: V1Context): Promise<Result> {
     saveUser: !skipUserHistory,
     turnId: str(body._turn_id) || undefined,
   });
-  return sseResult(run);
+  return sseResult(run, ctx.signal);
 }
 
 /** GET /api/v1/chat/runs/{run_id}/stream (resume) */
@@ -868,7 +881,7 @@ export async function resumeChatRun(ctx: V1Context): Promise<Result> {
       yield { type: 'end', data: { run_id: run.runId, status: run.status } };
       return;
     }
-    yield* subscribeRun(run, fromRevision);
+    yield* subscribeRun(run, fromRevision, ctx.signal);
   }
   return { status: 200, body: stream() };
 }
@@ -928,7 +941,7 @@ export async function regenerateChatMessage(ctx: V1Context): Promise<Result> {
     turnId: target.turn_id || userRecord.turn_id || undefined,
     regenerateMessageId: messageId,
   });
-  return sseResult(run);
+  return sseResult(run, ctx.signal);
 }
 
 /** POST /api/v1/chat/threads/{thread_id}/messages */
@@ -958,5 +971,5 @@ export async function sendThreadMessage(ctx: V1Context): Promise<Result> {
     unsupported: parsed.unsupported,
     saveUser: !parsed.buttonOnly,
   });
-  return sseResult(run);
+  return sseResult(run, ctx.signal);
 }
