@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../registry.js', () => ({ defineRoute: (route: unknown) => route }));
 
 import { routes } from './chat-views.js';
+import { ViewActionService } from '../../../plugins/view-actions.js';
 
 type Rec = Record<string, any>;
 
@@ -21,8 +22,10 @@ async function call(method: string, pathName: string, ctx: Rec): Promise<Rec> {
 
 describe('v1 chat views / workbench domain', () => {
   let root: string;
+  let viewActions: ViewActionService;
 
   beforeEach(async () => {
+    viewActions = new ViewActionService();
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'mohobot-v1-chat-views-'));
     // Bundled plugin with a static workbench page.
     const pluginDir = path.join(root, 'plugins', 'demo-plugin');
@@ -52,6 +55,7 @@ describe('v1 chat views / workbench domain', () => {
     return {
       rootDir: root,
       dataDir: path.join(root, 'data'),
+      viewActions,
       snapshots: () => [{
         id: 'main', running: true,
         plugins: [{ id: 'demo-plugin', state: 'loaded', errors: 0 }],
@@ -59,16 +63,16 @@ describe('v1 chat views / workbench domain', () => {
     };
   }
 
-  it('registers workbench + chat view snapshot as real, actions degraded', () => {
+  it('registers workbench + chat view snapshot + actions as real', () => {
     const table = (routes as unknown as Rec[]).map(
       (r) => `${r.method} ${r.path} ${r.permission} ${r.risk} ${r.confirmation} ${r.status}`,
     ).sort();
     expect(table).toEqual([
       'GET /api/v1/chat/views/{view_id} chat.read read false real',
-      'GET /api/v1/chat/views/{view_id}/actions/{interaction_id} chat.read read false degraded',
+      'GET /api/v1/chat/views/{view_id}/actions/{interaction_id} chat.read read false real',
       'GET /api/v1/chat/workbench/views chat.read read false real',
       'GET /api/v1/chat/workbench/views/{plugin_name}/{view_name} chat.read read false real',
-      'POST /api/v1/chat/views/{view_id}/actions chat.write impact true degraded',
+      'POST /api/v1/chat/views/{view_id}/actions chat.write impact true real',
     ]);
   });
 
@@ -186,7 +190,7 @@ describe('v1 chat views / workbench domain', () => {
 
   it('chat view snapshot marks a not-loaded plugin explicitly', async () => {
     const res = await call('GET', '/api/v1/chat/views/{view_id}', {
-      deps: { rootDir: root, dataDir: path.join(root, 'data'), snapshots: () => [] },
+      deps: { rootDir: root, dataDir: path.join(root, 'data'), snapshots: () => [], viewActions },
       params: { view_id: 'page:demo-plugin:board' },
     });
     expect(res.status).toBe(200);
@@ -231,7 +235,7 @@ describe('v1 chat views / workbench domain', () => {
     }
   });
 
-  it('chat view actions stay explicit degraded errors, never fake receipts', async () => {
+  it('chat view action without a registered handler is an explicit 409, no fake receipt', async () => {
     const snapshot = await call('GET', '/api/v1/chat/views/{view_id}', {
       deps: deps(), params: { view_id: 'page:demo-plugin:board' },
     });
@@ -243,28 +247,159 @@ describe('v1 chat views / workbench domain', () => {
       body: { action_id: 'click', interaction_id: 'i1', expected_revision: revision, data: {} },
     });
     expect(action.status).toBe(409);
-    expect(action.body.data).toMatchObject({
-      degraded: true, code: 'CHAT_VIEW_ACTION_UNAVAILABLE',
-    });
+    expect(action.body.data).toMatchObject({ code: 'CHAT_VIEW_ACTION_UNAVAILABLE' });
+    expect(action.body.data.degraded).toBeUndefined();
     expect(action.body.error.code).toBe('CHAT_VIEW_ACTION_UNAVAILABLE');
     expect(action.body.snapshot).toEqual({ data: {}, revision });
 
+    const outcome = await call('GET', '/api/v1/chat/views/{view_id}/actions/{interaction_id}', {
+      deps: deps(),
+      params: { view_id: 'page:demo-plugin:board', interaction_id: 'i1' },
+    });
+    expect(outcome.status).toBe(404);
+    expect(outcome.body.data.code).toBe('ACTION_OUTCOME_NOT_FOUND');
+  });
+
+  it('chat view action executes the handler, advances revision, outcome reads back', async () => {
+    viewActions.register('demo-plugin', {
+      name: 'board',
+      onAction: ({ state, data, principal }) => ({
+        data: {
+          count: (typeof state.count === 'number' ? state.count : 0)
+            + (typeof data.by === 'number' ? data.by : 1),
+          actor: principal?.id,
+        },
+      }),
+    }, { owner: Symbol('test') });
+
+    const snapshot = await call('GET', '/api/v1/chat/views/{view_id}', {
+      deps: deps(), params: { view_id: 'page:demo-plugin:board' },
+    });
+    const revision = snapshot.body.data.revision;
+
+    const action = await call('POST', '/api/v1/chat/views/{view_id}/actions', {
+      deps: deps(),
+      params: { view_id: 'page:demo-plugin:board' },
+      principal: { id: 'admin-1', role: 'admin', enabled: true },
+      body: { action_id: 'inc', interaction_id: 'i1', expected_revision: revision, data: { by: 3 } },
+    });
+    expect(action.status).toBe(200);
+    expect(action.body.status).toBe('ok');
+    expect(action.body.error).toBeNull();
+    expect(action.body.snapshot).toEqual({
+      data: { count: 3, actor: 'admin-1' }, revision: revision + 1,
+    });
+    expect(action.body.data.snapshot).toEqual(action.body.snapshot);
+
+    // Snapshot now reflects the materialized instance state.
+    const after = await call('GET', '/api/v1/chat/views/{view_id}', {
+      deps: deps(), params: { view_id: 'page:demo-plugin:board' },
+    });
+    expect(after.body.data.data).toEqual({ count: 3, actor: 'admin-1' });
+    expect(after.body.data.revision).toBe(revision + 1);
+
+    // Replay of the same interaction returns the receipt, no re-execute.
+    const replay = await call('POST', '/api/v1/chat/views/{view_id}/actions', {
+      deps: deps(),
+      params: { view_id: 'page:demo-plugin:board' },
+      body: { action_id: 'inc', interaction_id: 'i1', expected_revision: revision, data: { by: 3 } },
+    });
+    expect(replay.status).toBe(200);
+    expect(replay.body.snapshot.revision).toBe(revision + 1);
+
+    // Stale revision conflicts with the current snapshot.
     const conflict = await call('POST', '/api/v1/chat/views/{view_id}/actions', {
       deps: deps(),
       params: { view_id: 'page:demo-plugin:board' },
-      body: { action_id: 'click', interaction_id: 'i2', expected_revision: revision + 1, data: {} },
+      body: { action_id: 'inc', interaction_id: 'i2', expected_revision: revision, data: {} },
     });
     expect(conflict.status).toBe(409);
     expect(conflict.body.data.code).toBe('REVISION_CONFLICT');
-    expect(conflict.body.snapshot).toEqual({ data: {}, revision });
+    expect(conflict.body.snapshot.revision).toBe(revision + 1);
+
+    // Outcome read returns the recorded receipt.
+    const outcome = await call('GET', '/api/v1/chat/views/{view_id}/actions/{interaction_id}', {
+      deps: deps(),
+      params: { view_id: 'page:demo-plugin:board', interaction_id: 'i1' },
+    });
+    expect(outcome.status).toBe(200);
+    expect(outcome.body.snapshot).toEqual({
+      data: { count: 3, actor: 'admin-1' }, revision: revision + 1,
+    });
+    expect(outcome.body.error).toBeNull();
+  });
+
+  it('minted instance snapshot + action by instance id; unknown instance 404', async () => {
+    viewActions.register('demo-plugin', {
+      name: 'board',
+      onAction: ({ state }) => ({
+        data: { count: (typeof state.count === 'number' ? state.count : 0) + 1 },
+      }),
+    }, { owner: Symbol('test') });
+    const instance = await viewActions.createInstance({
+      pluginId: 'demo-plugin', viewName: 'board', data: { count: 10 },
+      creator: 'u1', sessionId: 's1',
+    });
+
+    const snapshot = await call('GET', '/api/v1/chat/views/{view_id}', {
+      deps: deps(), params: { view_id: instance.id },
+    });
+    expect(snapshot.status).toBe(200);
+    expect(snapshot.body.data).toMatchObject({
+      id: instance.id, plugin_name: 'demo-plugin', name: 'board',
+      html: '<h1>board</h1>', data: { count: 10 }, revision: 1,
+    });
+    expect(snapshot.body.data.context).toMatchObject({ creator: 'u1', session_id: 's1' });
+
+    const action = await call('POST', '/api/v1/chat/views/{view_id}/actions', {
+      deps: deps(),
+      params: { view_id: instance.id },
+      body: { action_id: 'inc', interaction_id: 'i9', expected_revision: 1, data: {} },
+    });
+    expect(action.status).toBe(200);
+    expect(action.body.snapshot).toEqual({ data: { count: 11 }, revision: 2 });
 
     const unknown = await call('POST', '/api/v1/chat/views/{view_id}/actions', {
       deps: deps(),
-      params: { view_id: 'view-1' },
-      body: { action_id: 'click', interaction_id: 'i3', expected_revision: 1, data: {} },
+      params: { view_id: 'view-nope' },
+      body: { action_id: 'inc', interaction_id: 'i10', expected_revision: 1, data: {} },
     });
     expect(unknown.status).toBe(404);
-    expect(unknown.body.data).toMatchObject({ degraded: true, code: 'VIEW_NOT_FOUND' });
+    expect(unknown.body.data.code).toBe('VIEW_NOT_FOUND');
+
+    const outcomeUnknown = await call('GET', '/api/v1/chat/views/{view_id}/actions/{interaction_id}', {
+      deps: deps(),
+      params: { view_id: 'view-nope', interaction_id: 'i9' },
+    });
+    expect(outcomeUnknown.status).toBe(404);
+    expect(outcomeUnknown.body.data.code).toBe('VIEW_NOT_FOUND');
+  });
+
+  it('handler failure returns an error receipt; shape and size are validated', async () => {
+    viewActions.register('demo-plugin', {
+      name: 'board',
+      onAction: () => { throw new Error('kaboom'); },
+    }, { owner: Symbol('test') });
+    const snapshot = await call('GET', '/api/v1/chat/views/{view_id}', {
+      deps: deps(), params: { view_id: 'page:demo-plugin:board' },
+    });
+    const revision = snapshot.body.data.revision;
+
+    const action = await call('POST', '/api/v1/chat/views/{view_id}/actions', {
+      deps: deps(),
+      params: { view_id: 'page:demo-plugin:board' },
+      body: { action_id: 'click', interaction_id: 'i1', expected_revision: revision, data: {} },
+    });
+    expect(action.status).toBe(200);
+    expect(action.body.error).toEqual({ code: 'VIEW_ACTION_FAILED', message: 'kaboom' });
+    expect(action.body.snapshot).toEqual({ data: {}, revision });
+
+    const outcome = await call('GET', '/api/v1/chat/views/{view_id}/actions/{interaction_id}', {
+      deps: deps(),
+      params: { view_id: 'page:demo-plugin:board', interaction_id: 'i1' },
+    });
+    expect(outcome.status).toBe(200);
+    expect(outcome.body.error.code).toBe('VIEW_ACTION_FAILED');
 
     const badShape = await call('POST', '/api/v1/chat/views/{view_id}/actions', {
       deps: deps(), params: { view_id: 'page:demo-plugin:board' }, body: {},
@@ -272,19 +407,22 @@ describe('v1 chat views / workbench domain', () => {
     expect(badShape.status).toBe(422);
     expect(badShape.body.data.code).toBe('INVALID_INPUT');
 
-    const outcome = await call('GET', '/api/v1/chat/views/{view_id}/actions/{interaction_id}', {
+    const badData = await call('POST', '/api/v1/chat/views/{view_id}/actions', {
       deps: deps(),
-      params: { view_id: 'page:demo-plugin:board', interaction_id: 'i1' },
+      params: { view_id: 'page:demo-plugin:board' },
+      body: { action_id: 'x', interaction_id: 'i2', expected_revision: revision, data: [1] },
     });
-    expect(outcome.status).toBe(409);
-    expect(outcome.body.data).toMatchObject({
-      degraded: true, code: 'CHAT_VIEW_ACTION_UNAVAILABLE',
-    });
+    expect(badData.status).toBe(422);
 
-    const outcomeUnknown = await call('GET', '/api/v1/chat/views/{view_id}/actions/{interaction_id}', {
-      deps: deps(), params: { view_id: 'view-1', interaction_id: 'i1' },
+    const tooLarge = await call('POST', '/api/v1/chat/views/{view_id}/actions', {
+      deps: deps(),
+      params: { view_id: 'page:demo-plugin:board' },
+      body: {
+        action_id: 'x', interaction_id: 'i3', expected_revision: revision,
+        data: { blob: 'x'.repeat(70 * 1024) },
+      },
     });
-    expect(outcomeUnknown.status).toBe(404);
-    expect(outcomeUnknown.body.data.code).toBe('VIEW_NOT_FOUND');
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.body.data.code).toBe('DATA_TOO_LARGE');
   });
 });

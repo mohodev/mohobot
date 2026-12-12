@@ -25,6 +25,7 @@ import { SessionManager } from '../session/manager.js';
 import { createProviderSummarizer } from '../session/summarizer.js';
 import { ProfileReflectionWorker } from '../memory/profile-reflection.js';
 import { PluginManager } from '../plugins/manager.js';
+import { sharedViewActions } from '../plugins/view-actions.js';
 import { resolveDataDir } from '../core/data-dir.js';
 import { MessagePipeline, type PipelineRunOptions, type PipelineRunOutcome, type PipelineStats } from '../pipeline/pipeline.js';
 import { PersonaAbService } from '../pipeline/persona-ab.js';
@@ -259,6 +260,9 @@ export class BotRuntime implements Managed {
         sessions: this.#sessions,
         getProvider: () => this.#provider,
       });
+      // View instances/receipts persist in the shared KV storage so
+      // cards survive restarts (handler registry stays process-local).
+      sharedViewActions.attachStorage(this.#deps.storage);
       // A broken plugin directory must not stop the bot from booting.
       // Plugins register their AI providers / gateways here, so this MUST run
       // before createProvider() below - otherwise a plugin-supplied provider

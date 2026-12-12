@@ -136,6 +136,8 @@ export interface V1Deps {
   setPluginEnabled?: (pluginId: string, enabled: boolean) => Promise<boolean>;
   /** Plugin HTTP extension dispatch across bots (plugins/extensions domain). */
   dispatchPluginHttp?: unknown;
+  /** ViewActionService override (chat-views domain); default shared. */
+  viewActions?: unknown;
   [key: string]: unknown;
 }
 

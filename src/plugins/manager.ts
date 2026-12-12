@@ -43,6 +43,11 @@ import type {
   PluginRecord,
   PluginSource,
 } from './types.js';
+import {
+  sharedViewActions,
+  viewPartOf,
+  type ViewActionService,
+} from './view-actions.js';
 
 export interface PluginManagerOptions {
   /** Bundled plugins directory; wins id conflicts over `installedDir`. */
@@ -95,6 +100,12 @@ export interface PluginManagerOptions {
    * longer, and a timeout here must not abort the plugin lifecycle.
    */
   httpRouteTimeoutMs?: number;
+  /**
+   * View-action service plugins register handlers into. Defaults to the
+   * process-wide shared service the v1 chat-view routes execute against;
+   * tests inject a fresh instance for isolation.
+   */
+  viewActions?: ViewActionService;
 }
 
 interface LoadedHttpRoute {
@@ -187,12 +198,14 @@ export class PluginManager {
   /** Mutable copy of the configured deny list (live enable/disable). */
   readonly #deny: Set<string>;
   readonly #compiled: boolean;
+  readonly #viewActions: ViewActionService;
 
   constructor(options: PluginManagerOptions) {
     this.#opts = options;
     this.#logger = options.logger.child({ component: 'plugins' });
     this.#deny = new Set(options.deny);
     this.#compiled = options.compiled ?? process.env.MOHO_COMPILED === '1';
+    this.#viewActions = options.viewActions ?? sharedViewActions;
   }
 
   /**
@@ -208,6 +221,11 @@ export class PluginManager {
 
   isDenied(id: string): boolean {
     return this.#deny.has(id);
+  }
+
+  /** View-action service this manager registers plugin handlers into. */
+  get viewActions(): ViewActionService {
+    return this.#viewActions;
   }
 
   /**
@@ -493,6 +511,7 @@ export class PluginManager {
     if (!entry) return;
     entry.record.state = 'disabled';
     entry.record.lastError = reason;
+    this.#viewActions.unregisterOwner(entry.lifecycle.token);
     this.#logger.error({ plugin: id, reason }, 'plugin disabled');
     this.#opts.events.emit('plugin:error', { pluginId: id, error: reason, phase: 'disabled' });
   }
@@ -635,6 +654,9 @@ export class PluginManager {
         acc.content = result.content;
       }
       if (result.reply !== undefined) acc.reply = result.reply;
+      if (result.views && result.views.length > 0) {
+        acc.views = [...(acc.views ?? []), ...result.views];
+      }
       if (result.stop) {
         acc.stop = true;
         break;
@@ -747,6 +769,7 @@ export class PluginManager {
     }
     entry.commands.clear();
     entry.httpRoutes.length = 0;
+    this.#viewActions.unregisterOwner(entry.lifecycle.token);
 
     // Reap anything this plugin registered, otherwise a hot reload would hit
     // "already registered" on the next load and leak dead factories.
@@ -817,6 +840,39 @@ export class PluginManager {
           handler,
           ...(options?.description ? { description: options.description } : {}),
         });
+      },
+      views: {
+        register: (handler) => {
+          if (!isActive()) return;
+          // Throws on manifest misalignment; onLoad failure isolation in
+          // #load turns that into a failed (not fatal) plugin load.
+          this.#viewActions.register(id, handler, {
+            owner: lifecycle.token,
+            botId: this.#opts.botConfig.id,
+            manifestPages: (manifest.pages ?? []).map((page) => page.name),
+            timeoutMs: this.#opts.hookTimeoutMs,
+          });
+        },
+        create: async (viewName, opts) => {
+          if (!isActive()) throw new Error(`plugin "${id}" is not active`);
+          const declared = (manifest.pages ?? []).some((page) => page.name === viewName);
+          if (!declared && !this.#viewActions.hasHandler(id, viewName, this.#opts.botConfig.id)) {
+            throw new Error(
+              `plugin "${id}" cannot create view "${viewName}": `
+              + 'no manifest page declares it and no view handler is registered for it',
+            );
+          }
+          const instance = await this.#viewActions.createInstance({
+            pluginId: id,
+            viewName,
+            data: opts?.data,
+            creator: opts?.creator,
+            sessionId: opts?.sessionId,
+            botId: this.#opts.botConfig.id,
+          });
+          const pageTitle = (manifest.pages ?? []).find((page) => page.name === viewName)?.title;
+          return viewPartOf(instance, opts?.title ?? pageTitle);
+        },
       },
       // Real settings from plugin.json "config", frozen so a plugin cannot
       // mutate what the next reload will read.
