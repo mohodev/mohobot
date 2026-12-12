@@ -1,6 +1,8 @@
 import type{AdminPermission}from'./rbac.js';import type{ActionRisk}from'./actions.js';
+import{v1Registry}from'./v1/domains/index.js';
+import type{V1Route}from'./v1/registry.js';
 export interface RoutePolicy{method:string;pattern:RegExp;permission?:AdminPermission;action:string;risk:ActionRisk;confirmation:boolean;}
-export const ROUTE_POLICIES:readonly RoutePolicy[]=[
+const BASE_ROUTE_POLICIES:readonly RoutePolicy[]=[
 {method:'GET',pattern:/^\/api\/auth\/me$/,action:'auth.me',risk:'read',confirmation:false},
 {method:'POST',pattern:/^\/api\/auth\/logout$/,action:'auth.logout',risk:'reversible',confirmation:false},
 {method:'GET',pattern:/^\/api\/auth\/sessions$/,permission:'sessions.read',action:'sessions.list',risk:'read',confirmation:false},
@@ -24,52 +26,6 @@ export const ROUTE_POLICIES:readonly RoutePolicy[]=[
 {method:'GET',pattern:/^\/api\/extensions$/,permission:'extensions.read',action:'extensions.list',risk:'read',confirmation:false},
 {method:'POST',pattern:/^\/api\/providers\/[^/]+\/probe$/,permission:'providers.probe',action:'providers.probe',risk:'reversible',confirmation:false},
 {method:'GET',pattern:/^\/api\/status$/,permission:'status.read',action:'runtime.status',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/auth\/setup-status$/,action:'v1.auth.setup-status',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/auth\/me$/,action:'v1.auth.me',risk:'read',confirmation:false},
-{method:'POST',pattern:/^\/api\/v1\/auth\/logout$/,action:'v1.auth.logout',risk:'reversible',confirmation:false},
-{method:'POST',pattern:/^\/api\/v1\/auth\/login$/,action:'v1.auth.login',risk:'reversible',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/bots$/,permission:'gateway.read',action:'v1.bots.list',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/bots\/stats$/,permission:'gateway.read',action:'v1.bots.stats',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/bot-types$/,permission:'gateway.read',action:'v1.bot-types',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/stats\/version$/,permission:'status.read',action:'v1.stats.version',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/stats\/versions$/,permission:'status.read',action:'v1.stats.versions',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/stats\/start-time$/,permission:'status.read',action:'v1.stats.start-time',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/stats$/,permission:'status.read',action:'v1.stats',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/stats\/provider-tokens$/,permission:'metrics.read',action:'v1.stats.provider-tokens',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/stats\/storage$/,permission:'status.read',action:'v1.stats.storage',risk:'read',confirmation:false},
-{method:'POST',pattern:/^\/api\/v1\/stats\/storage\/cleanup$/,permission:'status.read',action:'v1.stats.storage.cleanup',risk:'reversible',confirmation:false},
-{method:'POST',pattern:/^\/api\/v1\/system\/restart$/,permission:'runtime.restart',action:'v1.system.restart',risk:'dangerous',confirmation:true},
-{method:'GET',pattern:/^\/api\/v1\/logs\/history$/,permission:'logs.read',action:'v1.logs.history',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/logs\/export$/,permission:'logs.read',action:'v1.logs.export',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/personas$/,permission:'characters.read',action:'v1.personas.list',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/personas\/tree$/,permission:'characters.read',action:'v1.personas.tree',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/personas\/by-id$/,permission:'characters.read',action:'v1.personas.get',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/persona-folders$/,permission:'characters.read',action:'v1.persona-folders.list',risk:'read',confirmation:false},
-{method:'POST',pattern:/^\/api\/v1\/personas$/,permission:'characters.write',action:'v1.personas.create',risk:'impact',confirmation:true},
-{method:'POST',pattern:/^\/api\/v1\/personas\/move$/,permission:'characters.write',action:'v1.personas.move',risk:'impact',confirmation:true},
-{method:'POST',pattern:/^\/api\/v1\/personas\/reorder$/,permission:'characters.write',action:'v1.personas.reorder',risk:'impact',confirmation:true},
-{method:'POST',pattern:/^\/api\/v1\/persona-folders$/,permission:'characters.write',action:'v1.persona-folders.create',risk:'impact',confirmation:true},
-{method:'PUT',pattern:/^\/api\/v1\/personas\/by-id$/,permission:'characters.write',action:'v1.personas.update',risk:'impact',confirmation:true},
-{method:'PUT',pattern:/^\/api\/v1\/persona-folders\/[^/]+$/,permission:'characters.write',action:'v1.persona-folders.update',risk:'impact',confirmation:true},
-{method:'DELETE',pattern:/^\/api\/v1\/personas\/by-id$/,permission:'characters.delete',action:'v1.personas.delete',risk:'dangerous',confirmation:true},
-{method:'DELETE',pattern:/^\/api\/v1\/persona-folders\/[^/]+$/,permission:'characters.write',action:'v1.persona-folders.delete',risk:'impact',confirmation:true},
-{method:'GET',pattern:/^\/api\/v1\/providers$/,permission:'providers.read',action:'v1.providers.list',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/providers\/schema$/,permission:'providers.read',action:'v1.providers.schema',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/providers\/by-id$/,permission:'providers.read',action:'v1.providers.get',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/providers\/embedding-dimension$/,permission:'providers.read',action:'v1.providers.embedding-dimension',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/provider-sources$/,permission:'providers.read',action:'v1.provider-sources.list',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/provider-sources\/by-id$/,permission:'providers.read',action:'v1.provider-sources.get',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/provider-sources\/models$/,permission:'providers.read',action:'v1.provider-sources.models',risk:'read',confirmation:false},
-{method:'GET',pattern:/^\/api\/v1\/provider-sources\/providers$/,permission:'providers.read',action:'v1.provider-sources.providers',risk:'read',confirmation:false},
-{method:'POST',pattern:/^\/api\/v1\/providers\/test$/,permission:'providers.probe',action:'v1.providers.test',risk:'reversible',confirmation:false},
-{method:'POST',pattern:/^\/api\/v1\/providers$/,permission:'providers.write',action:'v1.providers.create',risk:'impact',confirmation:true},
-{method:'PUT',pattern:/^\/api\/v1\/providers\/by-id$/,permission:'providers.write',action:'v1.providers.update',risk:'impact',confirmation:true},
-{method:'DELETE',pattern:/^\/api\/v1\/providers\/by-id$/,permission:'providers.write',action:'v1.providers.delete',risk:'dangerous',confirmation:true},
-{method:'POST',pattern:/^\/api\/v1\/providers\/enabled$/,permission:'providers.write',action:'v1.providers.set-enabled',risk:'impact',confirmation:true},
-{method:'POST',pattern:/^\/api\/v1\/provider-sources$/,permission:'providers.write',action:'v1.provider-sources.create',risk:'impact',confirmation:true},
-{method:'DELETE',pattern:/^\/api\/v1\/provider-sources\/by-id$/,permission:'providers.write',action:'v1.provider-sources.delete',risk:'impact',confirmation:true},
-{method:'PUT',pattern:/^\/api\/v1\/provider-sources\/by-id$/,permission:'providers.write',action:'v1.provider-sources.update',risk:'impact',confirmation:true},
-{method:'POST',pattern:/^\/api\/v1\/provider-sources\/providers$/,permission:'providers.write',action:'v1.provider-sources.create-provider',risk:'impact',confirmation:true},
 {method:'GET',pattern:/^\/api\/debug\/chat\/capabilities$/,permission:'debug.chat',action:'debug.chat.capabilities',risk:'read',confirmation:false},
 {method:'POST',pattern:/^\/api\/debug\/chat$/,permission:'debug.chat',action:'debug.chat',risk:'reversible',confirmation:false},
 {method:'GET',pattern:/^\/api\/bots$/,permission:'gateway.read',action:'bots.list',risk:'read',confirmation:false},
@@ -155,4 +111,20 @@ export const ROUTE_POLICIES:readonly RoutePolicy[]=[
 {method:'POST',pattern:/^\/api\/guild\/apply$/,permission:'guild.manage',action:'guild.apply',risk:'impact',confirmation:true},
 {method:'GET',pattern:/^\/api\/social\/disclosure-audit$/,permission:'audit.read',action:'social.disclosure-audit.read',risk:'read',confirmation:false},
 ]as const;
+/** Derive a RoutePolicy from a registered v1 route (single source of truth). */
+function v1Policy(route:V1Route):RoutePolicy{
+  const pattern=new RegExp('^'+route.path.split('/').map((segment)=>{
+    const match=segment.match(/^\{([^}]+)\}$/);
+    if(match)return '[^/]+'; // catch-all params: dispatch/confirmation use the registry matcher
+    return segment.replace(/[*+?^${}()|[\]\\]/g,'\\$&');
+  }).join('/')+'$');
+  return{method:route.method,pattern,permission:route.permission,action:route.action,risk:route.risk,confirmation:route.confirmation};
+}
+/**
+ * `/api/v1` policies are derived from the v1 registry
+ * (src/admin/v1/domains/index.ts), in registry match order (static
+ * segments before `{param}` segments). Do not hand-write v1 entries.
+ */
+export const V1_ROUTE_POLICIES:readonly RoutePolicy[]=v1Registry.routes.map(v1Policy);
+export const ROUTE_POLICIES:readonly RoutePolicy[]=[...BASE_ROUTE_POLICIES,...V1_ROUTE_POLICIES];
 export function routePolicy(method:string,path:string):RoutePolicy|undefined{return ROUTE_POLICIES.find(p=>p.method===method&&p.pattern.test(path));}

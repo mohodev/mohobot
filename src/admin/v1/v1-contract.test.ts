@@ -1,0 +1,86 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { routePolicy, V1_ROUTE_POLICIES } from '../route-policy.js';
+import { v1Registry } from './domains/index.js';
+import { v1RouteKey } from './registry.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+/** Extract method+path for every function in the AstrBot generated client. */
+function sdkRoutes(): Set<string> {
+  const source = fs.readFileSync(
+    path.join(repoRoot, 'dashboard/src/api/generated/openapi-v1/sdk.gen.ts'),
+    'utf8',
+  );
+  const routes = new Set<string>();
+  const pattern = /export const (\w+)[\s\S]*?\)\.(get|post|put|delete|patch)<[\s\S]*?url:\s*'([^']+)'/g;
+  for (const match of source.matchAll(pattern)) {
+    routes.add(`${match[2]!.toUpperCase()} ${match[3]}`);
+  }
+  return routes;
+}
+
+describe('v1 registry contract', () => {
+  it('registers every SDK method+path (diff is empty)', () => {
+    const sdk = sdkRoutes();
+    const registered = new Set(v1Registry.routes.map(v1RouteKey));
+    const missing = [...sdk].filter((key) => !registered.has(key)).sort();
+    const extra = [...registered].filter((key) => !sdk.has(key)).sort();
+    // 334 SDK operations over 249 unique paths; the only registry-only
+    // routes are the three pre-framework legacy aliases.
+    expect(sdk.size).toBe(334);
+    expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
+    expect(missing).toEqual([]);
+    expect(extra).toEqual([
+      'GET /api/v1/auth/me',
+      'GET /api/v1/providers/embedding-dimension',
+      'POST /api/v1/providers/enabled',
+    ]);
+  });
+
+  it('keeps the degraded ratchet: count only shrinks, list is exact', () => {
+    const ratchet = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, 'src/admin/v1/degraded-ratchet.json'), 'utf8'),
+    ) as { expires: string; count: number; routes: string[] };
+    expect(ratchet.expires).toBe('2027-01-31');
+    expect(ratchet.count).toBe(ratchet.routes.length);
+    const degraded = v1Registry.routes
+      .filter((route) => route.status === 'degraded' || route.status === 'unsupported')
+      .map(v1RouteKey)
+      .sort();
+    expect(degraded.length).toBeLessThanOrEqual(ratchet.count);
+    expect(degraded).toEqual([...ratchet.routes].sort());
+  });
+
+  it('derives route policies from the registry', () => {
+    expect(V1_ROUTE_POLICIES).toHaveLength(v1Registry.routes.length);
+    for (const route of v1Registry.routes) {
+      const concrete = route.path.replace(/\{[^}]+\}/g, 'sample');
+      const policy = routePolicy(route.method, concrete);
+      expect(policy?.action, `${route.method} ${concrete}`).toBe(route.action);
+      expect(policy?.permission).toBe(route.permission);
+      expect(policy?.risk).toBe(route.risk);
+      expect(policy?.confirmation).toBe(route.confirmation);
+      if (route.risk === 'dangerous' || route.risk === 'impact') {
+        expect(route.confirmation, route.action).toBe(true);
+      }
+    }
+    // Static segment wins over the {attachment_id} param route.
+    expect(routePolicy('GET', '/api/v1/files/content')?.action).not.toBe(
+      routePolicy('GET', '/api/v1/files/some-id')?.action,
+    );
+  });
+
+  it('generated barrel, degraded registry and OpenAPI v1 section are fresh', () => {
+    for (const script of ['gen-domain-barrel.mjs', 'gen-degraded-all.mjs', 'gen-openapi.mjs']) {
+      const output = execFileSync(process.execPath, [path.join(repoRoot, 'scripts', script), '--check'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      });
+      expect(output).toContain('up to date');
+    }
+  });
+});
