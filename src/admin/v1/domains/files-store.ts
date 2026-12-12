@@ -34,8 +34,9 @@
  *   (0 = unlimited). Over-quota uploads fail 413 `quota_exceeded` at
  *   put/init time and are re-checked at complete time.
  * - Cleanup (constructor/startup + throttled cleanupIfDue() on write
- *   paths; no timers, so Maritime pollOnce wakes that touch files also
- *   drive it, and the host may call cleanup() directly): expired upload
+ *   paths and from the admin server's Maritime wake path alongside
+ *   pollOnce; no timers, and the host may call cleanup() directly):
+ *   expired upload
  *   sessions, stale tmp files / orphan session dirs, expired file
  *   tokens, orphan objects (on disk, no DB record) and dangling records
  *   (DB record, object gone). Reference policy: a file with a DB record
@@ -735,10 +736,11 @@ export class FilesStore {
   }
 
   /**
-   * Timer-free periodic cleanup: write paths call this, so a resident
-   * process cleans at most once per interval and a Maritime pollOnce
-   * wake that touches files cleans if due. Errors are swallowed (the
-   * next due call retries) so cleanup can never fail an upload.
+   * Timer-free periodic cleanup: write paths and the admin server's
+   * Maritime wake path call this, so a resident process cleans at
+   * most once per interval and a pollOnce wake cleans if due even
+   * without file traffic. Errors are swallowed (the next due call
+   * retries) so cleanup can never fail an upload or a wake.
    */
   cleanupIfDue(): FilesCleanupReport | null {
     if (this.#now() - this.#lastCleanupAt < this.#cleanupIntervalMs) return null;

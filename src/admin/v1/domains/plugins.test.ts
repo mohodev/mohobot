@@ -13,6 +13,7 @@ import { ExtensionsControlFacade } from '../../extensions-control.js';
 import { createRegistries } from '../../../core/registries.js';
 import type { BotSnapshot } from '../../../bot/runtime.js';
 import type { ConfigKv } from './config-store.js';
+import { applyPluginLogLevels, getPluginLogLevel } from '../../../core/logger.js';
 
 type Rec = Record<string, any>;
 
@@ -292,7 +293,9 @@ describe('v1 plugins domain', () => {
     expect(route('POST', '/api/v1/plugins/{plugin_id}/update')).toMatchObject({
       risk: 'dangerous', confirmation: true, status: 'real',
     });
-    // Exactly these seven stay degraded, each with an explicit blocker.
+    // Exactly these six stay degraded, each with an explicit blocker.
+    // (log-level flipped real: persisted mohobot.plugins.logLevels +
+    // live logger-registry gate; ratchet 45 -> 44 on regen.)
     const degraded = (routes as unknown as Rec[])
       .filter((r) => r.status === 'degraded')
       .map((r) => `${r.method} ${r.path}`)
@@ -304,7 +307,6 @@ describe('v1 plugins domain', () => {
       'POST /api/v1/plugins/install/git',
       'POST /api/v1/plugins/{plugin_id}/source',
       'PUT /api/v1/plugin-sources',
-      'PUT /api/v1/plugins/{plugin_id}/log-level',
     ]);
   });
 
@@ -1130,21 +1132,67 @@ describe('v1 plugins domain: market / remote install / update / version / config
       .rejects.toThrow();
   });
 
-  it('log-level validates plugin and level, then 409s with the real blocker', async () => {
+  it('log-level persists to mohobot.plugins.logLevels and applies live', async () => {
+    const { deps, kv } = fixture();
+    try {
+      expect(route('PUT', '/api/v1/plugins/{plugin_id}/log-level')).toMatchObject({
+        permission: 'plugins.write', risk: 'impact', confirmation: true, status: 'real',
+      });
+      const res = await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
+        deps, params: { plugin_id: 'ping' }, body: { level: 'WARNING' },
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        plugin_id: 'ping', log_level: 'WARNING', persisted: true, applied_live: true,
+      });
+      // Live registry (what gates the plugin logger) + persisted config.
+      expect(getPluginLogLevel('ping')).toBe('warn');
+      const stored = kv.rows.get('v1-config:system') as Rec;
+      expect(stored.mohobot.plugins.logLevels).toEqual({ ping: 'warn' });
+      const localYaml = await fs.readFile(
+        path.join(rootDir, 'data', 'config', 'global.local.yaml'), 'utf8',
+      );
+      expect(localYaml).toContain('logLevels');
+      expect(localYaml).toContain('ping: warn');
+
+      // Views report the persisted level in frontend spelling.
+      const list = await call('GET', '/api/v1/plugins', { deps });
+      expect((list.body.data as Rec[]).find((pl) => pl.name === 'ping')!.log_level)
+        .toBe('WARNING');
+      const config = await call('GET', '/api/v1/plugins/{plugin_id}/config', {
+        deps, params: { plugin_id: 'ping' },
+      });
+      expect(config.body.data.log_level).toBe('WARNING');
+
+      // null = follow global: explicit null persisted, registry cleared.
+      const cleared = await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
+        deps, params: { plugin_id: 'ping' }, body: { level: null },
+      });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.data.log_level).toBeNull();
+      expect(getPluginLogLevel('ping')).toBeNull();
+      const storedAfter = kv.rows.get('v1-config:system') as Rec;
+      expect(storedAfter.mohobot.plugins.logLevels).toEqual({ ping: null });
+
+      expect((await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
+        deps, params: { plugin_id: 'ping' }, body: { level: 'LOUD' },
+      })).status).toBe(400);
+      expect((await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
+        deps, params: { plugin_id: 'nope' }, body: { level: 'DEBUG' },
+      })).status).toBe(404);
+    } finally {
+      applyPluginLogLevels({});
+    }
+  });
+
+  it('log-level without a config store is an explicit 409, never runtime-only', async () => {
     const { deps } = fixture();
+    const bare = { opts: { rootDir, snapshots: deps.opts.snapshots } };
     const res = await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
-      deps, params: { plugin_id: 'ping' }, body: { level: 'DEBUG' },
+      deps: bare, params: { plugin_id: 'ping' }, body: { level: 'DEBUG' },
     });
     expect(res.status).toBe(409);
-    expect(res.body.message).toContain('single global logger');
-    expect((await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
-      deps, params: { plugin_id: 'ping' }, body: { level: null },
-    })).status).toBe(409);
-    expect((await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
-      deps, params: { plugin_id: 'ping' }, body: { level: 'LOUD' },
-    })).status).toBe(400);
-    expect((await call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
-      deps, params: { plugin_id: 'nope' }, body: { level: 'DEBUG' },
-    })).status).toBe(404);
+    expect(res.body.message).toContain('config store');
+    expect(getPluginLogLevel('ping')).toBeNull();
   });
 });

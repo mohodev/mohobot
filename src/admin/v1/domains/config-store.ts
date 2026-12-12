@@ -17,6 +17,24 @@
  *   through the existing config-publication adapter when one is wired, so
  *   activation reloads the runtime from the file just written.
  *
+ * Trace fields: the trace settings endpoint (`/api/v1/trace/settings`,
+ * backed by `<DATA_DIR>/trace/trace.db`) is the runtime authority.
+ * System-config `trace_enable` / `trace_retention_days` are a second
+ * view of that same state, not a parallel store: reads overlay the
+ * trace store's current settings (defaults when no trace db exists
+ * yet, without creating one), and an explicit patch of either field
+ * writes through `TraceStore.updateSettings` before the config save,
+ * so the two surfaces can never disagree. The old consumer-less
+ * `trace_db_path` / `trace_db_max_mb` fields are removed (the db path
+ * is fixed under DATA_DIR and retention is age + entry cap, not MB);
+ * stored overlays / stale clients still carrying them have them
+ * stripped on read and write (migration). Default-behaviour note:
+ * `trace_enable` used to default to false here while recording was
+ * actually on (trace settings default enabled=true); it now truthfully
+ * defaults/reports true. A previously stored trace_enable=false never
+ * took effect and is superseded by the trace store's real setting on
+ * read; setting it false now really disables recording.
+ *
  * Merge rule (the projection-flattening fix): system-config update is a deep
  * merge over the current config, never a replace. A partial patch therefore
  * cannot drop `mohobot.ai.options.profiles` / `taskRoutes` / `budget` or any
@@ -24,6 +42,7 @@
  * Objects merge recursively; arrays and scalars replace (loader semantics).
  */
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
@@ -31,6 +50,11 @@ import { HttpError } from '../../api-errors.js';
 import { deepMerge, normalizeLegacyAi } from '../../../config/loader.js';
 import { GlobalConfigSchema, LogLevelSchema } from '../../../config/schema.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
+import {
+  DEFAULT_TRACE_SETTINGS,
+  resolveTraceStore,
+  type TraceSettings,
+} from './trace-store.js';
 
 /** Structural subset of the shared SQLite `Storage` KV. */
 export interface ConfigKv {
@@ -234,8 +258,6 @@ export function systemConfigMetadata(): Record<string, MetadataGroup> {
           log_file_path: item('string', 'Log file path'),
           log_file_max_mb: item('int', 'Log file max size (MB)'),
           trace_enable: item('bool', 'Enable tracing'),
-          trace_db_path: item('string', 'Trace DB path'),
-          trace_db_max_mb: item('int', 'Trace DB max size (MB)'),
           trace_retention_days: item('int', 'Trace retention (days)'),
           temp_dir_max_size: item('int', 'Temp dir max size (MB)'),
         }),
@@ -263,10 +285,10 @@ export function defaultSystemConfig(global: ConfigRecord = {}): ConfigRecord {
     log_file_enable: false,
     log_file_path: 'data/logs/mohobot.log',
     log_file_max_mb: 20,
-    trace_enable: false,
-    trace_db_path: 'data/trace.db',
-    trace_db_max_mb: 100,
-    trace_retention_days: 30,
+    // Mirrors DEFAULT_TRACE_SETTINGS; live reads overlay the trace
+    // store's actual settings (see header).
+    trace_enable: DEFAULT_TRACE_SETTINGS.enabled,
+    trace_retention_days: DEFAULT_TRACE_SETTINGS.retention_days,
     temp_dir_max_size: 1024,
     mohobot: stripConfigSecrets(clone(global)) as ConfigRecord,
   };
@@ -403,16 +425,47 @@ export class ConfigDomainStore {
     return stripConfigSecrets(global) as ConfigRecord;
   }
 
+  /**
+   * Trace settings as the trace store reports them, without creating
+   * the db on a config read: no trace.db yet means the defaults are
+   * what recording will use. Undefined in overlay-only mode (no
+   * DATA_DIR wired), where trace fields stay stored-only.
+   */
+  #traceSettings(): TraceSettings | undefined {
+    if (!this.#dataDir) return undefined;
+    if (!existsSync(path.join(this.#dataDir, 'trace', 'trace.db'))) {
+      return { ...DEFAULT_TRACE_SETTINGS };
+    }
+    try {
+      return resolveTraceStore({ dataDir: this.#dataDir }).getSettings();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Overlay the trace authority onto a merged config; strip removed fields. */
+  #applyTraceView(config: ConfigRecord): ConfigRecord {
+    delete config['trace_db_path'];
+    delete config['trace_db_max_mb'];
+    const settings = this.#traceSettings();
+    if (settings) {
+      config['trace_enable'] = settings.enabled;
+      config['trace_retention_days'] = settings.retention_days;
+    }
+    return config;
+  }
+
   /** Current exposed system config: defaults + live global, overlaid with the stored AstrBot section. */
   async getSystemConfig(): Promise<ConfigRecord> {
     const base = defaultSystemConfig(await this.#globalConfig());
     const stored = await this.#kv.get<ConfigRecord>(SYSTEM_KEY);
-    if (!isRecord(stored)) return base;
+    if (!isRecord(stored)) return this.#applyTraceView(base);
     // The stored overlay is the last API writer and wins over the file/live
     // base, mirroring loader precedence (global.local.yaml, which update
     // writes, deep-merges over global.yaml). Keys that only exist in the
-    // base still show through the merge.
-    return mergeSystemConfig(base, stored);
+    // base still show through the merge. Trace fields are the exception:
+    // the trace store is authoritative over any stored snapshot.
+    return this.#applyTraceView(mergeSystemConfig(base, stored));
   }
 
   /**
@@ -423,10 +476,20 @@ export class ConfigDomainStore {
   async updateSystemConfig(
     patch: unknown,
     principal?: unknown,
-  ): Promise<{ config: ConfigRecord; applied: { stored: true; globalLocalYaml: boolean; publication: boolean | 'conflict' | 'unavailable' } }> {
+  ): Promise<{ config: ConfigRecord; applied: { stored: true; globalLocalYaml: boolean; publication: boolean | 'conflict' | 'unavailable'; traceSettings: boolean } }> {
     if (!isRecord(patch)) throw new HttpError(400, 'system config must be an object');
     if (patch['log_level'] !== undefined && !LogLevelSchema.safeParse(patch['log_level']).success) {
       throw new HttpError(400, `log_level must be one of ${LogLevelSchema.options.join(', ')}`);
+    }
+    if (patch['trace_enable'] !== undefined && typeof patch['trace_enable'] !== 'boolean') {
+      throw new HttpError(400, 'trace_enable must be a boolean');
+    }
+    if (patch['trace_retention_days'] !== undefined
+      && (typeof patch['trace_retention_days'] !== 'number'
+        || !Number.isInteger(patch['trace_retention_days'])
+        || patch['trace_retention_days'] < 1
+        || patch['trace_retention_days'] > 3650)) {
+      throw new HttpError(400, 'trace_retention_days must be an integer between 1 and 3650');
     }
     if (patch['timezone'] !== undefined && typeof patch['timezone'] !== 'string') {
       throw new HttpError(400, 'timezone must be a string');
@@ -453,6 +516,36 @@ export class ConfigDomainStore {
       const issues = parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ');
       throw new HttpError(400, `invalid mohobot global config: ${issues}`);
     }
+
+    // Removed consumer-less fields: strip from patch and stored overlay
+    // alike so stale clients round-tripping them migrate silently.
+    delete merged['trace_db_path'];
+    delete merged['trace_db_max_mb'];
+
+    // Explicit trace fields write through to the trace store (the
+    // runtime authority) before the config save: a failure here fails
+    // the whole update with nothing persisted, never a stored value
+    // that silently disagrees with recording behaviour. Overlay-only
+    // mode has no trace store to write; applied.traceSettings says so.
+    let traceSettingsApplied = false;
+    if (this.#dataDir
+      && (patch['trace_enable'] !== undefined || patch['trace_retention_days'] !== undefined)) {
+      const tracePatch: Record<string, unknown> = {};
+      if (patch['trace_enable'] !== undefined) tracePatch['enabled'] = patch['trace_enable'];
+      if (patch['trace_retention_days'] !== undefined) {
+        tracePatch['retention_days'] = patch['trace_retention_days'];
+      }
+      try {
+        resolveTraceStore({ dataDir: this.#dataDir }).updateSettings(tracePatch);
+      } catch (error) {
+        const status = error && typeof error === 'object' && 'status' in error
+          ? Number((error as { status: unknown }).status) || 502
+          : 502;
+        throw new HttpError(status, `failed to apply trace settings: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      traceSettingsApplied = true;
+    }
+    this.#applyTraceView(merged);
 
     await this.#kv.save(SYSTEM_KEY, merged);
 
@@ -494,7 +587,10 @@ export class ConfigDomainStore {
       publication = isRecord(result) && result['ok'] === false ? 'conflict' : true;
     }
 
-    return { config: merged, applied: { stored: true, globalLocalYaml, publication } };
+    return {
+      config: merged,
+      applied: { stored: true, globalLocalYaml, publication, traceSettings: traceSettingsApplied },
+    };
   }
 
   async systemRuntime(): Promise<ConfigRecord> {
@@ -514,7 +610,11 @@ export class ConfigDomainStore {
         publication_wired: Boolean(this.#opts.publication),
         stored_only_fields: [
           'timezone', 'callback_api_base', 'http_proxy', 'no_proxy', 'pip_install_arg',
-          'dashboard.*', 'log_file_*', 'trace_*', 'temp_dir_max_size',
+          'dashboard.*', 'log_file_*', 'temp_dir_max_size',
+          // trace_enable / trace_retention_days write through to the
+          // trace store when DATA_DIR is wired; overlay-only they are
+          // stored snapshots with no consumer.
+          ...(this.#dataDir ? [] : ['trace_enable', 'trace_retention_days']),
         ],
         restart_required: true,
       },
