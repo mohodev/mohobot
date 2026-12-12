@@ -1,33 +1,59 @@
 /**
- * AstrBot `/api/v1/bots*` + `/api/v1/bot-types*` 域（第一波包 6/7）。
+ * AstrBot `/api/v1/bots*` + `/api/v1/bot-types*` 域（第一波包 6/7，写路径做真）。
  *
- * 读路径接真实 snapshot / BotControlFacade；写路径中只有「重启 / 启用
- * （=启动已停止的 bot）/ 测试连接（读真实 gateway 状态）」有真实后端。
- * 创建 / 更新 / 删除 / 停用单个 bot / 平台注册流在 MohoBot 里是配置文件
- * 驱动、facade 没有对应能力：一律返回明确错误 envelope（409/404/400），
- * 禁止假成功，相关路由标 `status: 'degraded'`。
+ * 读路径接真实 snapshot，并合并 `data/config/bots/*.yaml` 里已配置但未
+ * 加载的 bot（停用/未启动），使停用后仍可见、可重新启用。
+ *
+ * 写路径：
+ * - 启用/停用：先经 BotControlFacade 的 supervisor stop/start 封装即时
+ *   停/起已加载 bot（或注入的 `setBotEnabled` 回调），并把 `enabled`
+ *   持久化进 bot 配置文件；未加载的 bot 只写配置，靠 config 热重载
+ *   （默认开）注册启动，热重载关时需重启进程——响应 `applied_via` /
+ *   `note` 明示，不假装即时生效。
+ * - 创建/更新/删除：写 `data/config/bots/<id>.yaml`（bots-store：原子
+ *   写、BotConfigSchema 校验、密钥只收 env 占位且不落盘）。热重载会
+ *   注册启动新 bot、停用注销被删/被停 bot、重启配置变更的 bot；
+ *   热重载关时重启进程生效。删运行中 bot 先经 supervisor 停掉，
+ *   无停机能力时明确 409 拒绝，不先删文件。
+ * - 平台注册流在 MohoBot 无对应物，保持 degraded 明确 409。
  *
  * deps 形状：与现有 AdminApiRouterDeps 对齐（`deps.opts.snapshots` /
- * `deps.opts.botControl`），同时容忍扁平形状（`deps.snapshots` 等），
- * 框架包接线时二选一即可。停用单个 bot 需要的额外能力见
- * {@link BotsDeps.setBotEnabled}（可选，缺失时停用返回 409）。
+ * `deps.opts.botControl` / `deps.rootDir`），同时容忍扁平形状
+ * （`deps.snapshots` 等）。无 rootDir/dataDir 时配置 store 不可用，
+ * 写路径明确 409，禁止假成功。
  */
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import { BotControlError, type BotControlFacade } from '../../bot-control.js';
 import type { BotSnapshot } from '../../../bot/runtime.js';
+import {
+  BotsConfigError,
+  resolveBotsConfigStore,
+  type BotConfigRecord,
+  type BotsConfigStore,
+} from './bots-store.js';
 
 export interface BotsDeps {
   opts?: {
     snapshots?: () => BotSnapshot[];
     botControl?: BotControlFacade;
+    rootDir?: string;
+    dataDir?: string;
+    botsStore?: unknown;
+    botsConfigDir?: string;
+    setBotEnabled?: (botId: string, enabled: boolean) => Promise<boolean>;
   };
   snapshots?: () => BotSnapshot[];
   botControl?: BotControlFacade;
   control?: () => BotControlFacade;
+  rootDir?: string;
+  dataDir?: string;
+  botsStore?: unknown;
+  botsConfigStore?: unknown;
+  botsConfigDir?: string;
   /**
-   * 可选能力：真正停用/启用单个 bot（supervisor stop/start 的窄封装）。
-   * 现有 BotControlFacade 只有 restart，没有 stop；框架/接线层若补上
-   * 这个回调，PATCH enabled=false 才会真停用，否则明确 409。
+   * 可选能力覆盖：真正停用/启用单个已加载 bot（supervisor stop/start
+   * 的窄封装）。缺失时走 BotControlFacade.setEnabled（宿主在 index.ts
+   * 接 supervisor.stopComponent/startComponent）。
    */
   setBotEnabled?: (botId: string, enabled: boolean) => Promise<boolean>;
 }
@@ -46,7 +72,14 @@ function rec(value: unknown): Rec {
 }
 function queryOf(ctx: V1Context): Rec {
   const q = (ctx as { query?: unknown }).query;
-  if (q instanceof URLSearchParams) return Object.fromEntries(q.entries());
+  if (q instanceof URLSearchParams) {
+    const out: Rec = {};
+    for (const key of new Set(q.keys())) {
+      const values = q.getAll(key);
+      out[key] = values.length > 1 ? values : values[0];
+    }
+    return out;
+  }
   return rec(q);
 }
 function paramsOf(ctx: V1Context): Rec {
@@ -64,6 +97,9 @@ function snapshotsOf(deps: BotsDeps): BotSnapshot[] {
 }
 function controlOf(deps: BotsDeps): BotControlFacade | undefined {
   return deps.opts?.botControl ?? deps.botControl ?? deps.control?.();
+}
+function storeOf(deps: BotsDeps): BotsConfigStore | undefined {
+  return resolveBotsConfigStore(deps);
 }
 function str(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -95,25 +131,90 @@ function botToAstrBot(bot: BotSnapshot): Rec {
   };
 }
 
+/** 已配置但未加载（停用/待热重载）的 bot 的 AstrBot 形状。 */
+function configBotShape(record: BotConfigRecord): Rec {
+  const ai = rec(record.config?.['ai']);
+  return {
+    id: record.id,
+    name: record.name,
+    adapter: record.adapter,
+    type: record.adapter,
+    provider: typeof ai['provider'] === 'string' ? ai['provider'] : null,
+    model: typeof ai['model'] === 'string' ? ai['model'] : null,
+    running: false,
+    enabled: record.enabled,
+    enable: record.enabled,
+    sessions: 0,
+    gateway: { connected: false, reconnects: 0 },
+    plugins: [],
+    configured: true,
+    config_file: `data/config/bots/${record.file}`,
+  };
+}
+
 function findBot(deps: BotsDeps, botId: string): BotSnapshot | undefined {
   return snapshotsOf(deps).find((b) => b.id === botId);
+}
+
+/**
+ * Snapshot bots merged with config-file bots. Config `enabled` wins over
+ * the running-derived flag; config-only bots appear as not running so a
+ * disabled bot stays visible and can be re-enabled. Without a config
+ * store (bare unit deps) this is exactly the snapshot list.
+ */
+async function mergedBots(deps: BotsDeps): Promise<Rec[]> {
+  const byId = new Map<string, Rec>();
+  for (const bot of snapshotsOf(deps)) byId.set(bot.id, botToAstrBot(bot));
+  const store = storeOf(deps);
+  if (store) {
+    try {
+      for (const record of await store.list()) {
+        if (record.invalid) continue;
+        const existing = byId.get(record.id);
+        if (existing) {
+          existing['enabled'] = record.enabled;
+          existing['enable'] = record.enabled;
+          existing['configured'] = true;
+          existing['config_file'] = `data/config/bots/${record.file}`;
+        } else {
+          byId.set(record.id, configBotShape(record));
+        }
+      }
+    } catch {
+      // Config dir unreadable: snapshot list stays truthful on its own.
+    }
+  }
+  return [...byId.values()];
 }
 
 function controlError(error: unknown): Result {
   if (error instanceof BotControlError) {
     if (error.code === 'bot_not_found') return err(404, 'bot not found');
     if (error.code === 'busy') return err(409, 'bot operation already in progress');
+    if (error.code === 'set_enabled_failed') return err(502, 'bot enable/disable failed');
     return err(502, `bot restart failed (${error.code})`);
   }
   return err(502, 'bot control operation failed');
 }
 
-const CONFIG_MANAGED =
-  'bot configuration is managed via config files (data/config); this operation is not supported by the MohoBot backend';
+function storeError(error: unknown): Result {
+  if (error instanceof BotsConfigError) return err(error.status, error.message);
+  return err(500, 'bot config file operation failed');
+}
+
+const STORE_UNAVAILABLE =
+  'bot config store unavailable (rootDir not wired into v1 deps); bot configuration is managed via data/config/bots files';
+const HOT_RELOAD_NOTE =
+  'config file written; the config hot-reloader (enabled by default, watches data/config) applies it in-process - if hotReload is disabled, restart the process';
+
+function secretEnvHint(botId: string): string {
+  const prefix = `MOHO_BOT_${botId.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_`;
+  return `secrets are never stored in bot YAML; set ${prefix}DISCORD_TOKEN or DISCORD_TOKEN (and AI_API_KEY for the model) in data/.env.local or the process environment`;
+}
 
 async function listBots(ctx: V1Context): Promise<Result> {
   const query = queryOf(ctx);
-  let bots = snapshotsOf(depsOf(ctx)).map(botToAstrBot);
+  let bots = await mergedBots(depsOf(ctx));
   const type = str(query.type);
   if (type) bots = bots.filter((b) => b.type === type);
   if (query.enabled !== undefined && query.enabled !== '') {
@@ -124,7 +225,7 @@ async function listBots(ctx: V1Context): Promise<Result> {
 }
 
 async function botStats(ctx: V1Context): Promise<Result> {
-  const bots = snapshotsOf(depsOf(ctx)).map(botToAstrBot);
+  const bots = await mergedBots(depsOf(ctx));
   const platforms = bots.map((b) => ({
     id: b.id,
     name: b.name,
@@ -139,16 +240,36 @@ async function botStats(ctx: V1Context): Promise<Result> {
 
 async function getBot(ctx: V1Context, botId: string): Promise<Result> {
   if (!botId) return err(400, 'bot_id required');
-  const bot = findBot(depsOf(ctx), botId);
+  const bot = (await mergedBots(depsOf(ctx))).find((b) => b.id === botId);
   if (!bot) return err(404, 'bot not found');
-  return ok({ bot: botToAstrBot(bot) });
+  return ok({ bot });
 }
 
 /** 测试连接：读真实 gateway 状态，不新开连接、不假装成功。 */
 async function testBot(ctx: V1Context, botId: string): Promise<Result> {
   if (!botId) return err(400, 'bot_id required');
-  const bot = findBot(depsOf(ctx), botId);
-  if (!bot) return err(404, 'bot not found');
+  const deps = depsOf(ctx);
+  const bot = findBot(deps, botId);
+  if (!bot) {
+    const store = storeOf(deps);
+    const record = store ? await store.get(botId).catch(() => undefined) : undefined;
+    if (!record) return err(404, 'bot not found');
+    return ok({
+      bot_id: botId,
+      success: false,
+      status: 'error',
+      running: false,
+      connected: false,
+      ping: null,
+      username: null,
+      guilds: null,
+      reconnects: 0,
+      error: record.enabled
+        ? 'bot is configured but not loaded/running (waiting for hot-reload or process restart)'
+        : 'bot is disabled in config and not running',
+      tested_at: new Date().toISOString(),
+    });
+  }
   const gateway = bot.gateway ?? ({} as BotSnapshot['gateway']);
   const connected = Boolean(gateway.connected);
   return ok({
@@ -181,52 +302,325 @@ async function restartBot(ctx: V1Context, botId: string): Promise<Result> {
   }
 }
 
+/**
+ * 即时停/起一个已加载 bot。注入回调优先，其次 facade 的 supervisor
+ * 封装；启用时无 setEnabled 能力则退回 restart（stop+start）。
+ * 返回 runtime 状态字符串；失败抛错由调用方映射。
+ */
+async function applyRuntimeEnabled(deps: BotsDeps, botId: string, enabled: boolean): Promise<string> {
+  const injected = deps.setBotEnabled ?? deps.opts?.setBotEnabled;
+  if (injected) {
+    if (!await injected(botId, enabled)) throw new BotControlError('set_enabled_failed');
+    return enabled ? 'started' : 'stopped';
+  }
+  const control = controlOf(deps);
+  if (control?.canSetEnabled) {
+    await control.setEnabled(botId, enabled);
+    return enabled ? 'started' : 'stopped';
+  }
+  if (enabled && control) {
+    await control.restart(botId);
+    return 'started';
+  }
+  throw new BotControlError('set_enabled_failed');
+}
+
+function canApplyRuntime(deps: BotsDeps, enabled: boolean): boolean {
+  if (deps.setBotEnabled ?? deps.opts?.setBotEnabled) return true;
+  const control = controlOf(deps);
+  if (control?.canSetEnabled) return true;
+  return enabled && Boolean(control);
+}
+
 async function setEnabled(ctx: V1Context, botId: string, enabled: unknown): Promise<Result> {
   if (!botId) return err(400, 'bot_id required');
   if (typeof enabled !== 'boolean') return err(400, 'enabled (boolean) required');
   const deps = depsOf(ctx);
   const bot = findBot(deps, botId);
-  if (!bot) return err(404, 'bot not found');
-
-  if (deps.setBotEnabled) {
-    let done: boolean;
+  const store = storeOf(deps);
+  let record: BotConfigRecord | undefined;
+  if (store) {
     try {
-      done = await deps.setBotEnabled(botId, enabled);
-    } catch {
-      return err(502, 'bot enable/disable failed');
+      record = await store.get(botId);
+    } catch (error) {
+      return storeError(error);
     }
-    if (!done) return err(502, 'bot enable/disable failed');
-    const fresh = findBot(deps, botId);
-    return ok({ bot: fresh ? botToAstrBot(fresh) : botToAstrBot(bot), enabled, changed: true });
+  }
+  if (!bot && !record) return err(404, 'bot not found');
+
+  const wasEnabled = record ? record.enabled : Boolean(bot?.running);
+  let persisted = false;
+  let stripped: string[] = [];
+  let runtime = 'unavailable';
+  let runtimeChanged = false;
+
+  const persist = async (): Promise<Result | undefined> => {
+    if (!store || !record) return undefined;
+    try {
+      const result = await store.setEnabled(botId, enabled);
+      if (result) {
+        persisted = true;
+        stripped = result.strippedSecretFields;
+        record = result.record;
+      }
+      return undefined;
+    } catch (error) {
+      return storeError(error);
+    }
+  };
+
+  if (!enabled) {
+    // 停用：先即时停机（可验证），再持久化；无停机能力但有配置文件时
+    // 靠热重载停机并明示；两者皆无才明确拒绝。
+    if (bot?.running) {
+      if (canApplyRuntime(deps, false)) {
+        try {
+          runtime = await applyRuntimeEnabled(deps, botId, false);
+          runtimeChanged = true;
+        } catch (error) {
+          return controlError(error);
+        }
+      } else if (record) {
+        runtime = 'pending-hot-reload';
+      } else {
+        return err(
+          409,
+          'stopping an individual bot is not supported by the MohoBot backend yet (no stop capability in bot-control facade); disable it in config and restart the process',
+        );
+      }
+    } else {
+      runtime = bot ? 'already-stopped' : 'not-loaded';
+    }
+    const failure = await persist();
+    if (failure) {
+      if (runtimeChanged) {
+        return err(500, `bot stopped, but persisting enabled=false to data/config/bots/${record?.file} failed; it will start again on config reload or process restart`);
+      }
+      return failure;
+    }
+  } else {
+    // 启用：先持久化（热重载据此注册未加载的 bot），再即时启动已加载的。
+    if (!record && bot && !bot.running && !canApplyRuntime(deps, true)) {
+      return err(409, 'bot control unavailable');
+    }
+    const failure = await persist();
+    if (failure) return failure;
+    if (bot?.running) {
+      runtime = 'already-running';
+    } else if (bot) {
+      try {
+        runtime = await applyRuntimeEnabled(deps, botId, true);
+        runtimeChanged = true;
+      } catch (error) {
+        const mapped = controlError(error);
+        if (persisted) {
+          return err(mapped.status, `enabled=true persisted to data/config/bots/${record?.file}, but starting the bot failed; hot-reload or a process restart will retry`);
+        }
+        return mapped;
+      }
+    } else {
+      runtime = 'not-loaded';
+    }
   }
 
-  if (enabled) {
-    if (bot.running) return ok({ bot: botToAstrBot(bot), enabled: true, changed: false });
-    // 启用一个已停止的 bot = 通过 supervisor 真启动（restart 语义 stop+start）。
-    const control = controlOf(deps);
-    if (!control) return err(409, 'bot control unavailable');
+  const fresh = (await mergedBots(deps)).find((b) => b.id === botId);
+  const fallback = record ? configBotShape(record) : bot ? botToAstrBot(bot) : { id: botId };
+  return ok({
+    bot: fresh ?? { ...fallback, enabled, enable: enabled },
+    enabled,
+    changed: wasEnabled !== enabled || runtimeChanged,
+    persisted,
+    runtime,
+    applied_via: persisted && runtimeChanged
+      ? 'runtime+config-file'
+      : persisted
+        ? 'config-file-hot-reload-or-restart'
+        : 'runtime-only',
+    note: persisted
+      ? runtimeChanged
+        ? `bot ${enabled ? 'started' : 'stopped'} now and enabled=${enabled} persisted to data/config/bots/${record?.file}`
+        : `${HOT_RELOAD_NOTE} (enabled=${enabled} in data/config/bots/${record?.file})`
+      : `bot ${enabled ? 'started' : 'stopped'} now; no config file to persist enabled=${enabled} (runtime-only bot)`,
+    ...(stripped.length > 0 ? { stripped_secret_fields: stripped } : {}),
+  });
+}
+
+async function createBot(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const body = bodyOf(ctx);
+  const type = str(body.type) || str(rec(body.config).type);
+  if (type && type !== 'discord') return err(400, `unsupported bot type: ${type} (MohoBot only supports discord)`);
+  const store = storeOf(deps);
+  if (!store) return err(409, STORE_UNAVAILABLE);
+  const requestedId = str(body.id) || str(rec(body.config).id);
+  const alreadyRunning = requestedId ? Boolean(findBot(deps, requestedId)) : false;
+  let result;
+  try {
+    result = await store.create(body);
+  } catch (error) {
+    return storeError(error);
+  }
+  const { record, strippedSecretFields } = result;
+  return ok({
+    bot: configBotShape(record),
+    created: true,
+    persisted: true,
+    config_file: `data/config/bots/${record.file}`,
+    applied_via: 'config-file-hot-reload-or-restart',
+    note: alreadyRunning
+      ? `bot was already running without a config file; ${HOT_RELOAD_NOTE}, restarting it with the new config`
+      : record.enabled
+        ? `${HOT_RELOAD_NOTE}; the new bot registers and starts then`
+        : 'bot created disabled (enabled=false); enable it via PATCH /api/v1/bots/enabled',
+    secret_env_hint: secretEnvHint(record.id),
+    ...(record.localOverride
+      ? { local_override_present: true, local_override_note: `data/config/bots/${record.stem}.local.yaml deep-merges over the new file at load and may override fields` }
+      : {}),
+    ...(strippedSecretFields.length > 0 ? { stripped_secret_fields: strippedSecretFields } : {}),
+  }, 201);
+}
+
+function patchEnabledValue(raw: Rec): boolean | undefined {
+  const inner = rec(raw.config);
+  for (const value of [raw.enabled, raw.enable, inner.enabled, inner.enable]) {
+    if (typeof value === 'boolean') return value;
+  }
+  return undefined;
+}
+
+async function updateBot(ctx: V1Context, botId: string, raw: Rec): Promise<Result> {
+  if (!botId) return err(400, 'bot_id required');
+  const deps = depsOf(ctx);
+  const store = storeOf(deps);
+  if (!store) return findBot(deps, botId) ? err(409, STORE_UNAVAILABLE) : err(404, 'bot not found');
+  let record: BotConfigRecord | undefined;
+  try {
+    record = await store.get(botId);
+  } catch (error) {
+    return storeError(error);
+  }
+  if (!record) {
+    return findBot(deps, botId)
+      ? err(409, 'bot is running without a config file to update; create one first via POST /api/v1/bots')
+      : err(404, 'bot not found');
+  }
+  const beforeEnabled = record.enabled;
+  let result;
+  try {
+    result = await store.update(botId, raw);
+  } catch (error) {
+    return storeError(error);
+  }
+  record = result.record;
+
+  // enabled 翻转时尽量即时停/起；其余配置变更由热重载重启 bot 生效
+  // （内存里还是旧配置，此时 restart 只会用旧配置重启，故不假装）。
+  let runtime = 'pending-hot-reload';
+  let runtimeError: string | undefined;
+  const nextEnabled = patchEnabledValue(raw);
+  const bot = findBot(deps, botId);
+  if (nextEnabled !== undefined && nextEnabled !== beforeEnabled && bot) {
+    if ((nextEnabled && !bot.running) || (!nextEnabled && bot.running)) {
+      if (canApplyRuntime(deps, nextEnabled)) {
+        try {
+          runtime = await applyRuntimeEnabled(deps, botId, nextEnabled);
+        } catch (error) {
+          runtime = 'failed';
+          runtimeError = error instanceof BotControlError ? error.code : 'bot control operation failed';
+        }
+      }
+    } else {
+      runtime = nextEnabled ? 'already-running' : 'already-stopped';
+    }
+  } else if (!bot) {
+    runtime = 'not-loaded';
+  }
+
+  const fresh = (await mergedBots(deps)).find((b) => b.id === botId);
+  return ok({
+    bot: fresh ?? configBotShape(record),
+    updated: true,
+    persisted: true,
+    config_file: `data/config/bots/${record.file}`,
+    runtime,
+    ...(runtimeError ? { runtime_error: runtimeError } : {}),
+    applied_via: 'config-file-hot-reload-or-restart',
+    note: HOT_RELOAD_NOTE,
+    secret_env_hint: secretEnvHint(botId),
+    ...(record.localOverride
+      ? { local_override_present: true, local_override_note: `data/config/bots/${record.stem}.local.yaml deep-merges over this file at load and may override patched fields` }
+      : {}),
+    ...(result.strippedSecretFields.length > 0 ? { stripped_secret_fields: result.strippedSecretFields } : {}),
+  });
+}
+
+function cleanupTargets(ctx: V1Context): string[] {
+  const raw = queryOf(ctx).cleanup ?? bodyOf(ctx).cleanup;
+  const values = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [];
+  return values.map((value) => str(value)).filter(Boolean);
+}
+
+async function deleteBot(ctx: V1Context, botId: string): Promise<Result> {
+  if (!botId) return err(400, 'bot_id required');
+  const deps = depsOf(ctx);
+  const store = storeOf(deps);
+  if (!store) return findBot(deps, botId) ? err(409, STORE_UNAVAILABLE) : err(404, 'bot not found');
+  let record: BotConfigRecord | undefined;
+  try {
+    record = await store.get(botId);
+  } catch (error) {
+    return storeError(error);
+  }
+  const bot = findBot(deps, botId);
+  if (!record && !bot) return err(404, 'bot not found');
+  if (!record) {
+    return err(409, 'bot has no config file to delete (runtime-only bot); it disappears on process restart');
+  }
+
+  // 删运行中 bot：先停机，停不掉就不删文件。
+  let stoppedRuntime = false;
+  if (bot?.running) {
+    if (!canApplyRuntime(deps, false)) {
+      return err(
+        409,
+        'bot is running and no stop capability is wired; disable it first (PATCH /api/v1/bots/enabled persists enabled=false and hot-reload stops it) or stop the process, then delete',
+      );
+    }
     try {
-      await control.restart(botId);
+      await applyRuntimeEnabled(deps, botId, false);
+      stoppedRuntime = true;
     } catch (error) {
       return controlError(error);
     }
-    const fresh = findBot(deps, botId);
-    return ok({ bot: fresh ? botToAstrBot(fresh) : botToAstrBot(bot), enabled: true, changed: true });
   }
 
-  if (!bot.running) return ok({ bot: botToAstrBot(bot), enabled: false, changed: false });
-  return err(
-    409,
-    'stopping an individual bot is not supported by the MohoBot backend yet (no stop capability in bot-control facade); disable it in config and restart the process',
-  );
-}
-
-function writeUnsupported(ctx: V1Context, botId?: string): Result {
-  if (botId !== undefined) {
-    if (!botId) return err(400, 'bot_id required');
-    if (!findBot(depsOf(ctx), botId)) return err(404, 'bot not found');
+  let removed;
+  try {
+    removed = await store.remove(botId);
+  } catch (error) {
+    return storeError(error);
   }
-  return err(409, CONFIG_MANAGED);
+  const cleanup = cleanupTargets(ctx);
+  return ok({
+    deleted: true,
+    bot_id: botId,
+    config_file: `data/config/bots/${removed.file}`,
+    removed_local_override: removed.removedLocalOverride,
+    stopped_runtime: stoppedRuntime,
+    applied_via: 'config-file-hot-reload-or-restart',
+    note: stoppedRuntime
+      ? `bot stopped and config file removed; ${HOT_RELOAD_NOTE} (unregisters it; with hotReload off it stays listed as stopped until process restart)`
+      : `config file removed; ${HOT_RELOAD_NOTE}`,
+    ...(cleanup.length > 0
+      ? {
+          cleanup: {
+            requested: cleanup,
+            performed: false,
+            note: 'only the bot config file was removed; session/data cleanup is not supported by the MohoBot backend',
+          },
+        }
+      : {}),
+  });
 }
 
 const read = { permission: 'gateway.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json' } as const;
@@ -242,13 +636,8 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => listBots(ctx),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/bots', action: 'v1.bots.create', ...writeImpact, status: 'degraded',
-    handler: async (ctx: V1Context) => {
-      const body = bodyOf(ctx);
-      const type = str(body.type) || str(rec(body.config).type);
-      if (type && type !== 'discord') return err(400, `unsupported bot type: ${type} (MohoBot only supports discord)`);
-      return writeUnsupported(ctx);
-    },
+    method: 'POST', path: '/api/v1/bots', action: 'v1.bots.create', ...writeImpact, status: 'real',
+    handler: (ctx: V1Context) => createBot(ctx),
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/bots/stats', action: 'v1.bots.stats', ...read,
@@ -259,15 +648,15 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => getBot(ctx, str(queryOf(ctx).bot_id)),
   }),
   defineRoute({
-    method: 'PUT', path: '/api/v1/bots/by-id', action: 'v1.bots.update', ...writeImpact, status: 'degraded',
-    handler: async (ctx: V1Context) => writeUnsupported(ctx, str(bodyOf(ctx).bot_id)),
+    method: 'PUT', path: '/api/v1/bots/by-id', action: 'v1.bots.update', ...writeImpact, status: 'real',
+    handler: (ctx: V1Context) => updateBot(ctx, str(bodyOf(ctx).bot_id), bodyOf(ctx)),
   }),
   defineRoute({
-    method: 'DELETE', path: '/api/v1/bots/by-id', action: 'v1.bots.delete', ...writeDangerous, status: 'degraded',
-    handler: async (ctx: V1Context) => writeUnsupported(ctx, str(queryOf(ctx).bot_id)),
+    method: 'DELETE', path: '/api/v1/bots/by-id', action: 'v1.bots.delete', ...writeDangerous, status: 'real',
+    handler: (ctx: V1Context) => deleteBot(ctx, str(queryOf(ctx).bot_id)),
   }),
   defineRoute({
-    method: 'PATCH', path: '/api/v1/bots/enabled', action: 'v1.bots.set-enabled', ...writeImpact, status: 'degraded',
+    method: 'PATCH', path: '/api/v1/bots/enabled', action: 'v1.bots.set-enabled', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => setEnabled(ctx, str(bodyOf(ctx).bot_id), bodyOf(ctx).enabled),
   }),
   defineRoute({
@@ -280,15 +669,15 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => getBot(ctx, str(paramsOf(ctx).bot_id)),
   }),
   defineRoute({
-    method: 'PUT', path: '/api/v1/bots/{bot_id}', action: 'v1.bots.update-by-path', ...writeImpact, status: 'degraded',
-    handler: async (ctx: V1Context) => writeUnsupported(ctx, str(paramsOf(ctx).bot_id)),
+    method: 'PUT', path: '/api/v1/bots/{bot_id}', action: 'v1.bots.update-by-path', ...writeImpact, status: 'real',
+    handler: (ctx: V1Context) => updateBot(ctx, str(paramsOf(ctx).bot_id), bodyOf(ctx)),
   }),
   defineRoute({
-    method: 'DELETE', path: '/api/v1/bots/{bot_id}', action: 'v1.bots.delete-by-path', ...writeDangerous, status: 'degraded',
-    handler: async (ctx: V1Context) => writeUnsupported(ctx, str(paramsOf(ctx).bot_id)),
+    method: 'DELETE', path: '/api/v1/bots/{bot_id}', action: 'v1.bots.delete-by-path', ...writeDangerous, status: 'real',
+    handler: (ctx: V1Context) => deleteBot(ctx, str(paramsOf(ctx).bot_id)),
   }),
   defineRoute({
-    method: 'PATCH', path: '/api/v1/bots/{bot_id}/enabled', action: 'v1.bots.set-enabled-by-path', ...writeImpact, status: 'degraded',
+    method: 'PATCH', path: '/api/v1/bots/{bot_id}/enabled', action: 'v1.bots.set-enabled-by-path', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => setEnabled(ctx, str(paramsOf(ctx).bot_id), bodyOf(ctx).enabled),
   }),
   defineRoute({

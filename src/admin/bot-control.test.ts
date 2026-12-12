@@ -36,6 +36,28 @@ describe('BotControlFacade', () => {
     await expect(other).resolves.toMatchObject({ id: 'other' });
   });
 
+  it('setEnabled delegates to the supervisor stop/start callback', async () => {
+    const setEnabled = vi.fn(async () => true);
+    const facade = new BotControlFacade({
+      snapshots: () => [snapshot()], restart: async () => true, reloadPlugin: async () => true, setEnabled,
+    });
+    expect(facade.canSetEnabled).toBe(true);
+    await expect(facade.setEnabled('main', false)).resolves.toMatchObject({ id: 'main' });
+    expect(setEnabled).toHaveBeenCalledWith('main', false);
+    await expect(facade.setEnabled('missing', true)).rejects.toMatchObject({ code: 'bot_not_found' });
+  });
+
+  it('setEnabled without a wired callback or on failure is explicit, never fake', async () => {
+    const unwired = new BotControlFacade({ snapshots: () => [snapshot()], restart: async () => true, reloadPlugin: async () => true });
+    expect(unwired.canSetEnabled).toBe(false);
+    await expect(unwired.setEnabled('main', false)).rejects.toMatchObject({ code: 'set_enabled_failed' });
+    const failing = new BotControlFacade({
+      snapshots: () => [snapshot()], restart: async () => true, reloadPlugin: async () => true,
+      setEnabled: async () => false,
+    });
+    await expect(failing.setEnabled('main', true)).rejects.toMatchObject({ code: 'set_enabled_failed' });
+  });
+
   it('distinguishes missing bot, plugin and failed actions', async () => {
     const facade = new BotControlFacade({ snapshots: () => [snapshot()], restart: async () => false, reloadPlugin: async () => false });
     expect(() => facade.get('missing')).toThrow(BotControlError);

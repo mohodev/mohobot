@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // registry.ts 由框架包提供，尚未落地；defineRoute 在测试里是恒等函数。
 vi.mock('../registry.js', () => ({ defineRoute: (route: unknown) => route }));
@@ -161,12 +164,13 @@ describe('v1 bots domain', () => {
     expect(setBotEnabled).toHaveBeenCalledWith('main', false);
   });
 
-  it('create/update/delete/registration never fake success', async () => {
+  it('without a config store, create/update/delete are explicit 409, never fake success', async () => {
     const deps = depsWith([snapshot()]);
     const create = await call('POST', '/api/v1/bots', { deps, body: { type: 'discord', id: 'new' } });
     expect(create.status).toBe(409);
     expect(create.body.status).toBe('error');
-    expect((await call('POST', '/api/v1/bots', { deps, body: { type: 'telegram' } })).status).toBe(400);
+    expect(create.body.message).toContain('config store unavailable');
+    expect((await call('POST', '/api/v1/bots', { deps, body: { type: 'telegram', id: 'tg' } })).status).toBe(400);
 
     const update = await call('PUT', '/api/v1/bots/by-id', { deps, body: { bot_id: 'main', config: {} } });
     expect(update.status).toBe(409);
@@ -180,8 +184,158 @@ describe('v1 bots domain', () => {
     expect(registration.status).toBe(409);
     expect((await call('POST', '/api/v1/bot-types/{bot_type}/registration', { deps, params: { bot_type: 'qq' } })).status).toBe(404);
 
-    for (const [method, path] of [['POST', '/api/v1/bots'], ['PUT', '/api/v1/bots/by-id'], ['DELETE', '/api/v1/bots/by-id']] as const) {
-      expect(route(method, path).status).toBe('degraded');
+    for (const [method, path] of [
+      ['POST', '/api/v1/bots'], ['PUT', '/api/v1/bots/by-id'], ['DELETE', '/api/v1/bots/by-id'],
+      ['PUT', '/api/v1/bots/{bot_id}'], ['DELETE', '/api/v1/bots/{bot_id}'],
+      ['PATCH', '/api/v1/bots/enabled'], ['PATCH', '/api/v1/bots/{bot_id}/enabled'],
+    ] as const) {
+      expect(route(method, path).status).toBe('real');
     }
+    expect(route('POST', '/api/v1/bot-types/{bot_type}/registration').status).toBe('degraded');
+  });
+});
+
+describe('v1 bots write paths with a real config store', () => {
+  let root: string;
+  let botsDir: string;
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'moho-bots-domain-'));
+    botsDir = path.join(root, 'data', 'config', 'bots');
+  });
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  function depsWithRoot(
+    bots: BotSnapshot[],
+    opts: { setEnabled?: (botId: string, enabled: boolean) => Promise<boolean> } = {},
+  ): Rec {
+    const botControl = new BotControlFacade({
+      snapshots: () => bots,
+      restart: async () => true,
+      reloadPlugin: async () => true,
+      ...(opts.setEnabled ? { setEnabled: opts.setEnabled } : {}),
+    });
+    return { opts: { snapshots: () => bots, botControl }, rootDir: root };
+  }
+
+  async function writeBotFile(id: string, text: string): Promise<void> {
+    await fs.mkdir(botsDir, { recursive: true });
+    await fs.writeFile(path.join(botsDir, `${id}.yaml`), text, 'utf8');
+  }
+
+  it('create writes the config file, lists the bot, and rejects duplicates/secrets', async () => {
+    const deps = depsWithRoot([]);
+    const created = await call('POST', '/api/v1/bots', {
+      deps, body: { id: 'side', type: 'discord', enabled: true, config: { name: 'Side Bot' } },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({
+      created: true, persisted: true, config_file: 'data/config/bots/side.yaml',
+      applied_via: 'config-file-hot-reload-or-restart',
+    });
+    expect(created.body.data.note).toContain('hot-reload');
+    expect(created.body.data.secret_env_hint).toContain('MOHO_BOT_SIDE_DISCORD_TOKEN');
+    expect(await fs.readFile(path.join(botsDir, 'side.yaml'), 'utf8')).toContain('name: Side Bot');
+
+    const list = await call('GET', '/api/v1/bots', { deps });
+    expect(list.body.data.bots).toEqual([
+      expect.objectContaining({ id: 'side', running: false, enabled: true, configured: true }),
+    ]);
+
+    expect((await call('POST', '/api/v1/bots', { deps, body: { id: 'side', type: 'discord' } })).status).toBe(409);
+    const leaky = await call('POST', '/api/v1/bots', {
+      deps, body: { id: 'leaky', type: 'discord', config: { discord: { token: 'plaintext' } } },
+    });
+    expect(leaky.status).toBe(400);
+    expect(leaky.body.message).toContain('secrets');
+  });
+
+  it('update merges into the config file and delete removes it', async () => {
+    await writeBotFile('main', 'id: main\nname: Old\nenabled: true\nadapter: discord\n');
+    const deps = depsWithRoot([]);
+    const updated = await call('PUT', '/api/v1/bots/by-id', {
+      deps, body: { bot_id: 'main', config: { name: 'New' } },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data).toMatchObject({ updated: true, persisted: true, runtime: 'not-loaded' });
+    expect(await fs.readFile(path.join(botsDir, 'main.yaml'), 'utf8')).toContain('name: New');
+
+    const deleted = await call('DELETE', '/api/v1/bots/{bot_id}', { deps, params: { bot_id: 'main' } });
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.data).toMatchObject({ deleted: true, stopped_runtime: false });
+    await expect(fs.readFile(path.join(botsDir, 'main.yaml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await call('DELETE', '/api/v1/bots/{bot_id}', { deps, params: { bot_id: 'main' } })).status).toBe(404);
+  });
+
+  it('disable stops the running bot via the facade and persists enabled=false', async () => {
+    await writeBotFile('main', 'id: main\nname: Main\nenabled: true\nadapter: discord\n');
+    const bots = [snapshot()];
+    const setEnabled = vi.fn(async (_botId: string, enabled: boolean) => {
+      bots[0] = snapshot({ running: enabled, gateway: { connected: enabled, ping: -1, reconnects: 0 } });
+      return true;
+    });
+    const deps = depsWithRoot(bots, { setEnabled });
+    const res = await call('PATCH', '/api/v1/bots/{bot_id}/enabled', {
+      deps, params: { bot_id: 'main' }, body: { enabled: false },
+    });
+    expect(res.status).toBe(200);
+    expect(setEnabled).toHaveBeenCalledWith('main', false);
+    expect(res.body.data).toMatchObject({
+      enabled: false, changed: true, persisted: true, runtime: 'stopped',
+      applied_via: 'runtime+config-file',
+    });
+    expect(await fs.readFile(path.join(botsDir, 'main.yaml'), 'utf8')).toContain('enabled: false');
+
+    // Disabled bot stays listed (config-merged) so it can be re-enabled.
+    const list = await call('GET', '/api/v1/bots', { deps });
+    expect(list.body.data.bots[0]).toMatchObject({ id: 'main', running: false, enabled: false });
+  });
+
+  it('enable a config-only disabled bot persists and states hot-reload/restart', async () => {
+    await writeBotFile('side', 'id: side\nname: Side\nenabled: false\nadapter: discord\n');
+    const deps = depsWithRoot([]);
+    const res = await call('PATCH', '/api/v1/bots/enabled', { deps, body: { bot_id: 'side', enabled: true } });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      enabled: true, changed: true, persisted: true, runtime: 'not-loaded',
+      applied_via: 'config-file-hot-reload-or-restart',
+    });
+    expect(await fs.readFile(path.join(botsDir, 'side.yaml'), 'utf8')).toContain('enabled: true');
+    expect((await call('PATCH', '/api/v1/bots/enabled', { deps, body: { bot_id: 'ghost', enabled: true } })).status).toBe(404);
+  });
+
+  it('delete a running bot stops it first; without stop capability it refuses', async () => {
+    await writeBotFile('main', 'id: main\nname: Main\nenabled: true\nadapter: discord\n');
+    const bots = [snapshot()];
+    const setEnabled = vi.fn(async () => true);
+    const deps = depsWithRoot(bots, { setEnabled });
+    const res = await call('DELETE', '/api/v1/bots/by-id', { deps, query: { bot_id: 'main', cleanup: 'sessions' } });
+    expect(res.status).toBe(200);
+    expect(setEnabled).toHaveBeenCalledWith('main', false);
+    expect(res.body.data).toMatchObject({ deleted: true, stopped_runtime: true });
+    expect(res.body.data.cleanup).toMatchObject({ requested: ['sessions'], performed: false });
+    await expect(fs.readFile(path.join(botsDir, 'main.yaml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+
+    await writeBotFile('main', 'id: main\nname: Main\nenabled: true\nadapter: discord\n');
+    const noStop = depsWithRoot([snapshot()]);
+    const refused = await call('DELETE', '/api/v1/bots/by-id', { deps: noStop, query: { bot_id: 'main' } });
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toContain('running');
+    expect(await fs.readFile(path.join(botsDir, 'main.yaml'), 'utf8')).toContain('id: main');
+  });
+
+  it('update with enabled flip stops the runtime immediately', async () => {
+    await writeBotFile('main', 'id: main\nname: Main\nenabled: true\nadapter: discord\n');
+    const setEnabled = vi.fn(async () => true);
+    const deps = depsWithRoot([snapshot()], { setEnabled });
+    const res = await call('PUT', '/api/v1/bots/{bot_id}', {
+      deps, params: { bot_id: 'main' }, body: { config: { enabled: false } },
+    });
+    expect(res.status).toBe(200);
+    expect(setEnabled).toHaveBeenCalledWith('main', false);
+    expect(res.body.data.runtime).toBe('stopped');
+    expect(await fs.readFile(path.join(botsDir, 'main.yaml'), 'utf8')).toContain('enabled: false');
   });
 });
