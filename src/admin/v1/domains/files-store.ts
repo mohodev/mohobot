@@ -27,6 +27,26 @@
  * - Size caps: maxFileBytes for a finished file (single or chunked total),
  *   chunkSize for one chunk. Both are injectable for tests/other domains
  *   (plugins/backups may construct their own store with different limits).
+ * - Quotas: per-owner and global byte quotas over finished files plus
+ *   in-flight chunked-upload reservations, so parallel sessions cannot
+ *   bypass the cap. Defaults 2 GiB/owner and 8 GiB total; injectable via
+ *   options or MOHO_FILES_QUOTA_OWNER_BYTES / MOHO_FILES_QUOTA_TOTAL_BYTES
+ *   (0 = unlimited). Over-quota uploads fail 413 `quota_exceeded` at
+ *   put/init time and are re-checked at complete time.
+ * - Cleanup (constructor/startup + throttled cleanupIfDue() on write
+ *   paths; no timers, so Maritime pollOnce wakes that touch files also
+ *   drive it, and the host may call cleanup() directly): expired upload
+ *   sessions, stale tmp files / orphan session dirs, expired file
+ *   tokens, orphan objects (on disk, no DB record) and dangling records
+ *   (DB record, object gone). Reference policy: a file with a DB record
+ *   is NEVER deleted by cleanup -- chat attachment refs and knowledge
+ *   entries resolve through that record, so recorded files are treated
+ *   as referenced. Only unreachable bytes (no record) and records whose
+ *   bytes are already gone are reclaimed, and only after a grace period
+ *   (default 1 h) so in-flight finalize (rename-then-insert) and
+ *   just-started sessions are never raced. If *every* record is
+ *   dangling, record pruning is skipped entirely (unmounted/mispointed
+ *   data dir is far more likely than total object loss).
  */
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -41,6 +61,19 @@ export const DEFAULT_MAX_FILE_BYTES = 512 * 1024 * 1024;
 export const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
 export const DEFAULT_UPLOAD_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_FILE_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+export const MAX_FILE_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+export const DEFAULT_QUOTA_BYTES_PER_OWNER = 2 * 1024 * 1024 * 1024;
+export const DEFAULT_QUOTA_BYTES_TOTAL = 8 * 1024 * 1024 * 1024;
+export const DEFAULT_CLEANUP_GRACE_MS = 60 * 60 * 1000;
+export const DEFAULT_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+
+/** Env byte quota: non-negative safe integer, 0 = unlimited, else ignored. */
+function envBytes(name: string): number | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
 
 /** Extension -> canonical MIME type. Anything not listed is rejected (415). */
 export const ALLOWED_FILE_TYPES: Readonly<Record<string, string>> = {
@@ -116,7 +149,55 @@ export interface FilesStoreOptions {
   uploadSessionTtlMs?: number;
   /** Allow zero-byte files (default false; chat attachments must be non-empty). */
   allowEmpty?: boolean;
+  /** Per-owner quota over finished + reserved bytes; 0 = unlimited. */
+  quotaBytesPerOwner?: number;
+  /** Global quota over finished + reserved bytes; 0 = unlimited. */
+  quotaBytesTotal?: number;
+  /** Age before tmp/orphan/dangling cleanup may reclaim (default 1 h). */
+  cleanupGraceMs?: number;
+  /** Minimum spacing between opportunistic cleanups (default 1 h). */
+  cleanupIntervalMs?: number;
+  /** Run cleanup in the constructor (default true; never blocks boot). */
+  cleanupOnStart?: boolean;
   now?: () => number;
+}
+
+export interface FilesUsage {
+  bytes: number;
+  files: number;
+  /** Bytes reserved by unexpired chunked-upload sessions. */
+  pendingBytes: number;
+  pendingSessions: number;
+}
+
+export interface FilesQuotaStatus extends FilesUsage {
+  /** 0 = unlimited. */
+  quotaBytesTotal: number;
+  /** 0 = unlimited. */
+  quotaBytesPerOwner: number;
+}
+
+export interface FilesCleanupReport {
+  expiredSessions: number;
+  orphanSessionDirs: number;
+  tmpFiles: number;
+  tmpBytes: number;
+  expiredTokens: number;
+  orphanObjects: number;
+  orphanObjectBytes: number;
+  danglingRecords: number;
+  /** Dangling records kept (too young, or all-dangling safety guard). */
+  danglingRecordsSkipped: number;
+}
+
+export interface OpenedFile {
+  metadata: FileMetadata;
+  /** Byte stream over [start, end] inclusive; transport pumps it as-is. */
+  stream: fs.ReadStream;
+  /** Full object size on disk. */
+  size: number;
+  start: number;
+  end: number;
 }
 
 export class FilesStoreError extends Error {
@@ -242,10 +323,15 @@ export class FilesStore {
   readonly objectsDir: string;
   readonly maxFileBytes: number;
   readonly chunkSize: number;
+  readonly quotaBytesPerOwner: number;
+  readonly quotaBytesTotal: number;
   readonly #tmpDir: string;
   readonly #sessionTtlMs: number;
   readonly #allowEmpty: boolean;
+  readonly #cleanupGraceMs: number;
+  readonly #cleanupIntervalMs: number;
   readonly #now: () => number;
+  #lastCleanupAt = 0;
   readonly #db: InstanceType<typeof Database>;
 
   constructor(opts: FilesStoreOptions = {}) {
@@ -256,11 +342,19 @@ export class FilesStore {
     this.#tmpDir = path.join(this.filesDir, 'tmp');
     this.maxFileBytes = opts.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
     this.chunkSize = opts.chunkSize ?? DEFAULT_CHUNK_SIZE;
+    this.quotaBytesPerOwner = opts.quotaBytesPerOwner
+      ?? envBytes('MOHO_FILES_QUOTA_OWNER_BYTES') ?? DEFAULT_QUOTA_BYTES_PER_OWNER;
+    this.quotaBytesTotal = opts.quotaBytesTotal
+      ?? envBytes('MOHO_FILES_QUOTA_TOTAL_BYTES') ?? DEFAULT_QUOTA_BYTES_TOTAL;
     this.#sessionTtlMs = opts.uploadSessionTtlMs ?? DEFAULT_UPLOAD_SESSION_TTL_MS;
     this.#allowEmpty = opts.allowEmpty ?? false;
+    this.#cleanupGraceMs = opts.cleanupGraceMs ?? DEFAULT_CLEANUP_GRACE_MS;
+    this.#cleanupIntervalMs = opts.cleanupIntervalMs ?? DEFAULT_CLEANUP_INTERVAL_MS;
     this.#now = opts.now ?? Date.now;
-    if (!(this.maxFileBytes > 0) || !(this.chunkSize > 0)) {
-      throw new Error('files store limits must be positive');
+    if (!(this.maxFileBytes > 0) || !(this.chunkSize > 0)
+      || !(this.quotaBytesPerOwner >= 0) || !(this.quotaBytesTotal >= 0)
+      || !(this.#cleanupGraceMs >= 0) || !(this.#cleanupIntervalMs >= 0)) {
+      throw new Error('files store limits must be positive (quotas may be 0 = unlimited)');
     }
     fs.mkdirSync(this.objectsDir, { recursive: true });
     fs.mkdirSync(this.#tmpDir, { recursive: true });
@@ -302,6 +396,9 @@ export class FilesStore {
         PRIMARY KEY (upload_id, chunk_index)
       );
     `);
+    if (opts.cleanupOnStart ?? true) {
+      try { this.cleanup(); } catch { /* startup cleanup never blocks boot */ }
+    }
   }
 
   close(): void {
@@ -320,6 +417,8 @@ export class FilesStore {
       validateUploadName(input.filename, input.contentType);
     if (!Buffer.isBuffer(input.data)) throw badRequest('file data is required');
     this.#assertSize(input.data.length);
+    this.cleanupIfDue();
+    this.#assertQuota(input.owner ?? null, input.data.length);
     assertMagicBytes(extension, input.data.subarray(0, 16));
     const id = randomUUID();
     const storedFilename = `${id}.${extension}`;
@@ -350,7 +449,8 @@ export class FilesStore {
     const totalSize = typeof input.totalSize === 'number' ? input.totalSize : NaN;
     if (!Number.isSafeInteger(totalSize)) throw badRequest('total_size must be an integer');
     this.#assertSize(totalSize);
-    this.cleanupExpiredSessions();
+    this.cleanupIfDue();
+    this.#assertQuota(input.owner ?? null, totalSize);
     const uploadId = randomUUID();
     const totalChunks = Math.max(1, Math.ceil(totalSize / this.chunkSize));
     const now = this.#now();
@@ -406,6 +506,10 @@ export class FilesStore {
       throw new FilesStoreError(409, 'upload_incomplete',
         `upload incomplete: ${received.length}/${session.total_chunks} chunks received`);
     }
+    // Usage may have grown since init reserved space; re-check before
+    // assembling. On failure the session is kept so the caller can free
+    // space and retry complete before the session expires.
+    this.#assertQuota(session.owner, session.total_size, session.upload_id);
     const id = randomUUID();
     const storedFilename = `${id}.${session.extension}`;
     const tmpPath = path.join(this.#tmpDir, `${id}.part`);
@@ -465,6 +569,202 @@ export class FilesStore {
     return expired.length;
   }
 
+  // ---- usage / quota ------------------------------------------------------
+
+  /** Finished + reserved usage; omit owner for global, null for ownerless. */
+  usage(owner?: string | null): FilesUsage {
+    const where = owner === undefined ? '' : owner === null ? 'WHERE owner IS NULL' : 'WHERE owner = ?';
+    const args = owner === undefined || owner === null ? [] : [owner];
+    const finished = this.#db.prepare(
+      `SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS files FROM files ${where}`,
+    ).get(...args) as { bytes: number; files: number };
+    const pendingWhere = owner === undefined
+      ? 'WHERE expires_at > ?'
+      : owner === null
+        ? 'WHERE expires_at > ? AND owner IS NULL'
+        : 'WHERE expires_at > ? AND owner = ?';
+    const pending = this.#db.prepare(
+      `SELECT COALESCE(SUM(total_size), 0) AS bytes, COUNT(*) AS sessions
+       FROM file_upload_sessions ${pendingWhere}`,
+    ).get(this.#now(), ...args) as { bytes: number; sessions: number };
+    return {
+      bytes: finished.bytes, files: finished.files,
+      pendingBytes: pending.bytes, pendingSessions: pending.sessions,
+    };
+  }
+
+  quotaStatus(): FilesQuotaStatus {
+    return {
+      ...this.usage(),
+      quotaBytesTotal: this.quotaBytesTotal,
+      quotaBytesPerOwner: this.quotaBytesPerOwner,
+    };
+  }
+
+  #pendingBytes(owner: string | null | undefined, excludeUploadId?: string): number {
+    const clauses = ['expires_at > ?'];
+    const args: unknown[] = [this.#now()];
+    if (owner === null) clauses.push('owner IS NULL');
+    else if (owner !== undefined) { clauses.push('owner = ?'); args.push(owner); }
+    if (excludeUploadId) { clauses.push('upload_id != ?'); args.push(excludeUploadId); }
+    const row = this.#db.prepare(
+      `SELECT COALESCE(SUM(total_size), 0) AS bytes FROM file_upload_sessions
+       WHERE ${clauses.join(' AND ')}`,
+    ).get(...args) as { bytes: number };
+    return row.bytes;
+  }
+
+  #assertQuota(owner: string | null, additionalBytes: number, excludeUploadId?: string): void {
+    if (this.quotaBytesTotal > 0) {
+      const used = this.usage().bytes + this.#pendingBytes(undefined, excludeUploadId);
+      if (used + additionalBytes > this.quotaBytesTotal) {
+        throw new FilesStoreError(413, 'quota_exceeded',
+          `files storage quota exceeded: global limit is ${this.quotaBytesTotal} bytes `
+          + `(${used} in use/reserved, upload needs ${additionalBytes})`);
+      }
+    }
+    // Ownerless internal writes are bounded by the global quota only;
+    // routed uploads always carry a principal id as owner.
+    if (owner !== null && this.quotaBytesPerOwner > 0) {
+      const used = this.usage(owner).bytes + this.#pendingBytes(owner, excludeUploadId);
+      if (used + additionalBytes > this.quotaBytesPerOwner) {
+        throw new FilesStoreError(413, 'quota_exceeded',
+          `files storage quota exceeded: per-owner limit is ${this.quotaBytesPerOwner} bytes `
+          + `(${used} in use/reserved, upload needs ${additionalBytes})`);
+      }
+    }
+  }
+
+  // ---- expiry / orphan cleanup ---------------------------------------------
+
+  /**
+   * Reclaim expired/unreachable state. Never deletes a file that has a
+   * DB record (chat/knowledge refs resolve through it); see header.
+   * Safe to call concurrently from several store instances on one data
+   * dir: every destructive step is grace-gated or idempotent.
+   */
+  cleanup(): FilesCleanupReport {
+    const now = this.#now();
+    this.#lastCleanupAt = now;
+    const cutoff = now - this.#cleanupGraceMs;
+    const report: FilesCleanupReport = {
+      expiredSessions: this.cleanupExpiredSessions(),
+      orphanSessionDirs: 0, tmpFiles: 0, tmpBytes: 0, expiredTokens: 0,
+      orphanObjects: 0, orphanObjectBytes: 0,
+      danglingRecords: 0, danglingRecordsSkipped: 0,
+    };
+    report.expiredTokens = this.#db.prepare(
+      `UPDATE files SET token_hash = NULL, token_expires_at = NULL
+       WHERE token_expires_at IS NOT NULL AND token_expires_at <= ?`,
+    ).run(now).changes;
+
+    // Stale tmp files (torn single/complete writes) and session dirs
+    // whose DB session is gone. Fresh entries may be in flight: keep.
+    for (const entry of this.#readdirSafe(this.#tmpDir)) {
+      const full = path.join(this.#tmpDir, entry.name);
+      if (entry.name === 'uploads' && entry.isDirectory()) continue;
+      const stat = this.#lstatSafe(full);
+      if (!stat || stat.mtimeMs > cutoff || stat.isDirectory()) continue;
+      try {
+        fs.rmSync(full, { force: true });
+        report.tmpFiles += 1;
+        if (stat.isFile()) report.tmpBytes += stat.size;
+      } catch { /* raced with another cleaner; not counted */ }
+    }
+    const liveSessions = new Set(
+      (this.#db.prepare('SELECT upload_id FROM file_upload_sessions').all() as
+        Array<{ upload_id: string }>).map((row) => row.upload_id),
+    );
+    const uploadsDir = path.join(this.#tmpDir, 'uploads');
+    for (const entry of this.#readdirSafe(uploadsDir)) {
+      if (liveSessions.has(entry.name)) continue;
+      const full = path.join(uploadsDir, entry.name);
+      const stat = this.#lstatSafe(full);
+      if (!stat || stat.mtimeMs > cutoff) continue;
+      try {
+        fs.rmSync(full, { recursive: true, force: true });
+        report.orphanSessionDirs += 1;
+      } catch { /* raced; not counted */ }
+    }
+
+    // Orphan objects: bytes with no DB record are unreachable through
+    // any route/ref, so reclaiming them cannot break a reference.
+    const rows = this.#db.prepare(
+      'SELECT id, stored_filename, created_at FROM files',
+    ).all() as Array<{ id: string; stored_filename: string; created_at: string }>;
+    const recorded = new Set(rows.map((row) => row.stored_filename));
+    for (const entry of this.#readdirSafe(this.objectsDir)) {
+      if (recorded.has(entry.name)) continue;
+      const full = path.join(this.objectsDir, entry.name);
+      const stat = this.#lstatSafe(full);
+      if (!stat || stat.mtimeMs > cutoff || stat.isDirectory()) continue;
+      try {
+        // rmSync on a symlink unlinks the link, never its target.
+        fs.rmSync(full, { force: true });
+        report.orphanObjects += 1;
+        if (stat.isFile()) report.orphanObjectBytes += stat.size;
+      } catch { /* raced; not counted */ }
+    }
+
+    // Dangling records: bytes already gone, record only holds quota.
+    // A planted symlink still lstats, so it is not dangling and the
+    // record (and its refs) survive for an operator to inspect.
+    const dangling = rows.filter((row) => {
+      try {
+        return !this.#lstatSafe(this.#resolveObject(row.stored_filename));
+      } catch {
+        return false;
+      }
+    });
+    if (dangling.length > 0 && dangling.length === rows.length) {
+      // Everything missing at once: unmounted/mispointed data dir.
+      report.danglingRecordsSkipped = dangling.length;
+    } else {
+      for (const row of dangling) {
+        const createdMs = Date.parse(row.created_at);
+        if (Number.isFinite(createdMs) && createdMs > cutoff) {
+          report.danglingRecordsSkipped += 1;
+          continue;
+        }
+        report.danglingRecords += this.#db.prepare(
+          'DELETE FROM files WHERE id = ?',
+        ).run(row.id).changes;
+      }
+    }
+    return report;
+  }
+
+  /**
+   * Timer-free periodic cleanup: write paths call this, so a resident
+   * process cleans at most once per interval and a Maritime pollOnce
+   * wake that touches files cleans if due. Errors are swallowed (the
+   * next due call retries) so cleanup can never fail an upload.
+   */
+  cleanupIfDue(): FilesCleanupReport | null {
+    if (this.#now() - this.#lastCleanupAt < this.#cleanupIntervalMs) return null;
+    try {
+      return this.cleanup();
+    } catch {
+      return null;
+    }
+  }
+
+  #readdirSafe(dir: string): fs.Dirent[] {
+    try {
+      return fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+  }
+
+  #lstatSafe(full: string): fs.Stats | undefined {
+    try {
+      return fs.lstatSync(full);
+    } catch {
+      return undefined;
+    }
+  }
+
   // ---- lookup / download / delete ----------------------------------------
 
   get(id: string): FileMetadata | undefined {
@@ -518,6 +818,42 @@ export class FilesStore {
     return { metadata, data: fs.readFileSync(this.#objectPath(metadata)) };
   }
 
+  /**
+   * Streaming download: a ranged fs.ReadStream instead of a whole-file
+   * Buffer, so a 512 MiB object never sits in memory. `range` is
+   * inclusive and must already be clamped to [0, size-1] by the caller.
+   */
+  openStream(metadata: FileMetadata, range?: { start: number; end: number }): OpenedFile {
+    const objectPath = this.#objectPath(metadata);
+    const size = fs.statSync(objectPath).size;
+    const start = range?.start ?? 0;
+    const end = range?.end ?? size - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)
+      || start < 0 || end < start || end >= size) {
+      throw new FilesStoreError(416, 'range_not_satisfiable', 'range not satisfiable');
+    }
+    return {
+      metadata, size, start, end,
+      stream: fs.createReadStream(objectPath, { start, end }),
+    };
+  }
+
+  openRead(id: string, range?: { start: number; end: number }): OpenedFile {
+    const metadata = this.get(id);
+    if (!metadata) throw notFound();
+    return this.openStream(metadata, range);
+  }
+
+  openReadByName(filename: unknown, range?: { start: number; end: number }): OpenedFile {
+    const metadata = this.getByName(filename);
+    if (!metadata) throw notFound();
+    return this.openStream(metadata, range);
+  }
+
+  openReadByToken(token: unknown, range?: { start: number; end: number }): OpenedFile {
+    return this.openStream(this.getByToken(token), range);
+  }
+
   delete(id: string): boolean {
     const metadata = this.get(id);
     if (!metadata) return false;
@@ -537,14 +873,27 @@ export class FilesStore {
    */
   mintToken(id: string, ttlSeconds = DEFAULT_FILE_TOKEN_TTL_SECONDS): string {
     if (!this.get(id)) throw notFound();
+    if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+      throw badRequest('token ttl must be positive');
+    }
+    // One live token per file (re-minting revokes the previous link),
+    // hard-capped lifetime even for internal callers.
+    const ttl = Math.min(Math.floor(ttlSeconds), MAX_FILE_TOKEN_TTL_SECONDS);
     const token = randomBytes(32).toString('base64url');
     const hash = createHash('sha256').update(token).digest('hex');
     this.#db.prepare('UPDATE files SET token_hash = ?, token_expires_at = ? WHERE id = ?')
-      .run(hash, this.#now() + ttlSeconds * 1000, id);
+      .run(hash, this.#now() + ttl * 1000, id);
     return token;
   }
 
-  readByToken(token: unknown): { metadata: FileMetadata; data: Buffer } {
+  revokeToken(id: string): boolean {
+    return this.#db.prepare(
+      'UPDATE files SET token_hash = NULL, token_expires_at = NULL WHERE id = ?',
+    ).run(id).changes > 0;
+  }
+
+  /** Resolve a public token to metadata; expired/unknown is a plain 404. */
+  getByToken(token: unknown): FileMetadata {
     if (typeof token !== 'string' || token === '' || token.length > 256) throw notFound();
     const hash = createHash('sha256').update(token).digest('hex');
     const row = this.#db.prepare('SELECT * FROM files WHERE token_hash = ?')
@@ -554,7 +903,11 @@ export class FilesStore {
       || (row.token_expires_at !== null && row.token_expires_at <= this.#now())) {
       throw notFound();
     }
-    const metadata = toMetadata(row);
+    return toMetadata(row);
+  }
+
+  readByToken(token: unknown): { metadata: FileMetadata; data: Buffer } {
+    const metadata = this.getByToken(token);
     return { metadata, data: fs.readFileSync(this.#objectPath(metadata)) };
   }
 

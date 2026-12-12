@@ -36,6 +36,17 @@ export interface StatsDeps {
   dataDir?: string;
   /** SQLite KV (first-notice read state). */
   storage?: unknown;
+  /** Files-domain store, for quota/usage reporting in storage status. */
+  filesStore?: FilesQuotaLike;
+  files?: FilesQuotaLike;
+}
+
+/** Structural slice of FilesStore (avoids a hard import cycle). */
+export interface FilesQuotaLike {
+  quotaStatus(): {
+    bytes: number; files: number; pendingBytes: number; pendingSessions: number;
+    quotaBytesTotal: number; quotaBytesPerOwner: number;
+  };
 }
 
 type Result = { status: number; body: unknown };
@@ -181,8 +192,34 @@ function storageStatus(deps: StatsDeps): Rec {
   const categories = Object.fromEntries(CLEANABLE.map((key) => [key, dirStat(path.join(dataDir, key))]));
   const data = dirStat(dataDir);
   const cleanableBytes = CLEANABLE.reduce((n, key) => n + (categories[key] as DirStat).size_bytes, 0);
+  // Files domain (<dataDir>/files: objects + tmp + metadata db) is part
+  // of the recursive data total already; surface it as its own category
+  // plus live quota usage when the store is wired into deps. Files are
+  // user content, never a cleanup target here.
+  const files = dirStat(path.join(dataDir, 'files'));
+  let filesQuota: Rec | null = null;
+  const filesStore = deps.filesStore ?? deps.files;
+  if (filesStore && typeof filesStore.quotaStatus === 'function') {
+    try {
+      const quota = filesStore.quotaStatus();
+      filesQuota = {
+        used_bytes: quota.bytes,
+        file_count: quota.files,
+        pending_bytes: quota.pendingBytes,
+        pending_sessions: quota.pendingSessions,
+        // Store convention 0 = unlimited; report null so the UI does
+        // not render a literal zero-byte quota.
+        quota_total_bytes: quota.quotaBytesTotal > 0 ? quota.quotaBytesTotal : null,
+        quota_per_owner_bytes: quota.quotaBytesPerOwner > 0 ? quota.quotaBytesPerOwner : null,
+      };
+    } catch {
+      filesQuota = null;
+    }
+  }
   return {
     ...categories,
+    files,
+    files_quota: filesQuota,
     data,
     total_bytes: data.size_bytes,
     cleanable_bytes: cleanableBytes,
