@@ -396,7 +396,10 @@ export type SupervisorConfig = z.infer<typeof SupervisorConfigSchema>;
 
 export const HotReloadConfigSchema = z.object({
   enabled: z.boolean().default(true),
-  /** Directories watched for changes, relative to the project root. */
+  /**
+   * Directories watched for changes. `data/...` entries rebase onto
+   * DATA_DIR; other relative entries resolve against APP_ROOT.
+   */
   paths: z.array(z.string()).default(['data/config', 'plugins']),
   debounceMs: z.number().int().positive().default(300),
 });

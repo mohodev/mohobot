@@ -1,6 +1,7 @@
 import{createHash}from'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { resolveDataDir } from '../core/data-dir.js';
 
 export interface CharacterRecord {
   id: string;
@@ -19,8 +20,18 @@ function idFromFile(file: string): string {
 
 export class CharacterCatalog {
   readonly #dir: string;
-  constructor(rootDir: string) {
-    this.#dir = path.join(rootDir, 'data', 'characters');
+  /**
+   * Character prompts are mutable user content, so they live under
+   * `<DATA_DIR>/characters` (seeded `moho.md` included). `dataDir` explicit
+   * wins, then `MOHO_DATA_DIR`, then the historical `<rootDir>/data`.
+   */
+  constructor(rootDir: string, opts: { dataDir?: string } = {}) {
+    this.#dir = path.join(resolveDataDir({ rootDir, dataDir: opts.dataDir }), 'characters');
+  }
+
+  /** Directory prompt files are read from / written to. */
+  get directory(): string {
+    return this.#dir;
   }
 
   async list(): Promise<CharacterRecord[]> {

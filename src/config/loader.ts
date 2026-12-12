@@ -16,6 +16,7 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod/v3';
 
+import { rebaseDataPath, resolveDataDir } from '../core/data-dir.js';
 import type { EventBus } from '../core/event.js';
 import { registerSecret, type Logger } from '../core/logger.js';
 import {
@@ -36,15 +37,22 @@ import {
 
 const BOT_FILE_RE = /\.ya?ml$/i;
 const LOCAL_BOT_FILE_RE = /\.local\.ya?ml$/i;
-/** Whole-string env references allowed for data/config.json keys. */
+/** Whole-string env references allowed for <DATA_DIR>/config.json keys. */
 const ENV_PLACEHOLDER_RE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/;
 const ENV_REF_RE = /^env:([A-Z_][A-Z0-9_]*)$/;
 /** Redaction sentinel written by the providers domain; never a real key. */
 const REDACTED_KEY = '__MOHO_KEY_REDACTED__';
 
 export interface ConfigLoaderOptions {
-  /** Project root. `data/config/` and `data/.env` are resolved against it. */
+  /** APP_ROOT (code tree). Legacy `config/` and root `.env*` resolve against it. */
   rootDir: string;
+  /**
+   * DATA_DIR (mutable state): `config/`, `.env*`, `config.json` and
+   * `provider(.local).yaml` live here. Explicit value wins, then
+   * `MOHO_DATA_DIR`, then `<rootDir>/data` (core/data-dir.ts), so an unset
+   * env keeps the historical layout byte-for-byte.
+   */
+  dataDir?: string;
   logger: Logger;
   events?: EventBus;
 }
@@ -176,11 +184,17 @@ export function parseEnvFile(text: string): Record<string, string> {
 
 export class ConfigLoader {
   readonly #rootDir: string;
+  readonly #dataDir: string;
   readonly #log: Logger;
   readonly #events: EventBus | undefined;
-  /** Canonical configuration directory: `<root>/data/config`. */
+  /** Canonical configuration directory: `<DATA_DIR>/config`. */
   readonly #dataConfigDir: string;
-  /** Pre-migration directory `<root>/config`, only read when data/config is absent. */
+  /**
+   * Pre-migration directory `<root>/config`. Only honoured in the default
+   * in-tree layout (`<root>/data`); with an external DATA_DIR the volume is
+   * canonical and the code tree is never read for config, so a stale
+   * template tree cannot shadow the seeded/user config on the volume.
+   */
   readonly #legacyConfigDir: string;
   #configDir: string;
   #last: ResolvedConfig | undefined;
@@ -190,9 +204,11 @@ export class ConfigLoader {
 
   constructor(opts: ConfigLoaderOptions) {
     this.#rootDir = path.resolve(opts.rootDir);
+    // Resolve once: a mid-process env change must not split config reads.
+    this.#dataDir = resolveDataDir({ rootDir: this.#rootDir, dataDir: opts.dataDir });
     this.#log = opts.logger.child({ mod: 'config' });
     this.#events = opts.events;
-    this.#dataConfigDir = path.join(this.#rootDir, 'data', 'config');
+    this.#dataConfigDir = path.join(this.#dataDir, 'config');
     this.#legacyConfigDir = path.join(this.#rootDir, 'config');
     this.#configDir = this.#pickConfigDir();
   }
@@ -201,21 +217,30 @@ export class ConfigLoader {
     return this.#rootDir;
   }
 
+  /** Resolved DATA_DIR every mutable config file is read from. */
+  get dataDir(): string {
+    return this.#dataDir;
+  }
+
   get configDir(): string {
     return this.#configDir;
   }
 
   /**
-   * Everything mutable lives under `data/` so a single volume mount survives a
-   * container rebuild. A pre-migration `<root>/config` tree is still honoured
-   * when `data/config` does not exist (fresh clones always ship `data/config`).
+   * Everything mutable lives under DATA_DIR so a single volume mount survives
+   * a container rebuild. In the default in-tree layout a pre-migration
+   * `<root>/config` tree is still honoured when `<root>/data/config` does not
+   * exist (fresh clones always ship `data/config`). With an external
+   * DATA_DIR there is no legacy fallback: seed-on-first-boot fills
+   * `<DATA_DIR>/config` from the tracked templates and that copy is read.
    */
   #pickConfigDir(): string {
+    const inTree = this.#dataDir === path.join(this.#rootDir, 'data');
     if (existsSync(this.#dataConfigDir)) {
-      this.#warnLegacyOverlays();
+      if (inTree) this.#warnLegacyOverlays();
       return this.#dataConfigDir;
     }
-    if (existsSync(this.#legacyConfigDir)) {
+    if (inTree && existsSync(this.#legacyConfigDir)) {
       this.#log.warn(
         { dir: this.#legacyConfigDir, target: this.#dataConfigDir },
         'legacy config directory in use - move it to data/config',
@@ -377,10 +402,14 @@ export class ConfigLoader {
   async #loadEnvSnapshot(): Promise<Readonly<Record<string, string | undefined>>> {
     const files: Record<string, string> = {};
     // Shared .env is the base; machine-local .env.local overrides it. For each
-    // layer the canonical copy lives in data/ (volume-mounted) and a pre-
-    // migration copy at the root is still read, with data/ winning per file.
+    // layer the canonical copy lives in DATA_DIR (volume-mounted) and a pre-
+    // migration copy at the root is still read as the base, with DATA_DIR
+    // winning per key. In the default layout DATA_DIR is `<root>/data`, so
+    // this is exactly the historical root-then-data order. Note
+    // MOHO_DATA_DIR itself must come from the process environment: it is
+    // resolved before these files are read (docs/DATA_DIR.md).
     for (const filename of ['.env', '.env.local']) {
-      for (const dir of [this.#rootDir, path.join(this.#rootDir, 'data')]) {
+      for (const dir of [this.#rootDir, this.#dataDir]) {
         const envPath = path.join(dir, filename);
         try {
           Object.assign(files, parseEnvFile(await readFile(envPath, 'utf8')));
@@ -444,7 +473,7 @@ export class ConfigLoader {
     const local = await this.#readOptionalMapping(this.globalLocalFile, 'global local override');
     if (local) { normalizeAiAt(local); mergedData = deepMerge(mergedData, local) as Record<string, unknown>; }
 
-    // data/config.json is a private AstrBot-compatible control-plane file. When
+    // <DATA_DIR>/config.json is a private AstrBot-compatible control-plane file. When
     // present its explicitly selected provider is authoritative for the fields
     // it declares; never silently select another model from a pool or fallback
     // list. The projection deep-merges OVER global/local ai so declared fields
@@ -530,7 +559,7 @@ export class ConfigLoader {
   async #resolveBot(bot: BotConfig, global: GlobalConfig): Promise<ResolvedBotConfig> {
     const prefix = botEnvPrefix(bot.id);
 
-    // With a data/config.json projection, global and bot ai deep-merge so
+    // With a config.json projection, global and bot ai deep-merge so
     // nested routing (options.profiles/taskRoutes/budget/defaultProfile)
     // from either layer survives; without one, keep the established shallow
     // inheritance exactly as before.
@@ -543,7 +572,7 @@ export class ConfigLoader {
       global.ai,
       `bot ${bot.id} ai`,
     );
-    // A valid data/config.json has a deliberately selected provider/model and
+    // A valid config.json has a deliberately selected provider/model and
     // is authoritative for the fields it declares, so it deep-merges over the
     // inherited ai (a shallow spread would replace options wholesale and drop
     // the routing above). Do not let legacy AI_* environment variables
@@ -610,9 +639,13 @@ export class ConfigLoader {
     let systemPrompt = bot.systemPrompt;
     if (bot.systemPromptFile) {
       try {
-        const promptPath = path.isAbsolute(bot.systemPromptFile)
-          ? bot.systemPromptFile
-          : path.join(this.#rootDir, bot.systemPromptFile);
+        // `data/...` prompt paths rebase onto DATA_DIR (seeded prompts are
+        // read from the volume); other relative paths stay APP_ROOT-relative
+        // and absolute paths pass through (rebaseDataPath).
+        const promptPath = rebaseDataPath(bot.systemPromptFile, {
+          rootDir: this.#rootDir,
+          dataDir: this.#dataDir,
+        });
         systemPrompt = (await readFile(promptPath, 'utf8')).trimEnd();
         this.#log.debug({ file: bot.systemPromptFile }, 'loaded system prompt from file');
       } catch (error) {
@@ -663,7 +696,7 @@ export class ConfigLoader {
     const adminPortRaw = numberValue(privateAdmin['port']) ?? (envValue(this.#env,'MOHO_ADMIN_PORT') === undefined ? undefined : Number(envValue(this.#env,'MOHO_ADMIN_PORT')));
     if(adminPortRaw!==undefined){const port=adminPortRaw;if(Number.isInteger(port)&&port>=1&&port<=65535)next.admin.port=port;else this.#log.warn({key:'admin.port'},'ignoring invalid admin port');}
 
-    // A data/config.json projection is authoritative for global ai too;
+    // A config.json projection is authoritative for global ai too;
     // legacy AI_* env vars only apply when there is no projection.
     if (!this.#dataConfigAi) next.ai = this.#applyAiEnv(next.ai, '');
     return next;
@@ -781,14 +814,14 @@ export class ConfigLoader {
    *
    * Keys may be `${ENV_NAME}` / `env:ENV_NAME` placeholders (the shape the
    * providers domain persists) resolved against the loader env snapshot
-   * (data/.env* + process env). A placeholder whose env var is unset never
+   * (<DATA_DIR>/.env* + process env). A placeholder whose env var is unset never
    * becomes a literal API key: the whole projection is dropped with an
    * error log and global/bot/env config applies instead. Historical
    * plaintext keys still work but are warned about; the file is not
    * rewritten.
    */
   async #loadDataConfigOverrides(): Promise<Record<string, unknown>> {
-    const file = path.join(this.#rootDir, 'data', 'config.json');
+    const file = path.join(this.#dataDir, 'config.json');
     let parsed: unknown;
     try {
       parsed = JSON.parse(await readFile(file, 'utf8'));
@@ -927,14 +960,14 @@ export class ConfigLoader {
       registerSecret(value);
       this.#log.warn(
         { file, defaultProviderId: providerId, sourceId: sourceId || undefined, field },
-        'plaintext API key in data/config.json - move it to the environment and reference it as ${ENV_NAME}; using it as-is and leaving the file unchanged',
+        'plaintext API key in config.json - move it to the environment and reference it as ${ENV_NAME}; using it as-is and leaving the file unchanged',
       );
       warnSkipped();
       return value;
     }
     this.#log.error(
       { file, defaultProviderId: providerId, sourceId: sourceId || undefined, missingEnv: [...new Set(missingEnv)] },
-      'data config default provider key references unset environment variable(s); ignoring the data/config.json projection and falling back to global/bot/env config - set the variable(s) in data/.env.local or the process environment',
+      'data config default provider key references unset environment variable(s); ignoring the config.json projection and falling back to global/bot/env config - set the variable(s) in <DATA_DIR>/.env.local or the process environment',
     );
     return undefined;
   }
@@ -944,8 +977,8 @@ export class ConfigLoader {
    * overrides provider.yaml before global/bot/env precedence is applied.
    */
   async #loadProviderOverrides(): Promise<Record<string, unknown>> {
-    const file = path.join(this.#rootDir, 'data', 'provider.yaml');
-    const localFile = path.join(this.#rootDir, 'data', 'provider.local.yaml');
+    const file = path.join(this.#dataDir, 'provider.yaml');
+    const localFile = path.join(this.#dataDir, 'provider.local.yaml');
     const tracked = await this.#readOptionalMapping(file, 'provider.yaml');
     const local = await this.#readOptionalMapping(localFile, 'provider.local.yaml');
     const data = normalizeLegacyAi(deepMerge(tracked ?? {}, local ?? {})) as Record<string, unknown>;

@@ -7,12 +7,12 @@
  * Persistence (no new JSON files, per AGENTS.md):
  * - Config profiles and the AstrBot-shaped system-config overlay live in the
  *   shared SQLite-backed KV (`Storage`), under `v1-config:*` keys. There was
- *   no existing profile model: `data/config.json` is a read-only AstrBot
+ *   no existing profile model: `<DATA_DIR>/config.json` is a read-only AstrBot
  *   projection the loader collapses to the single selected provider, and the
  *   config-publication machine is a revision/ack ledger whose payload the
  *   runtime does not apply (activation just reloads the loader from files).
  * - The MohoBot global config section of system-config is written back to
- *   `data/config/global.local.yaml` (the loader's existing local-override
+ *   `<DATA_DIR>/config/global.local.yaml` (the loader's existing local-override
  *   file, deep-merged over `global.yaml` and hot-reloaded), then published
  *   through the existing config-publication adapter when one is wired, so
  *   activation reloads the runtime from the file just written.
@@ -30,6 +30,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { HttpError } from '../../api-errors.js';
 import { deepMerge, normalizeLegacyAi } from '../../../config/loader.js';
 import { GlobalConfigSchema, LogLevelSchema } from '../../../config/schema.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
 
 /** Structural subset of the shared SQLite `Storage` KV. */
 export interface ConfigKv {
@@ -46,14 +47,21 @@ export interface ConfigPublicationPort {
 }
 
 export interface ConfigStoreOptions {
-  /** Project root; enables reading/writing `data/config/global*.yaml`. */
+  /** APP_ROOT; with `dataDir` enables reading/writing `config/global*.yaml`. */
   rootDir?: string;
+  /**
+   * DATA_DIR holding `config/global(.local).yaml` (the files ConfigLoader
+   * reads). Explicit wins, then `MOHO_DATA_DIR`, then `<rootDir>/data`.
+   * Disk access is enabled when either `rootDir` or `dataDir` is given;
+   * with neither the store is SQLite-overlay-only, as before.
+   */
+  dataDir?: string;
   now?: () => number;
   newId?: () => string;
   /**
    * Optional live global-config reader (e.g. loader.current().global).
-   * When absent the store reads `data/config/global.yaml` (+ local override)
-   * from `rootDir`. Returned values are secret-stripped before exposure.
+   * When absent the store reads `<DATA_DIR>/config/global.yaml` (+ local
+   * override). Returned values are secret-stripped before exposure.
    */
   readGlobalConfig?: () => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
   publication?: ConfigPublicationPort;
@@ -274,14 +282,24 @@ function serverTimeFields(now: number): { server_utc_time: string; server_utc_of
 export class ConfigDomainStore {
   readonly #kv: ConfigKv;
   readonly #opts: ConfigStoreOptions;
+  /** Resolved DATA_DIR, or undefined in SQLite-overlay-only mode. */
+  readonly #dataDir: string | undefined;
   readonly #now: () => number;
   readonly #newId: () => string;
 
   constructor(kv: ConfigKv, opts: ConfigStoreOptions = {}) {
     this.#kv = kv;
     this.#opts = opts;
+    this.#dataDir = opts.rootDir || opts.dataDir
+      ? resolveDataDir({ rootDir: opts.rootDir, dataDir: opts.dataDir })
+      : undefined;
     this.#now = opts.now ?? Date.now;
     this.#newId = opts.newId ?? (() => randomUUID());
+  }
+
+  /** Resolved DATA_DIR, or undefined when disk write-back is disabled. */
+  get dataDir(): string | undefined {
+    return this.#dataDir;
   }
 
   // ---- config profiles ----------------------------------------------------
@@ -363,8 +381,8 @@ export class ConfigDomainStore {
   // ---- system config ------------------------------------------------------
 
   async #readGlobalFromDisk(): Promise<ConfigRecord> {
-    if (!this.#opts.rootDir) return {};
-    const dir = path.join(this.#opts.rootDir, 'data', 'config');
+    if (!this.#dataDir) return {};
+    const dir = path.join(this.#dataDir, 'config');
     let merged: ConfigRecord = {};
     for (const file of ['global.yaml', 'global.local.yaml']) {
       try {
@@ -439,8 +457,8 @@ export class ConfigDomainStore {
     await this.#kv.save(SYSTEM_KEY, merged);
 
     let globalLocalYaml = false;
-    if (this.#opts.rootDir) {
-      const dir = path.join(this.#opts.rootDir, 'data', 'config');
+    if (this.#dataDir) {
+      const dir = path.join(this.#dataDir, 'config');
       const file = path.join(dir, 'global.local.yaml');
       // Preserve anything already only in the local override (including
       // secrets we strip from the exposed copy): merge under, never replace.
@@ -492,7 +510,7 @@ export class ConfigDomainStore {
         profile_count: profiles.length,
         // Fields that take effect through global.local.yaml + hot reload /
         // publication activation vs AstrBot-only fields kept in the overlay.
-        applied_via: this.#opts.rootDir ? 'data/config/global.local.yaml' : 'sqlite-overlay-only',
+        applied_via: this.#dataDir ? 'config/global.local.yaml' : 'sqlite-overlay-only',
         publication_wired: Boolean(this.#opts.publication),
         stored_only_fields: [
           'timezone', 'callback_api_base', 'http_proxy', 'no_proxy', 'pip_install_arg',
@@ -506,7 +524,7 @@ export class ConfigDomainStore {
 
 // ---- deps resolution -------------------------------------------------------
 
-const storeCache = new WeakMap<object, ConfigDomainStore>();
+const storeCache = new WeakMap<object, Map<string, ConfigDomainStore>>();
 
 function asKv(value: unknown): ConfigKv | undefined {
   if (!isRecord(value)) return undefined;
@@ -520,9 +538,11 @@ function asKv(value: unknown): ConfigKv | undefined {
 /**
  * Resolve the store from whatever deps shape the framework passes. Accepts,
  * in order: `deps.configStore`, `deps.config` ({storage|kv, rootDir,
- * publication, readGlobalConfig}), or the existing AdminApiRouterDeps shape
- * (`deps.opts.storage` / `deps.opts.rootDir` / `deps.opts.configPublication`).
- * Stores are cached per storage object so handlers share one instance.
+ * dataDir, publication, readGlobalConfig}), or the existing
+ * AdminApiRouterDeps shape (`deps.opts.storage` / `deps.opts.rootDir` /
+ * `deps.opts.dataDir` / `deps.opts.configPublication`). Stores are cached
+ * per storage object + resolved DATA_DIR so handlers share one instance
+ * without a stale root/data dir winning over a later explicit injection.
  */
 export function resolveConfigStore(deps: unknown): ConfigDomainStore {
   if (deps instanceof ConfigDomainStore) return deps;
@@ -535,17 +555,28 @@ export function resolveConfigStore(deps: unknown): ConfigDomainStore {
   if (!kv) {
     throw new HttpError(409, 'config store unavailable: deps must provide storage (SQLite KV)');
   }
-  const cached = storeCache.get(kv);
+  const rootDir = (configDeps['rootDir'] ?? root['rootDir'] ?? opts['rootDir']) as string | undefined;
+  const dataDir = (configDeps['dataDir'] ?? root['dataDir'] ?? opts['dataDir'] ?? opts['v1DataDir']) as
+    | string
+    | undefined;
+  const cacheKey = rootDir || dataDir ? resolveDataDir({ rootDir, dataDir }) : '';
+  let byDir = storeCache.get(kv);
+  const cached = byDir?.get(cacheKey);
   if (cached) return cached;
   const publication = (configDeps['publication'] ?? root['configPublication'] ?? opts['configPublication']) as
     | ConfigPublicationPort
     | undefined;
   const store = new ConfigDomainStore(kv, {
-    rootDir: (configDeps['rootDir'] ?? root['rootDir'] ?? opts['rootDir']) as string | undefined,
+    rootDir,
+    dataDir,
     readGlobalConfig: configDeps['readGlobalConfig'] as ConfigStoreOptions['readGlobalConfig'],
     publication: publication && typeof publication.publish === 'function' ? publication : undefined,
   });
-  storeCache.set(kv, store);
+  if (!byDir) {
+    byDir = new Map();
+    storeCache.set(kv, byDir);
+  }
+  byDir.set(cacheKey, store);
   return store;
 }
 
