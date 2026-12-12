@@ -101,7 +101,8 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { confirmed, mohoApi } from '@/api/moho';
+import { confirmed } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 import { pageErrorMessage } from '@/utils/mohoPages.mjs';
 import { formatEpoch, memoryScopeLabel, normalizeMemoryDetail } from './displayFormat.mjs';
 
@@ -156,7 +157,7 @@ async function load() {
     if (botId.value.trim()) query.botId = botId.value.trim();
     if (userId.value.trim()) query.userId = userId.value.trim();
     if (scope.value) query.scope = scope.value;
-    const res = await mohoApi.memoryList({ query: query as never });
+    const res = await mohoV1.memoryList({ query: query as never });
     const d = (res.data ?? {}) as Record<string, unknown>;
     rows.value = Array.isArray(d.memories) ? (d.memories as MemoryRow[]) : [];
   } catch (e) {
@@ -171,7 +172,7 @@ async function showDetail(row: MemoryRow) {
   if (!key) { detail.value = normalizeMemoryDetail(row); detailDialog.value = true; return; }
   error.value = '';
   try {
-    const res = await mohoApi.memoryGet({ path: { memoryKey: key } });
+    const res = await mohoV1.memoryGet({ path: { memoryKey: key } });
     detail.value = normalizeMemoryDetail(res.data ?? {});
   } catch (e) {
     error.value = pageErrorMessage(e, '读取记忆详情失败');
@@ -187,9 +188,9 @@ async function remove(row: MemoryRow) {
     await confirmed(
       `删除记忆 ${key}`,
       'DELETE',
-      `/api/memory/${encodeURIComponent(key)}`,
+      `/api/v1/moho/memory/${encodeURIComponent(key)}`,
       {},
-      (h) => mohoApi.memoryDelete({ path: { memoryKey: key }, headers: h }),
+      (h) => mohoV1.memoryDelete({ path: { memoryKey: key }, headers: h }),
     );
     notice.value = '记忆已删除。';
     await load();

@@ -25,7 +25,8 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { confirmed, mohoApi } from '@/api/moho';
+import { confirmed } from '@/api/moho';
+import { mohoV1 } from '@/api/moho-v1';
 
 interface JargonRow {
   id?: string; term?: string; meaning?: string; status?: string;
@@ -57,7 +58,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const res = await mohoApi.jargonList();
+    const res = await mohoV1.jargonList();
     const d = (res.data ?? {}) as Record<string, unknown>;
     rows.value = Array.isArray(d.entries) ? d.entries : [];
   } catch (e) {
@@ -72,11 +73,11 @@ async function review(row: JargonRow, status: 'approved' | 'rejected') {
   if (!id) return;
   const label = status === 'approved' ? '通过' : '拒绝';
   try {
-    const fn = status === 'approved' ? mohoApi.jargonApprove : mohoApi.jargonReject;
+    const fn = status === 'approved' ? mohoV1.jargonApprove : mohoV1.jargonReject;
     await confirmed(
       `${label}黑话 ${row.term ?? id}`,
       'POST',
-      `/api/memory/jargon/${status === 'approved' ? 'approve' : 'reject'}`,
+      `/api/v1/moho/memory/jargon/${status === 'approved' ? 'approve' : 'reject'}`,
       { id },
       (h) => fn({ body: { id }, headers: h }),
     );

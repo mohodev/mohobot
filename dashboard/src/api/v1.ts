@@ -206,78 +206,11 @@ const PROVIDER_TYPE_TO_CAPABILITY: Record<string, ProviderCapability> = {
   decision: 'decision',
 };
 
-type V1Response<T> = Promise<
-  AxiosResponse<ApiEnvelope<T>> & { legacyFallback?: boolean }
->;
+type V1Response<T> = Promise<AxiosResponse<ApiEnvelope<T>>>;
 type ListConversationsQuery = NonNullable<ListConversationsData['query']>;
 
 function typed<T>(response: Promise<unknown>): V1Response<T> {
   return response as unknown as V1Response<T>;
-}
-
-export function isLegacyFallbackError(error: unknown): boolean {
-  const axiosError = error as {
-    response?: { status?: number; data?: { message?: string } | string };
-    message?: string;
-  };
-  if (axiosError.response?.status === 404) {
-    return true;
-  }
-
-  const data = axiosError.response?.data;
-  const message =
-    typeof data === 'string' ? data : data?.message || axiosError.message || '';
-  return message.toLowerCase().includes('missing api key');
-}
-
-function withLegacyFallback<T>(
-  primary: Promise<unknown>,
-  legacy: () => Promise<AxiosResponse<ApiEnvelope<T>>>,
-): V1Response<T> {
-  const legacyRequest = () =>
-    legacy().then((response) => {
-      const legacyResponse = response as AxiosResponse<ApiEnvelope<T>> & {
-        legacyFallback?: boolean;
-      };
-      legacyResponse.legacyFallback = true;
-      return legacyResponse;
-    });
-
-  return typed<T>(primary).then((response) => {
-    const message = response.data?.message || '';
-    if (
-      response.data?.status === 'error' &&
-      message.toLowerCase().includes('missing api key')
-    ) {
-      return legacyRequest();
-    }
-    return response;
-  }).catch((error) => {
-    if (isLegacyFallbackError(error)) {
-      return legacyRequest();
-    }
-    throw error;
-  });
-}
-
-function firstSuccessfulResponse<T>(
-  requests: Array<Promise<AxiosResponse<ApiEnvelope<T>>>>,
-): V1Response<T> {
-  return new Promise<AxiosResponse<ApiEnvelope<T>>>((resolve, reject) => {
-    let pending = requests.length;
-    let firstError: unknown;
-    requests.forEach((request) => {
-      request.then(resolve).catch((error) => {
-        if (firstError === undefined) {
-          firstError = error;
-        }
-        pending -= 1;
-        if (pending === 0) {
-          reject(firstError);
-        }
-      });
-    });
-  });
 }
 
 function generatedOptions(
@@ -1768,23 +1701,13 @@ export const statsApi = {
     );
   },
   version() {
-    return withLegacyFallback<VersionData>(openApiV1.getVersion(), () =>
-      httpClient.get<ApiEnvelope<VersionData>>('/api/stat/version'),
-    );
+    return typed<VersionData>(openApiV1.getVersion());
   },
   startTime() {
-    const v1Request = typed<StartTimeData>(openApiV1.getStartTime());
-    const legacyRequest = httpClient.get<ApiEnvelope<StartTimeData>>(
-      '/api/stat/start-time',
-    );
-
-    // Restart polling must also work after downgrading to backends without v1 stats routes.
-    return firstSuccessfulResponse<StartTimeData>([v1Request, legacyRequest]);
+    return typed<StartTimeData>(openApiV1.getStartTime());
   },
   restart() {
-    return withLegacyFallback<OpenConfig>(openApiV1.restartCore(), () =>
-      httpClient.post<ApiEnvelope<OpenConfig>>('/api/stat/restart-core'),
-    );
+    return typed<OpenConfig>(openApiV1.restartCore());
   },
   storage() {
     return typed<OpenConfig>(openApiV1.getStorageStatus());
@@ -1800,10 +1723,7 @@ export const statsApi = {
 
 export const publicApi = {
   versions() {
-    return withLegacyFallback<PublicVersionData>(
-      openApiV1.getPublicVersions(),
-      () => httpClient.get<ApiEnvelope<PublicVersionData>>('/api/stat/versions'),
-    );
+    return typed<PublicVersionData>(openApiV1.getPublicVersions());
   },
 };
 
