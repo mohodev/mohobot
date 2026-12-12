@@ -51,7 +51,7 @@ export const ROUTE_POLICIES:readonly RoutePolicy[]=[
 {method:'POST',pattern:/^\/api\/v1\/persona-folders$/,permission:'characters.write',action:'v1.persona-folders.create',risk:'impact',confirmation:true},
 {method:'PUT',pattern:/^\/api\/v1\/personas\/by-id$/,permission:'characters.write',action:'v1.personas.update',risk:'impact',confirmation:true},
 {method:'PUT',pattern:/^\/api\/v1\/persona-folders\/[^/]+$/,permission:'characters.write',action:'v1.persona-folders.update',risk:'impact',confirmation:true},
-{method:'DELETE',pattern:/^\/api\/v1\/personas\/by-id$/,permission:'characters.write',action:'v1.personas.delete',risk:'dangerous',confirmation:true},
+{method:'DELETE',pattern:/^\/api\/v1\/personas\/by-id$/,permission:'characters.delete',action:'v1.personas.delete',risk:'dangerous',confirmation:true},
 {method:'DELETE',pattern:/^\/api\/v1\/persona-folders\/[^/]+$/,permission:'characters.write',action:'v1.persona-folders.delete',risk:'impact',confirmation:true},
 {method:'GET',pattern:/^\/api\/v1\/providers$/,permission:'providers.read',action:'v1.providers.list',risk:'read',confirmation:false},
 {method:'GET',pattern:/^\/api\/v1\/providers\/schema$/,permission:'providers.read',action:'v1.providers.schema',risk:'read',confirmation:false},

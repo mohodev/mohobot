@@ -6,6 +6,7 @@
     "dev": "node scripts/subset-mdi-font.mjs && vite --host 127.0.0.1 --port 5174",
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
     "generate:api": "openapi-ts -i ../docs/openapi.yaml -o src/api/generated/moho -c @hey-api/client-axios",
     "preview": "vite preview --port 5050"
   },
