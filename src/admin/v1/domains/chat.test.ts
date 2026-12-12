@@ -98,23 +98,19 @@ describe('v1 chat domain registration', () => {
     });
   });
 
-  it('run/ws/workspace paths are real; live-chat stays explicit 501, never fake ok', async () => {
+  it('run/ws/live/workspace paths are real, never fake ok', async () => {
     expect(route('GET', '/api/v1/chat/runs/{run_id}/stream')).toMatchObject({
       status: 'real', transport: 'sse',
     });
     expect(route('POST', '/api/v1/chat')).toMatchObject({ status: 'real', transport: 'sse' });
     expect(route('POST', '/api/v1/chat/transcriptions')).toMatchObject({ status: 'real' });
     expect(route('GET', '/api/v1/chat/configs')).toMatchObject({ status: 'real' });
-    // live-chat/ws stays degraded (no realtime voice pipeline) and
-    // 501s explicitly; chat/unified websockets and workspace files
-    // are real now (chat-ws.test.ts / chat-workspace.test.ts cover
-    // the behaviour). A plain-HTTP hit on a ws route is a 426, and an
-    // unknown project workspace is a 404 -- never a fake ok.
-    expect(route('GET', '/api/v1/live-chat/ws')).toMatchObject({ status: 'degraded', transport: 'ws' });
-    const live = await call('GET', '/api/v1/live-chat/ws');
-    expect(live.status).toBe(501);
-    expect(live.body.status).toBe('error');
-    for (const routePath of ['/api/v1/chat/ws', '/api/v1/unified-chat/ws']) {
+    // live-chat/ws is real now (chat-live-ws.test.ts covers the
+    // voice turns); chat/unified websockets and workspace files are
+    // real too (chat-ws.test.ts / chat-workspace.test.ts). A
+    // plain-HTTP hit on a ws route is a 426, and an unknown project
+    // workspace is a 404 -- never a fake ok.
+    for (const routePath of ['/api/v1/chat/ws', '/api/v1/live-chat/ws', '/api/v1/unified-chat/ws']) {
       expect(route('GET', routePath)).toMatchObject({ status: 'real', transport: 'ws' });
       expect(route('GET', routePath).wsHandler).toBeTypeOf('function');
       const res = await call('GET', routePath);

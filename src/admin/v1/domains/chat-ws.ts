@@ -36,8 +36,9 @@
  *   frames, malformed JSON -- gets an explicit `{t:'error',
  *   data:{code, message}}` frame (plus `end` when a message_id was
  *   supplied, so the frontend turn finishes instead of hanging).
- *   Live voice needs a realtime STT/TTS/VAD pipeline that does not
- *   exist; it is never faked over this socket.
+ *   Live voice lives on its own socket (`/api/v1/live-chat/ws`,
+ *   chat-live-ws.ts, sharing this module's codec/connection core);
+ *   it is never faked over this socket.
  *
  * Disconnect is not cancellation, exactly like SSE: closing the
  * socket unsubscribes its run streams and frees the connection slot;
@@ -81,6 +82,10 @@ const OP_PONG = 0xa;
 const KNOWN_OPCODES = new Set([
   OP_CONTINUATION, OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG,
 ]);
+
+/** Opcodes sibling ws handlers (chat-live-ws.ts) need. */
+export const WS_OP_TEXT = OP_TEXT;
+export const WS_OP_BINARY = OP_BINARY;
 
 export class WsProtocolError extends Error {
   readonly closeCode: number;
@@ -221,30 +226,52 @@ function selectedSubprotocol(req: IncomingMessage): string | undefined {
   return offered.find((value) => value.startsWith('mohobot.bearer.')) ?? offered[0];
 }
 
+/** One accepted websocket connection, as handed to a route handler. */
+export interface WsConnection {
+  /** Aborted when the socket closes for any reason. */
+  signal: AbortSignal;
+  readonly closed: boolean;
+  sendFrame(opcode: number, payload: Buffer | string): boolean;
+  sendJson(value: Rec): boolean;
+  closeWith(code: number, reason: string): void;
+}
+
+export interface ServeWsOptions {
+  /** Per-message cap for the frame parser + fragment reassembly. */
+  maxMessageBytes?: number;
+  /** Slow-consumer guard: destroy past this many unflushed bytes. */
+  maxBufferedBytes?: number;
+  onMessage: (opcode: number, payload: Buffer, conn: WsConnection) => void;
+  onClose?: () => void;
+}
+
 /**
- * Upgrade handler for both chat ws routes. The framework has already
- * authenticated and permission-checked the request; this only speaks
- * RFC 6455 and dispatches chat frames onto the shared run handlers.
+ * Shared RFC 6455 connection core for the chat-domain ws routes
+ * (chat/unified-chat here, live-chat in chat-live-ws.ts): handshake
+ * (echoing the auth subprotocol), masked-frame parsing, fragment
+ * reassembly, ping/pong heartbeat, protocol-error closes and
+ * disconnect cleanup. The framework has already authenticated and
+ * permission-checked the upgrade before this runs. Returns undefined
+ * when the upgrade was refused (bad/missing key or version).
+ * `onMessage` may fire synchronously (bytes already in `head`)
+ * before this returns, hence the connection is passed to it.
  */
-export function handleChatWebSocket(
+export function serveWsConnection(
   ctx: V1Context,
   req: IncomingMessage,
   socket: Socket,
   head: Buffer,
-): void {
-  if (connections.size >= CHAT_WS_MAX_CONNECTIONS) {
-    refuseUpgrade(socket, 503, 'too many chat websocket connections');
-    return;
-  }
+  options: ServeWsOptions,
+): WsConnection | undefined {
   const key = req.headers['sec-websocket-key'];
   const version = req.headers['sec-websocket-version'];
   if (typeof key !== 'string' || !key.trim()) {
     refuseUpgrade(socket, 400, 'sec-websocket-key header required');
-    return;
+    return undefined;
   }
   if (version !== undefined && String(version).trim() !== '13') {
     refuseUpgrade(socket, 400, 'only websocket version 13 is supported');
-    return;
+    return undefined;
   }
   const accept = createHash('sha1').update(key.trim() + WS_GUID).digest('base64');
   const protocol = selectedSubprotocol(req);
@@ -258,20 +285,19 @@ export function handleChatWebSocket(
   );
   socket.setNoDelay?.(true);
 
-  const marker = {};
-  connections.add(marker);
+  const maxMessageBytes = options.maxMessageBytes ?? CHAT_WS_MAX_MESSAGE_BYTES;
+  const maxBufferedBytes = options.maxBufferedBytes ?? 4 * 1024 * 1024;
   const controller = new AbortController();
-  const parser = new WsFrameParser();
-  const activeSends = new Map<string, string>(); // message_id -> session_id
+  const parser = new WsFrameParser(maxMessageBytes);
   let fragments: { opcode: number; chunks: Buffer[]; size: number } | undefined;
   let lastPongAt = Date.now();
   let closed = false;
 
   const sendFrame = (opcode: number, payload: Buffer | string): boolean => {
     if (closed || socket.destroyed || !socket.writable) return false;
-    // Slow-consumer guard: run events are small; a socket with MiBs
-    // still buffered is not reading and must not pin run output.
-    if (socket.writableLength > 4 * 1024 * 1024) {
+    // Slow-consumer guard: a socket with MiBs still buffered is not
+    // reading and must not pin run/audio output.
+    if (socket.writableLength > maxBufferedBytes) {
       socket.destroy();
       return false;
     }
@@ -282,47 +308,14 @@ export function handleChatWebSocket(
       return false;
     }
   };
-  const sendJson = (value: Rec): boolean => sendFrame(OP_TEXT, JSON.stringify(value));
-  const sendError = (
-    code: string,
-    message: string,
-    ids: { messageId?: string; sessionId?: string } = {},
-    end = true,
-  ): void => {
-    sendJson({
-      ct: 'chat', t: 'error', type: 'error',
-      ...(ids.messageId ? { message_id: ids.messageId } : {}),
-      ...(ids.sessionId ? { session_id: ids.sessionId } : {}),
-      data: { code, message },
-    });
-    if (end && ids.messageId) {
-      sendJson({
-        ct: 'chat', t: 'end', type: 'end',
-        message_id: ids.messageId,
-        ...(ids.sessionId ? { session_id: ids.sessionId } : {}),
-        data: { status: 'failed' },
-      });
-    }
-  };
-
-  const heartbeat = setInterval(() => {
-    if (Date.now() - lastPongAt > HEARTBEAT_TIMEOUT_MS) {
-      socket.destroy();
-      return;
-    }
-    sendFrame(OP_PING, Buffer.alloc(0));
-  }, HEARTBEAT_INTERVAL_MS);
-  heartbeat.unref?.();
-
   const cleanup = (): void => {
     if (closed) return;
     closed = true;
     clearInterval(heartbeat);
-    connections.delete(marker);
-    activeSends.clear();
     fragments = undefined;
-    // Unsubscribe this socket's run streams; the runs themselves keep
-    // going and stay resumable (SSE disconnect parity).
+    options.onClose?.();
+    // Unsubscribe this socket's streams; runs themselves keep going
+    // and stay resumable (SSE disconnect parity).
     controller.abort();
   };
   const closeWith = (code: number, reason: string): void => {
@@ -333,153 +326,22 @@ export function handleChatWebSocket(
     cleanup();
     socket.end();
   };
+  const conn: WsConnection = {
+    signal: controller.signal,
+    get closed() { return closed; },
+    sendFrame,
+    sendJson: (value: Rec) => sendFrame(OP_TEXT, JSON.stringify(value)),
+    closeWith,
+  };
 
-  async function handleSend(payload: Rec): Promise<void> {
-    const sessionId = str(payload.session_id);
-    const messageId = str(payload.message_id) || randomUUID();
-    if (!sessionId) {
-      sendError('session_required', 'session_id is required', { messageId });
+  const heartbeat = setInterval(() => {
+    if (Date.now() - lastPongAt > HEARTBEAT_TIMEOUT_MS) {
+      socket.destroy();
       return;
     }
-    if (activeSends.has(messageId)) {
-      // No end frame: it would finish the original turn in the client.
-      sendError('duplicate_message_id', `message_id ${messageId} is already streaming on this socket`,
-        { messageId, sessionId }, false);
-      return;
-    }
-    if (activeSends.size >= CHAT_WS_MAX_SENDS_PER_SOCKET) {
-      sendError('too_many_concurrent_sends',
-        `at most ${CHAT_WS_MAX_SENDS_PER_SOCKET} concurrent sends per socket`,
-        { messageId, sessionId });
-      return;
-    }
-    activeSends.set(messageId, sessionId);
-    try {
-      const result = await sendChatMessage({
-        ...ctx,
-        body: {
-          session_id: sessionId,
-          message: payload.message,
-          flags: payload.flags,
-          locale: payload.locale,
-          selected_provider: payload.selected_provider,
-          selected_model: payload.selected_model,
-          ...(payload._skip_user_history === true ? { _skip_user_history: true } : {}),
-          ...(str(payload._turn_id) ? { _turn_id: str(payload._turn_id) } : {}),
-        },
-        signal: controller.signal,
-      });
-      const body = result.body as AsyncIterable<Rec> | undefined;
-      if (result.status >= 400 || !body || typeof body[Symbol.asyncIterator] !== 'function') {
-        const message = str(rec(result.body).message) || 'chat request failed';
-        const code = result.status === 404
-          ? 'session_not_found'
-          : result.status === 400 ? 'invalid_message' : 'chat_request_failed';
-        sendError(code, message, { messageId, sessionId });
-        return;
-      }
-      for await (const event of body) {
-        if (closed) break;
-        sendJson({
-          ...event,
-          ct: 'chat',
-          t: str(event.type) || 'message',
-          message_id: messageId,
-          session_id: sessionId,
-        });
-      }
-    } catch (error) {
-      if (!closed) {
-        sendError('chat_run_failed',
-          error instanceof Error ? error.message : 'chat run failed',
-          { messageId, sessionId });
-      }
-    } finally {
-      activeSends.delete(messageId);
-    }
-  }
-
-  async function handlePayload(payload: Rec): Promise<void> {
-    const channel = str(payload.ct);
-    const kind = str(payload.t) || str(payload.type);
-    const messageId = str(payload.message_id) || undefined;
-    const sessionId = str(payload.session_id) || undefined;
-    if (channel && channel !== 'chat') {
-      sendError(
-        channel === 'live' ? 'live_not_available' : 'unsupported_channel',
-        channel === 'live'
-          ? 'live voice chat is not available in the MohoBot backend (no realtime STT/TTS pipeline)'
-          : `unsupported websocket channel: ${channel}`,
-        { messageId, sessionId },
-      );
-      return;
-    }
-    if (kind === 'ping') {
-      sendJson({ ct: 'chat', t: 'pong', type: 'pong', ...(messageId ? { message_id: messageId } : {}) });
-      return;
-    }
-    if (kind === 'stop') {
-      if (!sessionId) {
-        sendError('session_required', 'session_id is required to stop a run', { messageId }, false);
-        return;
-      }
-      const result = await stopChatSession({
-        ...ctx,
-        params: { session_id: sessionId },
-        body: {},
-        signal: controller.signal,
-      });
-      if (result.status >= 400) {
-        sendError('session_not_found',
-          str(rec(result.body).message) || 'session not found',
-          { messageId, sessionId }, false);
-        return;
-      }
-      sendJson({
-        ct: 'chat', t: 'stop_result', type: 'stop_result',
-        ...(messageId ? { message_id: messageId } : {}),
-        session_id: sessionId,
-        data: rec(result.body).data ?? {},
-      });
-      return;
-    }
-    if (kind && kind !== 'send') {
-      sendError('unsupported_frame', `unsupported chat websocket frame type: ${kind}`,
-        { messageId, sessionId });
-      return;
-    }
-    await handleSend(payload);
-  }
-
-  function handleMessage(opcode: number, payload: Buffer): void {
-    if (opcode === OP_BINARY) {
-      sendError('binary_not_supported',
-        'binary websocket frames are not supported on the chat channel (live audio is unavailable)',
-        {}, false);
-      return;
-    }
-    let text: string;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(payload);
-    } catch {
-      closeWith(1007, 'text frame is not valid UTF-8');
-      return;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      sendError('invalid_json', 'websocket frame is not valid JSON', {}, false);
-      return;
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      sendError('invalid_frame', 'websocket frame must be a JSON object', {}, false);
-      return;
-    }
-    void handlePayload(parsed as Rec).catch(() => {
-      /* handleSend/handlePayload report their own errors as frames */
-    });
-  }
+    sendFrame(OP_PING, Buffer.alloc(0));
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref?.();
 
   function handleFrame(frame: WsFrame): void {
     if (closed) return;
@@ -503,7 +365,7 @@ export function handleChatWebSocket(
           return;
         }
         if (frame.fin) {
-          handleMessage(frame.opcode, frame.payload);
+          options.onMessage(frame.opcode, frame.payload, conn);
         } else {
           fragments = { opcode: frame.opcode, chunks: [frame.payload], size: frame.payload.length };
         }
@@ -515,14 +377,14 @@ export function handleChatWebSocket(
         }
         fragments.chunks.push(frame.payload);
         fragments.size += frame.payload.length;
-        if (fragments.size > CHAT_WS_MAX_MESSAGE_BYTES) {
+        if (fragments.size > maxMessageBytes) {
           closeWith(1009, 'websocket message too large');
           return;
         }
         if (frame.fin) {
           const { opcode, chunks } = fragments;
           fragments = undefined;
-          handleMessage(opcode, Buffer.concat(chunks));
+          options.onMessage(opcode, Buffer.concat(chunks), conn);
         }
         return;
       }
@@ -561,4 +423,210 @@ export function handleChatWebSocket(
     socket.destroy();
   }, { once: true });
   if (head && head.length > 0) onData(head);
+  return conn;
+}
+
+/** Refuse an upgrade before the handshake (shared with live-chat). */
+export function refuseWsUpgrade(socket: Socket, status: number, message: string): void {
+  refuseUpgrade(socket, status, message);
+}
+
+/**
+ * Upgrade handler for both chat ws routes. The framework has already
+ * authenticated and permission-checked the request; this only speaks
+ * RFC 6455 and dispatches chat frames onto the shared run handlers.
+ */
+export function handleChatWebSocket(
+  ctx: V1Context,
+  req: IncomingMessage,
+  socket: Socket,
+  head: Buffer,
+): void {
+  if (connections.size >= CHAT_WS_MAX_CONNECTIONS) {
+    refuseUpgrade(socket, 503, 'too many chat websocket connections');
+    return;
+  }
+  const marker = {};
+  connections.add(marker);
+  const activeSends = new Map<string, string>(); // message_id -> session_id
+  let conn: WsConnection | undefined;
+
+  const sendError = (
+    code: string,
+    message: string,
+    ids: { messageId?: string; sessionId?: string } = {},
+    end = true,
+  ): void => {
+    conn?.sendJson({
+      ct: 'chat', t: 'error', type: 'error',
+      ...(ids.messageId ? { message_id: ids.messageId } : {}),
+      ...(ids.sessionId ? { session_id: ids.sessionId } : {}),
+      data: { code, message },
+    });
+    if (end && ids.messageId) {
+      conn?.sendJson({
+        ct: 'chat', t: 'end', type: 'end',
+        message_id: ids.messageId,
+        ...(ids.sessionId ? { session_id: ids.sessionId } : {}),
+        data: { status: 'failed' },
+      });
+    }
+  };
+
+  async function handleSend(payload: Rec): Promise<void> {
+    const sessionId = str(payload.session_id);
+    const messageId = str(payload.message_id) || randomUUID();
+    if (!sessionId) {
+      sendError('session_required', 'session_id is required', { messageId });
+      return;
+    }
+    if (activeSends.has(messageId)) {
+      // No end frame: it would finish the original turn in the client.
+      sendError('duplicate_message_id', `message_id ${messageId} is already streaming on this socket`,
+        { messageId, sessionId }, false);
+      return;
+    }
+    if (activeSends.size >= CHAT_WS_MAX_SENDS_PER_SOCKET) {
+      sendError('too_many_concurrent_sends',
+        `at most ${CHAT_WS_MAX_SENDS_PER_SOCKET} concurrent sends per socket`,
+        { messageId, sessionId });
+      return;
+    }
+    activeSends.set(messageId, sessionId);
+    try {
+      const result = await sendChatMessage({
+        ...ctx,
+        body: {
+          session_id: sessionId,
+          message: payload.message,
+          flags: payload.flags,
+          locale: payload.locale,
+          selected_provider: payload.selected_provider,
+          selected_model: payload.selected_model,
+          ...(payload._skip_user_history === true ? { _skip_user_history: true } : {}),
+          ...(str(payload._turn_id) ? { _turn_id: str(payload._turn_id) } : {}),
+        },
+        signal: conn?.signal ?? ctx.signal,
+      });
+      const body = result.body as AsyncIterable<Rec> | undefined;
+      if (result.status >= 400 || !body || typeof body[Symbol.asyncIterator] !== 'function') {
+        const message = str(rec(result.body).message) || 'chat request failed';
+        const code = result.status === 404
+          ? 'session_not_found'
+          : result.status === 400 ? 'invalid_message' : 'chat_request_failed';
+        sendError(code, message, { messageId, sessionId });
+        return;
+      }
+      for await (const event of body) {
+        if (conn?.closed) break;
+        conn?.sendJson({
+          ...event,
+          ct: 'chat',
+          t: str(event.type) || 'message',
+          message_id: messageId,
+          session_id: sessionId,
+        });
+      }
+    } catch (error) {
+      if (!conn?.closed) {
+        sendError('chat_run_failed',
+          error instanceof Error ? error.message : 'chat run failed',
+          { messageId, sessionId });
+      }
+    } finally {
+      activeSends.delete(messageId);
+    }
+  }
+
+  async function handlePayload(payload: Rec): Promise<void> {
+    const channel = str(payload.ct);
+    const kind = str(payload.t) || str(payload.type);
+    const messageId = str(payload.message_id) || undefined;
+    const sessionId = str(payload.session_id) || undefined;
+    if (channel && channel !== 'chat') {
+      sendError(
+        channel === 'live' ? 'live_not_available' : 'unsupported_channel',
+        channel === 'live'
+          ? 'live voice frames belong on /api/v1/live-chat/ws, not the chat channel'
+          : `unsupported websocket channel: ${channel}`,
+        { messageId, sessionId },
+      );
+      return;
+    }
+    if (kind === 'ping') {
+      conn?.sendJson({ ct: 'chat', t: 'pong', type: 'pong', ...(messageId ? { message_id: messageId } : {}) });
+      return;
+    }
+    if (kind === 'stop') {
+      if (!sessionId) {
+        sendError('session_required', 'session_id is required to stop a run', { messageId }, false);
+        return;
+      }
+      const result = await stopChatSession({
+        ...ctx,
+        params: { session_id: sessionId },
+        body: {},
+        signal: conn?.signal ?? ctx.signal,
+      });
+      if (result.status >= 400) {
+        sendError('session_not_found',
+          str(rec(result.body).message) || 'session not found',
+          { messageId, sessionId }, false);
+        return;
+      }
+      conn?.sendJson({
+        ct: 'chat', t: 'stop_result', type: 'stop_result',
+        ...(messageId ? { message_id: messageId } : {}),
+        session_id: sessionId,
+        data: rec(result.body).data ?? {},
+      });
+      return;
+    }
+    if (kind && kind !== 'send') {
+      sendError('unsupported_frame', `unsupported chat websocket frame type: ${kind}`,
+        { messageId, sessionId });
+      return;
+    }
+    await handleSend(payload);
+  }
+
+  function handleMessage(opcode: number, payload: Buffer, connection: WsConnection): void {
+    conn = connection;
+    if (opcode === OP_BINARY) {
+      sendError('binary_not_supported',
+        'binary websocket frames are not supported on the chat channel (live audio goes to /api/v1/live-chat/ws)',
+        {}, false);
+      return;
+    }
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(payload);
+    } catch {
+      connection.closeWith(1007, 'text frame is not valid UTF-8');
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      sendError('invalid_json', 'websocket frame is not valid JSON', {}, false);
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      sendError('invalid_frame', 'websocket frame must be a JSON object', {}, false);
+      return;
+    }
+    void handlePayload(parsed as Rec).catch(() => {
+      /* handleSend/handlePayload report their own errors as frames */
+    });
+  }
+
+  conn = serveWsConnection(ctx, req, socket, head, {
+    onMessage: handleMessage,
+    onClose: () => {
+      connections.delete(marker);
+      activeSends.clear();
+    },
+  });
+  if (!conn) connections.delete(marker);
 }

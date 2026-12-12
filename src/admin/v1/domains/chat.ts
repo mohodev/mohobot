@@ -24,10 +24,15 @@
  * routes, with framework header/subprotocol auth (never a query
  * token). Project workspace files are real (chat-workspace.ts):
  * read-only listing/preview/download from a managed directory under
- * DATA_DIR with traversal/symlink containment. Still degraded
- * (explicit 501, never fake success): live-chat/ws, which needs a
- * realtime voice pipeline (streaming STT/TTS + VAD) that does not
- * exist; no dashboard code opens it (liveWebSocketUrl has no caller).
+ * DATA_DIR with traversal/symlink containment. Live voice chat is
+ * real (chat-live-ws.ts): utterance-buffered audio (binary or
+ * base64 chunks, silence/commit endpointing -- no streaming VAD)
+ * through the configured STT provider, the same formal chat
+ * pipeline, and chunked TTS audio back; unconfigured STT/TTS is an
+ * explicit error frame, never fake speech. No dashboard code opens
+ * it yet (liveWebSocketUrl has no caller), so its frame protocol
+ * follows this domain's {ct,t,message_id,session_id,data}
+ * convention and is documented in chat-live-ws.ts.
  * Audio transcription is real: POST /chat/transcriptions resolves the
  * requested (or first enabled) speech_to_text provider from
  * <DATA_DIR>/config.json and calls {api_base}/audio/transcriptions;
@@ -39,9 +44,9 @@
  * the files domain, returning the attachment reference + download url.
  * No usable TTS provider is an explicit degraded 422, never fake audio.
  * Discord voice-channel playback is not wired.
- * Chat websockets (chat/ws, unified-chat/ws) and project workspace
- * files are real (chat-ws.ts / chat-workspace.ts); live-chat/ws stays
- * degraded (no realtime voice pipeline). debug-chat.ts bypasses the
+ * Chat websockets (chat/ws, unified-chat/ws), live voice
+ * (live-chat/ws) and project workspace files are real (chat-ws.ts /
+ * chat-live-ws.ts / chat-workspace.ts). debug-chat.ts bypasses the
  * pipeline and is not used here.
  *
  * Ownership: sessions/projects/threads are scoped to the authenticated
@@ -62,6 +67,7 @@ import {
   sendThreadMessage, stopChatSession,
 } from './chat-runs.js';
 import { chatWebSocketHttpHandler, handleChatWebSocket } from './chat-ws.js';
+import { handleLiveWebSocket, liveWebSocketHttpHandler } from './chat-live-ws.js';
 import {
   downloadProjectWorkspaceFile, getProjectWorkspaceFile, listProjectWorkspaceFiles,
 } from './chat-workspace.js';
@@ -436,9 +442,6 @@ async function deleteThread(ctx: V1Context): Promise<Result> {
 
 /* ---------------- transcriptions / configs ---------------- */
 
-const LIVE_CHAT_PENDING =
-  'live voice chat is not available in the MohoBot backend (no realtime STT/TTS/VAD pipeline); use text chat over SSE or websocket';
-
 interface TranscriptionFile {
   name?: string;
   field?: string;
@@ -681,9 +684,11 @@ export const routes: V1Route[] = [
   // framework upgrade chain (Authorization header or
   // mohobot.bearer.<token> subprotocol, never a query token); a plain
   // HTTP hit gets an explicit 426 from the handler.
-  // live-chat stays degraded: it needs a realtime audio pipeline
-  // (streaming STT/TTS + VAD) that does not exist, and no dashboard
-  // code opens it. The explicit 501 is the honest surface.
+  // live-chat/ws is real (chat-live-ws.ts): utterance-buffered voice
+  // turns -- audio chunks in, configured STT, the same formal chat
+  // pipeline, chunked TTS audio out, explicit error frames when
+  // STT/TTS is unconfigured (text turns keep working). Same upgrade
+  // auth as chat/ws; a plain HTTP hit gets the same explicit 426.
   defineRoute({
     method: 'GET', path: '/api/v1/chat/ws', action: 'v1.chat.ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
@@ -694,8 +699,9 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET', path: '/api/v1/live-chat/ws', action: 'v1.chat.live-ws',
     permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session',
-    status: 'degraded', transport: 'ws',
-    handler: async () => err(501, LIVE_CHAT_PENDING),
+    status: 'real', transport: 'ws',
+    handler: (ctx: V1Context) => liveWebSocketHttpHandler(),
+    wsHandler: handleLiveWebSocket,
   }),
   defineRoute({
     method: 'GET', path: '/api/v1/unified-chat/ws', action: 'v1.chat.unified-ws',
