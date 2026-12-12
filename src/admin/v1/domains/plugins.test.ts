@@ -290,12 +290,16 @@ describe('v1 plugins domain', () => {
       permission: 'plugins.write', risk: 'dangerous', confirmation: true, status: 'real',
     });
     expect(route('POST', '/api/v1/plugins/install/github')).toMatchObject({ status: 'real' });
+    expect(route('POST', '/api/v1/plugins/install/git')).toMatchObject({
+      permission: 'plugins.write', risk: 'dangerous', confirmation: true, status: 'real',
+    });
     expect(route('POST', '/api/v1/plugins/{plugin_id}/update')).toMatchObject({
       risk: 'dangerous', confirmation: true, status: 'real',
     });
-    // Exactly these five stay degraded, each with an explicit blocker.
-    // (source bind flipped real: bound update_source is consumed by
-    // locator-less update; ratchet shrinks on regen.)
+    // Exactly these four stay degraded, each with an explicit blocker.
+    // (source bind and install/git both flipped real: bound
+    // update_source is consumed by locator-less update; git clone
+    // lands disabled by default. Ratchet shrinks on regen.)
     const degraded = (routes as unknown as Rec[])
       .filter((r) => r.status === 'degraded')
       .map((r) => `${r.method} ${r.path}`)
@@ -304,7 +308,6 @@ describe('v1 plugins domain', () => {
       'DELETE /api/v1/plugin-sources/by-id',
       'DELETE /api/v1/plugin-sources/{source_id}',
       'POST /api/v1/plugin-sources',
-      'POST /api/v1/plugins/install/git',
       'PUT /api/v1/plugin-sources',
     ]);
   });
@@ -712,11 +715,13 @@ describe('v1 plugins domain: market / remote install / update / version / config
       expect(res.body.message).toContain('never be fetched');
       expect(res.body.message).toContain('/source');
     }
+    // Git install is real but https-only: ssh locators are refused
+    // before any clone (full coverage in plugin-git-install.test.ts).
     const git = await call('POST', '/api/v1/plugins/install/git', {
-      deps, body: { repository: 'https://example.com/a.git' },
+      deps, body: { repository: 'git@github.com:acme/demo.git' },
     });
-    expect(git.status).toBe(409);
-    expect(git.body.message).toContain('git clone install is not supported');
+    expect(git.status).toBe(400);
+    expect(git.body.message).toContain('https');
     // Source bind is real for installed plugins; bundled stays 409 and
     // unknown plugins 404 (full bind/update-consume flow below).
     const bind = await call('POST', '/api/v1/plugins/{plugin_id}/source', {
