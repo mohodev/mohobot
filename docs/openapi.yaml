@@ -18492,11 +18492,11 @@ paths:
       summary: v1.providers.embedding-dimension.get
       operationId: v1.providers.embedding-dimension.get
       x-moho-action: v1.providers.embedding-dimension.get
-      x-moho-permission: providers.read
-      x-moho-risk: read
+      x-moho-permission: providers.probe
+      x-moho-risk: reversible
       x-moho-confirmation: false
       x-moho-auth: session
-      x-moho-status: degraded
+      x-moho-status: real
       x-moho-transport: json
       responses:
         '200':
