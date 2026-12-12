@@ -5,14 +5,17 @@
  */
 import { createV1Registry, type V1Route } from '../registry.js';
 import { routes as accountRoutes } from './account.js';
+import { routes as agentConfigsRoutes } from './agent-configs.js';
 import { routes as authRoutes } from './auth.js';
 import { routes as botsRoutes } from './bots.js';
 import { routes as chatRunsRoutes } from './chat-runs.js';
+import { routes as chatViewsRoutes } from './chat-views.js';
 import { routes as chatRoutes } from './chat.js';
 import { routes as configRoutes } from './config.js';
 import { routes as conversationsRoutes } from './conversations.js';
 import { routes as degradedAllRoutes } from './degraded-all.js';
 import { routes as filesRoutes } from './files.js';
+import { routes as imRoutes } from './im.js';
 import { routes as knowledgeRoutes } from './knowledge.js';
 import { routes as legacyRoutes } from './legacy.js';
 import { routes as logsRoutes } from './logs.js';
@@ -23,17 +26,21 @@ import { routes as pluginInstallRoutes } from './plugin-install.js';
 import { routes as pluginsRoutes } from './plugins.js';
 import { routes as providersRoutes } from './providers.js';
 import { routes as statsRoutes } from './stats.js';
+import { routes as webhooksRoutes } from './webhooks.js';
 
 export const routes: V1Route[] = [
   ...accountRoutes,
+  ...agentConfigsRoutes,
   ...authRoutes,
   ...botsRoutes,
   ...chatRunsRoutes,
+  ...chatViewsRoutes,
   ...chatRoutes,
   ...configRoutes,
   ...conversationsRoutes,
   ...degradedAllRoutes,
   ...filesRoutes,
+  ...imRoutes,
   ...knowledgeRoutes,
   ...legacyRoutes,
   ...logsRoutes,
@@ -44,6 +51,7 @@ export const routes: V1Route[] = [
   ...pluginsRoutes,
   ...providersRoutes,
   ...statsRoutes,
+  ...webhooksRoutes,
 ];
 
 /** All registered v1 routes (alias of `routes`). */

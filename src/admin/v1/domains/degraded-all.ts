@@ -11,24 +11,4 @@ import { degradedRoute } from '../degraded.js';
 import type { V1Route } from '../registry.js';
 
 export const routes: V1Route[] = [
-  degradedRoute({ method: 'GET', path: '/api/v1/agent-configs', action: 'v1.agent-configs.list-agent-configs', permission: 'config.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'POST', path: '/api/v1/agent-configs', action: 'v1.agent-configs.create-agent-config', permission: 'config.write', risk: 'impact', confirmation: true, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'DELETE', path: '/api/v1/agent-configs/{config_id}', action: 'v1.agent-configs.delete-agent-config', permission: 'config.write', risk: 'impact', confirmation: true, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'GET', path: '/api/v1/agent-configs/{config_id}', action: 'v1.agent-configs.get-agent-config', permission: 'config.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'PUT', path: '/api/v1/agent-configs/{config_id}', action: 'v1.agent-configs.update-agent-config', permission: 'config.write', risk: 'impact', confirmation: true, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'GET', path: '/api/v1/agent-runtimes', action: 'v1.agent-runtimes.list-agent-runtimes', permission: 'status.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'GET', path: '/api/v1/chat/views/{view_id}', action: 'v1.chat.get-chat-view-api-v1-chat-views-view-id-get', permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'POST', path: '/api/v1/chat/views/{view_id}/actions', action: 'v1.chat.run-chat-view-action-api-v1-chat-views-view-id-actions-post', permission: 'chat.write', risk: 'impact', confirmation: true, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'GET', path: '/api/v1/chat/views/{view_id}/actions/{interaction_id}', action: 'v1.chat.get-chat-view-action-api-v1-chat-views-view-id-actions-interaction-id-get', permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'GET', path: '/api/v1/chat/workbench/views', action: 'v1.chat.list-workbench-views', permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'GET', path: '/api/v1/chat/workbench/views/{plugin_name}/{view_name}', action: 'v1.chat.get-workbench-view', permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'GET', path: '/api/v1/im/bots', action: 'v1.im.list-im-bots', permission: 'chat.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'POST', path: '/api/v1/im/messages', action: 'v1.im.send-im-message', permission: 'chat.write', risk: 'reversible', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'GET', path: '/api/v1/stats/first-notice', action: 'v1.stats.get-first-notice', permission: 'status.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'POST', path: '/api/v1/stats/ghproxy/speed', action: 'v1.stats.measure-ghproxy-speed', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'POST', path: '/api/v1/stats/ghproxy/test', action: 'v1.stats.test-ghproxy-connection', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'POST', path: '/api/v1/stats/pypi-index/speed', action: 'v1.stats.measure-pypi-index-speed', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'POST', path: '/api/v1/stats/pypi-index/test', action: 'v1.stats.test-pypi-index-connection', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', transport: 'json' }),
-  degradedRoute({ method: 'GET', path: '/api/v1/webhooks/platforms/{webhook_uuid}', action: 'v1.webhooks.verify-platform-webhook', risk: 'read', confirmation: false, auth: 'public', transport: 'json' }),
-  degradedRoute({ method: 'POST', path: '/api/v1/webhooks/platforms/{webhook_uuid}', action: 'v1.webhooks.receive-platform-webhook', risk: 'reversible', confirmation: false, auth: 'public', transport: 'json' }),
 ];
