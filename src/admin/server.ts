@@ -609,7 +609,6 @@ export class AdminServer {
         storage: this.#opts.storage,
         auth: this.#auth,
         setup: this.#setup,
-        dataDir,
         futureTasks: this.#futureTasks,
         configStore,
         chatLogQuery,
