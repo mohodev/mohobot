@@ -14,12 +14,17 @@
  *   since removed from file) still shows, marked `mohobot.live_only`.
  * - Create/update/delete/enable persist the server list through the config
  *   domain (SQLite overlay + `data/config/global.local.yaml` + publication,
- *   validated against the real `GlobalConfigSchema` MCP section). The
- *   running manager is fixed at boot, so changes apply on next
- *   process restart; responses carry `restart_required: true` and the list
- *   keeps showing true live `connected` state. `mohobot.mcp.enabled` is
- *   kept in sync: true while at least one server is enabled, so a server
- *   added from the dashboard actually starts after restart.
+ *   validated against the real `GlobalConfigSchema` MCP section), then
+ *   live-apply it through the host-injected `applyMcpServers` capability:
+ *   the shared `McpManager` reconciles (added/changed servers reconnect and
+ *   re-probe, removed/disabled transports close so stdio children die) and
+ *   every bot refreshes its chat-tool registry. Responses distinguish
+ *   `saved` (persisted) from `applied` (live): a connect/probe failure is
+ *   `applied: false` with the per-server error in `live.servers`, never a
+ *   fake success, and the list keeps showing true live `connected` state.
+ *   Without the capability (legacy/test wiring) the honest fallback is
+ *   `applied: false, restart_required: true`. `mohobot.mcp.enabled` is
+ *   kept in sync: true while at least one server is enabled.
  * - Test is a real probe: it builds the same stdio/http transport +
  *   `McpClient` the manager uses, runs `initialize` + `tools/list` with a
  *   capped timeout, and always closes the transport. It accepts either a
@@ -52,7 +57,7 @@
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import { McpClient } from '../../../mcp/client.js';
 import { HttpTransport, StdioTransport } from '../../../mcp/transport.js';
-import type { McpManager, McpServerConfig } from '../../../mcp/manager.js';
+import type { McpLiveApplyResult, McpLiveCapability, McpManager, McpServerConfig } from '../../../mcp/manager.js';
 import type { McpTransport } from '../../../mcp/types.js';
 import {
   resolveConfigStore,
@@ -64,12 +69,15 @@ export interface McpDeps {
     rootDir?: string;
     storage?: unknown;
     mcp?: McpManager;
+    applyMcpServers?: McpLiveCapability;
     configPublication?: unknown;
     logger?: unknown;
   };
   rootDir?: string;
   storage?: unknown;
   mcp?: McpManager;
+  /** Live-apply capability (manager reconcile + per-bot tool refresh). */
+  applyMcpServers?: McpLiveCapability;
   configStore?: ConfigDomainStore;
   logger?: unknown;
   /**
@@ -327,7 +335,63 @@ async function persistServers(
   }
 }
 
-const RESTART_NOTE = 'restart the process to apply (the running MCP manager is built at boot)';
+const RESTART_NOTE = 'restart the process to apply (no live MCP capability is wired)';
+
+interface MutationOutcome {
+  /** Response fields distinguishing persisted (`saved`) from live (`applied`). */
+  fields: Rec;
+  note: string;
+}
+
+/**
+ * After a successful persist, live-apply the full server list when the host
+ * wired the capability. A capability throw is an honest `applied: false`,
+ * not a failed save: the config is already persisted at this point.
+ */
+async function applyMutation(
+  deps: McpDeps,
+  servers: McpServerConfig[],
+  persistedApplied: unknown,
+): Promise<MutationOutcome> {
+  const capability = deps.opts?.applyMcpServers ?? deps.applyMcpServers;
+  if (!capability) {
+    return {
+      fields: {
+        saved: true, persisted: true, applied: false, restart_required: true,
+        config_applied: persistedApplied,
+      },
+      note: RESTART_NOTE,
+    };
+  }
+  let live: McpLiveApplyResult;
+  try {
+    live = await capability(servers);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      fields: {
+        saved: true, persisted: true, applied: false, restart_required: false,
+        config_applied: persistedApplied, live_error: message,
+      },
+      note: `saved, but live apply failed: ${message}`,
+    };
+  }
+  const failed = live.servers.filter((server) => !server.applied);
+  const botErrors = (live.bots ?? []).filter((bot) => bot.error);
+  return {
+    fields: {
+      saved: true, persisted: true, applied: live.applied, restart_required: false,
+      config_applied: persistedApplied,
+      live: { servers: live.servers, bots: live.bots ?? [] },
+    },
+    note: live.applied
+      ? 'applied live (no restart needed)'
+      : `saved, but live apply failed for ${[
+          ...failed.map((server) => `'${server.id}'${server.error ? `: ${server.error}` : ''}`),
+          ...botErrors.map((bot) => `bot '${bot.botId}': ${bot.error}`),
+        ].join('; ')}`,
+  };
+}
 
 async function listServers(ctx: V1Context): Promise<Result> {
   return ok(await serverViews(depsOf(ctx)));
@@ -347,10 +411,11 @@ async function createServer(ctx: V1Context): Promise<Result> {
   const servers = [...stored.servers, parsed];
   const persisted = await persistServers(ctx, deps, servers);
   if (isResult(persisted)) return persisted;
+  const outcome = await applyMutation(deps, servers, persisted.applied);
   const view = (await serverViews(deps)).find((s) => s['name'] === parsed.id);
   return ok(
-    { ...(view ?? serverView(parsed, undefined)), persisted: true, applied: persisted.applied, restart_required: true },
-    `mcp server '${parsed.id}' saved; ${RESTART_NOTE}`,
+    { ...(view ?? serverView(parsed, undefined)), ...outcome.fields },
+    `mcp server '${parsed.id}' saved; ${outcome.note}`,
     201,
   );
 }
@@ -385,10 +450,11 @@ async function updateServer(ctx: V1Context, name: string): Promise<Result> {
   const servers = stored.servers.map((s, i) => (i === index ? next : s));
   const persisted = await persistServers(ctx, deps, servers);
   if (isResult(persisted)) return persisted;
+  const outcome = await applyMutation(deps, servers, persisted.applied);
   const view = (await serverViews(deps)).find((s) => s['name'] === next.id);
   return ok(
-    { ...(view ?? serverView(next, undefined)), persisted: true, applied: persisted.applied, restart_required: true },
-    `mcp server '${next.id}' saved; ${RESTART_NOTE}`,
+    { ...(view ?? serverView(next, undefined)), ...outcome.fields },
+    `mcp server '${next.id}' saved; ${outcome.note}`,
   );
 }
 
@@ -401,9 +467,10 @@ async function deleteServer(ctx: V1Context, name: string): Promise<Result> {
   const servers = stored.servers.filter((s) => s.id !== name);
   const persisted = await persistServers(ctx, deps, servers);
   if (isResult(persisted)) return persisted;
+  const outcome = await applyMutation(deps, servers, persisted.applied);
   return ok(
-    { name, deleted: true, persisted: true, applied: persisted.applied, restart_required: true },
-    `mcp server '${name}' deleted; ${RESTART_NOTE}`,
+    { name, deleted: true, ...outcome.fields },
+    `mcp server '${name}' deleted; ${outcome.note}`,
   );
 }
 
@@ -418,10 +485,11 @@ async function setServerEnabled(ctx: V1Context, name: string, enabledValue: unkn
   const servers = stored.servers.map((s) => (s.id === name ? { ...s, enabled: enabledValue } : s));
   const persisted = await persistServers(ctx, deps, servers);
   if (isResult(persisted)) return persisted;
+  const outcome = await applyMutation(deps, servers, persisted.applied);
   const view = (await serverViews(deps)).find((s) => s['name'] === name);
   return ok(
-    { ...(view ?? {}), persisted: true, applied: persisted.applied, restart_required: true },
-    `mcp server '${name}' ${enabledValue ? 'enabled' : 'disabled'} in config; ${RESTART_NOTE}`,
+    { ...(view ?? {}), ...outcome.fields },
+    `mcp server '${name}' ${enabledValue ? 'enabled' : 'disabled'}; ${outcome.note}`,
   );
 }
 
@@ -516,8 +584,8 @@ async function testServer(ctx: V1Context, name: string): Promise<Result> {
 
 const read = { permission: 'mcp.read', risk: 'read', confirmation: false, auth: 'session', transport: 'json' } as const;
 const writeImpact = { permission: 'mcp.write', risk: 'impact', confirmation: true, auth: 'session', transport: 'json' } as const;
-// Create/update/test can spawn an arbitrary stdio command (now for test,
-// at next boot for create/update): dangerous + confirmation.
+// Create/update/test can spawn an arbitrary stdio command (test probes it,
+// create/update live-connect it): dangerous + confirmation.
 const writeDangerous = { permission: 'mcp.write', risk: 'dangerous', confirmation: true, auth: 'session', transport: 'json' } as const;
 
 export const routes: V1Route[] = [
@@ -538,7 +606,7 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => deleteServer(ctx, str(queryOf(ctx)['server_name'])),
   }),
   defineRoute({
-    method: 'PATCH', path: '/api/v1/mcp/servers/enabled', action: 'v1.mcp.servers.set-enabled', ...writeImpact, status: 'degraded',
+    method: 'PATCH', path: '/api/v1/mcp/servers/enabled', action: 'v1.mcp.servers.set-enabled', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => setServerEnabled(ctx, str(bodyOf(ctx)['server_name']), bodyOf(ctx)['enabled']),
   }),
   defineRoute({
@@ -555,7 +623,7 @@ export const routes: V1Route[] = [
     handler: (ctx: V1Context) => deleteServer(ctx, str(paramsOf(ctx)['server_name'])),
   }),
   defineRoute({
-    method: 'PATCH', path: '/api/v1/mcp/servers/{server_name}/enabled', action: 'v1.mcp.servers.set-enabled-by-path', ...writeImpact, status: 'degraded',
+    method: 'PATCH', path: '/api/v1/mcp/servers/{server_name}/enabled', action: 'v1.mcp.servers.set-enabled-by-path', ...writeImpact, status: 'real',
     handler: (ctx: V1Context) => setServerEnabled(ctx, str(paramsOf(ctx)['server_name']), bodyOf(ctx)['enabled']),
   }),
   defineRoute({

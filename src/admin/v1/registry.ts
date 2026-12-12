@@ -90,8 +90,10 @@ export interface V1Deps {
   configPublication?: unknown;
   /** ExtensionsControl facade when configured (plugins domain). */
   extensions?: unknown;
-  /** McpManager when MCP is enabled (mcp/misc domains). */
+  /** Shared McpManager (mcp/misc domains). */
   mcp?: unknown;
+  /** Live MCP apply capability (mcp domain); absent = restart_required. */
+  applyMcpServers?: unknown;
   /** TaskControlFacade when configured (misc cron interval jobs). */
   taskControl?: unknown;
   /** OpsControlFacade when configured (conversations fallback). */

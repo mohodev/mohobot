@@ -3,7 +3,7 @@ import { createNullLogger } from '../core/logger.js';
 import { McpManager } from '../mcp/manager.js';
 import type { McpTransport } from '../mcp/types.js';
 import { ChatToolRegistry, executeToolCall } from './tools.js';
-import { mcpToolName, registerMcpTools } from './mcp-tools.js';
+import { mcpToolName, registerMcpTools, syncMcpTools } from './mcp-tools.js';
 
 const CTX = { botId: 'bot', channelId: 'chan', userId: 'user' };
 
@@ -83,5 +83,31 @@ describe('MCP -> ChatToolRegistry bridge', () => {
   it('sanitises server/tool names into valid LLM tool names', () => {
     expect(mcpToolName('my-server', 'do.thing')).toBe('mcp_my_server_do_thing');
     expect(mcpToolName('s', 'a-b.c_d')).toBe('mcp_s_a_b_c_d');
+  });
+  it('syncMcpTools live-refreshes: removes stale MCP tools, keeps built-ins', async () => {
+    const { manager } = await makeManager();
+    const registry = new ChatToolRegistry();
+    registry.register({
+      definition: { type: 'function', function: { name: 'search_song', description: 'builtin', parameters: { type: 'object', properties: {} } } },
+      handler: async () => 'song',
+    });
+    const first = syncMcpTools(registry, manager, []);
+    expect(first.added).toBe(2);
+    expect(registry.has('mcp_demo_search_web')).toBe(true);
+
+    // Server removed live: manager reconciles to empty, sync drops its tools.
+    await manager.reconcile([]);
+    const second = syncMcpTools(registry, manager, first.names);
+    expect(second).toMatchObject({ added: 0, removed: 2, names: [] });
+    expect(registry.has('mcp_demo_search_web')).toBe(false);
+    expect(registry.has('search_song')).toBe(true);
+
+    // Server re-added live: tools come back without touching built-ins.
+    await manager.reconcile([{ id: 'demo', transport: 'http', url: 'http://127.0.0.1:9/mcp' }]);
+    const third = syncMcpTools(registry, manager, second.names);
+    expect(third.added).toBe(2);
+    expect(registry.definitions().map((d) => d.function.name).sort()).toEqual([
+      'mcp_demo_config_set', 'mcp_demo_search_web', 'search_song',
+    ]);
   });
 });

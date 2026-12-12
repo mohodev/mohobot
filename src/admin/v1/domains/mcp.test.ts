@@ -191,7 +191,7 @@ describe('v1 mcp domain', () => {
     expect(res.status).toBe(201);
     expect(res.body.data).toMatchObject({
       name: 'demo', active: true, transport: 'stdio', command: 'node',
-      connected: false, persisted: true, restart_required: true,
+      connected: false, saved: true, persisted: true, applied: false, restart_required: true,
     });
     const yaml = await fs.readFile(path.join(rootDir, 'data', 'config', 'global.local.yaml'), 'utf8');
     expect(yaml).toContain('demo');
@@ -366,5 +366,152 @@ describe('v1 mcp domain', () => {
     const res = await call('POST', '/api/v1/mcp/providers/modelscope/sync', { deps, body: {} });
     expect(res.status).toBe(409);
     expect(route('POST', '/api/v1/mcp/providers/modelscope/sync').status).toBe('degraded');
+  });
+});
+
+describe('v1 mcp domain live apply', () => {
+  interface LiveFixture {
+    deps: Rec;
+    manager: McpManager;
+    transports: Array<ReturnType<typeof fakeTransport>>;
+    logs: string[];
+    fail: { value: boolean };
+  }
+
+  function liveFixture(): LiveFixture {
+    const transports: LiveFixture['transports'] = [];
+    const logs: string[] = [];
+    const fail = { value: false };
+    const logger = {
+      child: () => logger,
+      debug: (obj: unknown, msg?: string) => logs.push(JSON.stringify(obj) + String(msg ?? '')),
+      info: (obj: unknown, msg?: string) => logs.push(JSON.stringify(obj) + String(msg ?? '')),
+      warn: (obj: unknown, msg?: string) => logs.push(JSON.stringify(obj) + String(msg ?? '')),
+      error: (obj: unknown, msg?: string) => logs.push(JSON.stringify(obj) + String(msg ?? '')),
+    } as never;
+    const manager = new McpManager({
+      servers: [],
+      logger,
+      transportFactory: () => {
+        if (fail.value) {
+          return { close: vi.fn(async () => undefined), async send() { throw new Error('spawn demo ENOENT'); } };
+        }
+        const transport = fakeTransport(['echo']);
+        transports.push(transport);
+        return transport;
+      },
+    });
+    const { deps } = fixture();
+    deps.opts.mcp = manager;
+    // Host fan-out shape (src/index.ts #applyMcpServers): reconcile the
+    // shared manager, then per-bot refresh results.
+    deps.opts.applyMcpServers = async (servers: McpServerConfig[]) => {
+      const result = await manager.reconcile(servers);
+      return { ...result, bots: [{ botId: 'bot-1', refreshed: true }, { botId: 'bot-2', refreshed: false }] };
+    };
+    return { deps, manager, transports, logs, fail };
+  }
+
+  it('create/update/disable/delete apply live without restart', async () => {
+    const { deps, manager, transports } = liveFixture();
+    await manager.start();
+    const created = await call('POST', '/api/v1/mcp/servers', {
+      deps, body: { name: 'demo', command: 'node', args: ['server.js'] },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({
+      name: 'demo', connected: true, tools: ['echo'],
+      saved: true, applied: true, restart_required: false,
+    });
+    expect(created.body.data.live.servers).toEqual([
+      { id: 'demo', applied: true, connected: true, tools: ['echo'] },
+    ]);
+    expect(created.body.data.live.bots).toHaveLength(2);
+    expect(manager.tools().map((t) => t.name)).toEqual(['echo']);
+
+    // Update with changed args reconnects: old transport closed.
+    const updated = await call('PUT', '/api/v1/mcp/servers/by-name', {
+      deps, body: { server_name: 'demo', config: { name: 'demo', command: 'node', args: ['other.js'], oldName: 'demo' } },
+    });
+    expect(updated.body.data).toMatchObject({ applied: true, restart_required: false, connected: true });
+    expect(transports).toHaveLength(2);
+    expect(transports[0]!.close).toHaveBeenCalled();
+
+    // Disable kills the connection live; list shows disconnected.
+    const disabled = await call('PATCH', '/api/v1/mcp/servers/enabled', {
+      deps, body: { server_name: 'demo', enabled: false },
+    });
+    expect(disabled.body.data).toMatchObject({ active: false, applied: true, connected: false, tools: [] });
+    expect(transports[1]!.close).toHaveBeenCalled();
+    expect(manager.tools()).toEqual([]);
+
+    // Re-enable reconnects; delete removes and closes.
+    const enabled = await call('PATCH', '/api/v1/mcp/servers/{server_name}/enabled', {
+      deps, params: { server_name: 'demo' }, body: { enabled: true },
+    });
+    expect(enabled.body.data).toMatchObject({ applied: true, connected: true });
+    expect(transports).toHaveLength(3);
+    const deleted = await call('DELETE', '/api/v1/mcp/servers/by-name', { deps, query: { server_name: 'demo' } });
+    expect(deleted.body.data).toMatchObject({ deleted: true, saved: true, applied: true, restart_required: false });
+    expect(transports[2]!.close).toHaveBeenCalled();
+    expect(manager.status()).toEqual([]);
+    const list = await call('GET', '/api/v1/mcp/servers', { deps });
+    expect(list.body.data).toEqual([]);
+  });
+
+  it('connect failure: saved but applied:false with error, list shows true state', async () => {
+    const { deps, manager, fail } = liveFixture();
+    await manager.start();
+    fail.value = true;
+    const created = await call('POST', '/api/v1/mcp/servers', {
+      deps, body: { name: 'demo', command: 'node' },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({
+      saved: true, applied: false, restart_required: false, connected: false,
+    });
+    expect(created.body.data.live.servers[0]).toMatchObject({ id: 'demo', applied: false });
+    expect(created.body.data.live.servers[0].error).toContain('ENOENT');
+    expect(created.body.message).toContain('live apply failed');
+    // Persisted (list shows the server) but honestly disconnected + errlogs.
+    const list = await call('GET', '/api/v1/mcp/servers', { deps });
+    expect(list.body.data).toHaveLength(1);
+    expect(list.body.data[0]).toMatchObject({ name: 'demo', connected: false });
+    expect(list.body.data[0].errlogs[0]).toContain('ENOENT');
+    // Fixing the cause and re-saving the same config retries live.
+    fail.value = false;
+    const retried = await call('PATCH', '/api/v1/mcp/servers/enabled', {
+      deps, body: { server_name: 'demo', enabled: true },
+    });
+    expect(retried.body.data).toMatchObject({ applied: true, connected: true, tools: ['echo'] });
+  });
+
+  it('live apply never logs env/header secret values', async () => {
+    const { deps, manager, logs, fail } = liveFixture();
+    await manager.start();
+    const secret = ['sk', 'live', 'SECRETVALUE', '12345'].join('-');
+    const created = await call('POST', '/api/v1/mcp/servers', {
+      deps,
+      body: { name: 'web', transport: 'streamable_http', url: 'https://example.com/mcp', headers: { authorization: `Bearer ${secret}` } },
+    });
+    expect(created.body.data.applied).toBe(true);
+    fail.value = true;
+    await call('PUT', '/api/v1/mcp/servers/by-name', {
+      deps,
+      body: { server_name: 'web', config: { name: 'web', transport: 'streamable_http', url: 'https://example.com/other', headers: { authorization: `Bearer ${secret}` }, oldName: 'web' } },
+    });
+    expect(logs.join('\n')).not.toContain(secret);
+  });
+
+  it('without live capability: honest restart_required degradation', async () => {
+    const { deps } = fixture();
+    const created = await call('POST', '/api/v1/mcp/servers', {
+      deps, body: { name: 'demo', command: 'node' },
+    });
+    expect(created.body.data).toMatchObject({
+      saved: true, applied: false, restart_required: true, connected: false,
+    });
+    expect(created.body.data.live).toBeUndefined();
+    expect(route('PATCH', '/api/v1/mcp/servers/enabled').status).toBe('real');
   });
 });

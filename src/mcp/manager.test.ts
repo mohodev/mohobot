@@ -249,3 +249,130 @@ describe('McpManager', () => {
     expect(manager.enabledServers).toBe(2);
   });
 });
+describe('McpManager.reconcile (live apply)', () => {
+  interface LiveHarness {
+    manager: McpManager;
+    created: Array<{ config: McpServerConfig; transport: FakeTransport }>;
+    logs: string[];
+    failIds: Set<string>;
+  }
+
+  function liveHarness(initial: McpServerConfig[] = []): LiveHarness {
+    const created: LiveHarness['created'] = [];
+    const logs: string[] = [];
+    const failIds = new Set<string>();
+    const logger = {
+      child: () => logger,
+      debug: (obj: unknown, msg?: string) => logs.push(JSON.stringify(obj) + String(msg ?? '')),
+      info: (obj: unknown, msg?: string) => logs.push(JSON.stringify(obj) + String(msg ?? '')),
+      warn: (obj: unknown, msg?: string) => logs.push(JSON.stringify(obj) + String(msg ?? '')),
+      error: (obj: unknown, msg?: string) => logs.push(JSON.stringify(obj) + String(msg ?? '')),
+    } as never;
+    const manager = new McpManager({
+      servers: initial,
+      logger,
+      transportFactory: (config) => {
+        const transport = failIds.has(config.id)
+          ? server({ initialize: () => { throw new Error('boom: connection refused'); } })
+          : server({ 'tools/list': () => ({ tools: [{ name: `${config.id}.tool` }] }) });
+        created.push({ config, transport });
+        return transport;
+      },
+    });
+    return { manager, created, logs, failIds };
+  }
+
+  const alpha: McpServerConfig = { id: 'alpha', transport: 'stdio', command: 'node', args: ['a.js'] };
+
+  it('adds a server live: connects, caches tools, reports applied', async () => {
+    const { manager } = liveHarness();
+    await manager.start();
+    const result = await manager.reconcile([alpha]);
+    expect(result.applied).toBe(true);
+    expect(result.servers).toEqual([
+      { id: 'alpha', applied: true, connected: true, tools: ['alpha.tool'] },
+    ]);
+    expect(manager.status()).toMatchObject([{ id: 'alpha', initialized: true, toolCount: 1 }]);
+    expect(manager.tools().map((t) => t.name)).toEqual(['alpha.tool']);
+  });
+
+  it('unchanged healthy server keeps its connection; changed config reconnects and kills the old transport', async () => {
+    const { manager, created } = liveHarness([alpha]);
+    await manager.start();
+    expect(created).toHaveLength(1);
+    // Same config with schema defaults filled in: no reconnect.
+    const same = await manager.reconcile([{ ...alpha, enabled: true, env: {}, headers: {}, policy: [] }]);
+    expect(same.applied).toBe(true);
+    expect(created).toHaveLength(1);
+    expect(created[0]!.transport.closed).toBe(false);
+    // Changed args: old transport closed (stdio child killed), new one built.
+    const changed = await manager.reconcile([{ ...alpha, args: ['b.js'] }]);
+    expect(changed.applied).toBe(true);
+    expect(created).toHaveLength(2);
+    expect(created[0]!.transport.closed).toBe(true);
+    expect(created[1]!.config.args).toEqual(['b.js']);
+  });
+
+  it('disable and delete close the transport and drop tools', async () => {
+    const { manager, created } = liveHarness([alpha]);
+    await manager.start();
+    const disabled = await manager.reconcile([{ ...alpha, enabled: false }]);
+    expect(disabled).toMatchObject({ applied: true, servers: [{ id: 'alpha', connected: false, tools: [] }] });
+    expect(created[0]!.transport.closed).toBe(true);
+    expect(manager.tools()).toEqual([]);
+    await expect(manager.callTool('alpha', 'alpha.tool', {}, admin)).rejects.toBeInstanceOf(McpError);
+
+    const reenabled = await manager.reconcile([alpha]);
+    expect(reenabled.applied).toBe(true);
+    expect(created).toHaveLength(2);
+    const deleted = await manager.reconcile([]);
+    expect(deleted.servers).toEqual([
+      { id: 'alpha', applied: true, connected: false, tools: [], removed: true },
+    ]);
+    expect(created[1]!.transport.closed).toBe(true);
+    expect(manager.status()).toEqual([]);
+  });
+
+  it('connect failure is applied:false with error, status shows it, retry on next reconcile', async () => {
+    const { manager, failIds } = liveHarness();
+    await manager.start();
+    failIds.add('alpha');
+    const failed = await manager.reconcile([alpha]);
+    expect(failed.applied).toBe(false);
+    expect(failed.servers[0]).toMatchObject({ id: 'alpha', applied: false, connected: false });
+    expect(failed.servers[0]!.error).toContain('boom: connection refused');
+    expect(manager.status()[0]).toMatchObject({ initialized: false });
+    expect(manager.status()[0]!.error).toContain('boom');
+    expect(manager.tools()).toEqual([]);
+    // Same persisted config reconciled again retries the connection.
+    failIds.delete('alpha');
+    const retried = await manager.reconcile([alpha]);
+    expect(retried.applied).toBe(true);
+    expect(manager.status()[0]).toMatchObject({ initialized: true, error: undefined });
+  });
+
+  it('never logs env/header secret values during live apply (success or failure)', async () => {
+    const { manager, logs, failIds } = liveHarness();
+    await manager.start();
+    const secret = ['sk', 'live', 'SECRETVALUE', '12345'].join('-');
+    const config: McpServerConfig = {
+      id: 'alpha', transport: 'http', url: 'https://example.com/mcp',
+      env: { API_KEY: secret }, headers: { authorization: `Bearer ${secret}` },
+    };
+    await manager.reconcile([config]);
+    failIds.add('alpha');
+    await manager.reconcile([{ ...config, url: 'https://example.com/other' }]);
+    expect(logs.join('\n')).not.toContain(secret);
+    expect(logs.join('\n')).not.toContain('authorization');
+  });
+
+  it('reconcile after stop() refuses instead of resurrecting servers', async () => {
+    const { manager, created } = liveHarness([alpha]);
+    await manager.start();
+    await manager.stop();
+    const result = await manager.reconcile([alpha]);
+    expect(result.applied).toBe(false);
+    expect(result.servers[0]!.error).toContain('stopped');
+    expect(created).toHaveLength(1);
+  });
+});

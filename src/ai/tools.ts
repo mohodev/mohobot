@@ -38,6 +38,11 @@ export class ChatToolRegistry {
     this.#tools.set(name, tool);
   }
 
+  /** Remove a tool (live MCP refresh); returns whether it was present. */
+  unregister(name: string): boolean {
+    return this.#tools.delete(name);
+  }
+
   has(name: string): boolean {
     return this.#tools.has(name);
   }

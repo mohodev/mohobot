@@ -39,7 +39,7 @@ import{createPipelineChatRunner}from'./admin/v1/domains/chat-runs.js';
 import{CrossChatRunner}from'./characters/cross-chat.js';
 import{CharacterCatalog}from'./characters/catalog.js';
 import{ProviderControlFacade}from'./admin/provider-control.js';
-import{McpManager}from'./mcp/manager.js';
+import{McpManager,type McpLiveApplyResult,type McpServerConfig}from'./mcp/manager.js';
 import{ExtensionsControlFacade}from'./admin/extensions-control.js';
 import { BotControlFacade } from './admin/bot-control.js';
 import{OpsControlFacade}from'./admin/ops-control.js';
@@ -162,13 +162,19 @@ export class Runtime {
 
     // MCP client manager: started BEFORE bots so the reply path can offer MCP
     // tools to the model (ai.tools.enabled) and the admin API can list/audit/
-    // call them. Default off; a broken server never blocks startup.
+    // call them. Always constructed (possibly empty) so admin CRUD can
+    // live-apply the first server without a restart; with the global switch
+    // off, configured servers stay disabled until an admin mutation flips
+    // `mcp.enabled` on and reconciles. A broken server never blocks startup.
     const mcpConfig = this.#config.global.mcp;
-    if (mcpConfig.enabled && mcpConfig.servers.length > 0) {
-      this.#mcp = new McpManager({ servers: mcpConfig.servers, logger: this.#logger });
-      await this.#mcp.start();
-      this.#logger.info({ servers: this.#mcp.status().length, tools: this.#mcp.tools().length }, 'mcp servers ready');
-    }
+    this.#mcp = new McpManager({
+      servers: mcpConfig.enabled
+        ? mcpConfig.servers
+        : mcpConfig.servers.map((server) => ({ ...server, enabled: false })),
+      logger: this.#logger,
+    });
+    await this.#mcp.start();
+    this.#logger.info({ servers: this.#mcp.status().length, tools: this.#mcp.tools().length }, 'mcp servers ready');
 
     for (const botConfig of this.#config.bots) {
       if (!botConfig.enabled) {
@@ -377,6 +383,7 @@ export class Runtime {
         chatRunner,
         crossChat,
         mcp: this.#mcp,
+        applyMcpServers: (servers) => this.#applyMcpServers(servers),
         guildPlanner,
         maritime: {
           schedulerMode: schedulerModeFromEnv(),
@@ -479,6 +486,42 @@ export class Runtime {
         }
       }
     }
+  }
+
+  /**
+   * Live MCP fan-out for the v1 mcp domain: reconcile the shared manager
+   * against the persisted server list, then refresh every bot's chat-tool
+   * registry (plugin-precedent semantics: per-bot results, a not-running
+   * bot does not veto - it syncs on start - but a refresh error does).
+   */
+  async #applyMcpServers(servers: McpServerConfig[]): Promise<McpLiveApplyResult> {
+    if (!this.#mcp) {
+      return {
+        applied: false,
+        servers: servers.map((server) => ({
+          id: server.id, applied: false, connected: false, tools: [],
+          error: 'mcp manager unavailable',
+        })),
+        bots: [],
+      };
+    }
+    const result = await this.#mcp.reconcile(servers);
+    const bots: McpLiveApplyResult['bots'] = [];
+    for (const bot of this.#bots.values()) {
+      try {
+        bots.push({ botId: bot.id, refreshed: bot.refreshMcpTools() === 'refreshed' });
+      } catch (error) {
+        bots.push({
+          botId: bot.id, refreshed: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return {
+      applied: result.applied && bots.every((bot) => !bot.error),
+      servers: result.servers,
+      bots,
+    };
   }
 
   #registerBot(botConfig: ResolvedConfig['bots'][number], global = this.#config.global): void {
