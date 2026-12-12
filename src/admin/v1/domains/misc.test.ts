@@ -452,19 +452,50 @@ describe('config-routes / session rules / groups', () => {
   });
 });
 
-describe('updates / trace / t2i / bridge degraded surface', () => {
-  it('updates and trace are explicit degraded, writes refused', async () => {
+describe('updates / trace / t2i / bridge surface', () => {
+  it('updates reads are real, apply/pip writes refused with controlled flow', async () => {
     const { deps } = await makeDeps();
+    // tmp root 不是 git checkout：check 如实报 state，不编造 has_update。
     const check = await call('GET', '/api/v1/updates/check', { deps });
     expect(check.body.data.checked).toBe(false);
     expect(check.body.data.has_update).toBeNull();
+    expect(check.body.data.state).toBe('not_a_git_checkout');
+    expect(check.body.data.degraded).toBe(false);
     expect(check.body.data.current_version).toBeTruthy();
+    const releases = await call('GET', '/api/v1/updates/releases', { deps });
+    expect(releases.body.data).toMatchObject({ items: [], total: 0, source: 'none', degraded: false });
+    const progress = await call('GET', '/api/v1/updates/progress/{task_id}', {
+      deps, params: { task_id: 'nope' },
+    });
+    expect(progress.status).toBe(404);
+    expect(progress.body.message).toContain('no update is running');
     const core = await call('POST', '/api/v1/updates/core', { deps, body: {} });
     expect(core.status).toBe(409);
+    expect(core.body.data.degraded).toBe(true);
+    expect(core.body.data.controlled_flow.join(' ')).toContain('npm run update');
+    const dashboard = await call('POST', '/api/v1/updates/dashboard', { deps, body: {} });
+    expect(dashboard.status).toBe(409);
+    expect(dashboard.body.data.kind).toBe('dashboard');
     const pip = await call('POST', '/api/v1/pip/install', { deps, body: { package: 'x' } });
     expect(pip.status).toBe(409);
     const changelogs = await call('GET', '/api/v1/changelogs', { deps });
     expect(changelogs.body.data.versions).toEqual([]);
+    expect(changelogs.body.data).toMatchObject({ source: 'none', degraded: false });
+    const changelog = await call('GET', '/api/v1/changelogs/{version}', {
+      deps, params: { version: '1.0.0' },
+    });
+    expect(changelog.status).toBe(404);
+    // 路由 status：读 real，apply/pip 保持 degraded + dangerous + confirmation。
+    for (const pathName of [
+      '/api/v1/updates/check', '/api/v1/updates/releases',
+      '/api/v1/updates/progress/{task_id}', '/api/v1/changelogs', '/api/v1/changelogs/{version}',
+    ]) expect(route('GET', pathName).status, pathName).toBe('real');
+    for (const pathName of ['/api/v1/updates/core', '/api/v1/updates/dashboard', '/api/v1/pip/install']) {
+      const r = route('POST', pathName);
+      expect(r.status, pathName).toBe('degraded');
+      expect(r.risk, pathName).toBe('dangerous');
+      expect(r.confirmation, pathName).toBe(true);
+    }
     const history = await call('GET', '/api/v1/trace/history', { deps, query: { page: 1 } });
     expect(history.body.data.traces).toEqual([]);
     expect(history.body.data.degraded).toBe(true);
