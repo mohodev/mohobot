@@ -14,6 +14,7 @@
  * `<rootDir>/data`，可用 `deps.dataDir` / `deps.opts.dataDir` 覆盖
  * （DATA_DIR 拆分落地后接线层传真实值）。
  */
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statfsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,10 +29,13 @@ export interface StatsDeps {
     snapshots?: () => BotSnapshot[];
     rootDir?: string;
     dataDir?: string;
+    storage?: unknown;
   };
   snapshots?: () => BotSnapshot[];
   rootDir?: string;
   dataDir?: string;
+  /** SQLite KV (first-notice read state). */
+  storage?: unknown;
 }
 
 type Result = { status: number; body: unknown };
@@ -321,6 +325,132 @@ async function statsOverview(ctx: V1Context): Promise<Result> {
   return ok(data);
 }
 
+
+// ---------------------------------------------------------------------------
+// first-notice (real) + ghproxy/pypi probes (degraded) — degraded-sweep 包。
+//
+// first-notice: 前端只有 ReadmeDialog 的 first-notice 模式与 i18n 文案
+// （FIRST_NOTICE.md 不存在/为空时显示 empty），没有页面真调用。做真
+// 方式：读 rootDir/dataDir 下真实存在的 FIRST_NOTICE[.locale].md
+// （运维放置，限 256KiB），不存在时 content 为空、exists=false；
+// 已读状态按内容哈希持久化到 SQLite KV，同一内容第二次起 read=true，
+// 内容变更后重新 read=false。无 KV 时 read=null 并注明，不假装已读。
+//
+// ghproxy/pypi speed/test 保持 degraded：请求体是调用方给的任意
+// proxy_url/index_url，做真等于在本地常驻进程里开一个任意 URL 出站
+// 探测面（SSRF/DNS rebinding/内网扫描），而 MohoBot 是 Node 运行时：
+// 没有 pip 依赖安装、没有 ghproxy 消费者，测速结果无处使用。只测
+// 固定官方端点则与「测这个代理/镜像」的语义不符、结果误导。先校验
+// URL 形状（400），再明确 409，不发出任何出站请求。
+// ---------------------------------------------------------------------------
+
+const FIRST_NOTICE_KEY = 'v1-stats:first-notice:read';
+const FIRST_NOTICE_MAX_BYTES = 256 * 1024;
+
+interface FirstNoticeKv {
+  get<T>(key: string): Promise<T | undefined>;
+  save<T>(key: string, value: T): Promise<void>;
+}
+
+function firstNoticeKv(deps: StatsDeps): FirstNoticeKv | undefined {
+  const candidate = (deps.storage ?? deps.opts?.storage) as Partial<FirstNoticeKv> | undefined;
+  return candidate && typeof candidate.get === 'function' && typeof candidate.save === 'function'
+    ? (candidate as FirstNoticeKv)
+    : undefined;
+}
+
+function readFirstNoticeFile(deps: StatsDeps, locale: string): { content: string; source: string } | undefined {
+  const names = locale
+    ? [`FIRST_NOTICE.${locale}.md`, 'FIRST_NOTICE.md']
+    : ['FIRST_NOTICE.md'];
+  const dirs = [dataDirOf(deps), rootDirOf(deps)];
+  for (const dir of dirs) {
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        const stat = lstatSync(file);
+        if (!stat.isFile() || stat.isSymbolicLink()) continue;
+        if (stat.size > FIRST_NOTICE_MAX_BYTES) continue;
+        const content = readFileSync(file, 'utf8');
+        if (content.trim()) return { content, source: name };
+      } catch {
+        // Missing/unreadable: try the next candidate.
+      }
+    }
+  }
+  return undefined;
+}
+
+async function firstNotice(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const rawLocale = String(queryOf(ctx).locale ?? '').trim();
+  const locale = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(rawLocale) ? rawLocale : '';
+  const found = readFirstNoticeFile(deps, locale);
+  if (!found) {
+    return ok({
+      content: '',
+      exists: false,
+      locale: locale || null,
+      read: true,
+      first_seen_at: null,
+    });
+  }
+  const hash = createHash('sha256').update(found.content).digest('hex');
+  const kv = firstNoticeKv(deps);
+  let read: boolean | null = null;
+  let firstSeenAt: number | null = null;
+  if (kv) {
+    try {
+      const stored = await kv.get<{ hash?: string; first_seen_at?: number }>(FIRST_NOTICE_KEY);
+      if (stored && stored.hash === hash) {
+        read = true;
+        firstSeenAt = typeof stored.first_seen_at === 'number' ? stored.first_seen_at : null;
+      } else {
+        firstSeenAt = Date.now();
+        await kv.save(FIRST_NOTICE_KEY, { hash, first_seen_at: firstSeenAt });
+        read = false;
+      }
+    } catch {
+      read = null;
+      firstSeenAt = null;
+    }
+  }
+  return ok({
+    content: found.content,
+    exists: true,
+    source: found.source,
+    locale: locale || null,
+    read,
+    first_seen_at: firstSeenAt,
+    ...(kv ? {} : { note: 'read state unavailable: storage KV not wired' }),
+  });
+}
+
+function probeDegraded(ctx: V1Context, field: 'proxy_url' | 'index_url', kind: string): Result {
+  const raw = bodyOf(ctx)[field];
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (!value) return err(400, `${field} is required`);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return err(400, `${field} must be a valid URL`);
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return err(400, `${field} must be an http(s) URL`);
+  }
+  return {
+    status: 409,
+    body: {
+      status: 'error',
+      message: `degraded: ${kind} probing is not supported by MohoBot `
+        + '(Node.js runtime with no pip/ghproxy consumer; arbitrary-URL '
+        + 'outbound probing from a local resident process is an SSRF surface)',
+      data: { degraded: true, code: 'PROBE_UNAVAILABLE', probed: false },
+    },
+  };
+}
+
 const readStatus = { permission: 'status.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json' } as const;
 
 export const routes: V1Route[] = [
@@ -412,5 +542,25 @@ export const routes: V1Route[] = [
     permission: 'runtime.restart', risk: 'dangerous', confirmation: true, auth: 'session', status: 'degraded', transport: 'json',
     // 与现有行为一致：不盲目触发重启，明确报错而不是假装成功。
     handler: async () => err(409, 'runtime restart is managed by the host process'),
+  }),
+  defineRoute({
+    method: 'GET', path: '/api/v1/stats/first-notice', action: 'v1.stats.get-first-notice', permission: 'status.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',
+    handler: (ctx: V1Context) => firstNotice(ctx),
+  }),
+  defineRoute({
+    method: 'POST', path: '/api/v1/stats/ghproxy/test', action: 'v1.stats.test-ghproxy-connection', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
+    handler: (ctx: V1Context) => probeDegraded(ctx, 'proxy_url', 'ghproxy'),
+  }),
+  defineRoute({
+    method: 'POST', path: '/api/v1/stats/ghproxy/speed', action: 'v1.stats.measure-ghproxy-speed', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
+    handler: (ctx: V1Context) => probeDegraded(ctx, 'proxy_url', 'ghproxy'),
+  }),
+  defineRoute({
+    method: 'POST', path: '/api/v1/stats/pypi-index/test', action: 'v1.stats.test-pypi-index-connection', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
+    handler: (ctx: V1Context) => probeDegraded(ctx, 'index_url', 'pypi-index'),
+  }),
+  defineRoute({
+    method: 'POST', path: '/api/v1/stats/pypi-index/speed', action: 'v1.stats.measure-pypi-index-speed', permission: 'config.write', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
+    handler: (ctx: V1Context) => probeDegraded(ctx, 'index_url', 'pypi-index'),
   }),
 ];
