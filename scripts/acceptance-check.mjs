@@ -44,7 +44,11 @@
  *                     collection reads must succeed, and a minimum
  *                     real-success ratio is asserted.
  *   PASS              real 2xx (SSE streams: 200 + text/event-stream +
- *                     a first frame read before disconnecting),
+ *                     a first frame read before disconnecting; real WS
+ *                     routes: a verified 101 upgrade — RFC 6455 accept
+ *                     value, echoed `mohobot.bearer.<token>` auth
+ *                     subprotocol, masked ping answered by pong echo,
+ *                     and anonymous / query-token upgrades refused 401),
  *                     degraded reads answering a shape-correct empty
  *                     state, degraded/unsupported writes and streams
  *                     answering explicit 409/501.
@@ -132,12 +136,25 @@ const fx = {
   uploadB: null,
   chunkSize: null,
   chunkPayload: 'acceptance-chunk-bytes',
+  neoPayloadRef: null,
 };
 
 // Real GET routes without path params that legitimately require a
 // `plugin_id` query parameter (AstrBot by-id shape). They are exempt
 // from the collection-read must-succeed rule; with a synthetic id they
 // must answer an explicit entity 404 (listed as acceptable).
+// Moho memory-governance collection reads are per-bot: `botId` is a
+// required query parameter (the fixture bot is `main`). They stay under
+// the collection-read must-succeed rule — with the query supplied they
+// must answer the real records/recycle-bin/export shape, not a 400.
+const BOTID_QUERY_READS = new Set([
+  'GET /api/v1/moho/memory/expressions',
+  'GET /api/v1/moho/memory/expressions/recycle-bin',
+  'GET /api/v1/moho/memory/expressions/export',
+  'GET /api/v1/moho/memory/semantic/recycle-bin',
+  'GET /api/v1/moho/memory/semantic/export',
+]);
+
 const PLUGIN_QUERY_READS = new Set([
   'GET /api/v1/plugins/views',
   'GET /api/v1/plugins/pages',
@@ -227,6 +244,13 @@ function concretePath(route) {
     // Same deterministic explicit 422 as the POST variant: the bot-config
     // projection provider has no endpoint/key to measure.
     query.set('provider_id', 'main');
+  } else if (BOTID_QUERY_READS.has(key)) {
+    query.set('botId', 'main');
+  } else if (key === 'GET /api/v1/skills/neo/payload') {
+    // By-ref neo payload read: address the candidate the fixture phase
+    // evaluated, so the crawl proves the real payload shape (a missing
+    // ref is a 400 by design and must not be the crawl verdict).
+    query.set('payload_ref', fx.neoPayloadRef ?? 'candidate:acceptance-nonexistent');
   } else if (key === 'GET /api/v1/moho/guild/inventory') {
     query.set('guildId', 'acceptance-guild');
   } else if (key === 'GET /api/v1/sessions/overrides') {
@@ -370,6 +394,24 @@ function jsonBodyFor(route) {
       return { target: 'traces' };
     case 'POST /api/v1/moho/guild/plan':
       return { guildId: 'acceptance-guild' };
+    // moho C-class facade writes (facades injected in main()): valid
+    // shapes that walk the real manager/machine paths. Publish/ack/
+    // rollback address a revision that cannot exist, so the state
+    // machine answers its declared conflict ({ok:false}) instead of
+    // mutating the fixture publication; the success paths are proven
+    // by the fixture phase. mcp/call addresses an unknown server, so
+    // the real manager refuses it explicitly.
+    case 'POST /api/v1/moho/mcp/call':
+      return { server: 'acceptance-nonexistent', tool: 'acceptance' };
+    case 'POST /api/v1/moho/config/publish':
+      return { scope: 'global', expectedRevision: 999999, payload: { kind: 'acceptance-crawl' } };
+    case 'POST /api/v1/moho/config/ack':
+      return {
+        scope: 'global', revision: 999999, nodeId: 'acceptance-node',
+        digest: 'acceptance', outcome: 'ack',
+      };
+    case 'POST /api/v1/moho/config/rollback':
+      return { scope: 'global', expectedStateVersion: 999999 };
     case 'POST /api/v1/knowledge-bases':
       return { kb_name: 'acceptance-kb-crawl', description: 'acceptance crawl', embedding_provider_id: fx.provider };
     default:
@@ -476,6 +518,7 @@ function expect(cond, message) {
 
 let server;
 let storage;
+let mcpManager;
 let tmpRoot;
 let base;
 let adminToken;
@@ -540,8 +583,53 @@ async function callRoute(method, templatePath, concrete, { json, raw, contentTyp
   return rawRequest(method, concrete, { token, confirmation, json, raw, contentType });
 }
 
-function wsUpgrade(pathname, token) {
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+/** Client frames must be masked (RFC 6455 §5.3); the server parser enforces it. */
+function maskedPingFrame(payload) {
+  const data = Buffer.from(payload);
+  const mask = crypto.randomBytes(4);
+  const masked = Buffer.from(data.map((byte, i) => byte ^ mask[i % 4]));
+  return Buffer.concat([Buffer.from([0x89, 0x80 | data.length]), mask, masked]);
+}
+
+/** Parse one server frame; undefined while the buffer is incomplete. */
+function parseServerFrame(buffer) {
+  if (buffer.length < 2) return undefined;
+  const opcode = buffer[0] & 0x0f;
+  let length = buffer[1] & 0x7f;
+  let offset = 2;
+  if (length === 126) {
+    if (buffer.length < offset + 2) return undefined;
+    length = buffer.readUInt16BE(offset);
+    offset += 2;
+  } else if (length === 127) {
+    if (buffer.length < offset + 8) return undefined;
+    length = Number(buffer.readBigUInt64BE(offset));
+    offset += 8;
+  }
+  if (buffer[1] & 0x80) offset += 4; // server frames are unmasked; tolerate anyway
+  if (buffer.length < offset + length) return undefined;
+  return { opcode, payload: buffer.subarray(offset, offset + length), consumed: offset + length };
+}
+
+/**
+ * One WebSocket upgrade attempt. A 101 is not taken on faith: the
+ * `sec-websocket-accept` value is recomputed from the offered key, the
+ * selected subprotocol is reported, and a masked ping must come back as
+ * a pong echoing the payload before the socket is dropped. Non-101
+ * answers are read as ordinary (envelope) HTTP responses.
+ */
+function wsUpgrade(pathname, { token, subprotocol } = {}) {
   return new Promise((resolve) => {
+    const key = crypto.randomBytes(16).toString('base64');
+    const expectedAccept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
     const request = http.request({
       host: '127.0.0.1',
       port: server.port,
@@ -549,24 +637,48 @@ function wsUpgrade(pathname, token) {
       headers: {
         connection: 'Upgrade',
         upgrade: 'websocket',
-        'sec-websocket-key': crypto.randomBytes(16).toString('base64'),
+        'sec-websocket-key': key,
         'sec-websocket-version': '13',
         ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(subprotocol ? { 'sec-websocket-protocol': subprotocol } : {}),
       },
     }, (res) => {
       let body = '';
       res.on('data', (chunk) => { body += chunk; });
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: body }));
+      res.on('end', () => finish({ status: res.statusCode ?? 0, text: body }));
     });
     request.setTimeout(opt.timeoutMs, () => {
       request.destroy();
-      resolve({ status: 0, text: 'ws upgrade timeout' });
+      finish({ status: 0, text: 'ws upgrade timeout' });
     });
-    request.on('upgrade', (res, socket) => {
-      socket.destroy();
-      resolve({ status: 101, text: '' });
+    request.on('upgrade', (res, socket, head) => {
+      const acceptOk = res.headers['sec-websocket-accept'] === expectedAccept;
+      const protocol = res.headers['sec-websocket-protocol'];
+      let buffer = head?.length ? Buffer.from(head) : Buffer.alloc(0);
+      const timer = setTimeout(() => {
+        socket.destroy();
+        finish({ status: 101, text: '', acceptOk, protocol, pong: false });
+      }, opt.timeoutMs);
+      const done = (pong) => {
+        clearTimeout(timer);
+        socket.destroy();
+        finish({ status: 101, text: '', acceptOk, protocol, pong });
+      };
+      socket.on('data', (chunk) => {
+        buffer = Buffer.concat([buffer, chunk]);
+        for (;;) {
+          const frame = parseServerFrame(buffer);
+          if (!frame) return;
+          buffer = buffer.subarray(frame.consumed);
+          if (frame.opcode === 0x0a) return done(frame.payload.toString() === 'acceptance');
+          if (frame.opcode === 0x08) return done(false);
+        }
+      });
+      socket.on('error', () => done(false));
+      socket.on('close', () => done(false));
+      socket.write(maskedPingFrame('acceptance'));
     });
-    request.on('error', (error) => resolve({ status: 0, text: String(error?.message ?? error) }));
+    request.on('error', (error) => finish({ status: 0, text: String(error?.message ?? error) }));
     request.end();
   });
 }
@@ -684,6 +796,19 @@ function classify(route, res) {
 
   if (route.status === 'real') {
     if (res.status < 400) {
+      if (route.transport === 'ws') {
+        // A real ws route passes only on a verified upgrade (accept
+        // value + echoed auth subprotocol + pong echo + refused
+        // anonymous/query-token upgrades, see crawlRoute); a bare 101
+        // or a plain-HTTP 2xx is not proof the channel works.
+        if (res.status === 101 && res.wsVerified) {
+          return { outcome: 'pass', category: 'real-ws-upgrade' };
+        }
+        return {
+          outcome: 'fail', category: 'real-ws-unverified',
+          detail: `real ws route -> HTTP ${res.status}: ${res.wsDetail || 'upgrade not verified'}`,
+        };
+      }
       if (sseSuccess) return { outcome: 'pass', category: 'real-sse-stream' };
       if (route.transport === 'sse') {
         return { outcome: 'fail', category: 'real-sse-no-frame', detail: `real SSE route -> HTTP ${res.status} ${res.contentType} without a first frame` };
@@ -704,7 +829,10 @@ function classify(route, res) {
     if ((res.status === 400 || res.status === 422) && explicitMessage) {
       return { outcome: 'acceptable', category: 'validation-rejected', detail: `HTTP ${res.status} ${JSON.stringify(message)}` };
     }
-    if (res.status === 404 && /not found|unknown/i.test(message)) {
+    // Entity-level 404 for a synthetic id; "is not available" is the
+    // MCP manager's wording for an unknown/disabled server (subsystem
+    // unavailability is 409 in this API, never 404).
+    if (res.status === 404 && /not found|unknown|not available/i.test(message)) {
       return { outcome: 'acceptable', category: 'entity-404', detail: `HTTP 404 ${JSON.stringify(message)}` };
     }
     if (res.status === 409 && explicitMessage) {
@@ -781,8 +909,37 @@ async function crawlRoute(route) {
   const token = route.auth === 'public' ? undefined : adminToken;
   let res;
   try {
-    if (route.transport === 'ws') {
-      const upgrade = await wsUpgrade(pathname, token);
+    if (route.transport === 'ws' && route.status === 'real' && token) {
+      // Browser path: authenticate via the mohobot.bearer.<token>
+      // subprotocol (never a query token), verify the 101 handshake
+      // and ping/pong, and prove anonymous and query-token upgrades
+      // are refused before any handler runs.
+      const offered = `mohobot.bearer.${token}`;
+      const upgrade = await wsUpgrade(pathname, { subprotocol: offered });
+      const problems = [];
+      if (upgrade.status !== 101) problems.push(`upgrade -> HTTP ${upgrade.status}`);
+      if (!upgrade.acceptOk) problems.push('sec-websocket-accept mismatch');
+      if (upgrade.protocol !== offered) problems.push('auth subprotocol not echoed');
+      if (!upgrade.pong) problems.push('masked ping not answered with pong echo');
+      if (route.auth === 'session') {
+        const anon = await wsUpgrade(pathname);
+        if (anon.status !== 401) problems.push(`anonymous upgrade -> HTTP ${anon.status}, expected 401`);
+        const separator = pathname.includes('?') ? '&' : '?';
+        const queryToken = await wsUpgrade(
+          `${pathname}${separator}token=${encodeURIComponent(token)}`);
+        if (queryToken.status !== 401) {
+          problems.push(`query-token upgrade -> HTTP ${queryToken.status}, expected 401`);
+        }
+      }
+      res = {
+        status: upgrade.status, data: undefined, text: upgrade.text,
+        contentType: 'application/json',
+        wsVerified: problems.length === 0, wsDetail: problems.join('; '),
+      };
+    } else if (route.transport === 'ws') {
+      // Degraded ws (live-chat): authenticated upgrade must be refused
+      // with the explicit 501 envelope, never a fake 101.
+      const upgrade = await wsUpgrade(pathname, { token });
       let data;
       try { data = JSON.parse(upgrade.text); } catch { data = undefined; }
       res = { status: upgrade.status, data, text: upgrade.text, contentType: 'application/json' };
@@ -1324,6 +1481,118 @@ async function runFixtures(restarts) {
       `moho guild plan -> HTTP ${plan.status} ${plan.text.slice(0, 160)}`);
     return 'skill upload/list/files/archive/batch partial+all-failed/delete, moho audit/chat-log/guild ok';
   });
+
+  // 22. Moho C-class facades the production host always wires
+  // (mcp manager, config-publication adapter + activation-receipt
+  // ledger, debug-chat facade; injected in main()) plus the neo
+  // payload by-ref read. Without the facades these real routes can
+  // only answer the explicit 409 unavailable.
+  await fixture('moho mcp/config-publication/debug facades + neo payload', async () => {
+    const audit = await rawRequest('GET', '/api/v1/moho/mcp/audit', { token: adminToken });
+    expect(audit.status === 200 && Array.isArray(dataOf(audit).entries),
+      `moho mcp audit -> HTTP ${audit.status} ${audit.text.slice(0, 160)}`);
+    const call = await callRoute('POST', '/api/v1/moho/mcp/call', '/api/v1/moho/mcp/call', {
+      json: { server: 'acceptance-nonexistent', tool: 'acceptance' },
+    });
+    expect(call.status === 404 && /not available/.test(call.data?.message ?? ''),
+      `moho mcp call unknown server -> HTTP ${call.status} ${call.text.slice(0, 160)}`);
+    const caps = await rawRequest('GET', '/api/v1/moho/debug/chat/capabilities',
+      { token: adminToken });
+    const capabilities = dataOf(caps).capabilities ?? {};
+    expect(caps.status === 200 && capabilities.bots?.[0]?.id === 'main'
+      && capabilities.bots[0].available === false
+      && capabilities.limits?.maxInputChars > 0,
+    `moho debug capabilities -> HTTP ${caps.status} ${caps.text.slice(0, 160)}`);
+
+    // Earlier fixtures (mcp server CRUD) already published global
+    // revisions through the config store; publish on top of whatever
+    // revision is current instead of assuming a fresh machine.
+    const before = await rawRequest('GET', '/api/v1/moho/config/publication',
+      { token: adminToken });
+    expect(before.status === 200 && dataOf(before).publication?.snapshot,
+      `moho config publication -> HTTP ${before.status} ${before.text.slice(0, 160)}`);
+    const expectedRevision = dataOf(before).publication.snapshot.state.desiredRevision ?? 0;
+    const published = await callRoute('POST', '/api/v1/moho/config/publish',
+      '/api/v1/moho/config/publish', {
+        json: {
+          scope: 'global', expectedRevision,
+          payload: { kind: 'acceptance-fixture', note: 'acceptance publish' },
+        },
+      });
+    const publication = dataOf(published).publication ?? {};
+    expect(published.status === 200 && publication.ok === true
+      && publication.snapshot?.state?.activeRevision === expectedRevision + 1,
+    `moho config publish -> HTTP ${published.status} ${published.text.slice(0, 200)}`);
+    const receipt = await callRoute('POST', '/api/v1/moho/config/activation-receipt',
+      '/api/v1/moho/config/activation-receipt', {
+        json: { scope: 'global', detail: 'acceptance fixture' },
+      });
+    expect(receipt.status === 200
+      && dataOf(receipt).receipt?.receipt?.revision === expectedRevision + 1,
+    `moho activation receipt -> HTTP ${receipt.status} ${receipt.text.slice(0, 200)}`);
+    const receipts = await rawRequest('GET',
+      '/api/v1/moho/config/activation-receipts?scope=global', { token: adminToken });
+    expect(receipts.status === 200
+      && dataOf(receipts).receipts?.items?.some((r) => r.revision === expectedRevision + 1)
+      && dataOf(receipts).receipts?.effective?.effective === true,
+    `moho activation receipts -> HTTP ${receipts.status} ${receipts.text.slice(0, 200)}`);
+
+    // Rollout publish -> ack -> rollback, so the crawl's declared-
+    // conflict answers for ack/rollback are not the only evidence
+    // those routes work.
+    const rollout = await callRoute('POST', '/api/v1/moho/config/publish',
+      '/api/v1/moho/config/publish', {
+        json: {
+          scope: 'global', expectedRevision: expectedRevision + 1,
+          payload: { kind: 'acceptance-fixture', note: 'acceptance rollout' },
+          rollout: { quorum: 1, timeoutMs: 60000 },
+        },
+      });
+    const rolloutPub = dataOf(rollout).publication ?? {};
+    const pendingRevision = rolloutPub.snapshot?.state?.pendingRevision;
+    expect(rollout.status === 200 && rolloutPub.ok === true
+      && pendingRevision === expectedRevision + 2
+      && typeof rolloutPub.snapshot?.pending?.digest === 'string',
+    `moho config rollout publish -> HTTP ${rollout.status} ${rollout.text.slice(0, 200)}`);
+    const acked = await callRoute('POST', '/api/v1/moho/config/ack',
+      '/api/v1/moho/config/ack', {
+        json: {
+          scope: 'global', revision: pendingRevision, nodeId: 'acceptance-node',
+          digest: rolloutPub.snapshot.pending.digest, outcome: 'ack',
+        },
+      });
+    expect(acked.status === 200 && dataOf(acked).publication?.ok === true
+      && dataOf(acked).publication?.snapshot?.state?.activeRevision === pendingRevision,
+    `moho config ack -> HTTP ${acked.status} ${acked.text.slice(0, 200)}`);
+    const current = await rawRequest('GET', '/api/v1/moho/config/publication',
+      { token: adminToken });
+    const stateVersion = dataOf(current).publication?.snapshot?.state?.stateVersion;
+    const rolledBack = await callRoute('POST', '/api/v1/moho/config/rollback',
+      '/api/v1/moho/config/rollback', {
+        json: {
+          scope: 'global', expectedStateVersion: stateVersion,
+          toRevision: expectedRevision + 1, reason: 'acceptance fixture',
+        },
+      });
+    const rollbackPub = dataOf(rolledBack).publication ?? {};
+    expect(rolledBack.status === 200 && rollbackPub.ok === true
+      && rollbackPub.snapshot?.active?.sourceRevision === expectedRevision + 1
+      && rollbackPub.snapshot?.state?.activeRevision === pendingRevision + 1,
+    `moho config rollback -> HTTP ${rolledBack.status} ${rolledBack.text.slice(0, 200)}`);
+
+    const evaluated = await callRoute('POST', '/api/v1/skills/neo/evaluate',
+      '/api/v1/skills/neo/evaluate', { json: { skill_md: skillMd('acceptance-neo-skill') } });
+    expect(evaluated.status === 201 && dataOf(evaluated).evaluation?.valid === true
+      && typeof dataOf(evaluated).candidate?.payload_ref === 'string',
+    `neo evaluate -> HTTP ${evaluated.status} ${evaluated.text.slice(0, 200)}`);
+    fx.neoPayloadRef = dataOf(evaluated).candidate.payload_ref;
+    const payload = await rawRequest('GET',
+      `/api/v1/skills/neo/payload?payload_ref=${encodeURIComponent(fx.neoPayloadRef)}`,
+      { token: adminToken });
+    expect(payload.status === 200 && dataOf(payload).skill_md?.includes('acceptance-neo-skill'),
+      `neo payload -> HTTP ${payload.status} ${payload.text.slice(0, 160)}`);
+    return 'mcp audit/call, debug caps, publish+receipt+rollout ack+rollback, neo payload round-trip';
+  });
 }
 
 async function main() {
@@ -1341,6 +1610,12 @@ async function main() {
   const { OpsControlFacade } = await import('../src/admin/ops-control.ts');
   const { DiscordChatLogBuffer } = await import('../src/core/discord-chat-log.ts');
   const { GuildPlanner } = await import('../src/admin/guild-plan.ts');
+  const { McpManager } = await import('../src/mcp/manager.ts');
+  const { DebugChatFacade } = await import('../src/admin/debug-chat.ts');
+  const { ConfigPublicationAdminAdapter } = await import('../src/config/publication-admin.ts');
+  const { ConfigPublicationStateMachine } = await import('../src/config/publication-state.ts');
+  const { SqlitePublicationStateStore } = await import('../src/config/sqlite-publication-store.ts');
+  const { ActivationReceiptLedger } = await import('../src/config/activation-receipt.ts');
   const { routes } = await import('../src/admin/v1/domains/index.ts');
   clearSecrets();
   routeByKey = new Map(routes.map((r) => [`${r.method} ${r.path}`, r]));
@@ -1371,6 +1646,27 @@ async function main() {
     apply: async () => ({ applied: 0, skipped: 0 }),
   });
   logs.write({ level: 'info', message: 'acceptance log entry', bindings: { component: 'acceptance' } });
+  // Same for the moho C-class facades src/index.ts always wires: an
+  // (empty) MCP manager, the config-publication adapter over the
+  // persistent publication store + activation-receipt ledger, and the
+  // debug-chat facade. All run over the throwaway MemoryStorage; the
+  // only production piece omitted is the onActivated hook, which
+  // reloads bot runtime config — this host has no bot runtime, and
+  // publish/ack/rollback/receipt semantics live in the machine+ledger.
+  mcpManager = new McpManager({ servers: [], logger: createNullLogger() });
+  await mcpManager.start();
+  const activationReceipts = new ActivationReceiptLedger({ storage, logger: createNullLogger() });
+  await activationReceipts.init();
+  const publicationStore = new SqlitePublicationStateStore({ storage, logger: createNullLogger() });
+  await publicationStore.init();
+  const configPublication = new ConfigPublicationAdminAdapter(
+    new ConfigPublicationStateMachine(publicationStore),
+    { receipts: activationReceipts, onActivated: async () => { /* no bot runtime to reload */ } },
+  );
+  const debugChat = new DebugChatFacade({
+    providers: () => [{ id: 'main' }],
+    logger: createNullLogger(),
+  });
   server = new AdminServer({
     rootDir: tmpRoot,
     host: '127.0.0.1',
@@ -1385,6 +1681,9 @@ async function main() {
     ops: new OpsControlFacade({ storage, listTasks: () => [] }),
     discordChatLog,
     guildPlanner,
+    configPublication,
+    debugChat,
+    mcp: mcpManager,
     botControl: new BotControlFacade({
       snapshots,
       restart: async (botId) => { restarts.push(botId); return true; },
@@ -1583,6 +1882,7 @@ try {
   exitCode = 2;
 } finally {
   try { await server?.stop(); } catch { /* best effort */ }
+  try { await mcpManager?.stop(); } catch { /* best effort */ }
   try { await storage?.close(); } catch { /* best effort */ }
   if (tmpRoot && !opt.keepRoot) {
     await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
