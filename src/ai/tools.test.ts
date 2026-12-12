@@ -164,3 +164,69 @@ describe('executeToolCall', () => {
     );
   });
 });
+
+describe('commands/tools policy on the registry', () => {
+  it('physically removes disabled tools and restores them on re-enable', async () => {
+    const registry = new ChatToolRegistry();
+    const handler = vi.fn(() => 'song');
+    registry.register({
+      ...tool('search_song', handler),
+      policyKey: 'builtin:search_song',
+    });
+    registry.register(tool('other', () => 'x'));
+
+    const applied = registry.applyPolicy({ 'builtin:search_song': { enabled: false } });
+    expect(applied.disabled).toEqual(['search_song']);
+    expect(registry.has('search_song')).toBe(false);
+    expect(registry.known('search_song')).toBe(true);
+    expect(registry.size).toBe(1);
+    expect(registry.definitions(true).map((d) => d.function.name)).toEqual(['other']);
+    const denied = await executeToolCall(registry, call('search_song', {}), context);
+    expect(JSON.parse(denied).error).toContain('未知工具');
+    expect(handler).not.toHaveBeenCalled();
+
+    const restored = registry.applyPolicy({});
+    expect(restored.restored).toEqual(['search_song']);
+    expect(registry.has('search_song')).toBe(true);
+    const ok = await executeToolCall(registry, call('search_song', {}), context);
+    expect(JSON.parse(ok).text).toBe('song');
+  });
+
+  it('stashes tools registered while disabled (MCP live refresh)', () => {
+    const registry = new ChatToolRegistry();
+    registry.applyPolicy({ 'mcp:srv:search': { enabled: false } });
+    registry.register({ ...tool('mcp_srv_search', () => 'hit'), policyKey: 'mcp:srv:search' });
+    expect(registry.has('mcp_srv_search')).toBe(false);
+    expect(registry.known('mcp_srv_search')).toBe(true);
+    // Refresh replaces the stash; unregister clears it.
+    registry.register({ ...tool('mcp_srv_search', () => 'hit2'), policyKey: 'mcp:srv:search' });
+    expect(registry.unregister('mcp_srv_search')).toBe(true);
+    expect(registry.known('mcp_srv_search')).toBe(false);
+    // Re-enable after refresh restores the newest handler.
+    registry.register({ ...tool('mcp_srv_search', () => 'hit3'), policyKey: 'mcp:srv:search' });
+    registry.applyPolicy({ 'mcp:srv:search': { enabled: true } });
+    expect(registry.has('mcp_srv_search')).toBe(true);
+  });
+
+  it('admin-permission tools are hidden from and denied to non-admins', async () => {
+    const registry = new ChatToolRegistry();
+    const handler = vi.fn(() => 'secret');
+    registry.register({ ...tool('search_song', handler), policyKey: 'builtin:search_song' });
+    registry.applyPolicy({ 'builtin:search_song': { permission: 'admin' } });
+
+    expect(registry.definitions(false)).toEqual([]);
+    expect(registry.definitions(true)).toHaveLength(1);
+    const denied = await executeToolCall(registry, call('search_song', {}), context);
+    expect(JSON.parse(denied).error).toContain('管理员权限');
+    expect(handler).not.toHaveBeenCalled();
+
+    const allowed = await executeToolCall(
+      registry, call('search_song', {}), { ...context, isAdmin: true },
+    );
+    expect(JSON.parse(allowed).text).toBe('secret');
+
+    // Clearing the override restores member access.
+    registry.applyPolicy({});
+    expect(registry.definitions(false)).toHaveLength(1);
+  });
+});

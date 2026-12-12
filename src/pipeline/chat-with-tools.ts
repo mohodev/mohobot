@@ -22,10 +22,10 @@ export interface ChatWithToolsInput {
   onDelta?: (delta: string) => void;
 }
 
-function toolDefinitions(config: ResolvedBotConfig, registry?: ChatToolRegistry) {
+function toolDefinitions(config: ResolvedBotConfig, registry: ChatToolRegistry | undefined, isAdmin: boolean) {
   if (!config.ai.tools.enabled || !registry || registry.size === 0) return [];
   const allow = config.ai.tools.allow;
-  const definitions = registry.definitions();
+  const definitions = registry.definitions(isAdmin);
   return allow.length === 0
     ? definitions
     : definitions.filter((definition) => allow.includes(definition.function.name));
@@ -40,7 +40,7 @@ export async function chatWithTools(input: ChatWithToolsInput): Promise<AIRespon
   const {
     messages, config, provider, tools, signal, message, trace, logger, onTrace, onDelta,
   } = input;
-  const definitions = toolDefinitions(config, tools);
+  const definitions = toolDefinitions(config, tools, message.author.isBotManager === true);
 
   if (definitions.length === 0) {
     return provider.chat(messages, {
@@ -59,7 +59,7 @@ export async function chatWithTools(input: ChatWithToolsInput): Promise<AIRespon
   }
 
   const registry = tools!;
-  const context = { botId: config.id, channelId: message.channel.id, userId: message.author.id };
+  const context = { botId: config.id, channelId: message.channel.id, userId: message.author.id, isAdmin: message.author.isBotManager === true };
   const thread: ChatMessage[] = [...messages];
   let last: AIResponse | undefined;
 

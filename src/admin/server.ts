@@ -10,6 +10,7 @@ import { CrossChatError, type CrossChatInput, type CrossChatResult } from '../ch
 import { defaultPolicy as mcpDefaultPolicy } from '../mcp/permissions.js';
 import { McpError } from '../mcp/types.js';
 import type { McpLiveCapability, McpManager } from '../mcp/manager.js';
+import type { ToolCommandPolicy } from '../pipeline/tool-command-policy.js';
 import type { Logger, LogLevel } from '../core/logger.js';
 import type { LogBuffer } from '../core/log-buffer.js';
 import type { DiscordChatLogBuffer, DiscordChatDirection } from '../core/discord-chat-log.js';
@@ -107,6 +108,13 @@ export interface AdminServerOptions {
    * (v1 mcp domain CRUD/enable/disable). Absent = honest restart_required.
    */
   applyMcpServers?: McpLiveCapability;
+  /**
+   * Live commands/tools policy fan-out to every bot's chat-tool registry
+   * (v1 misc tools enabled/permission). Absent = saved + restart_required.
+   */
+  applyToolCommandPolicy?: (
+    policy: ToolCommandPolicy,
+  ) => Promise<{ applied: boolean; bots: Array<{ botId: string; refreshed: boolean; error?: string }> }>;
   /** Guild planner; absent when no gateway supports guild administration. */
   guildPlanner?: GuildPlanner;
   /** Auth-domain hooks for public v1 routes (login/setup/...); see v1/auth.ts. */
@@ -589,6 +597,7 @@ export class AdminServer {
       extensions: this.#opts.extensions,
       mcp: this.#opts.mcp,
       applyMcpServers: this.#opts.applyMcpServers,
+      applyToolCommandPolicy: this.#opts.applyToolCommandPolicy,
       taskControl: this.#opts.taskControl,
       ops: this.#opts.ops,
       debugChat: this.#opts.debugChat,

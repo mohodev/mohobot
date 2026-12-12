@@ -332,46 +332,112 @@ describe('backups', () => {
 });
 
 describe('commands / tools / skills', () => {
-  it('lists real operator commands and tools; writes are degraded refusals', async () => {
-    const { deps } = await makeDeps();
-    const commands = await call('GET', '/api/v1/commands', { deps });
-    const names = commands.body.data.items.map((i: Rec) => i.handler_full_name);
-    expect(names).toContain('operator.diag');
-    expect(names).toContain('admin.favor');
-    expect(commands.body.data.summary.disabled).toBe(0);
-
-    const conflicts = await call('GET', '/api/v1/commands/conflicts', { deps });
-    expect(conflicts.body.data.total).toBe(0);
-
-    const patch = await call('PATCH', '/api/v1/commands/{command_id}', {
-      deps, params: { command_id: 'operator.diag' }, body: { enabled: false },
-    });
-    expect(patch.status).toBe(409);
-    expect(patch.body.message).toContain('degraded');
-    const missing = await call('PATCH', '/api/v1/commands/{command_id}', {
-      deps, params: { command_id: 'nope.nope' }, body: { enabled: false },
-    });
-    expect(missing.status).toBe(404);
-
-    const withMcp = {
+  it('lists real commands/tools and persists enable/alias/permission writes', async () => {
+    const { deps, storage } = await makeDeps();
+    const appliedPolicies: Rec[] = [];
+    const withFanout = {
       ...deps,
+      applyToolCommandPolicy: async (policy: Rec) => {
+        appliedPolicies.push(policy);
+        return { applied: true, bots: [{ botId: 'main', refreshed: true }] };
+      },
       opts: {
         ...deps.opts,
         mcp: { tools: () => [{ server: 'srv', name: 'search', description: 'web search' }] },
       },
+      pluginCommands: () => [{ pluginId: 'fun', name: 'hi', description: 'say hi' }],
     };
-    const tools = await call('GET', '/api/v1/tools', { deps: withMcp });
+
+    const commands = await call('GET', '/api/v1/commands', { deps: withFanout });
+    const names = commands.body.data.items.map((i: Rec) => i.handler_full_name);
+    expect(names).toContain('operator.diag');
+    expect(names).toContain('admin.favor');
+    expect(names).toContain('fun.hi');
+    expect(commands.body.data.summary.disabled).toBe(0);
+    expect(route('PATCH', '/api/v1/commands/{command_id}').status).toBe('real');
+    expect(route('PATCH', '/api/v1/tools/{tool_id}/enabled').status).toBe('real');
+    expect(route('PATCH', '/api/v1/tools/{tool_id}/permission').status).toBe('real');
+
+    // Command disable + rename + permission persist and reflect in list.
+    const patch = await call('PATCH', '/api/v1/commands/{command_id}', {
+      deps: withFanout, params: { command_id: 'fun.hi' },
+      body: { enabled: false, alias: 'hello', aliases: ['hey'], permission_group: 'admin' },
+    });
+    expect(patch.status).toBe(200);
+    expect(patch.body.data).toMatchObject({
+      handler_full_name: 'fun.hi', enabled: false, current_fragment: 'hello',
+      effective_command: 'hello', aliases: ['hey'], permission: 'admin',
+      saved: true, applied: true, restart_required: false,
+    });
+    const after = await call('GET', '/api/v1/commands', { deps: withFanout });
+    expect(after.body.data.summary.disabled).toBe(1);
+
+    // Trigger collision with an existing command is refused.
+    const collide = await call('PATCH', '/api/v1/commands/{command_id}', {
+      deps: withFanout, params: { command_id: 'fun.hi' }, body: { alias: 'favor' },
+    });
+    expect(collide.status).toBe(409);
+
+    const missing = await call('PATCH', '/api/v1/commands/{command_id}', {
+      deps: withFanout, params: { command_id: 'nope.nope' }, body: { enabled: false },
+    });
+    expect(missing.status).toBe(404);
+    const badPerm = await call('PATCH', '/api/v1/commands/{command_id}', {
+      deps: withFanout, params: { command_id: 'fun.hi' }, body: { permission_group: 'root' },
+    });
+    expect(badPerm.status).toBe(400);
+
+    // Tools: operator + builtin + MCP, source-qualified ids.
+    const tools = await call('GET', '/api/v1/tools', { deps: withFanout });
     expect(Array.isArray(tools.body.data)).toBe(true);
-    expect(tools.body.data.map((t: Rec) => t.name)).toContain('diag');
-    expect(tools.body.data.map((t: Rec) => t.name)).toContain('search');
+    const byId = new Map(tools.body.data.map((t: Rec) => [t.id, t]));
+    expect(byId.get('operator:diag')).toMatchObject({ active: true, permission: 'admin' });
+    expect(byId.get('builtin:search_song')).toMatchObject({ active: true, origin: 'builtin' });
+    expect(byId.get('mcp:srv:search')).toMatchObject({ active: true, origin: 'mcp' });
+
+    // Disable an MCP tool by bare name (frontend shape): saved + applied
+    // via fan-out, list reflects it, persistence survives a fresh read.
     const toggle = await call('PATCH', '/api/v1/tools/{tool_id}/enabled', {
-      deps: withMcp, params: { tool_id: 'diag' }, body: { enabled: false },
+      deps: withFanout, params: { tool_id: 'search' }, body: { enabled: false },
     });
-    expect(toggle.status).toBe(409);
+    expect(toggle.status).toBe(200);
+    expect(toggle.body.data).toMatchObject({
+      id: 'mcp:srv:search', enabled: false, active: false,
+      saved: true, applied: true, restart_required: false,
+    });
+    expect(appliedPolicies.at(-1)?.tools['mcp:srv:search']).toEqual({ enabled: false });
+    const persisted = await storage.get<Rec>('v1-misc:commands-tools-policy');
+    expect(persisted?.tools['mcp:srv:search']).toEqual({ enabled: false });
+    expect(persisted?.commands['fun.hi']).toMatchObject({ enabled: false, alias: 'hello' });
+    const toolsAfter = await call('GET', '/api/v1/tools', { deps: withFanout });
+    expect(toolsAfter.body.data.find((t: Rec) => t.id === 'mcp:srv:search').active).toBe(false);
+    const onlyDisabled = await call('GET', '/api/v1/tools', {
+      deps: withFanout, query: { enabled: 'false' },
+    });
+    expect(onlyDisabled.body.data.map((t: Rec) => t.id)).toEqual(['mcp:srv:search']);
+
+    // Re-enable restores.
+    const restore = await call('PATCH', '/api/v1/tools/{tool_id}/enabled', {
+      deps: withFanout, params: { tool_id: 'mcp:srv:search' }, body: { enabled: true },
+    });
+    expect(restore.body.data.active).toBe(true);
+
+    // Permission override persists and is reported configured.
     const perm = await call('PATCH', '/api/v1/tools/{tool_id}/permission', {
-      deps: withMcp, params: { tool_id: 'search' }, body: { permission: 'admin' },
+      deps: withFanout, params: { tool_id: 'search_song' }, body: { permission: 'admin' },
     });
-    expect(perm.status).toBe(409);
+    expect(perm.status).toBe(200);
+    expect(perm.body.data).toMatchObject({
+      id: 'builtin:search_song', permission: 'admin', permission_configured: true, applied: true,
+    });
+    const badToolPerm = await call('PATCH', '/api/v1/tools/{tool_id}/permission', {
+      deps: withFanout, params: { tool_id: 'search_song' }, body: { permission: 'root' },
+    });
+    expect(badToolPerm.status).toBe(400);
+    const missingTool = await call('PATCH', '/api/v1/tools/{tool_id}/enabled', {
+      deps: withFanout, params: { tool_id: 'nope' }, body: { enabled: false },
+    });
+    expect(missingTool.status).toBe(404);
 
     const skills = await call('GET', '/api/v1/skills', { deps });
     expect(skills.body.data).toEqual([]);
@@ -380,6 +446,25 @@ describe('commands / tools / skills', () => {
     const neo = await call('GET', '/api/v1/skills/neo/candidates', { deps });
     expect(neo.body.data.items).toEqual([]);
     expect(neo.body.data.degraded).toBe(true);
+  });
+
+  it('reports saved-but-not-applied for tools when no fan-out is wired', async () => {
+    const { deps } = await makeDeps();
+    const toggle = await call('PATCH', '/api/v1/tools/{tool_id}/enabled', {
+      deps, params: { tool_id: 'search_song' }, body: { enabled: false },
+    });
+    expect(toggle.status).toBe(200);
+    expect(toggle.body.data).toMatchObject({
+      saved: true, applied: false, restart_required: true,
+    });
+    // Operator tools gate at dispatch from KV, so they apply regardless.
+    const opToggle = await call('PATCH', '/api/v1/tools/{tool_id}/enabled', {
+      deps, params: { tool_id: 'diag' }, body: { enabled: false },
+    });
+    expect(opToggle.body.data).toMatchObject({ applied: true, restart_required: false });
+    const commands = await call('GET', '/api/v1/commands', { deps });
+    const diag = commands.body.data.items.find((i: Rec) => i.handler_full_name === 'operator.diag');
+    expect(diag.enabled).toBe(false);
   });
 });
 

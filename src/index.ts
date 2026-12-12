@@ -50,6 +50,7 @@ import { CronRescheduler } from './tasks/cron-schedule.js';
 import { maritimeTokenFromEnv, schedulerModeFromEnv } from './admin/maritime.js';
 import { registerSecret } from './core/logger.js';
 import { FutureTaskStore } from './tasks/future-task.js';
+import type { ToolCommandPolicy } from './pipeline/tool-command-policy.js';
 import { WorldStore } from './admin/world.js';
 import { chatLogPurgeExpired } from './storage/chatlog.js';
 import { DiscordDeliveryOutbox } from './discord/outbox.js';
@@ -405,6 +406,7 @@ export class Runtime {
         crossChat,
         mcp: this.#mcp,
         applyMcpServers: (servers) => this.#applyMcpServers(servers),
+        applyToolCommandPolicy: (policy) => this.#applyToolCommandPolicy(policy),
         guildPlanner,
         maritime: {
           schedulerMode: schedulerModeFromEnv(),
@@ -543,6 +545,32 @@ export class Runtime {
       servers: result.servers,
       bots,
     };
+  }
+
+  /**
+   * Fan a saved commands/tools policy out to every bot's chat-tool
+   * registry. A bot that is not running picks it up on start, so only
+   * per-bot errors make the apply partial (MCP precedent).
+   */
+  async #applyToolCommandPolicy(policy: ToolCommandPolicy): Promise<{
+    applied: boolean;
+    bots: Array<{ botId: string; refreshed: boolean; error?: string }>;
+  }> {
+    const bots: Array<{ botId: string; refreshed: boolean; error?: string }> = [];
+    for (const bot of this.#bots.values()) {
+      try {
+        bots.push({
+          botId: bot.id,
+          refreshed: (await bot.refreshToolCommandPolicy(policy)) === 'refreshed',
+        });
+      } catch (error) {
+        bots.push({
+          botId: bot.id, refreshed: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return { applied: bots.every((bot) => !bot.error), bots };
   }
 
   #registerBot(botConfig: ResolvedConfig['bots'][number], global = this.#config.global): void {

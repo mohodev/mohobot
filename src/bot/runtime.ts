@@ -53,6 +53,10 @@ import { ExpressionDeletionSink } from '../memory/expression-deletion-sink.js';
 import { SemanticDeletionSink } from '../memory/semantic-deletion-sink.js';
 import { SqliteTalkGovernorStateStore } from '../pipeline/talk-governor-sqlite-store.js';
 import { SessionPolicyResolver } from '../pipeline/session-policy.js';
+import {
+  ToolCommandPolicyResolver,
+  type ToolCommandPolicy,
+} from '../pipeline/tool-command-policy.js';
 import { JargonMemory } from '../memory/jargon-memory.js';
 import { rebaseDataPath } from '../core/data-dir.js';
 import { KnowledgeBaseStore } from '../knowledge/store.js';
@@ -444,6 +448,7 @@ export class BotRuntime implements Managed {
     if (songStore) {
       const store = songStore;
       chatTools.register({
+        policyKey: 'builtin:search_song',
         definition: {
           type: 'function',
           function: {
@@ -470,6 +475,15 @@ export class BotRuntime implements Managed {
       const synced = syncMcpTools(chatTools, this.#deps.mcp, this.#mcpToolNames, { logger: this.#logger });
       this.#mcpToolNames = synced.names;
       if (synced.added > 0) this.#logger.info({ bridged: synced.added }, 'mcp tools bridged into reply path');
+    }
+    // Commands/tools governance: disabled chat tools are removed from the
+    // registry before the first reply; permission levels stamped on.
+    if (this.#deps.storage) {
+      const policy = await new ToolCommandPolicyResolver(this.#deps.storage).load();
+      const applied = chatTools.applyPolicy(policy.tools);
+      if (applied.disabled.length > 0) {
+        this.#logger.info({ disabled: applied.disabled }, 'chat tools disabled by commands/tools policy');
+      }
     }
     let talkGovernorStore: SqliteTalkGovernorStateStore | undefined;
     if (this.#deps.storage) {
@@ -783,6 +797,28 @@ export class BotRuntime implements Managed {
     this.#logger.info(
       { bot: this.#config.id, added: synced.added, removed: synced.removed },
       'mcp tools refreshed live',
+    );
+    return 'refreshed';
+  }
+
+  /**
+   * Live-apply the commands/tools governance policy to this bot's chat
+   * tool registry (admin tools enabled/permission writes). Disabled
+   * tools are physically removed, re-enabled ones restored from stash.
+   * A bot that is not running picks the policy up on start.
+   */
+  async refreshToolCommandPolicy(
+    policy?: ToolCommandPolicy,
+  ): Promise<'refreshed' | 'not-running'> {
+    if (!this.#chatTools) return 'not-running';
+    const resolved = policy ?? (this.#deps.storage
+      ? await new ToolCommandPolicyResolver(this.#deps.storage).load()
+      : undefined);
+    if (!resolved) return 'not-running';
+    const applied = this.#chatTools.applyPolicy(resolved.tools);
+    this.#logger.info(
+      { bot: this.#config.id, disabled: applied.disabled, restored: applied.restored },
+      'commands/tools policy applied live',
     );
     return 'refreshed';
   }

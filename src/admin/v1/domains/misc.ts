@@ -20,9 +20,13 @@
  *   校验 manifest/路径白名单/hash/CRC 后先自动生成恢复前备份再落盘；
  *   外来（无 mohobot manifest）zip 一律 can_import=false 拒绝导入。
  *   密钥文件（.env*、*.db、*.key 等）永不进备份包。
- * - commands/tools 列表接真实注册表（operator tools、admin 命令别名、
- *   MCP tools、可注入的 plugin commands）；启停/改名/权限在运行时没有
- *   对应开关，写操作明确 409 degraded，绝不存一份假 override。
+ * - commands/tools 列表接真实注册表（operator tools、builtin chat tools、
+ *   admin 命令、MCP tools、可注入的 plugin commands）；启停/改名/别名/
+ *   权限持久化到 SQLite KV（`v1-misc:commands-tools-policy`）且运行时
+ *   真消费：pipeline `?` 分发逐条读 policy 校验触发词/启停/权限，
+ *   chat tool 注册表物理移除禁用工具（多 bot 扇出，saved/applied 区分，
+ *   同 MCP 先例），operator 工具经 pipeline `?op` 门 + 插件 live 快照
+ *   双重校验。独立 ACP 进程不读该 policy，响应 note 明示。
  * - skills 无对应子系统：列表为真实空集，写操作 409 degraded。
  * - config-routes / session 规则 / session-groups 持久化到 SQLite KV
  *   （`v1-misc:` 前缀）且运行时真消费（src/pipeline/session-policy.ts：
@@ -63,6 +67,15 @@ import type { TaskControlFacade } from '../../task-control.js';
 import { FilesStore, FilesStoreError } from './files-store.js';
 import { resolveConfigStore } from './config-store.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
+import {
+  emptyToolCommandPolicy,
+  normalizeToolCommandPolicy,
+  setLiveToolCommandPolicy,
+  TOOL_COMMAND_POLICY_KEY,
+  toolPolicyKey,
+  type CommandPermission,
+  type ToolCommandPolicy,
+} from '../../../pipeline/tool-command-policy.js';
 
 /* ------------------------------------------------------------------ types */
 
@@ -78,6 +91,14 @@ export interface MiscMcpPort {
   tools(): Array<{ server: string; name: string; description?: string; inputSchema?: Record<string, unknown> }>;
 }
 
+export interface ToolCommandPolicyCapabilityResult {
+  applied: boolean;
+  bots: Array<{ botId: string; refreshed: boolean; error?: string }>;
+}
+export type ToolCommandPolicyCapability = (
+  policy: ToolCommandPolicy,
+) => Promise<ToolCommandPolicyCapabilityResult>;
+
 export interface MiscDeps {
   opts?: {
     rootDir?: string;
@@ -86,6 +107,7 @@ export interface MiscDeps {
     snapshots?: () => Array<{ id: string }>;
     taskControl?: TaskControlFacade;
     mcp?: MiscMcpPort;
+    applyToolCommandPolicy?: ToolCommandPolicyCapability;
   };
   rootDir?: string;
   dataDir?: string;
@@ -96,6 +118,12 @@ export interface MiscDeps {
   futureTasks?: FutureTaskStore;
   filesStore?: FilesStore;
   files?: FilesStore;
+  /**
+   * 可选注入：commands/tools policy 多 bot 扇出（每 bot 注册表 live 应用）。
+   * 缺席 = 工具启停/权限只 saved、需重启生效（applied:false 明示）；
+   * 命令侧由 pipeline 逐条读 KV，始终 live。
+   */
+  applyToolCommandPolicy?: ToolCommandPolicyCapability;
   /** 可选注入：插件命令注册表（接线层若能拿到 PluginManager.commands()）。 */
   pluginCommands?:
     | Array<{ pluginId: string; name: string; description?: string }>
@@ -1662,14 +1690,61 @@ async function statusBackupUpload(ctx: V1Context): Promise<Result> {
 
 /* ------------------------------------------------- commands / tools / skills */
 
-function commandItems(ctx: V1Context): Rec[] {
+async function loadToolCommandPolicy(ctx: V1Context): Promise<ToolCommandPolicy> {
+  const storage = storageOf(depsOf(ctx));
+  if (!storage) return emptyToolCommandPolicy();
+  const policy = normalizeToolCommandPolicy(
+    await kvGet<unknown>(storage, TOOL_COMMAND_POLICY_KEY),
+  );
+  setLiveToolCommandPolicy(policy);
+  return policy;
+}
+
+async function saveToolCommandPolicy(
+  ctx: V1Context,
+  policy: ToolCommandPolicy,
+): Promise<void> {
+  const storage = requireStorage(depsOf(ctx));
+  policy.updated_at = new Date().toISOString();
+  await storage.save(TOOL_COMMAND_POLICY_KEY, policy);
+  setLiveToolCommandPolicy(policy);
+}
+
+/**
+ * Fan the saved policy out to every bot's chat-tool registry (MCP
+ * precedent: `saved` is persistence, `applied` is live effect). Without
+ * the capability, tool changes apply on next bot start.
+ */
+async function applyToolCommandPolicyLive(
+  ctx: V1Context,
+  policy: ToolCommandPolicy,
+): Promise<{ applied: boolean; restart_required: boolean; bots: unknown[]; live_error?: string }> {
+  const deps = depsOf(ctx);
+  const capability = deps.applyToolCommandPolicy ?? deps.opts?.applyToolCommandPolicy;
+  if (!capability) return { applied: false, restart_required: true, bots: [] };
+  try {
+    const result = await capability(policy);
+    return {
+      applied: result.applied,
+      restart_required: !result.applied,
+      bots: result.bots,
+    };
+  } catch (error) {
+    return {
+      applied: false,
+      restart_required: true,
+      bots: [],
+      live_error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function commandItems(ctx: V1Context, policy: ToolCommandPolicy): Rec[] {
   const items: Rec[] = [];
   const base = {
     type: 'command',
     parent_signature: '',
     parent_group_handler: '',
-    permission: 'admin',
-    enabled: true,
     plugin_activated: true,
     is_group: false,
     has_conflict: false,
@@ -1677,6 +1752,9 @@ function commandItems(ctx: V1Context): Rec[] {
     sub_commands: [] as Rec[],
   };
   for (const tool of listOperatorToolDescriptors()) {
+    const entry = policy.commands[`operator.${tool.name}`];
+    const toolEntry = policy.tools[`operator:${tool.name}`];
+    const fragment = entry?.alias ?? tool.name;
     items.push({
       ...base,
       handler_full_name: `operator.${tool.name}`,
@@ -1686,9 +1764,11 @@ function commandItems(ctx: V1Context): Rec[] {
       module_path: 'src/operator/tools.ts',
       description: `${tool.description} (${tool.usage})`,
       original_command: `?op ${tool.name}`,
-      current_fragment: tool.name,
-      effective_command: `?op ${tool.name}`,
-      aliases: [],
+      current_fragment: fragment,
+      effective_command: `?op ${fragment}`,
+      aliases: entry?.aliases ?? [],
+      enabled: entry?.enabled !== false && toolEntry?.enabled !== false,
+      permission: toolEntry?.permission ?? entry?.permission ?? 'admin',
     });
   }
   const aliasesByCommand = new Map<string, string[]>();
@@ -1697,7 +1777,9 @@ function commandItems(ctx: V1Context): Rec[] {
     list.push(alias);
     aliasesByCommand.set(command, list);
   }
-  for (const [command, aliases] of aliasesByCommand) {
+  for (const [command, chineseAliases] of aliasesByCommand) {
+    const entry = policy.commands[`admin.${command}`];
+    const fragment = entry?.alias ?? command;
     items.push({
       ...base,
       handler_full_name: `admin.${command}`,
@@ -1707,18 +1789,21 @@ function commandItems(ctx: V1Context): Rec[] {
       module_path: 'src/pipeline/command-tokens.ts',
       description: '',
       original_command: command,
-      current_fragment: command,
-      effective_command: command,
-      aliases,
+      current_fragment: fragment,
+      effective_command: fragment,
+      aliases: entry?.alias ? (entry.aliases ?? []) : [...chineseAliases, ...(entry?.aliases ?? [])],
+      enabled: entry?.enabled !== false,
+      permission: entry?.permission ?? 'admin',
     });
   }
   const deps = depsOf(ctx);
   const pluginCommands = typeof deps.pluginCommands === 'function'
     ? deps.pluginCommands() : deps.pluginCommands ?? [];
   for (const command of pluginCommands) {
+    const entry = policy.commands[`${command.pluginId}.${command.name}`];
+    const fragment = entry?.alias ?? command.name;
     items.push({
       ...base,
-      permission: 'member',
       handler_full_name: `${command.pluginId}.${command.name}`,
       handler_name: command.name,
       plugin: command.pluginId,
@@ -1726,9 +1811,12 @@ function commandItems(ctx: V1Context): Rec[] {
       module_path: '',
       description: command.description ?? '',
       original_command: command.name,
-      current_fragment: command.name,
-      effective_command: command.name,
-      aliases: [],
+      current_fragment: fragment,
+      effective_command: fragment,
+      aliases: entry?.aliases ?? [],
+      enabled: entry?.enabled !== false,
+      permission: entry?.permission
+        ?? (command.pluginId === 'operator' && command.name === 'op' ? 'admin' : 'member'),
     });
   }
   const counts = new Map<string, number>();
@@ -1742,31 +1830,128 @@ function commandItems(ctx: V1Context): Rec[] {
   return items;
 }
 async function listCommands(ctx: V1Context): Promise<Result> {
-  const items = commandItems(ctx);
+  const policy = await loadToolCommandPolicy(ctx);
+  const items = commandItems(ctx, policy);
   const conflicts = items.filter((i) => i['has_conflict']).length;
+  const disabled = items.filter((i) => i['enabled'] === false).length;
   return ok({
     items,
-    summary: { total: items.length, disabled: 0, conflicts },
+    summary: { total: items.length, disabled, conflicts },
   });
 }
 async function listCommandConflicts(ctx: V1Context): Promise<Result> {
-  const items = commandItems(ctx).filter((i) => i['has_conflict']);
+  const policy = await loadToolCommandPolicy(ctx);
+  const items = commandItems(ctx, policy).filter((i) => i['has_conflict']);
   return ok({ items, conflicts: items, total: items.length });
 }
-async function updateCommand(ctx: V1Context): Promise<Result> {
-  const commandId = str(paramsOf(ctx)['command_id']);
-  const exists = commandItems(ctx).some((i) => i['handler_full_name'] === commandId);
-  if (!exists) throw notFound(`command not found: ${commandId}`);
-  throw degraded(
-    'command enable/alias/permission changes have no runtime registry in MohoBot; '
-    + 'refusing to store an override that would not take effect',
-  );
+
+const COMMAND_PERMISSIONS = new Set([
+  'admin', 'member', 'everyone', 'group_admin', 'shared_group_admin',
+]);
+function validateTrigger(raw: unknown, field: string): string {
+  const value = str(raw).toLowerCase();
+  if (!value || value.length > 64 || /[\s?/]/.test(value)) {
+    throw bad(`${field} must be a single trigger word (no spaces, ? or /)`);
+  }
+  return value;
 }
 
-function toolItems(ctx: V1Context): Rec[] {
-  const items: Rec[] = [];
+async function updateCommand(ctx: V1Context): Promise<Result> {
+  const commandId = str(paramsOf(ctx)['command_id']);
+  const policy = await loadToolCommandPolicy(ctx);
+  const items = commandItems(ctx, policy);
+  const item = items.find((i) => i['handler_full_name'] === commandId);
+  if (!item) throw notFound(`command not found: ${commandId}`);
+  const body = bodyOf(ctx);
+  const entry = { ...(policy.commands[commandId] ?? {}) };
+  let touched = false;
+  if ('enabled' in body) {
+    if (typeof body['enabled'] !== 'boolean') throw bad('enabled must be a boolean');
+    entry.enabled = body['enabled'];
+    touched = true;
+  }
+  if ('alias' in body) {
+    // Empty alias clears the rename, restoring the original trigger.
+    if (str(body['alias']) === '') delete entry.alias;
+    else entry.alias = validateTrigger(body['alias'], 'alias');
+    touched = true;
+  }
+  if ('aliases' in body) {
+    if (!Array.isArray(body['aliases'])) throw bad('aliases must be an array');
+    const aliases = [...new Set(body['aliases'].map((a) => validateTrigger(a, 'aliases')))];
+    if (aliases.length > 0) entry.aliases = aliases;
+    else delete entry.aliases;
+    touched = true;
+  }
+  const permissionRaw = body['permission_group'] ?? body['permission'];
+  if (permissionRaw !== undefined) {
+    const permission = str(permissionRaw);
+    if (!COMMAND_PERMISSIONS.has(permission)) {
+      throw bad('permission_group must be admin, member, everyone, group_admin or shared_group_admin');
+    }
+    entry.permission = permission as CommandPermission;
+    touched = true;
+  }
+  if (!touched) throw bad('no updatable field: enabled, alias, aliases, permission_group');
+
+  // Trigger collision check against every other command's live triggers.
+  const ownTriggers = new Set([
+    ...(entry.alias ? [entry.alias] : [String(item['handler_name']).toLowerCase()]),
+    ...(entry.aliases ?? []),
+  ]);
+  for (const other of items) {
+    if (other['handler_full_name'] === commandId) continue;
+    const otherTriggers = [
+      String(other['current_fragment']).toLowerCase(),
+      ...(other['aliases'] as string[]).map((a) => a.toLowerCase()),
+    ];
+    for (const trigger of otherTriggers) {
+      if (ownTriggers.has(trigger)) {
+        throw conflict(
+          `trigger '${trigger}' already belongs to ${String(other['handler_full_name'])}`,
+        );
+      }
+    }
+  }
+
+  if (Object.keys(entry).length > 0) policy.commands[commandId] = entry;
+  else delete policy.commands[commandId];
+  await saveToolCommandPolicy(ctx, policy);
+  const updated = commandItems(ctx, policy)
+    .find((i) => i['handler_full_name'] === commandId);
+  return ok({
+    ...updated,
+    saved: true,
+    persisted: true,
+    // Pipeline `?` dispatch re-reads the policy per command message.
+    applied: true,
+    restart_required: false,
+    note: 'applied live: trigger/enabled/permission checked at dispatch; '
+      + 'group_admin/shared_group_admin enforce as bot-manager-only '
+      + '(MohoBot has no group-admin identity)',
+  });
+}
+
+interface ToolItem extends Rec {
+  id: string;
+  name: string;
+  origin: string;
+  origin_name: string;
+}
+function toolItems(ctx: V1Context, policy: ToolCommandPolicy): ToolItem[] {
+  const items: ToolItem[] = [];
+  const push = (item: ToolItem): void => {
+    const entry = policy.tools[item.id];
+    item['active'] = entry?.enabled !== false;
+    if (entry?.permission) {
+      item['permission'] = entry.permission;
+      item['permission_configured'] = true;
+    }
+    items.push(item);
+  };
   for (const tool of listOperatorToolDescriptors()) {
-    items.push({
+    push({
+      id: toolPolicyKey('operator', 'MohoBot Operator', tool.name),
       name: tool.name,
       description: `${tool.description} (${tool.usage})`,
       active: true,
@@ -1778,11 +1963,28 @@ function toolItems(ctx: V1Context): Rec[] {
       parameters: { properties: {} },
     });
   }
+  push({
+    id: toolPolicyKey('builtin', 'MohoBot Builtin', 'search_song'),
+    name: 'search_song',
+    description: '查询虚拟歌手歌曲库，按歌名或关键词返回歌曲信息（chat tool，歌曲库启用时注册）',
+    active: true,
+    readonly: true,
+    origin: 'builtin',
+    origin_name: 'MohoBot Builtin',
+    permission: 'member',
+    permission_configured: false,
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: '歌名或搜索关键词' } },
+      required: ['query'],
+    },
+  });
   const deps = depsOf(ctx);
   const mcp = deps.opts?.mcp ?? deps.mcp;
   if (mcp) {
     for (const tool of mcp.tools()) {
-      items.push({
+      push({
+        id: toolPolicyKey('mcp', tool.server, tool.name),
         name: tool.name,
         description: tool.description ?? '',
         active: true,
@@ -1798,7 +2000,8 @@ function toolItems(ctx: V1Context): Rec[] {
   return items;
 }
 async function listTools(ctx: V1Context): Promise<Result> {
-  let items = toolItems(ctx);
+  const policy = await loadToolCommandPolicy(ctx);
+  let items = toolItems(ctx, policy);
   const enabled = queryOf(ctx)['enabled'];
   if (enabled !== undefined) {
     const want = enabled === true || enabled === 'true';
@@ -1806,25 +2009,72 @@ async function listTools(ctx: V1Context): Promise<Result> {
   }
   return ok(items);
 }
-function findTool(ctx: V1Context, toolId: string): Rec {
-  const tool = toolItems(ctx).find((i) => i['name'] === toolId
-    || `${String(i['origin_name'])}.${String(i['name'])}` === toolId);
+function findTool(ctx: V1Context, policy: ToolCommandPolicy, toolId: string): ToolItem {
+  const tool = toolItems(ctx, policy).find((i) => i.id === toolId
+    || i.name === toolId
+    || `${i.origin_name}.${i.name}` === toolId
+    || `${i.origin}.${i.name}` === toolId);
   if (!tool) throw notFound(`tool not found: ${toolId}`);
   return tool;
 }
 async function setToolEnabled(ctx: V1Context): Promise<Result> {
-  findTool(ctx, str(paramsOf(ctx)['tool_id']));
+  const policy = await loadToolCommandPolicy(ctx);
+  const tool = findTool(ctx, policy, str(paramsOf(ctx)['tool_id']));
   if (typeof bodyOf(ctx)['enabled'] !== 'boolean') throw bad('enabled must be a boolean');
-  throw degraded(
-    'tool enable/disable has no runtime switch in MohoBot (operator tools are '
-    + 'admin-gated, MCP tools follow server policy); refusing a fake toggle',
-  );
+  const enabled = bodyOf(ctx)['enabled'] as boolean;
+  policy.tools[tool.id] = { ...(policy.tools[tool.id] ?? {}), enabled };
+  await saveToolCommandPolicy(ctx, policy);
+  const live = await applyToolCommandPolicyLive(ctx, policy);
+  // Operator tools are gated per dispatch from KV + live snapshot, so
+  // they apply even without the registry fan-out capability.
+  const applied = tool.origin === 'operator' ? true : live.applied;
+  return ok({
+    id: tool.id,
+    name: tool.name,
+    origin: tool.origin,
+    origin_name: tool.origin_name,
+    enabled,
+    active: enabled,
+    saved: true,
+    persisted: true,
+    applied,
+    restart_required: !applied,
+    bots: live.bots,
+    ...(live.live_error ? { live_error: live.live_error } : {}),
+    note: applied
+      ? 'applied live (disabled tools are removed from the chat-tool registry; operator tools are gated at ?op dispatch)'
+      : 'saved, but no live registry fan-out is wired; applies on next bot start',
+  });
 }
 async function setToolPermission(ctx: V1Context): Promise<Result> {
-  findTool(ctx, str(paramsOf(ctx)['tool_id']));
+  const policy = await loadToolCommandPolicy(ctx);
+  const tool = findTool(ctx, policy, str(paramsOf(ctx)['tool_id']));
   const permission = str(bodyOf(ctx)['permission']);
   if (permission !== 'admin' && permission !== 'member') throw bad('permission must be admin or member');
-  throw degraded('per-tool permission overrides are not supported by the MohoBot tool registries');
+  policy.tools[tool.id] = {
+    ...(policy.tools[tool.id] ?? {}),
+    permission: permission as 'admin' | 'member',
+  };
+  await saveToolCommandPolicy(ctx, policy);
+  const live = await applyToolCommandPolicyLive(ctx, policy);
+  const applied = tool.origin === 'operator' ? true : live.applied;
+  return ok({
+    id: tool.id,
+    name: tool.name,
+    origin: tool.origin,
+    origin_name: tool.origin_name,
+    permission,
+    permission_configured: true,
+    saved: true,
+    persisted: true,
+    applied,
+    restart_required: !applied,
+    bots: live.bots,
+    ...(live.live_error ? { live_error: live.live_error } : {}),
+    note: applied
+      ? 'applied live: admin tools are only offered to and callable by bot-manager authors'
+      : 'saved, but no live registry fan-out is wired; applies on next bot start',
+  });
 }
 
 /* skills：无对应子系统，空集为真，写操作拒绝。 */
@@ -2088,13 +2338,13 @@ export const routes: V1Route[] = [
   route('DELETE', '/api/v1/backups/{filename}', 'v1.backups.delete', danger('backups.write'), deleteBackup),
   route('POST', '/api/v1/backups/{filename}/check', 'v1.backups.check', read('backups.read'), checkBackup),
   route('POST', '/api/v1/backups/{filename}/import', 'v1.backups.import', danger('backups.write'), importBackup),
-  // commands / tools（列表真，写 degraded 拒绝）
+  // commands / tools（列表真，写持久化 + 运行时消费）
   route('GET', '/api/v1/commands', 'v1.commands.list', read('commands.read'), listCommands),
   route('GET', '/api/v1/commands/conflicts', 'v1.commands.conflicts', read('commands.read'), listCommandConflicts),
-  route('PATCH', '/api/v1/commands/{command_id}', 'v1.commands.update', write('commands.write', 'degraded'), updateCommand),
+  route('PATCH', '/api/v1/commands/{command_id}', 'v1.commands.update', write('commands.write'), updateCommand),
   route('GET', '/api/v1/tools', 'v1.tools.list', read('tools.read'), listTools),
-  route('PATCH', '/api/v1/tools/{tool_id}/enabled', 'v1.tools.enabled', write('tools.write', 'degraded'), setToolEnabled),
-  route('PATCH', '/api/v1/tools/{tool_id}/permission', 'v1.tools.permission', write('tools.write', 'degraded'), setToolPermission),
+  route('PATCH', '/api/v1/tools/{tool_id}/enabled', 'v1.tools.enabled', write('tools.write'), setToolEnabled),
+  route('PATCH', '/api/v1/tools/{tool_id}/permission', 'v1.tools.permission', write('tools.write'), setToolPermission),
   // skills（无子系统：空集 + 写拒绝；字面量段先于 {skill_name}）
   route('GET', '/api/v1/skills', 'v1.skills.list', read('skills.read', 'degraded'), listSkills),
   route('POST', '/api/v1/skills', 'v1.skills.upload', { ...write('skills.write', 'degraded'), transport: 'multipart' }, skillsDegraded),
