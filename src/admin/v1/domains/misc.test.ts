@@ -429,8 +429,8 @@ describe('config-routes / session rules / groups', () => {
   });
 });
 
-describe('updates / trace / t2i / bridge degraded surface', () => {
-  it('updates and trace are explicit degraded, writes refused', async () => {
+describe('updates / trace / t2i / bridge surface', () => {
+  it('updates are explicit degraded; trace is real (see trace.test.ts)', async () => {
     const { deps } = await makeDeps();
     const check = await call('GET', '/api/v1/updates/check', { deps });
     expect(check.body.data.checked).toBe(false);
@@ -444,11 +444,12 @@ describe('updates / trace / t2i / bridge degraded surface', () => {
     expect(changelogs.body.data.versions).toEqual([]);
     const history = await call('GET', '/api/v1/trace/history', { deps, query: { page: 1 } });
     expect(history.body.data.traces).toEqual([]);
-    expect(history.body.data.degraded).toBe(true);
+    expect(history.body.data.degraded).toBeUndefined();
     const detail = await call('GET', '/api/v1/trace/{trace_id}', { deps, params: { trace_id: 'x' } });
     expect(detail.status).toBe(404);
     const settings = await call('PUT', '/api/v1/trace/settings', { deps, body: { enabled: true } });
-    expect(settings.status).toBe(409);
+    expect(settings.status).toBe(200);
+    expect(settings.body.data.enabled).toBe(true);
   });
 
   it('t2i templates persist in KV, base cannot be deleted', async () => {

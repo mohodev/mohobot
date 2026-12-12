@@ -25,8 +25,11 @@
  * - config-routes / session 规则 / session-groups / t2i 模板持久化到
  *   SQLite KV（`v1-misc:` 前缀），CRUD 真实落盘；但运行时尚未消费这些
  *   路由/覆盖/模板，route 登记 degraded，响应带 `applied: false`。
- * - updates/changelogs/pip/trace 无在线更新与 trace 存储：读为形状正确
- *   的 degraded 空状态，写操作明确拒绝。
+ * - updates/changelogs/pip 无在线更新：读为形状正确的 degraded 空状态，
+ *   写操作明确拒绝。
+ * - trace 接 trace-store（独立 SQLite `<dataDir>/trace/trace.db`）：
+ *   chat-runs / maritime 完成与失败处记录脱敏摘要（内容只记长度+哈希），
+ *   history 分页/筛选、detail、settings 开关与保留策略真实生效。
  *
  * deps 形状与现有 AdminApiRouterDeps 对齐（deps.opts.* / deps.futureTasks），
  * 同时容忍扁平形状。handler 返回自带 envelope 的 { status, body }，
@@ -46,6 +49,9 @@ import type { FutureTask, FutureTaskStore } from '../../../tasks/future-task.js'
 import type { TaskControlFacade } from '../../task-control.js';
 import { FilesStore, FilesStoreError } from './files-store.js';
 import { resolveConfigStore } from './config-store.js';
+import {
+  resolveTraceStore, TraceStoreError, type TraceStore,
+} from './trace-store.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
 
 /* ------------------------------------------------------------------ types */
@@ -80,6 +86,8 @@ export interface MiscDeps {
   futureTasks?: FutureTaskStore;
   filesStore?: FilesStore;
   files?: FilesStore;
+  /** 可选注入：trace store（缺省按 dataDir 解析，与记录点共享缓存实例）。 */
+  traceStore?: TraceStore;
   /** 可选注入：插件命令注册表（接线层若能拿到 PluginManager.commands()）。 */
   pluginCommands?:
     | Array<{ pluginId: string; name: string; description?: string }>
@@ -1862,24 +1870,101 @@ async function getChangelog(ctx: V1Context): Promise<Result> {
 
 /* ------------------------------------------------------------------ trace */
 
-async function listTraces(ctx: V1Context): Promise<Result> {
-  const query = queryOf(ctx);
-  const page = Math.max(1, Math.trunc(Number(query['page'])) || 1);
-  return ok({
-    traces: [], total: 0, page,
-    storage: { error: null, dropped: 0 },
-    degraded: true,
-    note: 'MohoBot chat traces are in-memory per bot and not exposed via deps; no trace history store',
+function traceStoreOf(ctx: V1Context): TraceStore {
+  const deps = depsOf(ctx);
+  return resolveTraceStore({
+    traceStore: deps.traceStore,
+    dataDir: dataDirOf(deps),
+    rootDir: rootDirOf(deps),
   });
 }
+function traceBool(value: unknown): boolean | undefined {
+  if (value === true || value === 'true' || value === '1') return true;
+  if (value === false || value === 'false' || value === '0') return false;
+  return undefined;
+}
+async function listTraces(ctx: V1Context): Promise<Result> {
+  const query = queryOf(ctx);
+  const store = traceStoreOf(ctx);
+  try {
+    const result = store.list({
+      page: Number(query['page']) || undefined,
+      limit: Number(query['limit']) || undefined,
+      cursor: str(query['cursor']) || undefined,
+      query: str(query['query']) || undefined,
+      errors: traceBool(query['errors']),
+      models: traceBool(query['models']),
+      plugins: traceBool(query['plugins']),
+      source: str(query['source']) || undefined,
+      status: str(query['status']) || undefined,
+      botId: str(query['bot_id']) || undefined,
+      sessionId: str(query['session_id']) || undefined,
+      provider: str(query['provider']) || undefined,
+      model: str(query['model']) || undefined,
+    });
+    return ok({
+      ...result,
+      storage: store.storageInfo(),
+      settings: store.getSettings(),
+    });
+  } catch (error) {
+    if (error instanceof TraceStoreError) throw new MiscError(error.status, error.message);
+    throw error;
+  }
+}
 async function getTraceDetail(ctx: V1Context): Promise<Result> {
-  throw notFound(`trace not found: ${str(paramsOf(ctx)['trace_id'])}`);
+  const traceId = str(paramsOf(ctx)['trace_id']);
+  const record = traceStoreOf(ctx).get(traceId);
+  if (!record) throw notFound(`trace not found: ${traceId}`);
+  // Summary trace: one root span plus start/finish events. Plugin/agent
+  // sub-spans are not instrumented yet, so none are fabricated here.
+  return ok({
+    ...record,
+    trace: record,
+    spans: [{
+      name: `${record.source}.chat`,
+      status: record.status,
+      started_at: record.started_at,
+      finished_at: record.finished_at,
+      duration_ms: record.duration_ms,
+      attributes: {
+        source: record.source,
+        outcome: record.outcome,
+        bot_id: record.bot_id,
+        session_id: record.session_id,
+        provider: record.provider,
+        model: record.model,
+        input_tokens: record.input_tokens,
+        output_tokens: record.output_tokens,
+        tool_calls: record.tool_calls,
+        plugin_calls: record.plugin_calls,
+        error_code: record.error_code,
+      },
+    }],
+    events: [
+      { type: 'trace.started', at: record.started_at },
+      {
+        type: record.status === 'error' ? 'trace.error' : 'trace.finished',
+        at: record.finished_at,
+        outcome: record.outcome,
+        ...(record.error_code ? { error_code: record.error_code } : {}),
+      },
+    ],
+  });
 }
-async function getTraceSettings(): Promise<Result> {
-  return ok({ enabled: false, level: 'info', degraded: true, note: 'trace collection is not configurable in MohoBot' });
+async function getTraceSettings(ctx: V1Context): Promise<Result> {
+  const store = traceStoreOf(ctx);
+  return ok({ ...store.getSettings(), storage: store.storageInfo() });
 }
-async function updateTraceSettings(): Promise<Result> {
-  throw degraded('trace settings have no runtime consumer in MohoBot');
+async function updateTraceSettings(ctx: V1Context): Promise<Result> {
+  const store = traceStoreOf(ctx);
+  try {
+    const settings = store.updateSettings(bodyOf(ctx));
+    return ok({ ...settings, storage: store.storageInfo() });
+  } catch (error) {
+    if (error instanceof TraceStoreError) throw new MiscError(error.status, error.message);
+    throw error;
+  }
 }
 
 /* -------------------------------------------------------------------- t2i */
@@ -2108,11 +2193,12 @@ export const routes: V1Route[] = [
   route('POST', '/api/v1/pip/install', 'v1.pip.install', danger('updates.write', 'degraded'), pipInstallDegraded),
   route('GET', '/api/v1/changelogs', 'v1.changelogs.list', read('updates.read', 'degraded'), listChangelogs),
   route('GET', '/api/v1/changelogs/{version}', 'v1.changelogs.get', read('updates.read', 'degraded'), getChangelog),
-  // trace（degraded；settings 字面量先于 {trace_id}）
-  route('GET', '/api/v1/trace/history', 'v1.trace.history', read('trace.read', 'degraded'), listTraces),
-  route('GET', '/api/v1/trace/settings', 'v1.trace.settings.get', read('trace.read', 'degraded'), getTraceSettings),
-  route('PUT', '/api/v1/trace/settings', 'v1.trace.settings.update', write('trace.write', 'degraded'), updateTraceSettings),
-  route('GET', '/api/v1/trace/{trace_id}', 'v1.trace.detail', read('trace.read', 'degraded'), getTraceDetail),
+  // trace（real：trace-store 摘要链路；settings 字面量先于 {trace_id}。
+  // settings 写沿用 write() 的 impact+confirmation 标注。）
+  route('GET', '/api/v1/trace/history', 'v1.trace.history', read('trace.read'), listTraces),
+  route('GET', '/api/v1/trace/settings', 'v1.trace.settings.get', read('trace.read'), getTraceSettings),
+  route('PUT', '/api/v1/trace/settings', 'v1.trace.settings.update', write('trace.write'), updateTraceSettings),
+  route('GET', '/api/v1/trace/{trace_id}', 'v1.trace.detail', read('trace.read'), getTraceDetail),
   // t2i（模板持久化真，渲染未消费 -> degraded；active/default 字面量先于 {name}）
   route('GET', '/api/v1/t2i/templates', 'v1.t2i.templates.list', read('t2i.read', 'degraded'), listT2iTemplates),
   route('POST', '/api/v1/t2i/templates', 'v1.t2i.templates.create', write('t2i.write', 'degraded'), createT2iTemplate),

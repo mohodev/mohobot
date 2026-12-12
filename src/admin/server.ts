@@ -70,6 +70,7 @@ import {
   type MaritimeOptions,
 } from './maritime.js';
 import { resolveConfigStore, type ConfigDomainStore } from './v1/domains/config-store.js';
+import { recordTraceSafe } from './v1/domains/trace-store.js';
 
 export interface ConfigPublicationAdapter {
   get(): Promise<unknown>;
@@ -325,6 +326,26 @@ export class AdminServer {
         { err: error instanceof Error ? error.message : String(error) },
         'maritime chat pipeline turn failed',
       ),
+      // Finished maritime turns land in the same trace store the
+      // /api/v1/trace routes read (shared per-dataDir instance).
+      onTrace: opts.maritime?.onTrace ?? ((event) => {
+        recordTraceSafe({ dataDir: this.#dataDir }, {
+          source: 'maritime',
+          status: event.status,
+          outcome: event.status === 'error' ? 'failed' : 'completed',
+          startedAt: event.startedAt,
+          finishedAt: event.finishedAt,
+          durationMs: event.durationMs,
+          sessionId: event.conversationId,
+          actorId: event.source,
+          inputChars: event.inputChars,
+          inputHash: event.inputHash,
+          outputChars: event.outputChars,
+          outputHash: event.outputHash,
+          errorCode: event.status === 'error' ? 'maritime_chat_failed' : null,
+          errorSummary: event.errorSummary,
+        });
+      }),
     });
     this.#maritimeRate = new MaritimeRateLimiter(
       opts.maritime?.rateLimitPerMinute ?? maritimeRateLimitFromEnv(),

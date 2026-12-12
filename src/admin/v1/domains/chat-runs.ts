@@ -71,6 +71,9 @@ import {
   threadSessionKey,
   type ChatRecord, type ChatSessionRow, type ChatStore, type Rec, type Result,
 } from './chat-store.js';
+import {
+  fingerprint, recordTraceSafe, tokensFromAgentStats, type TraceDeps,
+} from './trace-store.js';
 
 /** Empty on purpose; see the module header (chat.ts owns registration). */
 export const routes: V1Route[] = [];
@@ -117,6 +120,10 @@ export interface ChatRunnerResult {
   outcome?: 'replied' | 'merged' | 'skipped' | 'ai_failed';
   mergedIntoRunId?: string;
   reason?: string;
+  /** Actual answering bot/provider/model, for trace recording. */
+  botId?: string;
+  provider?: string;
+  model?: string;
 }
 
 export type ChatRunner = (input: ChatRunnerInput) => Promise<ChatRunnerResult>;
@@ -242,22 +249,25 @@ export function createPipelineChatRunner(deps: { bots: () => PipelineChatBot[] }
       },
     });
 
+    const identity = { botId: bot.id, provider: bot.provider, model: bot.model };
     if (outcome.outcome === 'merged') {
       return {
         outcome: 'merged',
         mergedIntoRunId: outcome.mergedInto,
         text: segments.join('\n'),
+        ...identity,
       };
     }
     if (outcome.outcome === 'aborted') {
       // The domain layer owns stop/timeout presentation via the signal;
       // reaching here means the pipeline dropped the answer itself.
-      return { outcome: 'skipped', reason: outcome.reason ?? 'aborted', text: segments.join('\n') };
+      return { outcome: 'skipped', reason: outcome.reason ?? 'aborted', text: segments.join('\n'), ...identity };
     }
     return {
       outcome: outcome.outcome,
       reason: outcome.reason,
       text: segments.join('\n'),
+      ...identity,
     };
   };
 }
@@ -297,6 +307,20 @@ interface ChatRun {
   errorCode?: string;
   stopRequested: boolean;
   finalized: boolean;
+  /* Trace summary fields, filled during executeRun and persisted by
+   * finishRun. Content is fingerprinted at start; text is not kept. */
+  traceDeps: TraceDeps;
+  traceInputChars: number;
+  traceInputHash: string | null;
+  traceOutcome?: string;
+  traceErrorSummary?: string;
+  traceBotId?: string;
+  traceProvider?: string;
+  traceModel?: string;
+  traceInputTokens: number | null;
+  traceOutputTokens: number | null;
+  traceCachedInputTokens: number | null;
+  traceToolCalls: number;
 }
 
 const runs = new Map<string, ChatRun>();
@@ -516,6 +540,15 @@ function startRun(input: StartRunInput): ChatRun {
     regenerateMessageId: input.regenerateMessageId,
     stopRequested: false,
     finalized: false,
+    traceDeps: depsOf(ctx) as TraceDeps,
+    traceInputChars: fingerprint(input.text).chars,
+    traceInputHash: fingerprint(input.text).hash,
+    traceProvider: str(body.selected_provider) || undefined,
+    traceModel: str(body.selected_model) || undefined,
+    traceInputTokens: null,
+    traceOutputTokens: null,
+    traceCachedInputTokens: null,
+    traceToolCalls: 0,
   };
   runs.set(run.runId, run);
 
@@ -575,6 +608,32 @@ function finishRun(run: ChatRun, status: RunStatus): void {
   run.finalized = true;
   run.status = status;
   run.finishedAt = Date.now();
+  // Trace recording is best-effort and never blocks the stream: a
+  // disabled/misconfigured store simply records nothing. Recorded
+  // before `end` so the trace is queryable once clients see completion.
+  recordTraceSafe(run.traceDeps, {
+    id: run.runId,
+    source: 'chat',
+    status: status === 'failed' ? 'error' : 'ok',
+    outcome: run.traceOutcome
+      ?? (status === 'failed' ? 'failed' : status === 'stopped' ? 'stopped' : 'completed'),
+    startedAt: run.createdAt,
+    finishedAt: run.finishedAt,
+    botId: run.traceBotId,
+    sessionId: run.sessionId,
+    actorId: run.creator,
+    provider: run.traceProvider,
+    model: run.traceModel,
+    inputChars: run.traceInputChars,
+    inputHash: run.traceInputHash,
+    outputText: run.text,
+    inputTokens: run.traceInputTokens,
+    outputTokens: run.traceOutputTokens,
+    cachedInputTokens: run.traceCachedInputTokens,
+    toolCalls: run.traceToolCalls,
+    errorCode: run.errorCode,
+    errorSummary: run.traceErrorSummary,
+  });
   publish(run, { type: 'end', data: { run_id: run.runId, status } });
   run.listeners.clear();
 }
@@ -591,6 +650,8 @@ async function executeRun(run: ChatRun, input: StartRunInput, body: Rec): Promis
 
   const fail = (code: string, message: string): void => {
     run.errorCode = code;
+    run.traceOutcome = 'failed';
+    run.traceErrorSummary = message;
     // Persist the failure as an error-part bot turn (the frontend renders
     // it in history), except regenerate, which keeps the old answer.
     if (run.regenerateMessageId === undefined && store.getSession(run.sessionId)) {
@@ -657,9 +718,14 @@ async function executeRun(run: ChatRun, input: StartRunInput, body: Rec): Promis
           return;
         }
         if (event.type === 'agent_stats') {
+          const tokens = tokensFromAgentStats(event.data);
+          run.traceInputTokens = tokens.inputTokens ?? run.traceInputTokens;
+          run.traceOutputTokens = tokens.outputTokens ?? run.traceOutputTokens;
+          run.traceCachedInputTokens = tokens.cachedInputTokens ?? run.traceCachedInputTokens;
           publish(run, { type: 'agent_stats', data: event.data });
           return;
         }
+        if (/tool/.test(event.type)) run.traceToolCalls += 1;
         // Tool-call / view / media events pass through in frontend shape.
         publish(run, { ...event });
       },
@@ -698,6 +764,7 @@ async function executeRun(run: ChatRun, input: StartRunInput, body: Rec): Promis
           }
         }
         publish(run, { type: 'break', data: run.text });
+        run.traceOutcome = 'stopped';
         finishRun(run, 'stopped');
         return;
       }
@@ -723,10 +790,21 @@ async function executeRun(run: ChatRun, input: StartRunInput, body: Rec): Promis
     }
     if (run.stopRequested) {
       publish(run, { type: 'break', data: run.text });
+      run.traceOutcome = 'stopped';
       finishRun(run, 'stopped');
       return;
     }
+    run.traceBotId = result.botId ?? run.traceBotId;
+    run.traceProvider = result.provider ?? run.traceProvider;
+    run.traceModel = result.model ?? run.traceModel;
+    if (result.agentStats !== undefined) {
+      const tokens = tokensFromAgentStats(result.agentStats);
+      run.traceInputTokens = tokens.inputTokens ?? run.traceInputTokens;
+      run.traceOutputTokens = tokens.outputTokens ?? run.traceOutputTokens;
+      run.traceCachedInputTokens = tokens.cachedInputTokens ?? run.traceCachedInputTokens;
+    }
     if (result.outcome === 'merged') {
+      run.traceOutcome = 'merged';
       publish(run, {
         type: 'follow_up_captured',
         data: { target_run_id: result.mergedIntoRunId ?? '' },
@@ -755,6 +833,7 @@ async function executeRun(run: ChatRun, input: StartRunInput, body: Rec): Promis
             type: 'follow_up_captured',
             data: { target_run_id: newer.runId },
           });
+          run.traceOutcome = 'merged';
           finishRun(run, 'completed');
           return;
         }
