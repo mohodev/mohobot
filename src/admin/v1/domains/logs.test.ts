@@ -15,7 +15,11 @@ function route(method: string, path: string): Rec {
 }
 
 async function call(method: string, path: string, ctx: Rec): Promise<Rec> {
-  return route(method, path).handler({ params: {}, query: {}, body: {}, ...ctx });
+  return route(method, path).handler({
+    params: {}, query: {}, body: {}, headers: {},
+    signal: new AbortController().signal,
+    ...ctx,
+  });
 }
 
 function filledBuffer(): LogBuffer {
@@ -123,13 +127,65 @@ describe('v1 logs domain', () => {
     expect(noBuffer.status).toBe(409);
   });
 
-  it('live is registered degraded over SSE with an explicit 501', async () => {
+  it('live is real SSE: replays backlog after cursor, pushes new entries, abort unsubscribes', async () => {
     expect(route('GET', '/api/v1/logs/live')).toMatchObject({
-      status: 'degraded', transport: 'sse', permission: 'logs.read',
+      status: 'real', transport: 'sse', permission: 'logs.read',
     });
-    const res = await call('GET', '/api/v1/logs/live', { deps: { opts: { logs: filledBuffer() } } });
+    const buffer = filledBuffer();
+    const controller = new AbortController();
+    const res = await call('GET', '/api/v1/logs/live', {
+      deps: { opts: { logs: buffer } },
+      query: { after: '1' },
+      signal: controller.signal,
+    });
+    expect(res.status).toBe(200);
+    const iterator = (res.body as AsyncIterable<string>)[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    expect(first.done).toBe(false);
+    expect(first.value).toContain('id: 2');
+    expect(first.value).toContain('slow heartbeat');
+    const second = await iterator.next();
+    expect(second.value).toContain('id: 3');
+    // New entries are pushed live (poll interval is 250ms).
+    buffer.write({ level: 'info', bindings: { component: 'gateway' }, message: 'reconnected' });
+    const third = await iterator.next();
+    expect(third.value).toContain('id: 4');
+    expect(third.value).toContain('reconnected');
+    // Disconnect (signal abort) ends the stream and unsubscribes.
+    controller.abort();
+    const done = await iterator.next();
+    expect(done.done).toBe(true);
+    buffer.write({ level: 'info', bindings: { component: 'gateway' }, message: 'after disconnect' });
+    expect((await iterator.next()).done).toBe(true);
+  });
+
+  it('live without cursor only pushes entries arriving after connect', async () => {
+    const buffer = filledBuffer();
+    const controller = new AbortController();
+    const res = await call('GET', '/api/v1/logs/live', {
+      deps: { logs: buffer },
+      signal: controller.signal,
+    });
+    expect(res.status).toBe(200);
+    const iterator = (res.body as AsyncIterable<string>)[Symbol.asyncIterator]();
+    const pending = iterator.next();
+    buffer.write({ level: 'warn', bindings: { component: 'core' }, message: 'fresh entry' });
+    const frame = await pending;
+    expect(frame.value).toContain('id: 4');
+    expect(frame.value).toContain('fresh entry');
+    controller.abort();
+    expect((await iterator.next()).done).toBe(true);
+  });
+
+  it('live without a wired buffer is an explicit 501, never a fake stream', async () => {
+    const res = await call('GET', '/api/v1/logs/live', { deps: {} });
     expect(res.status).toBe(501);
     expect(res.body.status).toBe('error');
+    const badCursor = await call('GET', '/api/v1/logs/live', {
+      deps: { opts: { logs: filledBuffer() } },
+      query: { after: 'bogus' },
+    });
+    expect(badCursor.status).toBe(400);
   });
 
   it('formatSseLogEvent produces id+data frames for the transport package', () => {

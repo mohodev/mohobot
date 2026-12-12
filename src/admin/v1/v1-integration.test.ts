@@ -224,6 +224,110 @@ describe("v1 integration (AdminServer full chain)", () => {
     expect(denied.status).toBe(403);
   });
 
+  it("api keys get scope-gated confirmation nonces for v1 writes, audited by key id", async () => {
+    const { token } = await setupAndLogin();
+
+    async function createKey(name: string, scopes: string[]): Promise<string> {
+      const body = { name, scopes };
+      const nonce = await confirmation(token, "POST", "/api/v1/api-keys", body);
+      const created = await req("POST", "/api/v1/api-keys", { token, body, confirmation: nonce });
+      expect(created.status).toBe(201);
+      return created.data.data.api_key as string;
+    }
+
+    const personaKey = await createKey("persona-writer", ["persona"]);
+    const body = {
+      persona_id: "bob",
+      system_prompt: "You are a helpful test persona with a sufficiently long prompt.",
+    };
+    // Without a nonce the write is still refused for API keys.
+    const noNonce = await req("POST", "/api/v1/personas", { token: personaKey, body });
+    expect(noNonce.status).toBe(409);
+    // The key can obtain a nonce bound to itself for the scoped route.
+    const issued = await req("POST", "/api/confirmations", {
+      token: personaKey,
+      body: { method: "POST", path: "/api/v1/personas", body },
+    });
+    expect(issued.status).toBe(201);
+    const nonce = issued.data.confirmation.nonce as string;
+    expect(typeof nonce).toBe("string");
+    // Short-lived: well under the 5-minute session TTL.
+    expect(issued.data.confirmation.expiresAt).toBeLessThan(Date.now() + 90_000);
+    const created = await req("POST", "/api/v1/personas", { token: personaKey, body, confirmation: nonce });
+    expect(created.status).toBe(201);
+    expect(created.data.data.persona_id).toBe("bob");
+    // Single-use: replay is refused.
+    const replay = await req("POST", "/api/v1/personas", { token: personaKey, body, confirmation: nonce });
+    expect(replay.status).toBe(409);
+    // A session cannot spend an API-key nonce (bound to the key principal).
+    const issued2 = await req("POST", "/api/confirmations", {
+      token: personaKey,
+      body: { method: "POST", path: "/api/v1/personas", body: { ...body, persona_id: "carol" } },
+    });
+    expect(issued2.status).toBe(201);
+    const crossSpend = await req("POST", "/api/v1/personas", {
+      token,
+      body: { ...body, persona_id: "carol" },
+      confirmation: issued2.data.confirmation.nonce as string,
+    });
+    expect(crossSpend.status).toBe(409);
+
+    // Scope gate: a provider-scoped key cannot confirm persona writes,
+    // and no key can confirm legacy (non-v1) targets.
+    const providerKey = await createKey("provider-only", ["provider"]);
+    const wrongScope = await req("POST", "/api/confirmations", {
+      token: providerKey,
+      body: { method: "POST", path: "/api/v1/personas", body },
+    });
+    expect(wrongScope.status).toBe(403);
+    const legacy = await req("POST", "/api/confirmations", {
+      token: personaKey,
+      body: { method: "DELETE", path: "/api/ops/sessions/whatever", body: {} },
+    });
+    expect(legacy.status).toBe(403);
+    const bogus = await req("POST", "/api/confirmations", {
+      token: "moho_sk_not-a-real-key",
+      body: { method: "POST", path: "/api/v1/personas", body },
+    });
+    expect(bogus.status).toBe(401);
+
+    // Issuance is audited under the apikey principal id.
+    const rows = (await storage.query<Record<string, any>>({ prefix: "admin-audit:" })).map((row) => row.value);
+    const issuance = rows.filter(
+      (row) => String(row.actor).startsWith("apikey:") && String(row.detail).includes("confirmation.issue"),
+    );
+    expect(issuance.length).toBeGreaterThanOrEqual(2);
+    expect(issuance.some((row) => row.outcome === "allowed")).toBe(true);
+    expect(issuance.some((row) => row.outcome === "denied")).toBe(true);
+  });
+
+  it("logs/live streams real SSE frames and survives client disconnect", async () => {
+    const { token } = await setupAndLogin();
+    const controller = new AbortController();
+    const res = await fetch(base + "/api/v1/logs/live?after=0", {
+      headers: { authorization: "Bearer " + token },
+      signal: controller.signal,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const deadline = Date.now() + 5_000;
+    while (!text.includes("boot complete") && Date.now() < deadline) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    expect(text).toContain("id: 1");
+    expect(text).toContain("boot complete");
+    controller.abort();
+    await reader.cancel().catch(() => {});
+    // Server is still healthy after the SSE disconnect.
+    const history = await req("GET", "/api/v1/logs/history", { token });
+    expect(history.status).toBe(200);
+  });
+
   it("unregistered v1 paths return a 404 error envelope", async () => {
     const { token } = await setupAndLogin();
     const missing = await req("GET", "/api/v1/definitely-not-a-route", { token });

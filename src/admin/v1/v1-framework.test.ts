@@ -40,6 +40,7 @@ function ctx(overrides: Partial<V1Context> = {}): V1Context {
     method: 'GET',
     pathname: '/api/v1/things',
     url: new URL('http://localhost/api/v1/things'),
+    signal: new AbortController().signal,
     ...overrides,
   };
 }

@@ -109,6 +109,14 @@ export interface V1Context {
   url: URL;
   /** Bearer session token presented by the client, if any. */
   token?: string;
+  /**
+   * Request cancellation signal: aborted when the client disconnects
+   * (see createV1RequestSignal in transport.ts). Handlers and stream
+   * generators should stop work / unsubscribe on abort; it never
+   * cancels domain-level background work by itself (e.g. chat runs
+   * keep running and stay resumable after an SSE disconnect).
+   */
+  signal: AbortSignal;
 }
 
 export interface V1HandlerResult {

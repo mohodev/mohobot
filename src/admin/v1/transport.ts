@@ -170,17 +170,202 @@ function isIterable(value: unknown): value is Iterable<unknown> {
     && !(value instanceof Uint8Array) && !Array.isArray(value);
 }
 
+export interface V1RequestSignal {
+  signal: AbortSignal;
+  /** Detach disconnect listeners; call once the response is finished. */
+  dispose: () => void;
+}
+
+/**
+ * Build the per-request cancellation signal handed to handlers as
+ * `ctx.signal`. It aborts when the client disconnects before the
+ * response finished:
+ * - `req` 'aborted', or `req` 'close' with the socket already gone;
+ * - `res` 'close' before `writableEnded` (premature termination).
+ * A bare `req` 'close' is NOT a disconnect: Node emits it as soon as
+ * the request body has been fully read, while the handler may still
+ * be working on a healthy connection.
+ */
+export function createV1RequestSignal(req: IncomingMessage, res: ServerResponse): V1RequestSignal {
+  const controller = new AbortController();
+  const abort = (): void => {
+    if (!controller.signal.aborted) controller.abort();
+  };
+  const onReqAborted = (): void => abort();
+  const onReqClose = (): void => {
+    if (res.destroyed || req.socket?.destroyed) abort();
+  };
+  const onResClose = (): void => {
+    if (!res.writableEnded) abort();
+  };
+  req.on('aborted', onReqAborted);
+  req.on('close', onReqClose);
+  res.on('close', onResClose);
+  if (res.destroyed || req.socket?.destroyed) abort();
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      req.off('aborted', onReqAborted);
+      req.off('close', onReqClose);
+      res.off('close', onResClose);
+    },
+  };
+}
+
+function responseGone(res: ServerResponse, signal?: AbortSignal): boolean {
+  return Boolean(signal?.aborted) || res.destroyed || res.writableEnded;
+}
+
+type V1Iterator = {
+  next: () => Promise<IteratorResult<unknown>> | IteratorResult<unknown>;
+  return?: (value?: unknown) => Promise<IteratorResult<unknown>> | IteratorResult<unknown>;
+};
+
+function iteratorOf(body: unknown): V1Iterator | undefined {
+  if (isAsyncIterable(body)) return body[Symbol.asyncIterator]() as V1Iterator;
+  if (isIterable(body)) return body[Symbol.iterator]() as V1Iterator;
+  return undefined;
+}
+
+/**
+ * Stop a stream iterator and run its cleanup (`generator.return()`,
+ * which executes `finally` blocks / unsubscribes). Cleanup errors are
+ * swallowed: the client is gone, there is nobody to report them to,
+ * and they must never surface as unhandled rejections. A generator
+ * blocked on an await that ignores the request signal cannot be
+ * force-unwound, so cleanup is given a short grace period instead of
+ * hanging the (already dead) response forever.
+ */
+async function cleanupIterator(iterator: V1Iterator): Promise<void> {
+  if (!iterator.return) return;
+  try {
+    const returned = Promise.resolve(iterator.return(undefined));
+    returned.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const grace = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, 250);
+      timer.unref?.();
+    });
+    await Promise.race([returned, grace]);
+    if (timer) clearTimeout(timer);
+  } catch {
+    /* cleanup failure on a dead socket is not actionable */
+  }
+}
+
+const ABORTED = Symbol('v1-aborted');
+
+/** Write one chunk honoring backpressure; false when the client is gone. */
+async function writeChunk(
+  res: ServerResponse,
+  chunk: string | Uint8Array,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (responseGone(res, signal)) return false;
+  let flushed: boolean;
+  try {
+    flushed = res.write(chunk as string);
+  } catch {
+    return false;
+  }
+  if (flushed) return !responseGone(res, signal);
+  return await new Promise<boolean>((resolve) => {
+    const done = (ok: boolean): void => {
+      res.off('drain', onDrain);
+      res.off('close', onClose);
+      signal?.removeEventListener('abort', onClose);
+      resolve(ok);
+    };
+    const onDrain = (): void => done(!responseGone(res, signal));
+    const onClose = (): void => done(false);
+    res.once('drain', onDrain);
+    res.once('close', onClose);
+    signal?.addEventListener('abort', onClose, { once: true });
+  });
+}
+
+/**
+ * Drain a stream body into the response. Stops iterating as soon as
+ * the client disconnects (signal abort or destroyed socket), calls
+ * `iterator.return()` for cleanup, and never writes to a destroyed
+ * socket. Returns true when the stream completed normally.
+ */
+async function pumpStream(
+  res: ServerResponse,
+  body: unknown,
+  signal: AbortSignal | undefined,
+  frame: (chunk: unknown) => string | Uint8Array,
+): Promise<boolean> {
+  const iterator = iteratorOf(body);
+  if (!iterator) return true;
+  let onAbort: (() => void) | undefined;
+  const aborted = signal
+    ? new Promise<typeof ABORTED>((resolve) => {
+        if (signal.aborted) resolve(ABORTED);
+        else {
+          onAbort = () => resolve(ABORTED);
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      })
+    : undefined;
+  try {
+    for (;;) {
+      if (responseGone(res, signal)) {
+        await cleanupIterator(iterator);
+        return false;
+      }
+      const next = Promise.resolve(iterator.next());
+      // If abort wins the race, a later rejection of next() must not
+      // become an unhandled rejection.
+      next.catch(() => {});
+      const step = aborted ? await Promise.race([next, aborted]) : await next;
+      if (step === ABORTED || responseGone(res, signal)) {
+        await cleanupIterator(iterator);
+        return false;
+      }
+      if (step.done) return true;
+      if (!(await writeChunk(res, frame(step.value), signal))) {
+        await cleanupIterator(iterator);
+        return false;
+      }
+    }
+  } finally {
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+function endQuietly(res: ServerResponse): void {
+  if (res.destroyed || res.writableEnded) return;
+  try {
+    res.end();
+  } catch {
+    /* socket vanished between the check and end() */
+  }
+}
+
 /**
  * Write a normalized v1 result. `securityHeaders` are the AdminServer's
  * standard headers; handler headers may add to (not remove) them, except
  * content-type/content-length which the transport owns.
+ *
+ * Disconnect contract: when `signal` aborts (or the socket is already
+ * destroyed) streaming stops, the body iterator is cleaned up via
+ * `return()`, and plain JSON/binary responses are silently dropped.
+ * Nothing is written to a destroyed socket and disconnects never
+ * throw out of this function.
  */
 export async function writeV1Result(
   res: ServerResponse,
   route: V1Route,
   result: V1HandlerResult,
   securityHeaders: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (responseGone(res, signal)) {
+    const iterator = iteratorOf(result.body);
+    if (iterator) await cleanupIterator(iterator);
+    return;
+  }
   const headers: Record<string, string> = { ...securityHeaders, ...(result.headers ?? {}) };
   const isErrorEnvelope = Boolean(result.body) && typeof result.body === 'object'
     && (result.body as Record<string, unknown>).status === 'error';
@@ -193,15 +378,19 @@ export async function writeV1Result(
       connection: 'keep-alive',
       'x-accel-buffering': 'no',
     });
+    // Flush headers immediately so clients/proxies see the stream open
+    // even when the first event takes a while (logs/live, chat runs).
+    res.flushHeaders?.();
     if (isAsyncIterable(result.body) || isIterable(result.body)) {
-      for await (const chunk of result.body as AsyncIterable<unknown>) {
-        if (typeof chunk === 'string' || chunk instanceof Uint8Array) res.write(chunk as string);
-        else res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-      }
+      await pumpStream(res, result.body, signal, (chunk) => (
+        typeof chunk === 'string' || chunk instanceof Uint8Array
+          ? chunk as string
+          : `data: ${JSON.stringify(chunk)}\n\n`
+      ));
     } else if (result.body !== undefined && result.body !== null) {
-      res.write(`data: ${JSON.stringify(result.body)}\n\n`);
+      await writeChunk(res, `data: ${JSON.stringify(result.body)}\n\n`, signal);
     }
-    res.end();
+    endQuietly(res);
     return;
   }
 
@@ -209,27 +398,35 @@ export async function writeV1Result(
     const contentType = headers['content-type'] ?? 'application/octet-stream';
     if (result.body instanceof Uint8Array || typeof result.body === 'string') {
       const data = typeof result.body === 'string' ? Buffer.from(result.body) : Buffer.from(result.body);
+      if (responseGone(res, signal)) return;
       res.writeHead(result.status, { ...headers, 'content-type': contentType, 'content-length': String(data.length) });
-      res.end(data);
+      try {
+        res.end(data);
+      } catch {
+        /* client disconnected mid-response; drop silently */
+      }
       return;
     }
     res.writeHead(result.status, { ...headers, 'content-type': contentType });
     if (isAsyncIterable(result.body) || isIterable(result.body)) {
-      for await (const chunk of result.body as AsyncIterable<unknown>) {
-        res.write(chunk as Uint8Array);
-      }
+      await pumpStream(res, result.body, signal, (chunk) => chunk as Uint8Array);
     }
-    res.end();
+    endQuietly(res);
     return;
   }
 
   const data = JSON.stringify(result.body ?? v1ErrorBody('empty response'));
+  if (responseGone(res, signal)) return;
   res.writeHead(result.status, {
     ...headers,
     'content-type': 'application/json; charset=utf-8',
     'content-length': String(Buffer.byteLength(data)),
   });
-  res.end(data);
+  try {
+    res.end(data);
+  } catch {
+    /* client disconnected mid-response; drop silently */
+  }
 }
 
 /**
