@@ -34,18 +34,34 @@ describe('v1 registry contract', () => {
     // remaining legacy providers aliases, and the four knowledge
     // search/bindings mirrors of the old /api surface.
     expect(sdk.size).toBe(334);
-    expect(v1Registry.routes).toHaveLength(345);
+    expect(v1Registry.routes).toHaveLength(361);
     expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
     expect(missing).toEqual([]);
     expect(extra).toEqual([
       'DELETE /api/v1/knowledge-bases/{kb_id}/bindings/{target_type}/{target_id}',
+      'DELETE /api/v1/moho/memory/{memory_key}',
       'GET /api/v1/auth/account',
       'GET /api/v1/auth/me',
       'GET /api/v1/knowledge-bases/{kb_id}/bindings',
       'GET /api/v1/knowledge-bases/{kb_id}/search',
+      'GET /api/v1/moho/affinity',
+      'GET /api/v1/moho/device',
+      'GET /api/v1/moho/memory',
+      'GET /api/v1/moho/memory/jargon',
+      'GET /api/v1/moho/memory/{memory_key}',
+      'GET /api/v1/moho/world',
+      'GET /api/v1/moho/world/day-plan',
+      'GET /api/v1/moho/world/schedule',
       'GET /api/v1/providers/embedding-dimension',
       'POST /api/v1/bots/{bot_id}/restart',
       'POST /api/v1/knowledge-bases/{kb_id}/bindings',
+      'POST /api/v1/moho/affinity/adjust',
+      'POST /api/v1/moho/device/transition',
+      'POST /api/v1/moho/memory/jargon/approve',
+      'POST /api/v1/moho/memory/jargon/reject',
+      'POST /api/v1/moho/world/events',
+      'POST /api/v1/moho/world/schedule/{schedule_id}/trust',
+      'POST /api/v1/moho/world/tick',
       'POST /api/v1/providers/enabled',
       'POST /api/v1/t2i/render',
       'PUT /api/v1/auth/account',

@@ -21,6 +21,7 @@ import { routes as legacyRoutes } from './legacy.js';
 import { routes as logsRoutes } from './logs.js';
 import { routes as mcpRoutes } from './mcp.js';
 import { routes as miscRoutes } from './misc.js';
+import { routes as mohoRoutes } from './moho.js';
 import { routes as personasRoutes } from './personas.js';
 import { routes as pluginInstallRoutes } from './plugin-install.js';
 import { routes as pluginsRoutes } from './plugins.js';
@@ -46,6 +47,7 @@ export const routes: V1Route[] = [
   ...logsRoutes,
   ...mcpRoutes,
   ...miscRoutes,
+  ...mohoRoutes,
   ...personasRoutes,
   ...pluginInstallRoutes,
   ...pluginsRoutes,
