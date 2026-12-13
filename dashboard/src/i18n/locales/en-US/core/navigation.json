@@ -1,5 +1,5 @@
 {
-  "welcome": "Overview",
+  "welcome": "Welcome",
   "dashboard": "Dashboard",
   "platforms": "Platforms",
   "providers": "Providers",
@@ -12,7 +12,7 @@
     "logs": "Logs",
     "trace": "Trace"
   },
-  "subagent": "Subagent Management",
+  "subagent": "Subagent Orchestration",
   "toolUse": "MCP Tools",
   "config": "Config",
   "chat": "Chat",
@@ -35,7 +35,7 @@
   "alkaid": "Alkaid Lab",
   "knowledgeBase": "Knowledge Base",
   "about": "About",
-  "settings": "System Settings",
+  "settings": "Settings",
   "pin": "Pin to top",
   "unpin": "Unpin",
   "groupByPlugin": "Group by plugin",

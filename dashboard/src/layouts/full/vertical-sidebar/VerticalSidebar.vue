@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useCustomizerStore } from '../../../stores/customizer';
 import { useMobileDrawerStore } from '@/stores/mobileDrawer';
 import { useI18n } from '@/i18n/composables';
-import sidebarItems, { EXTENSION_GROUP_KEY } from './sidebarItem';
+import sidebarItems, { EXTENSION_GROUP_KEY, MOHO_GROUP_KEY } from './sidebarItem';
 import NavItem from './NavItem.vue';
 import { usePluginSidebarItems } from '@/composables/usePluginSidebarItems';
 import { useDisplay } from 'vuetify';
@@ -23,11 +23,14 @@ const commonStore = useCommonStore();
 const { pluginItems, pluginGroups } = usePluginSidebarItems();
 
 function buildSidebarMenu() {
-  // Plugin pages are flattened into the extension group section.
+  // Plugin pages are flattened into the 更多功能 group section, ahead of
+  // the MohoBot-only group that now sits at the tail of the sidebar.
   const tail = groupByPlugin.value
     ? pluginGroups.value
     : (pluginItems.value?.children ?? []);
-  return [...sidebarItems, ...tail];
+  const mohoIdx = sidebarItems.findIndex((item) => item.header === MOHO_GROUP_KEY);
+  if (mohoIdx < 0) return [...sidebarItems, ...tail];
+  return [...sidebarItems.slice(0, mohoIdx), ...tail, ...sidebarItems.slice(mohoIdx)];
 }
 
 // Group plugin views by plugin under the extensions group; off by default.

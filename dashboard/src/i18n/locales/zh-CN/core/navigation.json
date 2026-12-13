@@ -1,5 +1,5 @@
 {
-  "welcome": "总览",
+  "welcome": "欢迎",
   "dashboard": "数据统计",
   "platforms": "机器人",
   "providers": "模型提供商",
@@ -12,7 +12,7 @@
     "logs": "日志",
     "trace": "追踪"
   },
-  "subagent": "子代理管理",
+  "subagent": "子代理编排",
   "toolUse": "MCP",
   "extension": "插件",
   "extensionTabs": {
@@ -23,7 +23,7 @@
     "components": "管理行为"
   },
   "config": "配置文件",
-  "chat": "聊天",
+  "chat": "Chat",
   "backToNavigation": "返回导航",
   "botMode": "机器人",
   "options": "选项",
@@ -35,7 +35,7 @@
   "alkaid": "Alkaid",
   "knowledgeBase": "知识库",
   "about": "关于",
-  "settings": "系统设置",
+  "settings": "设置",
   "pin": "置顶",
   "unpin": "取消置顶",
   "groupByPlugin": "按插件分组",
@@ -80,7 +80,7 @@
   "notFoundPage": {
     "title": "页面不存在",
     "description": "这个地址没有对应的页面，可能已被移动或输入有误。",
-    "backHome": "回到总览"
+    "backHome": "回到欢迎"
   },
   "mohoHub": "功能总览",
   "mohoBots": "机器人运行"
