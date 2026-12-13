@@ -180,6 +180,28 @@ interface AuditRecord extends AuditEntry { method: string; path: string; status:
 const BOOTSTRAP_USERNAME = 'bootstrap';
 const AUDIT_PREFIX = 'admin-audit:';
 const ROLES = new Set<AdminRole>(['viewer', 'operator', 'admin', 'developer']);
+/** Extensions that name a real static file: a miss stays a 404, never SPA HTML. */
+const STATIC_ASSET_EXTS = new Set([
+  '.html', '.htm', '.js', '.mjs', '.cjs', '.css', '.map', '.json', '.txt', '.xml',
+  '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.webp', '.avif',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot', '.mp3', '.mp4', '.webm',
+  '.wasm', '.pdf', '.zip', '.gz',
+]);
+
+/**
+ * SPA history fallback predicate for a static miss: a browser navigation
+ * (GET, Accept includes text/html) or any extensionless GET is a client
+ * route the dashboard's catch-all must render, not a bare JSON 404. Real
+ * asset extensions and non-GET requests keep the 404. /api/ paths never
+ * reach #static, so unknown API routes keep their JSON 404.
+ */
+function isSpaFallback(method: string, pathname: string, accept: string | undefined): boolean {
+  if (method !== 'GET') return false;
+  const last = pathname.split('/').filter(Boolean).pop() ?? '';
+  const ext = path.extname(last).toLowerCase();
+  if (STATIC_ASSET_EXTS.has(ext)) return false;
+  return ext === '' || (accept ?? '').toLowerCase().includes('text/html');
+}
 
 function securityHeaders(): Record<string, string> {
   return {
@@ -435,7 +457,7 @@ export class AdminServer {
       if (pathname === '/health' || pathname === '/readyz' || pathname === '/chat' || pathname === '/schedules') {
         return await this.#handleMaritime(req, res, method, pathname);
       }
-      if (!pathname.startsWith('/api/')) return await this.#static(res, pathname);
+      if (!pathname.startsWith('/api/')) return await this.#static(req, res, pathname, method);
       if (isV1Path(pathname)) return await this.#handleV1(req, res, method, url);
       const input = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readBody(req) : {};
 
@@ -1137,7 +1159,7 @@ export class AdminServer {
 
   #ok(value: Record<string, unknown>): ApiResult { return { status: 200, body: { ok: true, ...value } }; }
 
-  async #static(res: ServerResponse, pathname: string): Promise<void> {
+  async #static(req: IncomingMessage, res: ServerResponse, pathname: string, method: string): Promise<void> {
     // The React control center is the primary console, built into the webui
     // root. `/dashboard/` remains an alias so older bookmarks keep resolving.
     const relative = pathname === '/' || pathname === '/dashboard' || pathname === '/dashboard/'
@@ -1148,12 +1170,26 @@ export class AdminServer {
     const root = this.webuiDir;
     const file = path.resolve(root, relative);
     if (!file.startsWith(`${root}${path.sep}`) && file !== path.join(root, 'index.html')) return json(res, 403, { error: 'forbidden' });
-    try {
-      const data = await fs.readFile(file);
-      const ext = path.extname(file);
+    const serve = (data: Buffer, servedFile: string): void => {
+      const ext = path.extname(servedFile);
       const type = ext === '.html' ? 'text/html' : ext === '.css' ? 'text/css' : ext === '.js' ? 'text/javascript' : 'application/octet-stream';
       res.writeHead(200, { ...securityHeaders(), 'cache-control': 'no-cache', 'content-type': `${type}; charset=utf-8`, 'content-length': data.length });
       res.end(data);
-    } catch { json(res, 404, { error: 'not found' }); }
+    };
+    try {
+      serve(await fs.readFile(file), file);
+    } catch {
+      // Direct visit / refresh on a client route (unknown path,
+      // /plugin-view/a/b, ...): hand the dashboard its index.html so its
+      // own catch-all 404 page renders instead of bare JSON.
+      if (isSpaFallback(method, pathname, req.headers.accept)) {
+        const index = path.join(root, 'index.html');
+        try {
+          serve(await fs.readFile(index), index);
+          return;
+        } catch { /* no bundle built: fall through to the JSON 404 */ }
+      }
+      json(res, 404, { error: 'not found' });
+    }
   }
 }

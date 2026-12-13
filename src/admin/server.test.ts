@@ -119,6 +119,37 @@ describe('AdminServer production authorization chain', () => {
     expect(await alias.text()).toContain('React control center');
   });
 
+  it('SPA fallback: unknown client routes get index.html, asset and API misses stay JSON 404', async () => {
+    // Direct visit / refresh on an unknown or nested client route renders
+    // the dashboard (its catch-all 404 page), not bare JSON.
+    for (const pathname of ['/no-such-page-xyz', '/plugin-view/a/b']) {
+      const page = await fetch(`${base}${pathname}`);
+      expect(page.status).toBe(200);
+      expect(page.headers.get('content-type')).toContain('text/html');
+      expect(await page.text()).toContain('React control center');
+    }
+    // A dotted client route still falls back for a browser navigation.
+    const dotted = await fetch(`${base}/some.route`, { headers: { accept: 'text/html' } });
+    expect(dotted.status).toBe(200);
+    expect(await dotted.text()).toContain('React control center');
+
+    // A missing real asset stays 404, even with a browser Accept header.
+    for (const headers of [undefined, { accept: 'text/html' }] as const) {
+      const asset = await fetch(`${base}/assets/nope.js`, headers ? { headers } : undefined);
+      expect(asset.status).toBe(404);
+      expect(asset.headers.get('content-type')).toContain('application/json');
+      expect(await asset.json()).toMatchObject({ error: 'not found' });
+    }
+    // Non-GET never falls back.
+    const posted = await fetch(`${base}/no-such-page-xyz`, { method: 'POST' });
+    expect(posted.status).toBe(404);
+    // Unknown API routes keep their JSON 404.
+    const api = await fetch(`${base}/api/v1/nope`);
+    expect(api.status).toBe(404);
+    expect(api.headers.get('content-type')).toContain('application/json');
+    expect(await api.text()).not.toContain('React control center');
+  });
+
   it('offers isolated debug chat only to operators with bounded input and redacted traces',async()=>{const admin=await bootstrap();const create={username:'operator-debug',password:'long operator password',role:'operator',enabled:true};const nonce=await confirmation(admin,'POST','/api/admin/users',create);await request('POST','/api/admin/users',{token:admin,confirmation:nonce,body:create});const login=await request('POST','/api/auth/login',{body:{username:'operator-debug',password:'long operator password'}});const operator=login.data.token;expect((await request('GET','/api/debug/chat/capabilities',{token:operator})).data.capabilities.bots).toEqual([{id:'main',model:'mock-model',available:true}]);const reply=await request('POST','/api/debug/chat',{token:operator,body:{botId:'main',content:'hello'}});expect(reply.status).toBe(200);expect(reply.data.reply.content).toBe('debug response');expect(JSON.stringify(reply.data.reply.trace)).not.toContain('hello');expect((await request('POST','/api/debug/chat',{token:operator,body:{botId:'main',content:'too long input'}})).status).toBe(400);expect((await request('POST','/api/debug/chat',{token:operator,body:{botId:'main',content:'again'}})).status).toBe(429);const viewerCreate={username:'viewer-debug',password:'long viewer password',role:'viewer',enabled:true};const viewerNonce=await confirmation(admin,'POST','/api/admin/users',viewerCreate);await request('POST','/api/admin/users',{token:admin,confirmation:viewerNonce,body:viewerCreate});const viewer=(await request('POST','/api/auth/login',{body:{username:'viewer-debug',password:'long viewer password'}})).data.token;expect((await request('GET','/api/debug/chat/capabilities',{token:viewer})).status).toBe(403);});
   it('controls only registered safe interval tasks after confirmation',async()=>{const admin=await bootstrap();const tasks=(await request('GET','/api/tasks',{token:admin})).data.tasks.items;const task=tasks[0];expect(task.controlName).toBe('world-tick');expect((await request('POST',`/api/tasks/${task.id}/pause`,{token:admin,body:{}})).status).toBe(409);const pause=await confirmation(admin,'POST',`/api/tasks/${task.id}/pause`,{});expect((await request('POST',`/api/tasks/${task.id}/pause`,{token:admin,confirmation:pause,body:{}})).data.task.state).toBe('paused');const resume=await confirmation(admin,'POST',`/api/tasks/${task.id}/resume`,{});expect((await request('POST',`/api/tasks/${task.id}/resume`,{token:admin,confirmation:resume,body:{}})).data.task.state).toBe('pending');expect((await request('POST','/api/tasks/nope/run',{token:admin,body:{}})).status).toBe(409);});
 
