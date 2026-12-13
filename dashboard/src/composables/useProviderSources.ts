@@ -3,6 +3,11 @@ import { providerApi } from '@/api/v1'
 import { getProviderIcon, isMonochromeProviderIcon } from '@/utils/providerUtils'
 import { askForConfirmation as askForConfirmationDialog, useConfirmDialog } from '@/utils/confirmDialog'
 import { normalizeTextInput } from '@/utils/inputValue'
+import {
+  pageErrorMessage,
+  providerDefaultOutcome,
+  providerDefaultPlan
+} from '@/utils/mohoPages.mjs'
 import { sponsorCatalog, loadSponsorCatalog } from '@/utils/sponsorCatalog'
 import { useI18n } from '@/i18n/composables'
 
@@ -78,6 +83,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
   const savingSource = ref(false)
   const savingProviderToggles = ref<string[]>([])
   const testingProviders = ref<string[]>([])
+  const settingDefaultProviders = ref<string[]>([])
   const isSourceModified = ref(false)
   const configSchema = ref<Record<string, any>>({})
   const providerTemplates = ref<Record<string, any>>({})
@@ -748,6 +754,53 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     }
   }
 
+  /**
+   * 聊天抽屉设默认：与入口页 /providers 同一端点
+   * （PUT /api/v1/providers/default）、同一前置判定与
+   * effective.applied 诚实口径（共享 mohoPages 逻辑）；
+   * 完成后 loadConfig 刷新 schema 的 is_default，徽标随之更新。
+   * 清除默认只在入口页提供（抽屉星标只设不取消，避免误触回退）。
+   */
+  async function setDefaultProvider(provider: any) {
+    const plan = providerDefaultPlan(provider)
+    if (plan.kind !== 'set') {
+      showMessage(plan.message || '', plan.kind === 'blocked' ? 'error' : 'info')
+      return false
+    }
+    if (settingDefaultProviders.value.length > 0) return false
+    const confirmed = await askForConfirmation(
+      `将 ${provider.id}（${provider.model || ''}）设为默认模型？所有机器人将切换到该模型（热重载生效；后端会先校验该模型可用，校验失败不落盘、原默认模型继续运行）。`
+    )
+    if (!confirmed) return false
+    settingDefaultProviders.value.push(provider.id)
+    try {
+      const response = await providerApi.setDefault(String(provider.id))
+      const outcome = providerDefaultOutcome(response.data?.data, String(provider.id))
+      await loadConfig()
+      if (outcome.applied) {
+        showMessage(`已将 ${provider.id} 设为默认模型。${outcome.note}`)
+      } else {
+        // 已落盘但运行时未实测切换：不报成功，原文透传后端说明。
+        showMessage(
+          `已将 ${provider.id} 设为默认模型（已落盘），但运行时尚未确认切换${outcome.restartRequired ? '，可能需要重启' : ''}。${outcome.note}`,
+          'warning'
+        )
+      }
+      return true
+    } catch (error: any) {
+      await loadConfig()
+      showMessage(
+        pageErrorMessage(error, `将 ${provider.id} 设为默认失败（未落盘，原默认模型继续运行）`),
+        'error'
+      )
+      return false
+    } finally {
+      settingDefaultProviders.value = settingDefaultProviders.value.filter(
+        (id) => id !== provider.id
+      )
+    }
+  }
+
   async function testProvider(provider: any) {
     testingProviders.value.push(provider.id)
     try {
@@ -815,6 +868,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     loadingModels,
     savingSource,
     savingProviderToggles,
+    settingDefaultProviders,
     testingProviders,
     isSourceModified,
     configSchema,
@@ -860,6 +914,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     deleteProvider,
     modelAlreadyConfigured,
     toggleProviderEnable,
+    setDefaultProvider,
     testProvider,
     loadConfig,
     loadProviderTemplate

@@ -179,6 +179,9 @@
     "manualModelExists": "Model already exists",
     "configure": "Configure",
     "testButton": "Test model",
+    "defaultBadge": "Default",
+    "setDefault": "Set as default",
+    "currentDefault": "Current default",
     "metadata": {
       "image": "Image input",
       "audio": "Audio input",

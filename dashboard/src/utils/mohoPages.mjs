@@ -388,7 +388,18 @@ export function providerTestOutcome(data) {
 }
 
 /**
- * 「设为默认」的前置判定（与后端 providers 域口径一致）：
+ * 默认状态的唯一读法：入口页 /providers 用 normalizeProvider 的
+ * isDefault，聊天抽屉 AstrBot 原版面板用后端 schema 原始行 is_default；
+ * 两处都经此判定，避免一处认默认、另一处不认。
+ */
+export function isProviderDefault(row) {
+  const provider = isRecord(row) ? row : {};
+  return provider.isDefault === true || provider.is_default === true;
+}
+
+/**
+ * 「设为默认」的前置判定（与后端 providers 域口径一致，入口页与
+ * 聊天抽屉共用；接受 normalizeProvider 行与后端原始行两种形状）：
  * 默认模型只能是已启用的 chat_completion 可管理条目，后端在落盘前
  * 还会校验 source/api_base/密钥 env，失败 422 不落盘、原默认继续运行。
  * 页面据此先给明确提示，不发注定被拒或落盘却不生效的请求：
@@ -400,22 +411,25 @@ export function providerDefaultPlan(row) {
   const provider = isRecord(row) ? row : {};
   const id = asString(provider.id);
   if (!id) return { kind: 'blocked', message: '该模型缺少 ID，无法设为默认。' };
-  if (provider.isDefault === true) return { kind: 'noop', message: `${id} 已是默认模型。` };
-  if (provider.managedBy === 'bot-config') {
+  if (isProviderDefault(provider)) return { kind: 'noop', message: `${id} 已是默认模型。` };
+  if ((asString(provider.managedBy) || asString(provider.managed_by)) === 'bot-config') {
     return {
       kind: 'blocked',
       message:
-        '该模型是从机器人配置投影的，不能直接设为默认；请先在本页创建可管理模型（模型商 + 模型 + env 密钥占位），再选为默认。',
+        '该模型是从机器人配置投影的，不能直接设为默认；请先创建可管理模型（模型商 + 模型 + env 密钥占位），再选为默认。',
     };
   }
-  const providerType = asString(provider.providerType) || 'chat_completion';
+  const rawType =
+    asString(provider.providerType) || asString(provider.provider_type) || asString(provider.type);
+  // 后端原始行 type 可能是 openai_chat_completion 等实现名，归一到能力类型。
+  const providerType = rawType.endsWith('_chat_completion') ? 'chat_completion' : rawType || 'chat_completion';
   if (providerType !== 'chat_completion') {
     return {
       kind: 'blocked',
       message: `只有 chat_completion（对话）模型能设为默认，${id} 是 ${providerType}，由其专用路径使用。`,
     };
   }
-  if (provider.enabled === false) {
+  if (provider.enabled === false || provider.enable === false) {
     return {
       kind: 'blocked',
       message: `${id} 已停用：请先启用再设为默认（停用状态设默认不会让运行时切换）。`,
@@ -425,27 +439,51 @@ export function providerDefaultPlan(row) {
 }
 
 /**
- * PUT /api/v1/providers/default 响应的诚实解读：后端 effective 里
- * applied 才是「运行时已实测切到新默认」，saved 只代表落盘。
- * detail 是后端原文（已验证/未切换/需重启），原样透传不改写。
+ * 「清除默认」的前置判定（与设默认同一端点 PUT /api/v1/providers/default，
+ * provider_id=null）：只有当前默认行能清；清掉后运行时回退 bot/env 配置。
  */
-export function providerDefaultOutcome(data) {
+export function providerClearDefaultPlan(row) {
+  const provider = isRecord(row) ? row : {};
+  const id = asString(provider.id);
+  if (!id) return { kind: 'blocked', message: '该模型缺少 ID，无法清除默认。' };
+  if (!isProviderDefault(provider)) {
+    return { kind: 'noop', message: `${id} 不是当前默认模型，无需清除。` };
+  }
+  return { kind: 'clear' };
+}
+
+/**
+ * PUT /api/v1/providers/default 响应的诚实解读（设默认与清除默认共用，
+ * 入口页与聊天抽屉口径一致）：后端 effective 里 applied 才是「运行时
+ * 已实测切换」，saved 只代表落盘。清除默认后端目前恒 applied=false
+ * （回退 bot/env 未实测），不得报成功。detail 是后端原文，原样透传。
+ * targetId 显式传 null 表示清除；不传时按响应 default_provider_id 判。
+ */
+export function providerDefaultOutcome(data, targetId) {
   const row = isRecord(data) ? data : {};
   const effective = isRecord(row.effective) ? row.effective : {};
   const applied = effective.applied === true;
   const restartRequired = effective.restart_required === true;
   const detail = asString(effective.detail);
+  const cleared =
+    targetId === null ||
+    (targetId === undefined && 'default_provider_id' in row && row.default_provider_id === null);
   return {
     saved: effective.saved !== false,
     applied,
+    cleared,
     restartRequired,
     defaultProviderId:
       asString(row.default_provider_id) || asString(effective.default_provider_id),
     note:
       detail ||
       (applied
-        ? '运行时已切换到新默认模型。'
-        : '已落盘，但运行时尚未确认切换到新默认模型。'),
+        ? cleared
+          ? '运行时已回退到 bot/env 配置。'
+          : '运行时已切换到新默认模型。'
+        : cleared
+          ? '已落盘清除默认，但运行时尚未确认回退到 bot/env 配置。'
+          : '已落盘，但运行时尚未确认切换到新默认模型。'),
   };
 }
 

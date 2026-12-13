@@ -28,7 +28,8 @@
     </v-alert>
     <v-alert type="info" variant="tonal" class="mb-4">
       模型商与模型经 /api/v1/providers* 真实落盘（data/config.json，热重载生效；
-      非默认模型点「设为默认」后才影响运行时，默认行有「默认」徽标与高亮）。
+      非默认模型点「设为默认」后才影响运行时，默认行有「默认」徽标与高亮，
+      点「清除默认」回退 bot/env 配置；与聊天抽屉的设默认共用同一端点与状态）。
       <strong>API Key 可直接在表单里填</strong>：后端写入
       <code>&lt;DATA_DIR&gt;/.env.local</code>（权限 0600），config.json 只留
       <code>${ENV_NAME}</code> 占位，页面与 API 只显示掩码；也可继续用
@@ -132,15 +133,26 @@
         </template>
         <template #item.actions="{ item }">
           <v-btn
-            v-if="item.providerType === 'chat_completion'"
+            v-if="item.providerType === 'chat_completion' && !item.isDefault"
             size="small"
             variant="text"
             color="primary"
-            :disabled="item.isDefault || busyId.startsWith('default:')"
+            :disabled="busyId.startsWith('default:')"
             :loading="busyId === `default:${item.id}`"
             @click="setDefaultProvider(item)"
           >
-            {{ item.isDefault ? '当前默认' : '设为默认' }}
+            设为默认
+          </v-btn>
+          <v-btn
+            v-if="item.isDefault"
+            size="small"
+            variant="text"
+            color="warning"
+            :disabled="busyId.startsWith('default:')"
+            :loading="busyId === `default:${item.id}`"
+            @click="clearDefaultProvider(item)"
+          >
+            清除默认
           </v-btn>
           <v-btn
             size="small"
@@ -293,6 +305,7 @@ import {
   normalizeProvider,
   normalizeProviderSource,
   pageErrorMessage,
+  providerClearDefaultPlan,
   providerDefaultOutcome,
   providerDefaultPlan,
   providerTestOutcome,
@@ -642,25 +655,54 @@ async function setDefaultProvider(item: ProviderRow) {
     confirmDialog,
   );
   if (!confirmed) return;
+  await applyDefaultChange(item, item.id);
+}
+
+async function clearDefaultProvider(item: ProviderRow) {
+  const plan = providerClearDefaultPlan(item);
+  if (plan.kind !== 'clear') {
+    notice.value = plan.message ?? '';
+    return;
+  }
+  const confirmed = await askForConfirmation(
+    `清除默认模型 ${item.id}？清除后所有机器人回退到各自 bot/env 配置（热重载后生效，运行时回退未经实测确认前不会报成功）。`,
+    confirmDialog,
+  );
+  if (!confirmed) return;
+  await applyDefaultChange(item, null);
+}
+
+/**
+ * 设默认 / 清除默认共用同一端点（PUT /api/v1/providers/default，
+ * 清除传 provider_id=null）与同一 effective.applied 诚实口径，
+ * 与聊天抽屉面板一致：applied 才报成功，未实测切换只报警告。
+ */
+async function applyDefaultChange(item: ProviderRow, targetId: string | null) {
   busyId.value = `default:${item.id}`;
   error.value = '';
   notice.value = '';
   warning.value = '';
   try {
-    const res = await providerApi.setDefault(item.id);
-    const outcome = providerDefaultOutcome(res.data?.data);
+    const res = await providerApi.setDefault(targetId);
+    const outcome = providerDefaultOutcome(res.data?.data, targetId);
     await load();
     if (outcome.applied) {
-      notice.value = `已将 ${item.id} 设为默认模型。${outcome.note}`;
+      notice.value = targetId
+        ? `已将 ${item.id} 设为默认模型。${outcome.note}`
+        : `已清除默认模型 ${item.id}。${outcome.note}`;
     } else {
-      // 已落盘但运行时未实测切换：不报成功，原文透传后端说明。
-      warning.value = `已将 ${item.id} 设为默认模型（已落盘），但运行时尚未确认切换${outcome.restartRequired ? '，可能需要重启' : ''}。${outcome.note}`;
+      // 已落盘但运行时未实测切换/回退：不报成功，原文透传后端说明。
+      warning.value = targetId
+        ? `已将 ${item.id} 设为默认模型（已落盘），但运行时尚未确认切换${outcome.restartRequired ? '，可能需要重启' : ''}。${outcome.note}`
+        : `已清除默认模型 ${item.id}（已落盘），但运行时尚未确认回退到 bot/env 配置${outcome.restartRequired ? '，可能需要重启' : ''}。${outcome.note}`;
     }
   } catch (e) {
     await load();
     error.value = pageErrorMessage(
       e,
-      `将 ${item.id} 设为默认失败（未落盘，原默认模型继续运行）`,
+      targetId
+        ? `将 ${item.id} 设为默认失败（未落盘，原默认模型继续运行）`
+        : `清除默认模型 ${item.id} 失败（未落盘，原默认模型继续运行）`,
     );
   } finally {
     busyId.value = '';

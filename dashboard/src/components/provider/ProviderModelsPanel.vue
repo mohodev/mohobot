@@ -63,7 +63,17 @@
                   class="provider-model-row__main"
                   @click="emit('open-provider-edit', entry.provider)"
                 >
-                  <div class="provider-model-row__title">{{ entry.provider.id }}</div>
+                  <div class="provider-model-row__title">
+                    {{ entry.provider.id }}
+                    <v-chip
+                      v-if="isProviderDefault(entry.provider)"
+                      size="x-small"
+                      color="primary"
+                      class="ml-1"
+                    >
+                      {{ tm('models.defaultBadge') }}
+                    </v-chip>
+                  </div>
                   <div class="provider-model-row__subtitle">{{ entry.provider.model }}</div>
                   <div class="provider-model-row__meta">
                     <v-tooltip
@@ -122,6 +132,26 @@
                     @update:modelValue="emit('toggle-provider-enable', entry.provider, $event)"
                   ></v-switch>
 
+                  <v-tooltip location="top">
+                    <template #activator="{ props: defaultTooltipProps }">
+                      <v-btn
+                        v-bind="defaultTooltipProps"
+                        :icon="isProviderDefault(entry.provider) ? 'mdi-star' : 'mdi-star-outline'"
+                        size="small"
+                        variant="text"
+                        :color="isProviderDefault(entry.provider) ? 'primary' : undefined"
+                        :disabled="isProviderDefault(entry.provider) || settingDefaultProviders.length > 0"
+                        :loading="isSettingDefault(entry.provider.id)"
+                        :aria-label="`${tm('models.setDefault')} ${entry.provider.id}`"
+                        @click.stop="emit('set-default-provider', entry.provider)"
+                      ></v-btn>
+                    </template>
+                    <span>{{
+                      isProviderDefault(entry.provider)
+                        ? tm('models.currentDefault')
+                        : tm('models.setDefault')
+                    }}</span>
+                  </v-tooltip>
                   <v-tooltip location="top">
                     <template #activator="{ props: testTooltipProps }">
                       <v-btn
@@ -266,6 +296,7 @@
 <script setup>
 import { computed } from 'vue'
 import { normalizeTextInput } from '@/utils/inputValue'
+import { isProviderDefault } from '@/utils/mohoPages.mjs'
 
 const props = defineProps({
   entries: {
@@ -316,6 +347,10 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
+  settingDefaultProviders: {
+    type: Array,
+    default: () => []
+  },
   tm: {
     type: Function,
     required: true
@@ -328,6 +363,7 @@ const emit = defineEmits([
   'open-manual-model',
   'open-provider-edit',
   'toggle-provider-enable',
+  'set-default-provider',
   'test-provider',
   'delete-provider',
   'add-model-provider'
@@ -408,6 +444,7 @@ const capabilityBadges = (entry) => {
 
 const isProviderTesting = (providerId) => props.testingProviders.includes(providerId)
 const isProviderSaving = (providerId) => props.savingProviders.includes(providerId)
+const isSettingDefault = (providerId) => props.settingDefaultProviders.includes(providerId)
 </script>
 
 <style scoped>
