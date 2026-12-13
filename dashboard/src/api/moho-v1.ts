@@ -179,6 +179,22 @@ export const mohoV1 = {
   // body 须先经 futureScheduleBody() 变换（nonce 绑定变换后的 body）
   futureTasksSchedule: (options: MohoV1CallOptions) =>
     call('POST', '/api/v1/cron/jobs', options),
+  // TasksPage Cron tab：表达式任务 CRUD（字段 cron_expression/timezone/
+  // run_once/run_at/payload 与后端 CronJobRequest 对齐，写操作走
+  // 页面 confirmed() 人工确认，nonce 绑定实际 body）
+  cronJobsList: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/cron/jobs', { ...options, query: { type: 'cron' } }),
+  cronJobCreate: (options: MohoV1CallOptions) =>
+    call('POST', '/api/v1/cron/jobs', options),
+  cronJobUpdate: (options: MohoV1CallOptions) =>
+    call('PATCH', `/api/v1/cron/jobs/${enc(options.path?.jobId ?? '')}`, options),
+  cronJobDelete: (options: MohoV1CallOptions) =>
+    call('DELETE', `/api/v1/cron/jobs/${enc(options.path?.jobId ?? '')}`, options),
+  cronJobRun: (options: MohoV1CallOptions) =>
+    call('POST', `/api/v1/cron/jobs/${enc(options.path?.jobId ?? '')}/run`, {
+      ...options,
+      body: options.body ?? {},
+    }),
   // SessionsPage 会话 tab：GET/DELETE /api/v1/conversations
   opsSessionsRead: (options?: MohoV1CallOptions) => {
     const limit = Number(options?.query?.limit) || 50;
