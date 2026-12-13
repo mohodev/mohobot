@@ -170,7 +170,7 @@ const MainRoutes = {
       redirect: (to: RouteLocationNormalized) => {
         const lastTab = localStorage.getItem('data_last_tab');
         return redirectToDataTab(
-          lastTab && ['Conversation', 'Console', 'DataSessions'].includes(lastTab) ? lastTab : 'Conversation'
+          lastTab && ['Conversation', 'Console', 'DataSessions', 'DataTrace'].includes(lastTab) ? lastTab : 'Conversation'
         )(to);
       },
       children: [
@@ -191,6 +191,12 @@ const MainRoutes = {
           path: 'sessions',
           component: () => import('@/views/moho/SessionsPage.vue'),
           meta: { dataTab: 'sessions' }
+        },
+        {
+          name: 'DataTrace',
+          path: 'trace',
+          component: () => import('@/views/TracePage.vue'),
+          meta: { dataTab: 'trace' }
         },
       ]
     },
@@ -219,6 +225,11 @@ const MainRoutes = {
     },
     { path: '/sessions', redirect: { name: 'DataSessions' } },
     { path: '/users', redirect: '/settings#access' },
+    {
+      name: 'Subagents',
+      path: '/subagents',
+      component: () => import('@/views/SubagentPage.vue')
+    },
     {
       name: 'MohoHub',
       path: '/moho',

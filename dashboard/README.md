@@ -39,9 +39,11 @@ API 客户端有两份生成代码：
 - `src/api/generated/openapi-v1/`：AstrBot `/api/v1` 形状的生成 client，
   是 parity 的参考面（334 操作 / 249 路径），不要手改；
   来源 AstrBot 版本未记录（未 pin），见 `../docs/ASTRBOT_PARITY.md`。
-  后端注册表 363 条（real 319 / degraded 43 / unsupported 1，SDK 差集
-  零、棘轮 44，2026-12-12 基线 `8bfaeb9` 实测）；`dashboard:test`
-  180/180。
+  2026-12-13 曾以真 AstrBot 4.28.0-beta.1 的 openapi 为参照系做差集审计
+  （审计时覆盖 300/308，参照系独有 8 已补齐登记、client 独有 34）；
+  4.28 是参照实例快照，不是移植基线，见 `../docs/ASTRBOT_PARITY.md`。
+  后端注册表 430 条（real 410 / degraded 20 / unsupported 0，
+  2026-12-13 4.28 对照批实测）。
 
 ## 发布更新入口
 

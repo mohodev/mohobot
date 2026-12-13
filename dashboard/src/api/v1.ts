@@ -1052,6 +1052,61 @@ export const agentConfigApi = {
   },
 };
 
+/**
+ * AstrBot 4.28 subagents surface. The generated client predates these
+ * routes (its baseline is not 4.28), so they are hand-written against
+ * httpClient; do not regenerate the client from the 4.28 spec.
+ * Config writes are confirmation-gated server-side; http.ts auto-fills
+ * the nonce (same flow as other v1 writes in this file).
+ */
+export interface SubagentConfigData {
+  main_enable: boolean;
+  enable: boolean;
+  remove_main_duplicate_tools: boolean;
+  agents: Array<Record<string, any>>;
+  degraded?: boolean;
+  applied?: boolean;
+  degraded_reason?: string;
+  updated_at?: string | null;
+}
+
+export const subagentApi = {
+  getConfig() {
+    return typed<SubagentConfigData>(
+      httpClient.request({ method: 'GET', url: '/api/v1/subagents/config' }),
+    );
+  },
+  putConfig(body: Partial<SubagentConfigData>) {
+    return typed<SubagentConfigData>(
+      httpClient.request({ method: 'PUT', url: '/api/v1/subagents/config', data: body }),
+    );
+  },
+  availableTools() {
+    return typed<{ tools: Array<Record<string, any>>; total: number }>(
+      httpClient.request({ method: 'GET', url: '/api/v1/subagents/available-tools' }),
+    );
+  },
+};
+
+/** AstrBot 4.28 unified session (UMO) surface; hand-written, see above. */
+export const umoSessionApi = {
+  list(params?: { page?: number; page_size?: number; search?: string; message_type?: string; platform?: string }) {
+    return typed<{ sessions: Array<Record<string, any>>; total: number; page: number; page_size: number }>(
+      httpClient.request({ method: 'GET', url: '/api/v1/sessions', params }),
+    );
+  },
+  patchProvider(body: Record<string, any>, headers?: Record<string, string>) {
+    return typed<Record<string, any>>(
+      httpClient.request({ method: 'PATCH', url: '/api/v1/sessions/provider', data: body, headers }),
+    );
+  },
+  patchService(body: Record<string, any>, headers?: Record<string, string>) {
+    return typed<Record<string, any>>(
+      httpClient.request({ method: 'PATCH', url: '/api/v1/sessions/service', data: body, headers }),
+    );
+  },
+};
+
 export const commandApi = {
   list(configId?: string) {
     return typed<CommandListData>(

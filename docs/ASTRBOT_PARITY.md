@@ -23,38 +23,59 @@ dashboard 与 system/restart（opt-in 默认关）——已改标 degraded，
 35% 与注释矛盾），报告明示 real 成功率；本包实测见提交说明。
 下文 b7b5108 基线数字（415/6、棘轮 6、acceptance 205/415=49.4%）
 为历史快照，已被本修订取代，集成时连同基线 commit 一并刷新。
+**2026-12-13 AstrBot 4.28 对照批**（参照实例 4.28.0-beta.1，见下节）：
+补齐参照系独有 8 操作（subagents×3、sessions×3、plugins page
+assets×2），注册表变为 **430 = real 410 / degraded 20 /
+unsupported 0**（棘轮 18→20：subagents/config GET/PUT 无子 Agent
+执行器，诚实 degraded）；参照系 308 操作登记面缺失清零
+（308/308，其中 degraded 登记含 subagents/config×2 与既有
+market/agent-configs 等）。形状兼容：bots `enable` 别名、knowledge
+`documents[]`/`urls[]`/`threshold`、chat 字符串 message /
+`conversation_id` / `config_id`·`config_name` / `platform_id` /
+`username` / `enable_streaming:false` JSON；`docs/openapi.yaml` v1 段
+带 requestBody/query/确认头与 `{status,data}` envelope schema。
+前端补入口：侧边栏子代理管理 `/subagents`（config 面板 + Agent
+配置）、数据页 trace tab `/data/trace`、会话页 UMO 会话 tab
+（批量 provider/service）。commands/tools 仍无独立页面入口
+（API real，前端有面无门，剩余项）。
 
 目标：MohoBot 控制台与 AstrBot **外观、交互、导航、路由、API 形状**尽量无差别；
 后端只支持 Discord 平台（不做 QQ/OneBot/WebChat 平台适配）。
-剩余不在范围 / 受控拒绝只有 6 条：plugin-sources 写面（无市场/index
-消费者）、bot-types registration（Discord 无扫码注册流）、pip 安装
-（Node 无 Python 消费者）——前端保留 AstrBot 入口，后端以 degraded
-形式诚实降级（明确错误 + 替代路径，不假装成功），见下文棘轮 6 条
-逐条归类。此前 degraded 的 TOTP、Shipyard Neo skills、插件 HTTP
-extension 路由、live-chat 实时语音、updates/core+dashboard、
-system/restart 等均已翻 real（更新/重启为 opt-in 受控、默认拒绝）。
+受控拒绝/degraded 现 20 条（棘轮，构成见文末与
+`degraded-ratchet.json`）：plugin-sources×5、agent-configs×5 +
+agent-runtimes×1 + subagents/config×2（无子 Agent 执行器）、
+plugins/market×2（恒空目录）、updates/core+dashboard 与
+system/restart（opt-in 默认关）、bot-types registration、pip 安装
+——前端保留 AstrBot 入口，后端以 degraded 形式诚实降级
+（明确错误或 degraded/applied 标记，不假装成功）。
 ghproxy/pypi 测速已做真（只测量不落配置，MohoBot 无 pip/ghproxy 消费者）。
 主部署为本地常驻 Node 进程，Maritime 仅为兼容目标（Dockerfile/health/
 chat/schedules 契约、DATA_DIR/SEED_DIR，见 DEPLOY.md）；confirmation 链保留，
 前端对 v1 写请求自动补 nonce（见 ADMIN_API.md）。
 
-## AstrBot 参考版本：未知（未 pin）
+## AstrBot 参考版本：移植基线未知；参照实例 4.28.0-beta.1（2026-12-13 对照）
 
-仓库里**没有**记录所移植 AstrBot 的版本号或提交：
+两个版本概念不要混：
 
-- `dashboard/NOTICE` 只写明来源为 AstrBotDevs/AstrBot 仓库与 AGPL-3.0 许可，
-  无版本/tag/commit。
-- 生成 client `dashboard/src/api/generated/openapi-v1/`（@hey-api/openapi-ts 生成）
-  头部只有生成器署名，无 AstrBot 版本；`docs/openapi.yaml` 的 `info.version`
-  是 MohoBot 自己的 `1.0.0`。
-- `dashboard/package.json` 的依赖版本是前端库版本，不能反推 AstrBot 版本。
-
-因此当前只能以**生成 client 本身**作为事实上的参考面：它包含 334 个
-method+path 操作、249 条唯一 `/api/v1/*` 路径（用
-`scripts/gen-degraded-all.mjs` 的 `extractSdkRoutes` 对 `sdk.gen.ts` 实测）。
-要 pin 版本，需由移植者补录：对照 AstrBot 仓库 tag，找 dashboard 源码与
-OpenAPI 与本仓库副本一致的版本，把 tag/commit 写进 `dashboard/NOTICE`
-与本文；在补录前，不要声称对齐某个具体 AstrBot 版本。
+- **移植基线（未知）**：dashboard 源码与生成 client 于 2026-11-22 导入，
+  当时未记录 AstrBot 版本/tag/commit，至今无法确证（查证过程见下）。
+  在补录前，不要声称 dashboard 对齐某个具体 AstrBot 版本。
+- **参照实例快照（已 pin）**：2026-12-13 以真 AstrBot **4.28.0-beta.1**
+  实例导出的 openapi.json 为对照系做过一次差集审计
+  （308 操作 / 225 路径，sha256
+  `3eacafbc78453d88a2e135af8bb701e784444567b42b8854a4703f11f83e5b0b`；
+  其 `info.version=1.0.0` 是 API 文档版本，不是产品版本）。
+  审计时生成 client 334 操作覆盖参照系 300/308，参照系独有 8 个
+  （subagents/config GET/PUT、subagents/available-tools、GET /sessions、
+  PATCH sessions/provider、PATCH sessions/service、plugins page assets×2）
+  ——本批已全部补齐登记，参照系登记面 308/308；client 独有 34 个
+  （agent-configs/agent-runtimes、chat workbench views、plugins views、
+  分片上传、trace history 等）。client 独有面说明移植基线不是 4.28
+  的子集（基线更新/不同，或 spec 移植时被扩写），**不得**用 4.28
+  openapi 当参照系删除 client 操作，也不得用它重新生成 client；
+  4.28 只用于发现新面与核对共同面。参照实例的 response schema 全为
+  空 `{}`，响应字段级真形无法由该快照证实，形状结论以 request
+  schema 与语义为准。
 
 查证过程（2026-12-13，包 W 复核，结论仍为未知）：
 
@@ -75,18 +96,46 @@ OpenAPI 与本仓库副本一致的版本，把 tag/commit 写进 `dashboard/NOT
 - 唯一可锚定的时间界：移植发生在 2026-11-22 或之前。仅凭日期
   反推 tag 不可靠（可能取自未发布的主干快照），故不猜版本。
 
-## 导航与品牌（已收口）
+## 导航与品牌
 
-- 侧边栏已无独立 `MohoBot` 分组：`dashboard/src/layouts/full/vertical-sidebar/sidebarItem.ts`
-  只有 AstrBot 的 system / extension 两组（welcome、platforms、providers、
-  extension、config、data / persona、knowledge-base、cron→/tasks）。
+- 侧边栏三组：system（welcome、platforms、providers、extension、
+  config、data）、extension（persona、knowledge-base、cron→/tasks、
+  subagent→`/subagents`）、MohoBot（mohoHub `/moho`、mohoBots
+  `/bots`、models `/models`）。
 - MohoBot 专属页并入 AstrBot 入口：世界/设备/好感度/记忆/黑话在
   `/persona/{world,device,affinity,memory,jargon}`（旧 `/world` 等路径重定向）；
-  会话在 `/data/sessions`，日志在 `/data/logs`，用户在 `/settings#access`
-  （`/users` 重定向），调试 `/debug`→`/chat`，健康 `/health`→`/welcome`。
-  仍有无侧边栏入口的专属路由 `/bots`、`/models`、`/tasks`（cron 入口指向它）。
+  会话在 `/data/sessions`（含 UMO 会话 tab：统一会话列表 + 批量
+  provider/service），日志在 `/data/logs`，trace 在 `/data/trace`，
+  用户在 `/settings#access`（`/users` 重定向），调试 `/debug`→`/chat`，
+  健康 `/health`→`/welcome`。`/tasks` 由 cron 入口指向。
+- 仍有面无门：commands/tools 无独立页面入口（API real：
+  `GET/PATCH /api/v1/commands*`、`/api/v1/tools*`），extension 页
+  components tab 已移除；补入口或维持现状待产品决策。
 - 版本接口：`GET /api/v1/stats/version` 与 `/stats/versions` 为 real
   （返回 MohoBot 自身版本）。
+
+## 有意偏离（不改，勿当 bug 修）
+
+以下与 AstrBot 的差异是刻意保留的安全/产品决策，前端已适配：
+
+- **confirmation nonce**：impact/dangerous 写需先 409 拿 nonce 再带
+  `x-admin-confirmation` 头重试（前端自动补）；AstrBot 无此链。
+- **错误码体系**：MohoBot 用 HTTP 状态 + `{status:"error",message,data}`
+  envelope 表达 400/401/403/404/409/422 等，AstrBot 多为 200 +
+  `status:"error"`；不为对齐而吞状态码。
+- **TOTP 形状**：setup/recovery/登录第二因子为 MohoBot 形状
+  （RFC 6238 + 恢复码），与 AstrBot 字段不完全一致。
+- **Python 插件市场不兼容**：AstrBot 插件为 Python，MohoBot 是 Node，
+  只有 Node 插件可安装；market 面恒空目录（degraded），不假装有市场。
+- **201 创建码**：创建类操作可回 201 + 同 envelope，AstrBot 多回 200。
+- **subagents/config degraded**：配置落盘并同步 agent-configs 记录，
+  但无子 Agent 执行器消费，响应明示 `degraded/applied:false`。
+- **per-session STT/TTS stored-only**：`PATCH /sessions/provider` 的
+  speech_to_text/text_to_speech provider 与 `tts_enabled` 只落盘 +
+  列表回读（capability 端点按请求传 provider_id）；chat provider 与
+  session/LLM 开关真消费，响应 note 明示。
+- **chat username 防冒充**：非 admin 只能声明自身为 username，
+  声明他人 403；AstrBot 开放 API 语义不照搬。
 
 ## /api/v1 域实现清单（已全域接线）
 
@@ -124,7 +173,7 @@ legacy 形状兜底 `src/admin/astrbot-v1.ts` 已删除、legacy 域已清空
 
 | 域（路径首段） | total | real | degraded | unsupported | 备注 |
 |---|---:|---:|---:|---:|---|
-| plugins | 55 | 55 | 0 | 0 | 本地插件列表/详情/配置/上传+github/url/git 受控 clone（默认 disabled）安装、市场空集（无市场、AstrBot 插件为 Python 不兼容）、extensions×5（`registerHttpRoute`）、source 绑定、log-level 真生效，全 real |
+| plugins | 57 | 55 | 2 | 0 | 本地插件列表/详情/配置/上传+github/url/git 受控 clone（默认 disabled）安装、市场空集（无市场、AstrBot 插件为 Python 不兼容）、extensions×5（`registerHttpRoute`）、source 绑定、log-level 真生效，全 real |
 | chat | 35 | 35 | 0 | 0 | 会话/threads/projects CRUD + 流式 runs + transcriptions/tts + chat/ws 真 WebSocket + workspace 文件 + views 快照与 views actions/outcome×2，全 real |
 | skills | 24 | 24 | 0 | 0 | 本地 skill 包（SKILL.md/zip 上传、文件、启停、opt-in prompt 注入）+ Neo 9 条本地候选/发布流水线（手动提交/inbox sync、evaluate/promote/rollback 真落盘，无远程 Neo 源），全 real |
 | knowledge-bases | 20 | 20 | 0 | 0 | CRUD/文档/chunks/import/retrieve/bindings 全 real；embedding chunk 向量索引+混合检索已 runtime 消费 |
@@ -141,11 +190,12 @@ legacy 形状兜底 `src/admin/astrbot-v1.ts` 已删除、legacy 域已清空
 | t2i | 9 | 9 | 0 | 0 | 模板 CRUD + render 真渲染 |
 | conversations | 8 | 8 | 0 | 0 | |
 | config-profiles | 7 | 7 | 0 | 0 | |
-| sessions | 6 | 6 | 0 | 0 | overrides/rules 已 runtime 消费 |
-| agent-configs | 5 | 5 | 0 | 0 | |
+| sessions | 9 | 9 | 0 | 0 | overrides/rules 已 runtime 消费；4.28 统一列表 + 批量 provider/service（chat provider 与 session/LLM 真消费，STT/TTS stored-only 明示） |
+| subagents | 3 | 1 | 2 | 0 | available-tools 真目录 real；config GET/PUT 落盘+同步 agent-configs 但无执行器，degraded 明示 |
+| agent-configs | 5 | 0 | 5 | 0 | 无子 Agent 执行器，诚实 degraded（诚实化修订） |
 | cron | 5 | 5 | 0 | 0 | future task 背书 |
-| updates | 5 | 5 | 0 | 0 | check/releases/progress real（本地版本/git）；core/dashboard 自更新 real 但 opt-in 受控（`MOHO_ALLOW_DASHBOARD_UPDATE=1` + confirmation + confirmed，默认 409 拒绝，走宿主机更新流） |
-| plugin-sources | 5 | 1 | 4 | 0 | 读 real 空集；写面 4 条 degraded（无市场/index 消费者，存了永不拉取=假状态，明确错误）；单插件更新源走 `POST plugins/{id}/source` 绑定（real）、update 真消费 |
+| updates | 5 | 3 | 2 | 0 | check/releases/progress real（本地版本/git）；core/dashboard 自更新 opt-in 受控、默认关，degraded（`MOHO_ALLOW_DASHBOARD_UPDATE=1` + confirmation + confirmed，走宿主机更新流） |
+| plugin-sources | 5 | 0 | 5 | 0 | 列表恒空目录 + 写面 4 条 degraded（无市场/index 消费者，存了永不拉取=假状态，明确错误）；单插件更新源走 `POST plugins/{id}/source` 绑定（real）、update 真消费 |
 | api-keys | 4 | 4 | 0 | 0 | |
 | system-config | 4 | 4 | 0 | 0 | |
 | config-routes | 4 | 4 | 0 | 0 | 路由配置已 runtime 消费（applied 明示） |
@@ -160,10 +210,10 @@ legacy 形状兜底 `src/admin/astrbot-v1.ts` 已删除、legacy 域已清空
 | im | 2 | 2 | 0 | 0 | `GET im/bots` 真列表；`POST im/messages` 经 Discord gateway 真投递（仅 Discord/文本 part，非 Discord 明确拒绝） |
 | changelogs | 2 | 2 | 0 | 0 | |
 | webhooks | 2 | 2 | 0 | 0 | webhook 平台回调真实现（bot 配置声明、HMAC 签名+时间戳校验） |
-| agent-runtimes | 1 | 1 | 0 | 0 | |
+| agent-runtimes | 1 | 0 | 1 | 0 | 同上 |
 | unified-chat | 1 | 1 | 0 | 0 | 与 chat/ws 同一真 WebSocket 通道 |
 | live-chat | 1 | 1 | 0 | 0 | live-chat/ws 语音管线 real（utterance 缓冲 STT→pipeline→TTS，WS 101 真握手验证） |
-| system | 1 | 1 | 0 | 0 | system/restart real 但 opt-in 受控（`MOHO_ALLOW_DASHBOARD_RESTART=1` + confirmation + confirmed，默认 409 拒绝） |
+| system | 1 | 0 | 1 | 0 | system/restart opt-in 受控、默认关，degraded（`MOHO_ALLOW_DASHBOARD_RESTART=1` + confirmation + confirmed） |
 | pip | 1 | 0 | 1 | 0 | pip/install degraded（Node 无 Python 消费者，明确错误 + 替代路径） |
 
 全 real 的域（路径首段）：除 plugin-sources（1/5）、bot-types（1/2）、
@@ -261,8 +311,13 @@ C 类补面清零；前端残余旧调用只剩 SessionsPage `opsChatLogRead` 1 
 - **PNG 光栅化决策**：t2i render 只出 SVG/HTML，`format=png` 明确
   422 拒绝（无 sharp/canvas/resvg/无头浏览器依赖，不造假 PNG）；
   是否引入光栅化依赖待决策。
-- **AstrBot 参考版本未 pin**：见上文「AstrBot 参考版本：未知」，
-  需移植者对照 tag 补录到 `dashboard/NOTICE` 与本文。
+- **AstrBot 移植基线未 pin（参照实例已 pin）**：基线仍未知，见上文；
+  参照实例为 4.28.0-beta.1（2026-12-13 openapi 快照，sha256 见上文）。
+  补录基线需移植者对照 AstrBot 仓库 tag 找源码一致的版本；
+  在此之前新增 parity 结论一律标注对照的是参照实例还是生成 client 本身。
+- **页面逐页对照待第二轮**：本批以 API 差集 + 已知有面无门为准；
+  真 AstrBot Dashboard 页面逐页对照（audit-pages-diff）产出后，
+  页面级 P0 缺口另批修复。
 - **人格 prompt 许可（待确认，未声明）**：种子人格有两份来源记录，
   两边都未声明许可——`data/prompts/` 14 个模板来自
   CarefreeSongs712/vc-character-prompt（commit `b932b68`，记录
@@ -284,5 +339,5 @@ C 类补面清零；前端残余旧调用只剩 SessionsPage `opsChatLogRead` 1 
   multipart 上传类 confirmation 路由在浏览器侧不会自动补 nonce、
   会看到原始 409；服务端 multipart digest confirmation 链可用，
   待前端/bridge 侧解决。
-- **push 待用户指令**：本分支不 push、不动 master；合并与推送目标
-  由用户/协调者决定。
+- **master 不动**：本分支 push 已获用户批准；合并进 master 仍由
+  用户/协调者决定。

@@ -100,6 +100,11 @@ const sidebarItem: menu[] = [
     to: '/tasks?tab=cron'
   },
   {
+    title: 'core.navigation.subagent',
+    icon: markRaw(Users),
+    to: '/subagents'
+  },
+  {
     header: 'core.navigation.groups.moho',
     collapsible: true,
     groupToggle: true,

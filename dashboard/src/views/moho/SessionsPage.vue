@@ -9,6 +9,7 @@
 
     <v-tabs v-model="tab" class="mb-4">
       <v-tab value="sessions">会话</v-tab>
+      <v-tab value="umo">UMO 会话</v-tab>
       <v-tab value="chatlog">聊天记录</v-tab>
       <v-tab value="discord">Discord 记录</v-tab>
       <v-tab value="audit">管理审计</v-tab>
@@ -24,6 +25,30 @@
             <template #item.actions="{ item }">
               <v-btn v-if="item.deletable !== false" size="small" variant="text" color="error" @click="deleteSession(item)">删除</v-btn>
             </template>
+          </v-data-table>
+        </v-card>
+      </v-window-item>
+      <v-window-item value="umo">
+        <v-card class="pa-4 mb-4">
+          <div class="d-flex flex-wrap ga-3 align-center">
+            <v-text-field v-model="umoSearch" label="搜索 UMO" density="compact" variant="outlined" hide-details clearable style="max-width: 260px" @keyup.enter="loadUmo" />
+            <v-select v-model="umoScope" :items="umoScopeItems" label="批量范围" density="compact" variant="outlined" hide-details style="max-width: 200px" />
+            <v-text-field v-model="umoProviderId" label="provider_id（留空清除）" density="compact" variant="outlined" hide-details style="max-width: 240px" />
+            <v-btn variant="tonal" :loading="umoBusy" @click="applyUmoProvider">批量设置 Provider</v-btn>
+          </div>
+          <div class="d-flex flex-wrap ga-6 mt-2 align-center">
+            <v-switch v-model="umoService.session_enabled" label="session_enabled" color="primary" hide-details inset density="compact" />
+            <v-switch v-model="umoService.llm_enabled" label="llm_enabled" color="primary" hide-details inset density="compact" />
+            <v-switch v-model="umoService.tts_enabled" label="tts_enabled（仅落盘）" color="primary" hide-details inset density="compact" />
+            <v-btn variant="tonal" :loading="umoBusy" @click="applyUmoService">批量设置服务开关</v-btn>
+            <span class="text-caption text-medium-emphasis">chat provider 与 session/LLM 开关真生效；TTS 仅落盘回读。</span>
+          </div>
+        </v-card>
+        <v-card>
+          <v-data-table :headers="umoHeaders" :items="umoSessions" :loading="loading" density="compact" :items-per-page="20">
+            <template #item.session_enabled="{ item }">{{ item.session_enabled ? '开' : '关' }}</template>
+            <template #item.llm_enabled="{ item }">{{ item.llm_enabled ? '开' : '关' }}</template>
+            <template #item.tts_enabled="{ item }">{{ item.tts_enabled ? '开' : '关' }}</template>
           </v-data-table>
         </v-card>
       </v-window-item>
@@ -50,6 +75,7 @@
 import { onMounted, ref } from 'vue';
 import { confirmed, opsChatLogRead } from '@/api/moho';
 import { mohoV1 } from '@/api/moho-v1';
+import { umoSessionApi } from '@/api/v1';
 
 const loading = ref(false);
 const error = ref('');
@@ -61,6 +87,27 @@ const discordLog = ref<Record<string, unknown>[]>([]);
 const audit = ref<Record<string, unknown>[]>([]);
 const disclosure = ref<Record<string, unknown>[]>([]);
 const operatorAudit = ref<Record<string, unknown>[]>([]);
+const umoSessions = ref<Record<string, unknown>[]>([]);
+const umoSearch = ref('');
+const umoScope = ref('all');
+const umoProviderId = ref('');
+const umoBusy = ref(false);
+const umoService = ref({ session_enabled: true, llm_enabled: true, tts_enabled: true });
+const umoScopeItems = [
+  { title: '全部 (all)', value: 'all' },
+  { title: '群聊 (group)', value: 'group' },
+  { title: '私聊 (private)', value: 'private' },
+];
+const umoHeaders = [
+  { title: 'UMO', key: 'umo' },
+  { title: '平台', key: 'platform' },
+  { title: '类型', key: 'message_type' },
+  { title: 'Provider', key: 'provider_id' },
+  { title: '会话', key: 'session_enabled' },
+  { title: 'LLM', key: 'llm_enabled' },
+  { title: 'TTS', key: 'tts_enabled' },
+  { title: '活跃', key: 'active' },
+];
 
 const sessionHeaders = [
   { title: 'ID', key: 'id' },
@@ -141,6 +188,7 @@ async function loadAll() {
     audit.value = pageItems(dataOf(3), 'audit');
     disclosure.value = pageItems(dataOf(4), 'entries');
     operatorAudit.value = pageItems(dataOf(5), 'entries');
+    await loadUmo();
     const failed = results.find((r) => r.status === 'rejected');
     if (failed?.status === 'rejected') {
       error.value = failed.reason instanceof Error ? failed.reason.message : '部分会话数据读取失败';
@@ -170,6 +218,62 @@ async function deleteSession(row: Record<string, unknown>) {
   } catch (e) {
     if (e instanceof Error && e.message === '操作已取消') return;
     error.value = e instanceof Error ? e.message : '删除会话失败';
+  }
+}
+
+async function loadUmo() {
+  try {
+    const res = await umoSessionApi.list({
+      page: 1, page_size: 100,
+      ...(umoSearch.value ? { search: umoSearch.value } : {}),
+    });
+    umoSessions.value = (res.data.data.sessions ?? []) as Record<string, unknown>[];
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '读取 UMO 会话失败';
+  }
+}
+
+async function applyUmoProvider() {
+  umoBusy.value = true;
+  error.value = '';
+  try {
+    const body: Record<string, unknown> = {
+      scope: umoScope.value,
+      provider_type: 'chat_completion',
+      provider_id: umoProviderId.value.trim() || null,
+    };
+    await confirmed(
+      `批量设置 ${umoScope.value} 会话 provider 为 ${umoProviderId.value.trim() || '(清除)'}`,
+      'PATCH', '/api/v1/sessions/provider', body,
+      (h) => umoSessionApi.patchProvider(body, h),
+    );
+    notice.value = 'Provider 已批量设置。';
+    await loadUmo();
+  } catch (e) {
+    if (e instanceof Error && e.message === '操作已取消') return;
+    error.value = e instanceof Error ? e.message : '批量设置 provider 失败';
+  } finally {
+    umoBusy.value = false;
+  }
+}
+
+async function applyUmoService() {
+  umoBusy.value = true;
+  error.value = '';
+  try {
+    const body: Record<string, unknown> = { scope: umoScope.value, ...umoService.value };
+    await confirmed(
+      `批量设置 ${umoScope.value} 会话服务开关`,
+      'PATCH', '/api/v1/sessions/service', body,
+      (h) => umoSessionApi.patchService(body, h),
+    );
+    notice.value = '服务开关已批量设置。';
+    await loadUmo();
+  } catch (e) {
+    if (e instanceof Error && e.message === '操作已取消') return;
+    error.value = e instanceof Error ? e.message : '批量设置服务开关失败';
+  } finally {
+    umoBusy.value = false;
   }
 }
 

@@ -2,7 +2,6 @@
 import { computed, watch } from "vue";
 import { RouterLink, RouterView, useRoute } from "vue-router";
 import {
-  ChartNoAxesColumnIncreasing,
   Logs,
   MessageSquareText,
   Users,
@@ -31,6 +30,12 @@ const tabs = computed(() => [
     label: t("core.navigation.sessions"),
     routeName: "DataSessions",
     icon: Users,
+  },
+  {
+    value: "trace",
+    label: t("core.navigation.dataTabs.trace"),
+    routeName: "DataTrace",
+    icon: Waypoints,
   },
 ]);
 

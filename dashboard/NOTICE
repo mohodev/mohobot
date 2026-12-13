@@ -16,6 +16,15 @@ at import time (imported into this repository on 2026-11-22) and is
 currently unknown; see docs/ASTRBOT_PARITY.md. Do not claim alignment
 with a specific AstrBot release until that pin is recorded here.
 
+For parity auditing, this copy was compared on 2026-12-13 against the
+OpenAPI document exported from a real AstrBot 4.28.0-beta.1 instance
+(308 operations; sha256
+3eacafbc78453d88a2e135af8bb701e784444567b42b8854a4703f11f83e5b0b).
+That instance is a reference snapshot only: it is NOT the version this
+copy was taken from (the generated client contains operations the
+4.28.0-beta.1 OpenAPI does not), and it must not be cited as the
+import baseline.
+
 This copy has been adapted to run against the MohoBot Admin API
 (see `../docs/openapi.yaml`) instead of the AstrBot Python backend.
 MohoBot itself remains MIT licensed; the dashboard code in this
