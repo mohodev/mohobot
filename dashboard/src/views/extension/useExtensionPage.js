@@ -177,6 +177,10 @@ export const useExtensionPage = (initialTab = "installed") => {
     version: "",
     metadata: null,
   });
+  // Last install rejection reason, shown persistently in the install
+  // dialog (backend manifest validation refuses e.g. AstrBot Python
+  // plugins with an explicit incompatibility message).
+  const installError = ref("");
 
   // AstrBot 版本范围不兼容警告对话框
   const versionSupportDialog = reactive({
@@ -1282,6 +1286,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     installSupport.checked = false;
     installSupport.supported = true;
     installSupport.message = "";
+    installError.value = "";
   };
 
   const openInstallDialog = (tab = "file") => {
@@ -2113,6 +2118,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
 
     if (resData.status === "error") {
+      installError.value = resData.message || tm("messages.installFailed");
       toast(resData.message, "error");
       await refreshExtensionsAfterInstallFailure();
       return false;
@@ -2190,17 +2196,17 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
     const source = upload_file.value !== null ? "file" : "url";
     loading_.value = true;
+    installError.value = "";
 
     try {
       if (source === "url" && !selectedInstallDownloadUrl.value) {
         const classified = classifyPluginInstallSource(extension_url.value);
         if (!classified.kind) {
-          toast(
+          installError.value =
             classified.error === "https-required"
               ? tm("messages.installSourceHttpsRequired")
-              : tm("messages.invalidInstallSource"),
-            "error",
-          );
+              : tm("messages.invalidInstallSource");
+          toast(installError.value, "error");
           loading_.value = false;
           return;
         }
@@ -2250,6 +2256,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     } catch (err) {
       loading_.value = false;
       const message = resolveErrorMessage(err, tm("messages.installFailed"));
+      installError.value = message;
       toast(message, "error");
       await refreshExtensionsAfterInstallFailure();
     }
@@ -2542,6 +2549,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     selectedMarketInstallPlugin,
     installSupport,
     installUrlValidation,
+    installError,
     versionSupportDialog,
     showUninstallDialog,
     uninstallTarget,

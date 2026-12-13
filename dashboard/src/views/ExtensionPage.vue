@@ -67,6 +67,7 @@ const {
   selectedMarketInstallPlugin,
   installSupport,
   installUrlValidation,
+  installError,
   installSource,
   versionSupportDialog,
   showUninstallDialog,
@@ -648,6 +649,14 @@ const updateDialogPluginLogo = computed(() => {
       </v-card-title>
 
       <div class="v-card-text">
+        <v-alert
+          type="info"
+          variant="tonal"
+          density="comfortable"
+          class="mb-4"
+        >
+          {{ tm("dialogs.install.nodeOnlyNotice") }}
+        </v-alert>
         <template>
           <v-tabs v-model="uploadTab" color="primary">
             <v-tab value="file">{{ tm("dialogs.install.fromFile") }}</v-tab>
@@ -783,6 +792,18 @@ const updateDialogPluginLogo = computed(() => {
             </v-window-item>
           </v-window>
         </template>
+        <!-- Persistent install rejection (e.g. an AstrBot Python plugin
+             refused by backend manifest validation): the backend reason
+             stays visible in the dialog, not only in a transient toast. -->
+        <v-alert
+          v-if="installError"
+          type="error"
+          variant="tonal"
+          density="comfortable"
+          class="mt-4"
+        >
+          {{ installError }}
+        </v-alert>
       </div>
 
       <div class="v-card-actions">
