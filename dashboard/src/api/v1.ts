@@ -1821,6 +1821,16 @@ export const statsApi = {
       }),
     );
   },
+  firstNotice(locale?: string) {
+    // Hand-written: generated client predates the first-notice route.
+    return typed<{ exists: boolean; content: string; read: boolean | null }>(
+      httpClient.request({
+        method: 'GET',
+        url: '/api/v1/stats/first-notice',
+        params: locale ? { locale } : undefined,
+      }),
+    );
+  },
   providerTokens(days?: number) {
     return typed<any>(
       openApiV1.getProviderTokenStats({

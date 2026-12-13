@@ -49,7 +49,9 @@
     "docsDesc": "Read the official MohoBot documentation.",
     "afdianTitle": "Afdian",
     "afdianDesc": "Support the MohoBot team on Afdian.",
-    "subtitle": "Documentation, community, and resources for getting more from MohoBot."
+    "subtitle": "Documentation, community, and resources for getting more from MohoBot.",
+    "issuesTitle": "Issues",
+    "issuesDesc": "Report problems or suggest features on GitHub Issues."
   },
   "metrics": {
     "title": "Today's activity",
@@ -116,5 +118,9 @@
     "empty": "No bots yet.",
     "manage": "Manage bots",
     "health": "Service health"
+  },
+  "firstNotice": {
+    "title": "First-time notice",
+    "close": "Close"
   }
 }

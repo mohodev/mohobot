@@ -49,7 +49,9 @@
     "docsDesc": "查阅 MohoBot 的官方文档。",
     "afdianTitle": "爱发电",
     "afdianDesc": "通过爱发电支持 MohoBot 团队。",
-    "subtitle": "文档、社区与生态资源，帮助你更好地使用 MohoBot。"
+    "subtitle": "文档、社区与生态资源，帮助你更好地使用 MohoBot。",
+    "issuesTitle": "问题反馈",
+    "issuesDesc": "在 GitHub Issues 报告问题或提建议。"
   },
   "metrics": {
     "title": "今日运行情况",
@@ -116,5 +118,9 @@
     "empty": "暂无机器人。",
     "manage": "管理机器人",
     "health": "服务健康"
+  },
+  "firstNotice": {
+    "title": "首次提示",
+    "close": "关闭"
   }
 }
