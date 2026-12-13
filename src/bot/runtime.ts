@@ -13,7 +13,7 @@ import type { GlobalConfig, ResolvedBotConfig } from '../config/schema.js';
 import type { EventBus } from '../core/event.js';
 import type { Logger } from '../core/logger.js';
 import type { TaskManager } from '../core/task-manager.js';
-import type { Managed, MohoMessage, OutboundMessage } from '../core/types.js';
+import type { ComponentState, Managed, MohoMessage, OutboundMessage } from '../core/types.js';
 import type { Registries } from '../core/registries.js';
 import { createProvider } from '../ai/index.js';
 import type { AIProvider } from '../ai/types.js';
@@ -107,6 +107,17 @@ export interface BotSnapshot {
   sessions: number;
   plugins: { id: string; state: string; errors: number; source?: string }[];
   pipeline: PipelineStats;
+  /**
+   * Supervisor lifecycle state, overlaid by the host when it serves
+   * snapshots to the admin plane (absent in bare BotRuntime snapshots).
+   * A bot that failed to start reports 'crashed' here instead of merely
+   * running=false, so the dashboard can tell "crashed" from "stopped".
+   */
+  state?: ComponentState;
+  /** Last start/crash error (secret-scrubbed by the host), when crashed. */
+  lastError?: string;
+  /** Supervisor restart count, overlaid by the host. */
+  restarts?: number;
   modelHealth?: HealthSnapshot;
   usage?: UsageRecorder;
 }

@@ -145,9 +145,9 @@
                 </div>
                 <v-chip
                   size="small"
-                  :color="selectedBot.running ? 'success' : 'default'"
+                  :color="selectedBot.state === 'crashed' ? 'error' : selectedBot.running ? 'success' : 'default'"
                 >
-                  {{ selectedBot.running ? "运行中" : "已停止" }}
+                  {{ selectedBot.state === 'crashed' ? "启动失败" : selectedBot.running ? "运行中" : "已停止" }}
                 </v-chip>
                 <v-switch
                   :model-value="selectedBot.enabled"
@@ -189,6 +189,14 @@
                 </v-btn>
               </div>
 
+              <v-alert
+                v-if="selectedBot.state === 'crashed'"
+                type="error"
+                variant="tonal"
+                class="mb-4"
+              >
+                启动失败{{ selectedBot.last_error ? `：${selectedBot.last_error}` : "" }}。进程与控制台未受影响；修复配置后点「重启」重试。
+              </v-alert>
               <v-alert
                 v-if="notice"
                 type="info"
@@ -459,6 +467,9 @@ interface BotRow {
   provider: string | null;
   model: string | null;
   running: boolean;
+  state?: string;
+  last_error?: string | null;
+  restarts?: number;
   enabled: boolean;
   configured: boolean;
   configFile: string;
@@ -695,11 +706,13 @@ function getBotIcon(bot: BotRow | null | undefined) {
 }
 
 function getBotStatusLabel(bot: BotRow) {
+  if (bot.state === "crashed") return "启动失败";
   if (!bot.running) return "已停止";
   return bot.gateway?.connected ? "运行中 · 已连接" : "运行中 · 未连接";
 }
 
 function getBotStatusClass(bot: BotRow) {
+  if (bot.state === "crashed") return "bot-list-item__status-dot--error";
   if (!bot.running) return "bot-list-item__status-dot--disabled";
   if (bot.gateway?.connected) return "bot-list-item__status-dot--success";
   return "bot-list-item__status-dot--warning";

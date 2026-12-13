@@ -23,6 +23,20 @@ describe('BotControlFacade', () => {
     expect(view.gateway.username).toBe('bot');
   });
 
+  it('surfaces crashed state and scrubbed start error, omits them when healthy', () => {
+    const crashed = new BotControlFacade({
+      snapshots: () => [snapshot({ running: false, state: 'crashed', lastError: 'provider "x" is unavailable', restarts: 2 })],
+      restart: async () => true, reloadPlugin: async () => true,
+    });
+    expect(crashed.get('main')).toMatchObject({
+      running: false, state: 'crashed', lastError: 'provider "x" is unavailable', restarts: 2,
+    });
+    const healthy = new BotControlFacade({
+      snapshots: () => [snapshot()], restart: async () => true, reloadPlugin: async () => true,
+    });
+    expect(healthy.get('main')).not.toHaveProperty('lastError');
+  });
+
   it('serializes all writes for one bot but allows different bots', async () => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });

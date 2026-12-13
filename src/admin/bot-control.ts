@@ -18,6 +18,11 @@ export interface BotControlView {
   id: string;
   name: string;
   running: boolean;
+  /** Supervisor lifecycle state ('crashed' = start failed, retry via restart). */
+  state?: string;
+  /** Secret-scrubbed last start/crash error; present only when crashed. */
+  lastError?: string;
+  restarts?: number;
   adapter: string;
   gateway: GatewayControlView;
   plugins: PluginControlView[];
@@ -68,6 +73,9 @@ function botView(snapshot: BotSnapshot): BotControlView {
     id: snapshot.id,
     name: snapshot.name,
     running: snapshot.running,
+    ...(snapshot.state === undefined ? {} : { state: snapshot.state }),
+    ...(snapshot.lastError === undefined ? {} : { lastError: snapshot.lastError }),
+    ...(snapshot.restarts === undefined ? {} : { restarts: snapshot.restarts }),
     adapter: snapshot.adapter,
     gateway: gatewayView(snapshot),
     plugins: pluginViews(snapshot),
