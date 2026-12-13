@@ -33,6 +33,23 @@ export const AIConfigSchema = z.object({
    */
   replyFilter: z.boolean().default(true),
   /**
+   * Text-to-image for long replies (AstrBot t2i parity): when enabled
+   * and a reply segment reaches `wordThreshold` chars, the segment is
+   * also rendered with the active t2i template and attached as an
+   * image (webchat image part / Discord file). Server rendering is
+   * SVG-only (no rasterizer/CJK font in the dependency tree; PNG is
+   * exported client-side in the dashboard editor), so the plain text
+   * always rides along as the fallback for gateways that cannot show
+   * the attachment. Default off: reply path unchanged.
+   */
+  t2i: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Min reply-segment length (chars) that triggers rendering. */
+      wordThreshold: z.number().int().min(1).max(20000).default(150),
+    })
+    .default({}),
+  /**
    * LLM function/tool-calling in the reply path (src/ai/tools.ts). Default off:
    * when disabled (or no tools are registered) the reply path is unchanged.
    * Enabling forces non-streaming replies for that bot.

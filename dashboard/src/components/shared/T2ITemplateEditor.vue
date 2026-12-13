@@ -155,13 +155,49 @@
               >
                 {{ tm('t2iTemplateEditor.refreshPreview') }}
               </v-btn>
+              <v-btn
+                variant="text"
+                size="small"
+                @click="renderServerPreview"
+                :loading="renderLoading"
+              >
+                {{ tm('t2iTemplateEditor.renderPreview') }}
+              </v-btn>
+              <v-btn
+                variant="text"
+                size="small"
+                :disabled="!renderedSvg"
+                @click="downloadSvg"
+              >
+                {{ tm('t2iTemplateEditor.downloadSvg') }}
+              </v-btn>
+              <v-btn
+                variant="text"
+                size="small"
+                :disabled="!renderedSvg"
+                :loading="pngLoading"
+                @click="exportPng"
+              >
+                {{ tm('t2iTemplateEditor.downloadPng') }}
+              </v-btn>
             </v-toolbar>
             <div class="flex-grow-1 preview-container">
+              <img
+                v-if="renderedSvgUrl"
+                :src="renderedSvgUrl"
+                alt="t2i render preview"
+                style="max-width: 100%; display: block; margin: 0 auto;"
+              />
               <iframe
+                v-else
                 ref="previewFrame"
                 :srcdoc="previewContent"
                 style="width: 100%; height: 100%; border: none; zoom: 0.6;"
               />
+            </div>
+            <div class="text-caption text-grey px-3 py-2">
+              <v-icon size="16" class="mr-1">mdi-information</v-icon>
+              {{ tm('t2iTemplateEditor.svgOnlyNotice') }}
             </div>
           </v-col>
         </v-row>
@@ -250,6 +286,7 @@ import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMon
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { useToast } from '@/utils/toast'
 import { statsApi, t2iApi } from '@/api/v1'
+import { svgToPngBlob, downloadBlob } from '@/utils/t2iPng.mjs'
 
 const { t } = useI18n()
 const { tm } = useModuleI18n('core.shared')
@@ -277,6 +314,15 @@ const deleteDialog = ref(false)
 const applyAndCloseDialog = ref(false)
 
 const previewFrame = ref(null)
+
+// 服务端渲染结果（SVG-only；PNG 由浏览器 canvas 本地光栅化导出）
+const renderLoading = ref(false)
+const pngLoading = ref(false)
+const renderedSvg = ref('')
+const renderedSize = ref({ width: 0, height: 0 })
+const renderedSvgUrl = computed(() => renderedSvg.value
+  ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(renderedSvg.value)}`
+  : '')
 
 // --- 编辑器配置 ---
 const editorTheme = computed(() => 'vs-light')
@@ -563,7 +609,56 @@ const confirmApplyAndClose = async () => {
   closeDialog()
 }
 
+const renderServerPreview = async () => {
+  renderLoading.value = true
+  try {
+    const response = await t2iApi.render({
+      text: previewData.value.text,
+      format: 'svg',
+      template_content: templateContent.value,
+    })
+    const data = response.data?.data
+    if (response.data?.status === 'ok' && data?.svg) {
+      renderedSvg.value = data.svg
+      renderedSize.value = { width: data.width, height: data.height }
+    } else {
+      toast.error(response.data?.message || tm('t2iTemplateEditor.renderFailed'))
+    }
+  } catch (error) {
+    const msg = error?.response?.data?.message || error?.message || String(error)
+    toast.error(msg)
+  } finally {
+    renderLoading.value = false
+  }
+}
+
+const downloadSvg = () => {
+  if (!renderedSvg.value) return
+  downloadBlob(
+    new Blob([renderedSvg.value], { type: 'image/svg+xml;charset=utf-8' }),
+    't2i.svg',
+  )
+}
+
+const exportPng = async () => {
+  if (!renderedSvg.value) return
+  pngLoading.value = true
+  try {
+    const blob = await svgToPngBlob(
+      renderedSvg.value,
+      renderedSize.value.width,
+      renderedSize.value.height,
+    )
+    downloadBlob(blob, 't2i.png')
+  } catch (error) {
+    toast.error(error?.message || tm('t2iTemplateEditor.pngExportFailed'))
+  } finally {
+    pngLoading.value = false
+  }
+}
+
 const refreshPreview = () => {
+  renderedSvg.value = ''
   previewLoading.value = true
   syncPreviewVersion()
   nextTick(() => {
@@ -589,10 +684,12 @@ watch(dialog, (newVal) => {
     selectedTemplate.value = null
     templateContent.value = ''
     isCreatingNew.value = false
+    renderedSvg.value = ''
   }
 })
 
 watch(selectedTemplate, (newName) => {
+  renderedSvg.value = ''
   if (newName) {
     isCreatingNew.value = false
     loadTemplateContent(newName)

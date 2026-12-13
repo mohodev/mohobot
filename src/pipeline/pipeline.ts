@@ -1385,6 +1385,24 @@ export class MessagePipeline {
         send: (out) => this.#send(out),
         chatLog: (direction, target, text, outcome, id) => this.#chatLog(direction, target, text, outcome, id),
         trace: (id, stage, detail) => this.#traceById(id, stage, detail),
+        // t2i active template from the shared KV (same records the
+        // dashboard template editor + /t2i/render use); any miss or
+        // storage failure falls back to the built-in base template
+        // inside deliverReply.
+        t2iTemplate: async () => {
+          const storage = this.#deps.storage;
+          if (!storage) return undefined;
+          const active = await storage.get<{ name?: string }>('v1-misc:t2i-active');
+          const name = active?.name;
+          if (!name || name === 'base') {
+            const base = await storage.get<{ content?: string }>('v1-misc:t2i:base');
+            return base?.content;
+          }
+          const record = await storage.get<{ content?: string }>(
+            `v1-misc:t2i:${encodeURIComponent(name)}`,
+          );
+          return record?.content;
+        },
       },
       quote,
       mentionAuthor,

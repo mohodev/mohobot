@@ -9,8 +9,14 @@
  * - 因此这里做诚实的最小真路径：从模板中提取可验证的呈现提示
  *   （背景色/字色/字号/字体/宽度/内边距），把文本真实排版
  *   （换行、CJK 宽度估算、markdown-lite）成 SVG。SVG 是真图片格式，
- *   聊天端可直接发送/预览；PNG 光栅化明确不支持（调用方返回 422），
- *   绝不造假图片冒充 PNG。
+ *   聊天端可直接发送/预览；服务端 PNG 光栅化明确不支持（调用方
+ *   返回结构化 422，见 T2I_CAPABILITIES），绝不造假图片冒充 PNG。
+ *   评估结论（2026-12-13）：声明依赖里无光栅化库；传递依赖 pngjs
+ *   只是 PNG 编解码、无字形渲染且未声明不可依赖；手写光栅化缺
+ *   CJK 字体（仓库无字体、系统字体各 OS 格式不一，macOS PingFang
+ *   为 CFF/TTC），中文必然豆腐块；resvg/sharp/canvas 为原生大包
+ *   且仍需自备 CJK 字体，puppeteer 更甚，与本地常驻/磁盘紧张冲突。
+ *   真 PNG 由 dashboard 浏览器 canvas 本地光栅化 SVG 导出。
  * - 模板 HTML 永不被原样嵌入 SVG：只有经白名单校验的颜色/数值/
  *   字体名进入输出，文本一律 XML 转义，因此模板里的 script、
  *   事件属性、外部资源（SSRF/XSS 面）结构性地进不了渲染结果。
@@ -22,6 +28,30 @@
  *   服务端不把调用方文本当 HTML 信任；`{{ shiki_runtime | safe }}`
  *   替换为空（MohoBot 不提供该运行时，不引用仓库外脚本）。
  */
+
+/** Built-in base template (AstrBot `{{ text | safe }}` contract). */
+export const T2I_BASE_TEMPLATE = '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><style>'
+  + 'body{background:#ffffff;color:#1f2328;font-family:sans-serif;font-size:28px}'
+  + '.t2i{max-width:800px;padding:32px;white-space:pre-wrap}</style></head>'
+  + '<body><div class="t2i">{{ text | safe }}</div></body></html>\n';
+
+/**
+ * Machine-readable format capability, surfaced verbatim by the render
+ * API (success + 422 bodies) and mirrored in the dashboard editor so
+ * SVG-only is explicit everywhere instead of a surprise 422.
+ */
+export const T2I_CAPABILITIES = {
+  supported_formats: ['svg', 'html'],
+  renderer: 'mohobot-svg-text',
+  png: {
+    available: false,
+    reason: 'no server-side rasterizer/font in the dependency tree '
+      + '(sharp/canvas/resvg/headless browser are native heavyweights and '
+      + 'still need a CJK font); the server renders SVG only',
+    hint: 'use format=svg; the dashboard editor can export a real PNG by '
+      + 'rasterizing the SVG in the browser (canvas)',
+  },
+} as const;
 
 export interface T2iStyle {
   background: string;

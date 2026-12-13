@@ -1164,6 +1164,22 @@ export const t2iApi = {
   resetDefaultTemplate() {
     return typed<OpenConfig>(openApiV1.resetDefaultT2iTemplate());
   },
+  /**
+   * Server-side render (SVG-only; format=png is a structured 422 —
+   * see capabilities in the response). The generated SDK has no
+   * render operation yet, so this goes through httpClient directly.
+   * `template_content` renders unsaved editor content without
+   * persisting it.
+   */
+  render(payload: {
+    text: string;
+    format?: 'svg' | 'html';
+    template?: string;
+    template_content?: string;
+    width?: number;
+  }) {
+    return httpClient.post('/api/v1/t2i/render', payload);
+  },
 };
 
 export const logApi = {

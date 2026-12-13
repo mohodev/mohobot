@@ -1,9 +1,9 @@
 {
   "configProfileDrawer": {
-      "title": "编辑配置文件",
-      "loadFailed": "加载配置文件失败",
-      "close": "关闭"
-    },
+    "title": "编辑配置文件",
+    "loadFailed": "加载配置文件失败",
+    "close": "关闭"
+  },
   "knowledgeBaseSelector": {
     "notSelected": "未选择",
     "buttonText": "选择知识库...",
@@ -153,6 +153,12 @@
     "confirmDeleteMessage": "确定要删除模板 '{name}' 吗？此操作无法撤销。",
     "confirmDeleteButton": "确认删除",
     "confirmAction": "确认操作",
-    "confirmApplyMessage": "确定要保存对 '{name}' 的修改，并将其设为新的活动模板吗？"
+    "confirmApplyMessage": "确定要保存对 '{name}' 的修改，并将其设为新的活动模板吗？",
+    "svgOnlyNotice": "服务端仅渲染 SVG（无光栅化/字体依赖，PNG 接口返回 422）；PNG 由浏览器本地光栅化 SVG 导出。聊天长回复转图（ai.t2i）同样发送 SVG 图片附件。",
+    "renderPreview": "服务端渲染预览",
+    "downloadSvg": "下载 SVG",
+    "downloadPng": "导出 PNG",
+    "renderFailed": "服务端渲染失败",
+    "pngExportFailed": "PNG 导出失败"
   }
 }

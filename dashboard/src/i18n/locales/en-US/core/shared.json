@@ -1,9 +1,9 @@
 {
   "configProfileDrawer": {
-      "title": "Edit Config Profile",
-      "loadFailed": "Failed to load the config profile",
-      "close": "Close"
-    },
+    "title": "Edit Config Profile",
+    "loadFailed": "Failed to load the config profile",
+    "close": "Close"
+  },
   "knowledgeBaseSelector": {
     "notSelected": "Not selected",
     "buttonText": "Select Knowledge Base...",
@@ -153,6 +153,12 @@
     "confirmDeleteMessage": "Are you sure you want to delete template '{name}'? This action cannot be undone.",
     "confirmDeleteButton": "Confirm Delete",
     "confirmAction": "Confirm Action",
-    "confirmApplyMessage": "Are you sure you want to save changes to '{name}' and set it as the active template?"
+    "confirmApplyMessage": "Are you sure you want to save changes to '{name}' and set it as the active template?",
+    "svgOnlyNotice": "The server renders SVG only (no rasterizer/font dependency; the PNG API returns 422). PNG is exported by rasterizing the SVG locally in your browser. Chat long-reply images (ai.t2i) are SVG attachments too.",
+    "renderPreview": "Server render preview",
+    "downloadSvg": "Download SVG",
+    "downloadPng": "Export PNG",
+    "renderFailed": "Server render failed",
+    "pngExportFailed": "PNG export failed"
   }
 }

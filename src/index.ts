@@ -41,6 +41,7 @@ import{ActivationReceiptLedger}from'./config/activation-receipt.js';
 import{ConfigPublicationAdminAdapter}from'./config/publication-admin.js';
 import{DebugChatFacade}from'./admin/debug-chat.js';
 import{createPipelineChatRunner}from'./admin/v1/domains/chat-runs.js';
+import{FilesStore}from'./admin/v1/domains/files-store.js';
 import{loadConfiguredProviders,resolveChatSelection}from'./ai/configured-providers.js';
 import{OpenAICompatibleProvider}from'./ai/openai-compatible.js';
 import{AIConfigSchema}from'./config/schema.js';
@@ -288,7 +289,8 @@ export class Runtime {
       const debugChat=new DebugChatFacade({providers:()=>[...this.#bots.entries()].map(([id,bot])=>({id,provider:bot.debugProvider()})),logger:this.#logger});
       // Webchat streaming runs go through the formal per-bot pipeline
       // (never debugChat): first running bot with a real provider answers.
-      const chatRunner=createPipelineChatRunner({bots:()=>[...this.#bots.entries()].map(([id,bot])=>{const snap=bot.snapshot();return{id,running:bot.running,provider:snap.provider,model:snap.model,handle:(message,options)=>bot.runChatPipeline(message,options)};}),
+      let webchatFilesStore:FilesStore|undefined;
+      const chatRunner=createPipelineChatRunner({filesStore:()=>webchatFilesStore??=new FilesStore({dataDir:DATA_DIR,rootDir:ROOT_DIR}),bots:()=>[...this.#bots.entries()].map(([id,bot])=>{const snap=bot.snapshot();return{id,running:bot.running,provider:snap.provider,model:snap.model,handle:(message,options)=>bot.runChatPipeline(message,options)};}),
         // Per-request selected_provider/selected_model: whitelist-resolve
         // against <DATA_DIR>/config.json on every run (fresh read, so a
         // provider saved seconds ago is selectable; key env must resolve).
