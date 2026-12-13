@@ -9,7 +9,8 @@
  * per-skill `scripts_enabled` sidecar flag, default off — see
  * `src/skills/executor.ts` for the full permission/trust model). The other
  * runtime consumption is opt-in prompt injection of the SKILL.md summary
- * (see `contextBlock` and `config.skills.enabled`, default off), wrapped as
+ * (see `contextBlock` and `config.skills.enabled`, default on but inert
+ * until a skill is installed + enabled), wrapped as
  * untrusted data by the pipeline.
  *
  * Upload safety reuses the plugin-install zip validator verbatim
@@ -241,8 +242,8 @@ export interface SkillView {
 }
 
 const RUNTIME_NOTE =
-  'SKILL.md summary is injected into chat context only when the bot config '
-  + 'skills.enabled is true (default off) and this skill is enabled; '
+  'SKILL.md summary is injected into chat context when the bot config '
+  + 'skills.enabled is true (default on) and this skill is enabled; '
   + 'bundled scripts run only when skills.scripts.enabled is also true '
   + '(default off) AND scripts_enabled is set for this skill (default off)';
 

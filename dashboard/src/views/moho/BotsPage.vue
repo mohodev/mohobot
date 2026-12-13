@@ -22,11 +22,50 @@
           <span v-else>—</span>
         </template>
         <template #item.actions="{ item }">
+          <v-btn size="small" variant="text" @click="showFeatures(item)">功能开关</v-btn>
           <v-btn size="small" variant="text" @click="showGateway(item)">网关</v-btn>
           <v-btn size="small" variant="text" @click="showPlugins(item)">插件</v-btn>
           <v-btn size="small" variant="text" color="warning" @click="restart(item)">重启</v-btn>
         </template>
       </v-data-table>
+    </v-card>
+
+    <v-card v-if="featureBot" class="mb-4">
+      <v-card-title>功能开关：{{ featureBot.id }}</v-card-title>
+      <v-card-text>
+        <p class="text-body-2 text-medium-emphasis mb-3">
+          写回 data/config/bots/{{ featureBot.id }}.yaml，靠配置热重载生效（关热重载时需重启）。
+          标「bot 级覆盖」的开关未设置时继承全局配置；标「需 YAML 配置」的不能只靠开关开启。
+          全局开关（MCP、demo extension 等）见 docs/DEFAULTS.md。
+        </p>
+        <v-alert v-if="!featureBot.features?.length" type="info" variant="tonal">
+          该 bot 没有配置文件，无法在此设置功能开关；先在平台页创建 bot 配置。
+        </v-alert>
+        <v-list v-else density="compact">
+          <v-list-item v-for="feature in featureBot.features" :key="feature.key">
+            <v-list-item-title>
+              {{ feature.label }}
+              <code class="text-caption text-medium-emphasis">{{ feature.key }}</code>
+              <v-chip size="x-small" variant="tonal" class="ml-1">默认{{ feature.default ? '开' : '关' }}</v-chip>
+              <v-chip v-if="feature.inherited" size="x-small" variant="tonal" class="ml-1">bot 级覆盖</v-chip>
+              <v-chip v-if="feature.configOnly" size="x-small" color="warning" variant="tonal" class="ml-1">需 YAML 配置</v-chip>
+              <v-chip v-else-if="!feature.explicit" size="x-small" variant="tonal" class="ml-1">未设置</v-chip>
+            </v-list-item-title>
+            <v-list-item-subtitle>{{ feature.note }}</v-list-item-subtitle>
+            <template #append>
+              <v-switch
+                :model-value="feature.enabled"
+                :disabled="feature.configOnly || featureSaving === feature.key"
+                :loading="featureSaving === feature.key"
+                color="primary"
+                density="compact"
+                hide-details
+                @update:model-value="(value) => toggleFeature(feature, Boolean(value))"
+              />
+            </template>
+          </v-list-item>
+        </v-list>
+      </v-card-text>
     </v-card>
 
     <v-card v-if="gateway" class="mb-4">
@@ -168,10 +207,16 @@ import {
   normalizeGuildPlan,
 } from './displayFormat.mjs';
 
+interface BotFeature {
+  key: string; path: string[]; label: string; default: boolean; note: string;
+  inherited?: boolean; configOnly?: boolean; enabled: boolean; explicit: boolean;
+}
+
 interface BotRow {
   id: string; name?: string; adapter?: string; provider?: string; model?: string;
   running?: boolean; state?: string; last_error?: string | null; sessions?: number;
   gateway?: { connected?: boolean; state?: string; configured?: boolean; fallback?: boolean; fallbackReason?: string; ping?: number; reconnects?: number };
+  features?: BotFeature[];
   [key: string]: unknown;
 }
 
@@ -192,6 +237,8 @@ const guildBotId = ref('');
 const guildId = ref('');
 const guildInventory = ref<GuildInventory | null>(null);
 const guildPlan = ref<GuildPlan | null>(null);
+const featureBot = ref<BotRow | null>(null);
+const featureSaving = ref('');
 
 const botHeaders = [
   { title: 'ID', key: 'id' },
@@ -241,6 +288,44 @@ async function load() {
     error.value = pageErrorMessage(e, '读取机器人列表失败');
   } finally {
     loading.value = false;
+  }
+}
+
+function showFeatures(bot: BotRow) {
+  featureBot.value = bot;
+}
+
+async function toggleFeature(feature: BotFeature, value: boolean) {
+  const bot = featureBot.value;
+  if (!bot || feature.configOnly) return;
+  // Nested patch from the catalog path, e.g. social.talkGovernor.enabled
+  // -> { social: { talkGovernor: { enabled: value } } }; the bots store
+  // deep-merges it into the bot YAML and validates against the schema.
+  const patch: Record<string, unknown> = {};
+  let cur = patch;
+  for (const seg of feature.path.slice(0, -1)) {
+    cur[seg] = {};
+    cur = cur[seg] as Record<string, unknown>;
+  }
+  cur[feature.path[feature.path.length - 1]] = value;
+  featureSaving.value = feature.key;
+  error.value = '';
+  try {
+    await confirmed(
+      `${value ? '开启' : '关闭'} ${bot.id} 的「${feature.label}」`,
+      'PUT',
+      `/api/v1/bots/${encodeURIComponent(bot.id)}`,
+      patch,
+      (h) => mohoV1.botUpdate({ path: { botId: bot.id }, body: patch, headers: h }),
+    );
+    notice.value = `「${feature.label}」已${value ? '开启' : '关闭'}，热重载后生效。`;
+    await load();
+    featureBot.value = bots.value.find((b) => b.id === bot.id) ?? null;
+  } catch (e) {
+    if (e instanceof Error && e.message === '操作已取消') return;
+    error.value = pageErrorMessage(e, '保存功能开关失败');
+  } finally {
+    featureSaving.value = '';
   }
 }
 

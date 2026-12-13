@@ -1,5 +1,7 @@
 /**
- * PROOF-OF-EXTENSIBILITY example.
+ * PROOF-OF-EXTENSIBILITY example. NOT loaded by default: enable with
+ * global config `extensions.demo: true` or env `MOHO_DEMO_EXTENSION=1`
+ * (src/core/extension-gate.ts, docs/DEFAULTS.md).
  *
  * This single file adds a new AI provider, a new chat gateway, a new storage
  * driver AND a long-term memory adapter - without touching one line of src/.

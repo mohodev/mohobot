@@ -33,6 +33,7 @@
 import { defineRoute, type V1Context, type V1Route } from '../registry.js';
 import { BotControlError, type BotControlFacade } from '../../bot-control.js';
 import type { BotSnapshot } from '../../../bot/runtime.js';
+import { botFeatureStates } from '../../../config/features.js';
 import {
   BotsConfigError,
   resolveBotsConfigStore,
@@ -212,6 +213,9 @@ function configBotShape(record: BotConfigRecord): Rec {
     config_file: `data/config/bots/${record.file}`,
     knowledge: knowledgeShape(record),
     local_override: record.localOverride,
+    // Per-bot feature switches (src/config/features.ts): dashboard toggle
+    // card reads this; writes go through PUT /api/v1/bots/{bot_id}.
+    features: botFeatureStates(record.config),
   };
 }
 
@@ -241,6 +245,7 @@ async function mergedBots(deps: BotsDeps): Promise<Rec[]> {
           existing['config_file'] = `data/config/bots/${record.file}`;
           existing['knowledge'] = knowledgeShape(record);
           existing['local_override'] = record.localOverride;
+          existing['features'] = botFeatureStates(record.config);
         } else {
           byId.set(record.id, configBotShape(record));
         }

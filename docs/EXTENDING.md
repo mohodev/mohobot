@@ -13,7 +13,10 @@ boot is resolved through a registry, never through an `if/else` in runtime code.
 ## The proof, not the promise
 
 `extensions/demo-extension.ts` adds a new AI provider, gateway, storage driver
-and memory adapter in one file. `scripts/verify-extensibility.ts` exercises all
+and memory adapter in one file. It is **not loaded by default** (example
+capabilities should not sit in a production registry): enable it with global
+config `extensions.demo: true` or env `MOHO_DEMO_EXTENSION=1` - see
+docs/DEFAULTS.md. Modules you place in `extensions/` yourself always load. `scripts/verify-extensibility.ts` exercises all
 four and asserts `src/` stays **byte-identical**:
 
 ```bash

@@ -5,12 +5,12 @@
  * `<DATA_DIR>/skills/<name>/` (SKILL.md + bundled files), zip uploads reuse
  * the plugin-install validator (traversal/symlink/bomb caps), file reads are
  * text-whitelist only. Bundled scripts execute only through the chat
- * pipeline's run_skill_script tool when bot config `skills.enabled` +
- * `skills.scripts.enabled` (both default off) and the per-skill
- * `scripts_enabled` flag set here via PATCH (default off) are all on —
- * see src/skills/executor.ts. Runtime consumption is opt-in prompt
- * injection of enabled skills' SKILL.md summaries, gated by bot config
- * `skills.enabled` (default off) and wrapped
+ * pipeline's run_skill_script tool when bot config `skills.scripts.enabled`
+ * (default off) and the per-skill `scripts_enabled` flag set here via
+ * PATCH (default off) are all on — see src/skills/executor.ts. Runtime
+ * consumption is prompt injection of enabled skills' SKILL.md summaries,
+ * gated by bot config `skills.enabled` (default on, inert until a skill
+ * is installed + enabled) and wrapped
  * as untrusted data by the chat pipeline; every skill view states this in
  * its `runtime` field so the management plane never pretends otherwise.
  *

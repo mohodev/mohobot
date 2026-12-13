@@ -548,7 +548,8 @@ export class BotRuntime implements Managed {
     const jargonMemory = this.#deps.storage && cfg.jargonMemory.enabled ? new JargonMemory({ storage: this.#deps.storage, logger: this.#logger }) : undefined;
     // Knowledge retrieval shares the admin plane's storage (same key space as
     // the admin KnowledgeBaseStore), so bases/bindings created in the admin UI
-    // are the ones searched here. Constructed only when opted in.
+    // are the ones searched here. Default on, but only bound bases are
+    // searched, so an unbound bot retrieves nothing.
     const knowledge = this.#deps.storage && cfg.knowledge.enabled ? new KnowledgeBaseStore(this.#deps.storage) : undefined;
     // Optional rerank provider from <DATA_DIR>/config.json (providers
     // domain): first enabled rerank entry reorders knowledge chunks.

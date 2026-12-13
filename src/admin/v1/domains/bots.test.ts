@@ -528,4 +528,27 @@ describe('v1 bots write paths with a real config store', () => {
     expect(res.body.data.runtime).toBe('stopped');
     expect(await fs.readFile(path.join(botsDir, 'main.yaml'), 'utf8')).toContain('enabled: false');
   });
+
+  it('projects per-bot feature switches and persists dashboard toggles', async () => {
+    await writeBotFile('main', 'id: main\nname: Main\nenabled: true\nadapter: discord\nemotion:\n  enabled: true\n');
+    const deps = depsWithRoot([snapshot()]);
+    const list = await call('GET', '/api/v1/bots', { deps });
+    const features = list.body.data.bots[0].features as Rec[];
+    const byKey = new Map(features.map((f) => [f.key, f]));
+    expect(byKey.get('emotion.enabled')).toMatchObject({ enabled: true, explicit: true, default: false });
+    expect(byKey.get('songs.enabled')).toMatchObject({ enabled: true, explicit: false, default: true });
+    expect(byKey.get('admin.enabled')).toMatchObject({ enabled: false, configOnly: true });
+
+    const toggled = await call('PUT', '/api/v1/bots/{bot_id}', {
+      deps, params: { bot_id: 'main' },
+      body: { social: { talkGovernor: { governRoomQuestions: true } } },
+    });
+    expect(toggled.status).toBe(200);
+    const after = await call('GET', '/api/v1/bots', { deps });
+    const afterByKey = new Map((after.body.data.bots[0].features as Rec[]).map((f) => [f.key, f]));
+    expect(afterByKey.get('social.talkGovernor.governRoomQuestions'))
+      .toMatchObject({ enabled: true, explicit: true });
+    // Untouched explicit settings survive the nested patch.
+    expect(afterByKey.get('emotion.enabled')).toMatchObject({ enabled: true, explicit: true });
+  });
 });

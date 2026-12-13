@@ -35,9 +35,10 @@ export interface ConversationContextDeps {
   knowledgeVectorSearch?: KnowledgeVectorSearch;
   /**
    * Installed skill packs. Only consulted when `config.skills.enabled`
-   * (default off); the enabled skills' SKILL.md summaries are injected as
-   * untrusted data. Runnable scripts are listed only when
-   * `config.skills.scripts.enabled` and the per-skill gate are both on.
+   * (default on, inert with no enabled skill); the enabled skills'
+   * SKILL.md summaries are injected as untrusted data. Runnable scripts
+   * are listed only when `config.skills.scripts.enabled` and the
+   * per-skill gate are both on.
    */
   skills?: Pick<SkillsStore, 'contextBlock'>;
   plugins?: Pick<PluginManager, 'runBeforeAI'>;

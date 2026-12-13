@@ -27,6 +27,7 @@ import { applyPluginLogLevels, createLogger, type Logger } from './core/logger.j
 import { LogBuffer } from './core/log-buffer.js';
 import { discordChatLog } from './core/discord-chat-log.js';
 import { registries } from './core/registries.js';
+import { demoExtensionEnabled, shouldLoadExtension } from './core/extension-gate.js';
 import { Supervisor } from './core/supervisor.js';
 import { TaskManager } from './core/task-manager.js';
 import { BotRuntime, type BotSnapshot } from './bot/runtime.js';
@@ -158,6 +159,11 @@ export class Runtime {
     });
     this.#installSignalHandlers();
 
+    // Extensions first: a registered storage driver (e.g. the demo
+    // extension's jsonl) must exist before createStorage resolves the
+    // configured driver name.
+    await this.#loadExtensions();
+
     // Storage is optional: if it fails, the runtime degrades to memory-only.
     try {
       this.#storage = createStorage(this.#config.global.storage, { rootDir: ROOT_DIR, dataDir: DATA_DIR, logger: this.#logger });
@@ -182,8 +188,6 @@ export class Runtime {
     }
 
     this.#logGatewayEvents();
-
-    await this.#loadExtensions();
 
     // MCP client manager: started BEFORE bots so the reply path can offer MCP
     // tools to the model (ai.tools.enabled) and the admin API can list/audit/
@@ -779,11 +783,13 @@ export class Runtime {
   }
 
   /**
-   * Load `extensions/*.ts` before any bot starts.
+   * Load `extensions/*.ts` before storage/bots start.
    *
    * This is the non-plugin extension path: a module here gets the registries
    * and can add AI providers, gateways, storage drivers or memory adapters.
    * The directory is optional, and one broken extension never blocks boot.
+   * The bundled demo extension is gated off by default
+   * (src/core/extension-gate.ts); operator-placed modules always load.
    */
   async #loadExtensions(): Promise<void> {
     const dir = process.env.MOHO_COMPILED === '1'
@@ -796,7 +802,15 @@ export class Runtime {
       return; // no extensions/ directory - perfectly normal
     }
 
+    const demoEnabled = demoExtensionEnabled(this.#config.global.extensions.demo);
     for (const file of entries) {
+      if (!shouldLoadExtension(file, demoEnabled)) {
+        this.#logger.info(
+          { extension: file },
+          'demo extension skipped (enable via global config extensions.demo: true or MOHO_DEMO_EXTENSION=1)',
+        );
+        continue;
+      }
       const full = path.join(dir, file);
       try {
         const mod: unknown = await import(`${pathToFileURL(full).href}?v=${Date.now()}`);
