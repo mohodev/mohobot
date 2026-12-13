@@ -15,6 +15,20 @@
  *   hot key does not turn every request into a write.
  * - Revoke is a soft state (row kept for audit/listing); delete removes
  *   the row entirely. Both make verify() fail immediately.
+ *
+ * Read/write access (orthogonal to the domain scopes above):
+ * - Every key carries an `access` level: 'read' keys may only call
+ *   read routes (see apiKeyAccessAllows), 'write' keys may also call
+ *   write routes within their scopes. Access is a ceiling: a read key
+ *   holding a sensitive scope (config:edit_admin, chat:admin) still
+ *   cannot write.
+ * - Creation defaults to 'read' (least privilege); 'write' must be
+ *   requested explicitly.
+ * - Legacy compatibility: keys created before the read/write split
+ *   have no stored access (NULL after the column migration). They keep
+ *   their previous behaviour -- treated as 'write' -- and are flagged
+ *   `legacy: true` in listings so operators can rotate them into an
+ *   explicit read/write key. New keys always store an explicit level.
  */
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -32,6 +46,12 @@ export const API_KEY_SCOPES = [
 ] as const;
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
+/** Read/write access level, orthogonal to the domain scopes. */
+export const API_KEY_ACCESS_LEVELS = ['read', 'write'] as const;
+export type ApiKeyAccess = (typeof API_KEY_ACCESS_LEVELS)[number];
+/** Least-privilege default when creation omits `access`. */
+export const DEFAULT_API_KEY_ACCESS: ApiKeyAccess = 'read';
+
 const SCOPE_SET = new Set<string>(API_KEY_SCOPES);
 export const API_KEY_PREFIX = 'moho_sk_';
 const LAST_USED_THROTTLE_MS = 60_000;
@@ -44,6 +64,10 @@ export interface ApiKeyRecord {
   /** Display prefix of the plaintext, e.g. `moho_sk_ab12cd34`. */
   keyPrefix: string;
   scopes: ApiKeyScope[];
+  /** Effective access; legacy (pre-split) keys report 'write'. */
+  access: ApiKeyAccess;
+  /** True for pre-split keys with no stored access (see header). */
+  legacy: boolean;
   createdBy: string | null;
   createdAt: number;
   expiresAt: number | null;
@@ -81,6 +105,44 @@ export function hashApiKey(plaintext: string): string {
   return createHash('sha256').update(plaintext, 'utf8').digest('hex');
 }
 
+export function validateAccess(raw: unknown): ApiKeyAccess {
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_API_KEY_ACCESS;
+  if (raw === 'read' || raw === 'write') return raw;
+  throw badRequest(`unknown api key access: ${String(raw)} (expected 'read' or 'write')`);
+}
+
+/** The route facts the read/write decision is made from. */
+export interface ApiKeyRouteFacts {
+  method: string;
+  /** Registry risk: 'read' | 'reversible' | 'impact' | 'dangerous'. */
+  risk?: string;
+  /** RBAC permission, e.g. 'chat.read' / 'chat.write' / 'config.publish'. */
+  permission?: string;
+}
+
+/**
+ * Whether a route mutates state, for read-key enforcement. Derived
+ * from registry metadata (risk + RBAC permission, which already split
+ * read/write), not the HTTP method alone: GET routes can write
+ * (chat/ws, chat/sessions/new -- both chat.write/reversible) and POST
+ * routes can be pure reads (conversations/export, dry-runs --
+ * risk 'read' with a `.read` permission). PUT/PATCH/DELETE are always
+ * writes regardless of metadata. A POST with risk 'read' but a
+ * non-`.read` permission (ghproxy test: config.write) is a write.
+ */
+export function isWriteRoute(route: ApiKeyRouteFacts): boolean {
+  const method = route.method.toUpperCase();
+  if (method === 'PUT' || method === 'PATCH' || method === 'DELETE') return true;
+  if (route.risk !== undefined && route.risk !== 'read') return true;
+  if (route.permission && !route.permission.endsWith('.read')) return true;
+  return false;
+}
+
+/** True when a key with this access level may call the route. */
+export function apiKeyAccessAllows(access: ApiKeyAccess, route: ApiKeyRouteFacts): boolean {
+  return access === 'write' || !isWriteRoute(route);
+}
+
 export function validateScopes(raw: unknown): ApiKeyScope[] {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw badRequest('scopes must be an array');
@@ -100,6 +162,8 @@ interface ApiKeyRow {
   key_hash: string;
   key_prefix: string;
   scopes: string;
+  /** 'read' | 'write'; NULL on legacy pre-split rows. */
+  access: string | null;
   created_by: string | null;
   created_at: number;
   expires_at: number | null;
@@ -130,6 +194,7 @@ export class ApiKeysStore {
         key_hash TEXT NOT NULL UNIQUE,
         key_prefix TEXT NOT NULL,
         scopes TEXT NOT NULL DEFAULT '',
+        access TEXT,
         created_by TEXT,
         created_at INTEGER NOT NULL,
         expires_at INTEGER,
@@ -138,6 +203,13 @@ export class ApiKeysStore {
       );
       CREATE INDEX IF NOT EXISTS api_keys_created_at ON api_keys(created_at);
     `);
+    // Migration for pre-split databases: add the access column.
+    // Existing rows keep access = NULL, which #toRecord maps to the
+    // legacy 'write' behaviour (flagged legacy for rotation prompts).
+    const columns = this.#db.pragma('table_info(api_keys)') as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === 'access')) {
+      this.#db.exec('ALTER TABLE api_keys ADD COLUMN access TEXT');
+    }
   }
 
   close(): void {
@@ -148,6 +220,8 @@ export class ApiKeysStore {
   create(input: {
     name: unknown;
     scopes?: unknown;
+    /** 'read' | 'write'; omitted defaults to 'read' (least privilege). */
+    access?: unknown;
     expiresAt?: number | null;
     createdBy?: string | null;
   }): { apiKey: string; record: ApiKeyRecord } {
@@ -159,6 +233,7 @@ export class ApiKeysStore {
       throw badRequest('invalid name');
     }
     const scopes = validateScopes(input.scopes);
+    const access = validateAccess(input.access);
     const now = this.#now();
     const expiresAt = input.expiresAt ?? null;
     if (expiresAt !== null && (!Number.isSafeInteger(expiresAt) || expiresAt <= now)) {
@@ -171,6 +246,7 @@ export class ApiKeysStore {
       key_hash: hashApiKey(apiKey),
       key_prefix: apiKey.slice(0, API_KEY_PREFIX.length + 8),
       scopes: scopes.join(','),
+      access,
       created_by: input.createdBy ?? null,
       created_at: now,
       expires_at: expiresAt,
@@ -178,9 +254,9 @@ export class ApiKeysStore {
       revoked_at: null,
     };
     this.#db.prepare(`
-      INSERT INTO api_keys (id, name, key_hash, key_prefix, scopes, created_by,
+      INSERT INTO api_keys (id, name, key_hash, key_prefix, scopes, access, created_by,
         created_at, expires_at, last_used_at, revoked_at)
-      VALUES (@id, @name, @key_hash, @key_prefix, @scopes, @created_by,
+      VALUES (@id, @name, @key_hash, @key_prefix, @scopes, @access, @created_by,
         @created_at, @expires_at, @last_used_at, @revoked_at)
     `).run(row);
     return { apiKey, record: this.#toRecord(row) };
@@ -261,6 +337,10 @@ export class ApiKeysStore {
       name: row.name,
       keyPrefix: row.key_prefix,
       scopes: row.scopes === '' ? [] : row.scopes.split(',') as ApiKeyScope[],
+      // NULL = legacy pre-split key: keep its old write behaviour.
+      // An unrecognised stored value fails closed to read-only.
+      access: row.access === 'write' || row.access === null ? 'write' : 'read',
+      legacy: row.access === null,
       createdBy: row.created_by,
       createdAt: row.created_at,
       expiresAt: row.expires_at,

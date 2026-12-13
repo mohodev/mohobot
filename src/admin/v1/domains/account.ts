@@ -5,8 +5,8 @@
  *   PATCH  /api/v1/auth/account            {password, new_password?,
  *                                           confirm_password?, new_username?}
  *   GET    /api/v1/api-keys                list (masked, never plaintext)
- *   POST   /api/v1/api-keys                {name, scopes?, expires_at?,
- *                                           expires_in_days?}
+ *   POST   /api/v1/api-keys                {name, scopes?, access?,
+ *                                           expires_at?, expires_in_days?}
  *   POST   /api/v1/api-keys/{key_id}/revoke
  *   DELETE /api/v1/api-keys/{key_id}
  *   POST   /api/v1/auth/totp/setup         TOTP setup/confirm/rotate/disable
@@ -35,6 +35,12 @@
  * (mirrors temporary-token creation), revoke impact+confirmation (mirrors
  * temporary-token revoke), delete dangerous+confirmation. Omitted scopes
  * mean no scopes (least privilege), omitted expiry means never expires.
+ * `access` splits read/write orthogonally to scopes: 'read' (the default
+ * when omitted) may only call read routes, 'write' may also write within
+ * its scopes; the server enforces this on every v1 route and on
+ * confirmation issuance. Keys created before the split have no stored
+ * access and keep their old write behaviour, flagged `legacy: true` in
+ * listings -- rotate them into an explicit read/write key.
  *
  * TOTP policy (totp-store.ts holds the crypto/storage design):
  * - setup is two-step: {password} mints a pending secret + otpauth URI
@@ -70,7 +76,7 @@ import type { Storage } from '../../../storage/types.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
 import {
   ApiKeysStore, ApiKeysStoreError,
-  type ApiKeyRecord, type ApiKeyScope,
+  type ApiKeyAccess, type ApiKeyRecord, type ApiKeyScope,
 } from './apikeys-store.js';
 import {
   TotpStoreError, totpStoreFor,
@@ -78,7 +84,7 @@ import {
   type TotpStore, type TotpVerifyResult,
 } from './totp-store.js';
 
-export { API_KEY_SCOPES, type ApiKeyScope } from './apikeys-store.js';
+export { API_KEY_SCOPES, type ApiKeyAccess, type ApiKeyScope } from './apikeys-store.js';
 
 /** The slice of AdminAuthService this domain needs; the real class fits. */
 export interface AccountAuthService {
@@ -164,6 +170,10 @@ export interface VerifiedApiKey {
   keyId: string;
   name: string;
   scopes: ApiKeyScope[];
+  /** Effective read/write access; legacy pre-split keys report 'write'. */
+  access: ApiKeyAccess;
+  /** True for pre-split keys with no stored access (rotate to fix). */
+  legacy: boolean;
   createdBy: string | null;
   expiresAt: number | null;
 }
@@ -178,7 +188,9 @@ export interface VerifiedApiKey {
  *
  * Principal mapping is deliberately left to the server/framework: build a
  * principal like { id: `apikey:${keyId}`, scopes } and authorize routes by
- * scope; never grant account or api-keys management to such a principal
+ * scope AND access (a 'read' key must be refused write routes with 403,
+ * see apiKeyAccessAllows in apikeys-store.ts); never grant account or
+ * api-keys management to such a principal
  * (these handlers also refuse `apikey:`/`temp:` principals with 403).
  */
 export function verifyApiKey(
@@ -191,6 +203,8 @@ export function verifyApiKey(
     keyId: record.id,
     name: record.name,
     scopes: record.scopes,
+    access: record.access,
+    legacy: record.legacy,
     createdBy: record.createdBy,
     expiresAt: record.expiresAt,
   };
@@ -369,6 +383,8 @@ function apiKeyData(record: ApiKeyRecord): Record<string, unknown> {
     key_prefix: record.keyPrefix,
     masked_key: `${record.keyPrefix}...`,
     scopes: record.scopes,
+    access: record.access,
+    legacy: record.legacy,
     status: record.status,
     created_by: record.createdBy,
     created_at: iso(record.createdAt),
@@ -418,6 +434,7 @@ const createApiKey = guard((ctx) => {
   const { apiKey, record } = storeFor(ctx.deps).create({
     name: body['name'],
     scopes: body['scopes'],
+    access: body['access'],
     expiresAt: parseExpiry(body, now),
     createdBy: typeof ctx.principal?.id === 'string' ? ctx.principal.id : null,
   });

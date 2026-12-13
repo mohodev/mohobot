@@ -359,7 +359,8 @@
       "status": "状态",
       "lastUsed": "最近使用",
       "createdAt": "创建时间",
-      "actions": "操作"
+      "actions": "操作",
+      "access": "读写"
     },
     "messages": {
       "loadFailed": "加载 API Key 失败",
@@ -372,6 +373,15 @@
       "deleteFailed": "删除 API Key 失败",
       "copySuccess": "已复制 API Key",
       "copyFailed": "复制 API Key 失败"
-    }
+    },
+    "access": "读写权限",
+    "accessOptions": {
+      "read": "只读",
+      "write": "可写"
+    },
+    "writeWarning": "可写 Key 能在其权限范围内修改数据（包括删除）。仅在调用方确实需要写入时授予；只读是默认。",
+    "readHint": "只读 Key 只能调用读取接口，写接口会被拒绝（403）。",
+    "legacy": "旧版·可写",
+    "legacyHint": "此 Key 创建于读写分级之前，仍保留可写行为。建议吊销并按只读/可写重新创建（轮换）。"
   }
 }

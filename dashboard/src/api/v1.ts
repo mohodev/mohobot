@@ -636,7 +636,7 @@ export const apiKeyApi = {
   list() {
     return typed<OpenConfig[]>(openApiV1.listApiKeys());
   },
-  create(payload: CreateApiKeyRequest) {
+  create(payload: CreateApiKeyRequest & { access?: 'read' | 'write' }) {
     return typed<{ api_key?: string }>(openApiV1.createApiKey({ body: payload }));
   },
   revoke(keyId: string) {

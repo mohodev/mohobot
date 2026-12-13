@@ -63,7 +63,7 @@ import { v1AuthHookFor, type V1AuthHooks } from './v1/auth.js';
 import { createDefaultFacades, type V1Facades } from './v1/facades.js';
 import { verifyApiKey } from './v1/domains/account.js';
 import { verifyLoginSecondFactor } from './v1/domains/totp-store.js';
-import { ApiKeysStore, API_KEY_PREFIX } from './v1/domains/apikeys-store.js';
+import { ApiKeysStore, API_KEY_PREFIX, apiKeyAccessAllows, type ApiKeyAccess } from './v1/domains/apikeys-store.js';
 import { FilesStore } from './v1/domains/files-store.js';
 import { resolveDataDir, resolveWebuiDir } from '../core/data-dir.js';
 import type { ChatRunner } from './v1/domains/chat-runs.js';
@@ -285,6 +285,23 @@ function apiKeyScopesFor(route: { path: string; permission?: string }): string[]
     case 'agent-runtimes': return ['data'];
     default: return undefined;
   }
+}
+
+/**
+ * Full API-key authorization for one v1 route: the key's scopes must
+ * cover the route segment (apiKeyScopesFor) AND its read/write access
+ * must allow the route -- a 'read' key is refused write routes even
+ * when its scopes cover them. Legacy pre-split keys arrive here with
+ * access 'write' (see apikeys-store.ts) and keep their old behaviour.
+ */
+function apiKeyMayCall(
+  route: { path: string; method: string; risk?: string; permission?: string },
+  scopes: string[],
+  access: ApiKeyAccess,
+): boolean {
+  const allowed = apiKeyScopesFor(route);
+  if (!allowed || !allowed.some((scope) => scopes.includes(scope))) return false;
+  return apiKeyAccessAllows(access, route);
 }
 
 export class AdminServer {
@@ -797,7 +814,7 @@ export class AdminServer {
    * principal (viewer role; authorization is by scope, see
    * apiKeyScopesFor) and never satisfy legacy /api/* routes.
    */
-  async #authenticateV1(token: string): Promise<{ auth: AuthenticatedAdmin; apiKeyScopes?: string[] } | undefined> {
+  async #authenticateV1(token: string): Promise<{ auth: AuthenticatedAdmin; apiKeyScopes?: string[]; apiKeyAccess?: ApiKeyAccess } | undefined> {
     if (!token) return undefined;
     if (token.startsWith(API_KEY_PREFIX)) {
       const verified = verifyApiKey(
@@ -822,7 +839,7 @@ export class AdminServer {
         },
         session: { id: principal.id },
       } as unknown as AuthenticatedAdmin;
-      return { auth, apiKeyScopes: [...verified.scopes] };
+      return { auth, apiKeyScopes: [...verified.scopes], apiKeyAccess: verified.access };
     }
     const auth = await this.#auth.authenticate(token);
     return auth ? { auth } : undefined;
@@ -858,10 +875,10 @@ export class AdminServer {
       if (route.auth === 'session') {
         if (!authenticated) return await this.#v1Fail(res, undefined, method, pathname, 401, 'unauthorized');
         if (authResult?.apiKeyScopes) {
-          // API keys authorize by scope, not role; management routes
-          // (no scope mapping) reject them outright.
-          const allowed = apiKeyScopesFor(route);
-          if (!allowed || !allowed.some((scope) => authResult.apiKeyScopes!.includes(scope))) {
+          // API keys authorize by scope + read/write access, not role;
+          // management routes (no scope mapping) reject them outright,
+          // and read keys are refused write routes.
+          if (!apiKeyMayCall(route, authResult.apiKeyScopes, authResult.apiKeyAccess ?? 'read')) {
             return await this.#v1Fail(res, authenticated, method, pathname, 403, 'forbidden: api key scope');
           }
         } else if (route.permission && !can(authenticated.principal, route.permission)) {
@@ -942,8 +959,7 @@ export class AdminServer {
         return refuse(401, 'unauthorized');
       }
       if (authResult?.apiKeyScopes) {
-        const allowed = apiKeyScopesFor(route);
-        if (!allowed || !allowed.some((scope) => authResult.apiKeyScopes!.includes(scope))) {
+        if (!apiKeyMayCall(route, authResult.apiKeyScopes, authResult.apiKeyAccess ?? 'read')) {
           await this.#audit(authenticated, 'GET', pathname, 403, 'denied', 'forbidden: api key scope').catch(() => {});
           return refuse(403, 'forbidden');
         }
@@ -1078,7 +1094,7 @@ export class AdminServer {
     }
     const apiKeyId = authResult.auth.principal.id;
     try {
-      const result = this.#issueConfirmation(authResult.auth, input, authResult.apiKeyScopes);
+      const result = this.#issueConfirmation(authResult.auth, input, authResult.apiKeyScopes, authResult.apiKeyAccess);
       const target = (result.body as { target?: { action?: string } }).target;
       await this.#auditSafely(
         authResult.auth, 'POST', '/api/confirmations', result.status, 'allowed',
@@ -1095,7 +1111,7 @@ export class AdminServer {
     }
   }
 
-  #issueConfirmation(auth: AuthenticatedAdmin, input: Record<string, unknown>, apiKeyScopes?: string[]): ApiResult {
+  #issueConfirmation(auth: AuthenticatedAdmin, input: Record<string, unknown>, apiKeyScopes?: string[], apiKeyAccess?: ApiKeyAccess): ApiResult {
     const method = String(input.method ?? '').toUpperCase();
     const rawPath = String(input.path ?? '');
     const pathname = rawPath.startsWith('/api/') ? rawPath : `/api${rawPath.startsWith('/') ? rawPath : `/${rawPath}`}`;
@@ -1111,8 +1127,9 @@ export class AdminServer {
       // scopes must cover the target route exactly as the write
       // itself would require. Legacy targets stay session-only.
       if (!v1Target) throw new HttpError(403, 'api keys may only confirm v1 routes');
-      const allowed = apiKeyScopesFor(v1Target);
-      if (!allowed || !allowed.some((scope) => apiKeyScopes.includes(scope))) {
+      // Same scope + read/write check as the write itself: a read key
+      // must not obtain a confirmation nonce for a write route.
+      if (!apiKeyMayCall(v1Target, apiKeyScopes, apiKeyAccess ?? 'read')) {
         throw new HttpError(403, 'forbidden: api key scope');
       }
     } else if (!can(auth.principal, target.permission)) throw new HttpError(403, 'forbidden');
