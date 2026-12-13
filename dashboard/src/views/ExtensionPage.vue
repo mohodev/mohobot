@@ -21,6 +21,9 @@ const InstalledPluginsTab = defineAsyncComponent(
 const PluginDetailPage = defineAsyncComponent(
   () => import("./extension/PluginDetailPage.vue"),
 );
+const PluginMarketTab = defineAsyncComponent(
+  () => import("./extension/PluginMarketTab.vue"),
+);
 
 const pageState = useExtensionPage(props.initialTab);
 const { pluginName, pluginDesc } = usePluginI18n();
@@ -64,6 +67,7 @@ const {
   selectedMarketInstallPlugin,
   installSupport,
   installUrlValidation,
+  installSource,
   versionSupportDialog,
   showUninstallDialog,
   uninstallTarget,
@@ -335,8 +339,33 @@ const updateDialogPluginLogo = computed(() => {
       <v-card variant="flat" style="background-color: transparent">
         <!-- 标签页 -->
         <v-card-text style="padding: 0px 12px">
+          <v-tabs
+            v-model="activeTab"
+            bg-color="transparent"
+            class="plugin-view-tabs pt-4"
+            height="42"
+          >
+            <v-tab
+              value="installed"
+              class="plugin-view-tab text-none"
+              :ripple="false"
+            >
+              {{ tm("titles.installedAstrBotPlugins") }}
+            </v-tab>
+            <v-tab
+              value="market"
+              class="plugin-view-tab text-none"
+              :ripple="false"
+            >
+              {{ tm("tabs.market") }}
+            </v-tab>
+          </v-tabs>
           <InstalledPluginsTab
             v-if="activeTab === 'installed'"
+            :state="pageState"
+          />
+          <PluginMarketTab
+            v-else-if="activeTab === 'market'"
             :state="pageState"
           />
         </v-card-text>
@@ -619,10 +648,10 @@ const updateDialogPluginLogo = computed(() => {
       </v-card-title>
 
       <div class="v-card-text">
-        <!-- MohoBot has no plugin market / URL install: file upload is the only install path. -->
         <template>
           <v-tabs v-model="uploadTab" color="primary">
             <v-tab value="file">{{ tm("dialogs.install.fromFile") }}</v-tab>
+            <v-tab value="url">{{ tm("dialogs.install.fromUrl") }}</v-tab>
           </v-tabs>
 
           <v-window v-model="uploadTab" class="mt-4">
@@ -670,6 +699,88 @@ const updateDialogPluginLogo = computed(() => {
               </div>
             </v-window-item>
 
+            <v-window-item value="url">
+              <div class="pa-2">
+                <v-text-field
+                  v-model="extension_url"
+                  :label="tm('dialogs.install.urlLabel')"
+                  placeholder="owner/repo"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                ></v-text-field>
+                <div class="text-body-2 text-medium-emphasis mt-2">
+                  {{ tm("dialogs.install.urlHint") }}
+                </div>
+                <v-chip
+                  v-if="installSource.kind"
+                  color="primary"
+                  variant="tonal"
+                  size="small"
+                  class="mt-3"
+                >
+                  {{
+                    installSource.kind === "github"
+                      ? tm("dialogs.install.kindGithub")
+                      : installSource.kind === "git"
+                        ? tm("dialogs.install.kindGit")
+                        : tm("dialogs.install.kindZip")
+                  }}
+                </v-chip>
+                <v-alert
+                  v-if="installSource.kind === 'git'"
+                  type="info"
+                  variant="tonal"
+                  density="comfortable"
+                  class="mt-3"
+                >
+                  {{ tm("dialogs.install.gitDisabledHint") }}
+                </v-alert>
+                <v-alert
+                  v-if="
+                    installSource.kind === 'github' ||
+                    installSource.kind === 'git'
+                  "
+                  type="warning"
+                  variant="tonal"
+                  density="comfortable"
+                  class="mt-3"
+                >
+                  {{ tm("dialogs.install.repositorySecurityWarning") }}
+                </v-alert>
+                <v-alert
+                  v-if="installUrlValidation.status === 'valid'"
+                  type="success"
+                  variant="tonal"
+                  density="comfortable"
+                  class="mt-3"
+                >
+                  {{ installUrlValidation.message }}
+                  <span v-if="installUrlValidation.version">
+                    (v{{ installUrlValidation.version }})
+                  </span>
+                </v-alert>
+                <v-alert
+                  v-else-if="installUrlValidation.status === 'error'"
+                  type="error"
+                  variant="tonal"
+                  density="comfortable"
+                  class="mt-3"
+                >
+                  {{ installUrlValidation.message }}
+                </v-alert>
+                <v-alert
+                  v-if="installSupport.checked && !installSupport.supported"
+                  type="warning"
+                  variant="tonal"
+                  density="comfortable"
+                  class="mt-3"
+                >
+                  {{ installSupport.message }}
+                </v-alert>
+              </div>
+            </v-window-item>
           </v-window>
         </template>
       </div>
@@ -683,7 +794,12 @@ const updateDialogPluginLogo = computed(() => {
           color="primary"
           variant="text"
           :loading="loading_ || installUrlValidation.validating"
-          :disabled="loading_ || installUrlValidation.validating"
+          :disabled="
+            loading_ ||
+            installUrlValidation.validating ||
+            (uploadTab === 'url' && !extension_url.trim()) ||
+            (uploadTab === 'file' && !upload_file)
+          "
           @click="newExtension()"
           >{{ tm("buttons.install") }}</v-btn
         >
@@ -810,6 +926,32 @@ const updateDialogPluginLogo = computed(() => {
   margin: 0 auto;
   max-width: 1200px;
   width: 100%;
+}
+
+.plugin-view-tabs {
+  background: transparent;
+  flex: 0 0 auto;
+}
+
+.plugin-view-tab {
+  color: rgba(var(--v-theme-on-surface), 0.54);
+  font-size: 1.25rem;
+  font-weight: 650;
+  min-width: 0;
+  padding: 0 10px;
+}
+
+.plugin-view-tab:first-child {
+  padding-left: 0;
+}
+
+.plugin-view-tab.v-tab--selected {
+  color: rgba(var(--v-theme-on-surface), 0.92);
+}
+
+.plugin-view-tabs :deep(.v-tabs-slider) {
+  background: rgba(var(--v-theme-on-surface), 0.5);
+  height: 2px;
 }
 
 .plugin-handler-item {

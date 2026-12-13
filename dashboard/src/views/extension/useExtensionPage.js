@@ -4,6 +4,11 @@ import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { useCommonStore } from "@/stores/common";
 import { resolveErrorMessage } from "@/utils/errorUtils";
 import { getValidHashTab, replaceTabRoute } from "@/utils/hashRouteTabs.mjs";
+import {
+  buildPluginValidatePayload,
+  classifyPluginInstallSource,
+  parsePluginMarketResponse,
+} from "./pluginInstallSource.mjs";
 import { getPlatformDisplayName } from "@/utils/platformUtils";
 import {
   buildSearchQuery,
@@ -101,6 +106,15 @@ export const useExtensionPage = (initialTab = "installed") => {
   });
   const pluginLogLevelSaving = ref(false);
   const pluginMarketData = ref([]);
+  // Market fetch state: `message` carries the backend envelope reason
+  // (the catalogue is a real empty set), `error` a failed fetch. The UI
+  // shows both verbatim instead of pretending the market has stock.
+  const marketState = reactive({
+    loading: false,
+    loaded: false,
+    error: "",
+    message: "",
+  });
   const loadingDialog = reactive({
     show: false,
     title: "",
@@ -699,23 +713,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     );
   };
 
-  const getMarketInstallSourcePayload = () => {
-    const plugin = selectedMarketInstallPlugin.value;
-    if (
-      !plugin ||
-      normalizeInstallUrl(plugin.repo) !==
-        normalizeInstallUrl(extension_url.value)
-    ) {
-      return {};
-    }
-
-    return {
-      install_method: "market",
-      registry_url: selectedSource.value || null,
-      market_plugin_id: getMarketPluginId(plugin),
-    };
-  };
-
   const getInstalledExtensionByName = (extensionName) => {
     const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
     return data.find((extension) => extension.name === extensionName) || null;
@@ -1287,8 +1284,9 @@ export const useExtensionPage = (initialTab = "installed") => {
     installSupport.message = "";
   };
 
-  const openInstallDialog = () => {
+  const openInstallDialog = (tab = "file") => {
     resetInstallDialogState();
+    uploadTab.value = tab === "url" ? "url" : "file";
     dialog.value = true;
   };
 
@@ -1346,16 +1344,15 @@ export const useExtensionPage = (initialTab = "installed") => {
     };
   };
 
-  const buildInstallRepoValidationPayload = () => {
-    const url = String(extension_url.value || "").trim();
-    if (!url) {
-      return null;
-    }
-    return {
-      url,
-      proxy: getRepositoryProxy(url),
-    };
-  };
+  // validate/repo speaks the zip-based locators (url / repository+ref)
+  // and refuses a non-empty proxy, so neither is sent. Git-clone sources
+  // have no validate endpoint and return null (install directly).
+  const buildInstallRepoValidationPayload = () =>
+    buildPluginValidatePayload(extension_url.value);
+
+  const installSource = computed(() =>
+    classifyPluginInstallSource(extension_url.value),
+  );
 
   // 为表格视图创建一个处理安装插件的函数
   const handleInstallPlugin = async (plugin) => {
@@ -2133,22 +2130,29 @@ export const useExtensionPage = (initialTab = "installed") => {
       return pluginApi.installUpload(formData);
     }
 
-    const payload = {
-      url: extension_url.value,
-      download_url: selectedInstallDownloadUrl.value,
-      proxy: selectedInstallDownloadUrl.value
-        ? ""
-        : getRepositoryProxy(extension_url.value),
-      ignore_version_check: shouldIgnoreVersionCheck,
-      ...getMarketInstallSourcePayload(),
-    };
-
-    if (!installUsesRepositorySource.value) {
-      return pluginApi.installUrl(payload);
+    // A market entry with a direct package URL installs as a zip;
+    // otherwise the entered locator decides the endpoint. Payloads match
+    // the backend shapes exactly (no proxy: the backend refuses it).
+    if (selectedInstallDownloadUrl.value) {
+      return pluginApi.installUrl({
+        download_url: selectedInstallDownloadUrl.value,
+      });
     }
-    return isGithubArchiveUrl(extension_url.value)
-      ? pluginApi.installGithub(payload)
-      : pluginApi.installGit(payload);
+    const classified = classifyPluginInstallSource(extension_url.value);
+    if (classified.kind === "github") {
+      return pluginApi.installGithub(classified.payload);
+    }
+    if (classified.kind === "git") {
+      return pluginApi.installGit(classified.payload);
+    }
+    if (classified.kind === "url") {
+      return pluginApi.installUrl(classified.payload);
+    }
+    throw new Error(
+      classified.error === "https-required"
+        ? tm("messages.installSourceHttpsRequired")
+        : tm("messages.invalidInstallSource"),
+    );
   };
 
   const finalizeSuccessfulInstall = async (resData, source) => {
@@ -2189,41 +2193,47 @@ export const useExtensionPage = (initialTab = "installed") => {
 
     try {
       if (source === "url" && !selectedInstallDownloadUrl.value) {
-        if (!installUsesRepositorySource.value) {
-          toast(tm("messages.invalidRepositoryUrl"), "error");
+        const classified = classifyPluginInstallSource(extension_url.value);
+        if (!classified.kind) {
+          toast(
+            classified.error === "https-required"
+              ? tm("messages.installSourceHttpsRequired")
+              : tm("messages.invalidInstallSource"),
+            "error",
+          );
           loading_.value = false;
           return;
         }
 
+        // Zip-based sources are validated first (fetch + inspect, no
+        // install); git-clone sources have no validate endpoint, so
+        // their errors surface from the install call itself.
         const validationPayload = buildInstallRepoValidationPayload();
-        if (!validationPayload) {
-          toast(tm("messages.fillUrlOrFile"), "error");
-          loading_.value = false;
-          return;
-        }
-        installUrlValidation.validating = true;
-        installUrlValidation.status = "loading";
-        installUrlValidation.message = tm("messages.validatingPlugin");
-        installUrlValidation.version = "";
-        installUrlValidation.metadata = null;
-        try {
-          const { data, message } = await validatePluginRepo(validationPayload);
-          installUrlValidation.status = "valid";
-          installUrlValidation.message = message;
-          installUrlValidation.version = data.version || "";
-          installUrlValidation.metadata = data;
-        } catch (error) {
-          const message = resolveErrorMessage(
-            error,
-            tm("messages.pluginValidateFailed"),
-          );
-          installUrlValidation.status = "error";
-          installUrlValidation.message = message;
-          toast(message, "error");
-          loading_.value = false;
-          return;
-        } finally {
-          installUrlValidation.validating = false;
+        if (validationPayload) {
+          installUrlValidation.validating = true;
+          installUrlValidation.status = "loading";
+          installUrlValidation.message = tm("messages.validatingPlugin");
+          installUrlValidation.version = "";
+          installUrlValidation.metadata = null;
+          try {
+            const { data, message } = await validatePluginRepo(validationPayload);
+            installUrlValidation.status = "valid";
+            installUrlValidation.message = message;
+            installUrlValidation.version = data.version || "";
+            installUrlValidation.metadata = data;
+          } catch (error) {
+            const message = resolveErrorMessage(
+              error,
+              tm("messages.pluginValidateFailed"),
+            );
+            installUrlValidation.status = "error";
+            installUrlValidation.message = message;
+            toast(message, "error");
+            loading_.value = false;
+            return;
+          } finally {
+            installUrlValidation.validating = false;
+          }
         }
       }
 
@@ -2331,9 +2341,33 @@ export const useExtensionPage = (initialTab = "installed") => {
     installSupport.message = result.message;
   };
 
-  // MohoBot has no plugin market: market data is never fetched, so this is
-  // intentionally a no-op. Callers (install/update flows) keep working.
-  const refreshPluginMarket = async () => {};
+  // Fetch the real market catalogue. Today the backend returns a real
+  // empty set with an explanatory message (no MohoBot market/index;
+  // AstrBot market plugins are Python); surface that reason as-is.
+  const refreshPluginMarket = async () => {
+    if (marketState.loading) return;
+    marketState.loading = true;
+    refreshingMarket.value = true;
+    try {
+      const res = await pluginApi.market();
+      if (res.data.status === "error") {
+        throw new Error(res.data.message || tm("market.loadFailed"));
+      }
+      const parsed = parsePluginMarketResponse(res.data);
+      pluginMarketData.value = parsed.items;
+      marketState.message = parsed.message;
+      marketState.error = "";
+      marketState.loaded = true;
+      checkAlreadyInstalled();
+    } catch (err) {
+      pluginMarketData.value = [];
+      marketState.error = resolveErrorMessage(err, tm("market.loadFailed"));
+      marketState.loaded = true;
+    } finally {
+      marketState.loading = false;
+      refreshingMarket.value = false;
+    }
+  };
 
   // 生命周期
   onMounted(async () => {
@@ -2354,8 +2388,8 @@ export const useExtensionPage = (initialTab = "installed") => {
         openExtensionConfig(plugin_name);
       }
 
-      // MohoBot has no plugin market: market collections are never fetched.
-      // Installed-plugin metadata comes from getExtensions() above.
+      // Market catalogue is fetched lazily when the market tab opens
+      // (refreshPluginMarket); installed metadata comes from getExtensions().
     } catch (err) {
       toast(tm("messages.getMarketDataFailed") + " " + err, "error");
     } finally {
@@ -2487,6 +2521,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     configDialog,
     extension_config,
     pluginMarketData,
+    marketState,
+    installSource,
     loadingDialog,
     curr_namespace,
     updatingAll,

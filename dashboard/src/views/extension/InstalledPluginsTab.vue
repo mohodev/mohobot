@@ -223,22 +223,6 @@ const togglePinnedExtension = (extension) => {
   <v-tab-item v-show="activeTab === 'installed'">
     <div class="mb-4 pt-4 pb-4">
       <div class="installed-header-row d-flex align-center flex-wrap">
-        <v-tabs
-          model-value="installed"
-          bg-color="transparent"
-          class="plugin-view-tabs"
-          height="42"
-        >
-          <v-tab
-            value="installed"
-            :to="{ name: 'Extensions' }"
-            class="plugin-view-tab text-none"
-            :ripple="false"
-          >
-            {{ tm("titles.installedAstrBotPlugins") }}
-          </v-tab>
-        </v-tabs>
-
         <div class="installed-search-wrap d-flex align-center ml-auto">
           <v-text-field
             :model-value="pluginSearch"
