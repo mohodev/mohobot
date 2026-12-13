@@ -74,6 +74,7 @@ import type { KnowledgeVectorSearch } from '../knowledge/retrieve.js';
 import { DecisionProvider, decisionFlavorFor } from '../ai/decision.js';
 import type { PlannerDecisionBridge } from '../pipeline/message-planner.js';
 import { SkillsStore } from '../skills/store.js';
+import { SkillScriptExecutor, skillScriptChatTool } from '../skills/executor.js';
 import { LaneProvider } from '../ai/lane-provider.js';
 
 export interface BotRuntimeDeps {
@@ -490,6 +491,25 @@ export class BotRuntime implements Managed {
     // run carrying a managed workspace (webchat session in a project);
     // gateway and project-less runs never see them.
     for (const tool of workspaceChatTools()) chatTools.register(tool);
+    // Skill packs share the admin plane's <DATA_DIR>/skills directory, so
+    // packs installed/enabled in the dashboard are the ones summarized in
+    // chat context. Constructed only when opted in (config.skills.enabled,
+    // default off). The run_skill_script tool is registered only when
+    // config.skills.scripts.enabled is also on (default off); the executor
+    // still enforces the per-skill scripts_enabled opt-in on every call
+    // (see src/skills/executor.ts for the permission/trust model).
+    const skills = cfg.skills.enabled
+      ? SkillsStore.forDataDir(resolveDataDir({ dataDir: this.#deps.dataDir, rootDir: this.#deps.rootDir }))
+      : undefined;
+    if (skills && cfg.skills.scripts.enabled) {
+      chatTools.register(skillScriptChatTool(
+        new SkillScriptExecutor(skills, { timeoutMs: cfg.skills.scripts.timeoutMs }),
+      ));
+      this.#logger.info(
+        { timeoutMs: cfg.skills.scripts.timeoutMs },
+        'skill script execution enabled (per-skill scripts_enabled still required)',
+      );
+    }
     // Bridge configured MCP servers' tools into the same registry; each call is
     // attributed to a low-privilege role and still passes the MCP permission
     // gate + audit (src/ai/mcp-tools.ts).
@@ -680,13 +700,6 @@ export class BotRuntime implements Managed {
         },
       };
     }
-    // Skill packs share the admin plane's <DATA_DIR>/skills directory, so
-    // packs installed/enabled in the dashboard are the ones summarized here.
-    // Constructed only when opted in (config.skills.enabled, default off);
-    // skill scripts are never executed.
-    const skills = cfg.skills.enabled
-      ? SkillsStore.forDataDir(resolveDataDir({ dataDir: this.#deps.dataDir, rootDir: this.#deps.rootDir }))
-      : undefined;
     this.#pipeline = new MessagePipeline({
       config: cfg,
       provider: this.#provider,

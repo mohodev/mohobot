@@ -121,7 +121,11 @@ describe('SkillsStore install / list / update / delete', () => {
     expect(skill.file_count).toBe(3);
     expect(skill.runtime.injection).toBe('opt-in');
     expect(skill.runtime.scripts_executed).toBe(false);
-    expect(warnings.join(' ')).toContain('never executes');
+    expect(skill.scripts_enabled).toBe(false);
+    expect(skill.scripts).toEqual([
+      { path: 'scripts/run.py', supported: true, interpreter: 'python3' },
+    ]);
+    expect(warnings.join(' ')).toContain('not executed on install');
 
     const listed = await store.list();
     expect(listed.map((s) => s.name)).toEqual(['demo-skill']);
@@ -331,7 +335,7 @@ describe('SkillsStore contextBlock (opt-in injection source)', () => {
     const block = await store.contextBlock(4000);
     expect(block).toContain('[Installed skills]');
     expect(block).toContain('untrusted reference material');
-    expect(block).toContain('never executed');
+    expect(block).toContain('not executed');
     expect(block).toContain('demo-skill');
     expect(block).toContain('Use the demo checklist.');
     expect(block).not.toContain('off-skill');

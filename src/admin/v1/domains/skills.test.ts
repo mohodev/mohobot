@@ -267,3 +267,24 @@ describe('v1 skills CRUD flow', () => {
     expect(missing.status).toBe(400);
   });
 });
+
+describe('v1 skills scripts_enabled gate', () => {
+  it('defaults off and toggles via PATCH (per-skill script opt-in)', async () => {
+    const deps = makeDeps();
+    const uploaded = await call('POST', '/api/v1/skills', { deps, body: uploadBody(demoZip()) });
+    expect(uploaded.body.data.scripts_enabled).toBe(false);
+    expect(uploaded.body.data.runtime.scripts).toBe('opt-in');
+
+    const enabled = await call('PATCH', '/api/v1/skills/by-name', {
+      deps, body: { skill_name: 'demo-skill', scripts_enabled: true },
+    });
+    expect(enabled.status).toBe(200);
+    expect(enabled.body.data.scripts_enabled).toBe(true);
+    expect(enabled.body.data.runtime.scripts_executed).toBe(true);
+
+    const bad = await call('PATCH', '/api/v1/skills/by-name', {
+      deps, body: { skill_name: 'demo-skill', scripts_enabled: 'yes' },
+    });
+    expect(bad.status).toBe(400);
+  });
+});

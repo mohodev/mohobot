@@ -13,8 +13,9 @@
  * - `evaluate` really validates: SKILL.md structure/frontmatter, name
  *   rules (reused from the skills store), file-path/size caps, a static
  *   safety scan, and a diff summary against the currently installed skill.
- *   Candidate content is data only — scripts are never executed, here or
- *   after promotion (same rule as the skills store).
+ *   Candidate content is data only — scripts are never executed during
+ *   evaluation, and promotion installs with scripts_enabled reset to off
+ *   (same rule as the skills store).
  * - `promote` re-evaluates, snapshots the currently installed pack as a
  *   baseline release when it is not already the active release, then
  *   atomically installs the candidate via the skills store (enabled flag
@@ -416,7 +417,8 @@ export class NeoSkillsStore {
     if (scriptFiles.length > 0) {
       warnings.push(
         `pack contains ${scriptFiles.length} script file(s) (${scriptFiles.slice(0, 5).join(', ')}); `
-        + 'MohoBot never executes skill scripts',
+        + 'scripts are not executed during evaluation/install and stay disabled until an admin '
+        + 'enables scripts_enabled for the skill and the bot config skills.scripts.enabled is on',
       );
     }
     for (const [rel, data] of files) {

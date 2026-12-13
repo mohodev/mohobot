@@ -364,13 +364,23 @@ export const BotConfigSchema = z.object({
    * Installed skill packs (`<DATA_DIR>/skills/<name>/SKILL.md`, managed via
    * /api/v1/skills). Disabled by default: enabling injects a bounded
    * summary of every *enabled* skill into chat context as untrusted data.
-   * Skill scripts/files are never executed. See src/skills/store.ts.
+   * Bundled scripts run only when `skills.scripts.enabled` is also on
+   * (default off) AND an admin set `scripts_enabled` for that skill
+   * (default off); see src/skills/executor.ts for the trust model.
    */
   skills: z
     .object({
       enabled: z.boolean().default(false),
       /** Hard character budget for the injected skills block. */
       maxChars: z.number().int().min(200).max(20_000).default(4_000),
+      scripts: z
+        .object({
+          /** Register the run_skill_script chat tool (needs skills.enabled too). */
+          enabled: z.boolean().default(false),
+          /** Hard per-run deadline; expiry kills the process group. */
+          timeoutMs: z.number().int().min(100).max(120_000).default(30_000),
+        })
+        .default({}),
     })
     .default({}),
   /**

@@ -258,7 +258,7 @@ describe('buildConversationContext', () => {
     const on = config();
     on.skills = { ...on.skills, enabled: true };
     const onResult = await buildConversationContext(input, deps(on));
-    expect(skills.contextBlock).toHaveBeenCalledWith(4_000);
+    expect(skills.contextBlock).toHaveBeenCalledWith(4_000, { scriptsEnabled: false });
     const block = onResult.messages.find((item) => item.content.includes('demo-skill'));
     expect(block).toBeDefined();
     expect(JSON.parse(block!.content)).toMatchObject({ trust: 'untrusted', source: 'skill' });
