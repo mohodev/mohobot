@@ -136,13 +136,19 @@
     "title": "System",
     "restart": {
       "title": "Restart",
-      "subtitle": "Restart AstrBot",
-      "confirm": "Restart AstrBot now? The WebUI may be temporarily unavailable during restart.",
-      "button": "Restart"
+      "subtitle": "Restart the MohoBot runtime (off by default; host opt-in required)",
+      "confirm": "Restart MohoBot now? The process exits gracefully (exit code 0) and a supervisor (pm2/systemd/docker) must relaunch it; with no supervisor it stays down. The WebUI will be briefly unavailable.",
+      "button": "Restart",
+      "statusEnabled": "Enabled: the host set {env}=1",
+      "statusDisabled": "Disabled (safe default): clicking will not restart anything",
+      "howToEnable": "How to enable: set {env}=1 in the host environment or <DATA_DIR>/.env.local, then restart the runtime; it cannot be enabled from the dashboard.",
+      "behavior": "Once enabled: graceful SIGTERM shutdown (gateway/admin/tasks/storage close in order, exit 0), relaunched by a supervisor; systemd/docker on-failure will not relaunch an exit-0 process, and with no supervisor the process stays down.",
+      "desktopAvailable": "The desktop app can restart the backend through the desktop bridge (not gated by this opt-in).",
+      "failed": "Restart request failed"
     },
     "backup": {
       "title": "Backup & Restore",
-      "subtitle": "Export or import all AstrBot data for easy migration to a new server",
+      "subtitle": "Export/import MohoBot data backups; AstrBot backup packages can also be partially imported (personas, provider config, skills, …) with a mapped/dropped report",
       "button": "Backup Manager"
     },
     "cleanup": {
@@ -192,6 +198,29 @@
     "diagnostics": {
       "title": "Diagnostics",
       "subtitle": "Export a diagnostic bundle to troubleshoot AstrBot."
+    },
+    "update": {
+      "title": "Updates",
+      "subtitle": "Check for and apply MohoBot updates (applying is off by default; host opt-in required)",
+      "check": "Check for updates",
+      "apply": "Apply update",
+      "checking": "Checking…",
+      "applying": "Update running…",
+      "statusEnabled": "Enabled: the host set {env}=1",
+      "statusDisabled": "Disabled (safe default): you can check, but cannot apply updates from the dashboard",
+      "howToEnable": "How to enable: set {env}=1 in the host environment or <DATA_DIR>/.env.local, then restart the runtime; it cannot be enabled from the dashboard. Or run npm run update on the host.",
+      "behavior": "Once enabled: runs the guarded host update flow as a detached child (verified SQLite backup first, ff-only merge, npm ci/setup/preflight/typecheck/test/build), progress and log on disk with no percentage; it does not restart automatically afterwards — restart is a separate explicit step.",
+      "confirm": "Apply the update now? The guarded host flow runs (backup, ff-only merge, install and build) while this process keeps serving the old code; a separate restart is required afterwards.",
+      "currentVersion": "Current {version}",
+      "latestVersion": "Remote latest {version}",
+      "hasUpdate": "Update available",
+      "upToDate": "Up to date",
+      "stateUnknown": "Cannot tell whether an update exists ({state})",
+      "checkFailed": "Update check failed",
+      "started": "Update started (task {task}); waiting for it to finish…",
+      "completed": "Update finished. This process still serves the old code; restart explicitly to apply it.",
+      "failed": "Update failed; read the host log ({log})",
+      "applyFailed": "Failed to start the update"
     }
   },
   "backup": {
@@ -205,8 +234,8 @@
     },
     "export": {
       "title": "Create Backup",
-      "description": "Export all data as a ZIP backup file, including database, knowledge base, config, attachments and skills.",
-      "includes": "Backup includes: Main database, Knowledge bases (metadata + vector index + documents), Config files, Attachment files, Skills",
+      "description": "Export MohoBot data as a ZIP backup (with manifest and SHA-256 checksums).",
+      "includes": "Includes: allowlisted data-directory content (config, prompts, characters, memory, world, …). Excludes: the SQLite database, secret files (.env, *.key, …), caches and logs.",
       "button": "Start Export",
       "processing": "Exporting...",
       "wait": "Please wait, packaging data...",
@@ -252,6 +281,14 @@
         "minorDiffMessage": "Minor version differences can usually be imported, but there may be some data structure changes.\nImport will clear and overwrite all existing data!\n\nDo you want to continue?",
         "majorDiffTitle": "⛔ Cannot Import",
         "majorDiffMessage": "Major version numbers are different. Cross-major-version import may cause data corruption.\nPlease use the same major version of AstrBot for import."
+      },
+      "astrbot": {
+        "title": "AstrBot backup package (partial import)",
+        "message": "This is an AstrBot backup. MohoBot imports only the mappable parts and merges them into existing data (nothing is wiped); everything else is explicitly dropped, see the list below. A pre-restore backup of current data is created first.",
+        "mapped": "Will import",
+        "dropped": "Will drop (not imported)",
+        "restartDisabled": "In-dashboard restart is disabled (host must set {env}=1); restart the runtime on the host to apply the import.",
+        "importedSummary": "Imported {count} item(s)"
       }
     },
     "list": {

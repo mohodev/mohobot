@@ -294,12 +294,194 @@ describe('backups', () => {
     const checked = await call('POST', '/api/v1/backups/{filename}/check', {
       deps, params: { filename: 'astrbot.zip' },
     });
+    // data/cmd_config.json is not the AstrBot backup layout
+    // (config/cmd_config.json at zip root), so it stays unrecognized.
     expect(checked.body.data.valid).toBe(false);
     expect(checked.body.data.can_import).toBe(false);
     const imported = await call('POST', '/api/v1/backups/{filename}/import', {
       deps, params: { filename: 'astrbot.zip' }, body: { confirmed: true },
     });
     expect(imported.status).toBe(422);
+  });
+
+
+  it('imports an AstrBot backup partially: mapped items land, dropped items reported, keys env-ified', async () => {
+    const { deps, dataDir, storage } = await makeDeps();
+    const { createHash } = await import('node:crypto');
+    const mainDb = JSON.stringify({
+      personas: [{
+        persona_id: 'alice', system_prompt: 'You are Alice, a helpful assistant with a long prompt.',
+        begin_dialogs: ['hi', 'hello'], tools: null, skills: ['demo-skill'],
+        custom_error_message: 'oops', folder_id: 'folder-1', sort_order: 3,
+      }, { persona_id: '', system_prompt: '' }],
+      persona_folders: [{ folder_id: 'folder-1', name: 'Main', parent_id: null, sort_order: 0 }],
+      cron_jobs: [{
+        job_id: 'job-1', name: 'morning', job_type: 'active_agent',
+        cron_expression: '0 9 * * *', timezone: 'Asia/Shanghai', enabled: true,
+        payload: { session: 'main:GroupMessage:123456789', note: 'say good morning' },
+      }, {
+        job_id: 'job-2', name: 'dm', job_type: 'active_agent',
+        cron_expression: '0 9 * * *', payload: { session: 'main:FriendMessage:42', note: 'hi' },
+      }],
+      conversations_v3: [{ id: 1 }, { id: 2 }],
+      api_keys: [{ id: 1, key: 'should-never-import' }],
+    });
+    const cmdConfig = JSON.stringify({
+      provider_sources: [{
+        id: 'openai-main', provider: 'openai', enable: true,
+        api_base: 'https://api.example.com/v1', key: ['sk-plaintext-test-key'],
+      }],
+      provider: [{
+        id: 'gpt-test', enable: true, provider_source_id: 'openai-main', model: 'gpt-test-1',
+      }],
+      provider_settings: { default_provider_id: 'gpt-test', request_max_retries: 2 },
+      platform_settings: { rate_limit: { time: 60, count: 5 }, wake_prefix: ['/'] },
+      platform: [{ id: 'qq', type: 'aiocqhttp', token: 'platform-token' }],
+      dashboard: { username: 'astrbot', password: 'hash' },
+    });
+    const mcpConfig = JSON.stringify({
+      mcpServers: {
+        demo: { command: 'demo-mcp', args: ['--stdio'], env: { DEMO_API_KEY: 'mcp-secret', PLAIN: 'keep' } },
+        remote: { url: 'https://mcp.example.com/rpc', headers: { Authorization: 'Bearer x', 'X-Plain': 'keep' } },
+      },
+    });
+    const manifest = JSON.stringify({
+      version: '1.1', astrbot_version: '4.9.0', exported_at: '2026-12-01T00:00:00Z',
+      has_knowledge_bases: true, has_config: true,
+      schema_version: { main_db: 'v4', kb_db: 'v1' },
+      tables: { main_db: ['personas', 'persona_folders', 'cron_jobs', 'conversations_v3', 'api_keys'] },
+      directories: ['plugins', 'skills', 't2i_templates'],
+      checksums: {
+        'databases/main_db.json': `sha256:${createHash('sha256').update(mainDb).digest('hex')}`,
+        'config/cmd_config.json': `sha256:${createHash('sha256').update(cmdConfig).digest('hex')}`,
+      },
+    });
+    const zip = zipStore([
+      { name: 'manifest.json', data: Buffer.from(manifest) },
+      { name: 'databases/main_db.json', data: Buffer.from(mainDb) },
+      { name: 'databases/kb_metadata.json', data: Buffer.from('{"knowledge_bases":[{}]}') },
+      { name: 'config/cmd_config.json', data: Buffer.from(cmdConfig) },
+      { name: 'config/mcp_server.json', data: Buffer.from(mcpConfig) },
+      { name: 'directories/plugins/demo/main.py', data: Buffer.from('print(1)') },
+      { name: 'directories/skills/demo-skill/SKILL.md', data: Buffer.from('---\nname: demo-skill\ndescription: demo\n---\nDo demo things.\n') },
+      { name: 'directories/skills/demo-skill/notes.txt', data: Buffer.from('notes') },
+      { name: 'directories/t2i_templates/fancy.html', data: Buffer.from('<html>{{ text }}</html>') },
+      { name: 'files/attachments/att-1.png', data: Buffer.from('png') },
+    ]);
+    const uploaded = await call('POST', '/api/v1/backups/upload', {
+      deps,
+      body: { fields: {}, files: [{ name: 'file', filename: 'astrbot_backup.zip', contentType: 'application/zip', data: zip }] },
+    });
+    expect(uploaded.status).toBe(200);
+
+    const checked = await call('POST', '/api/v1/backups/{filename}/check', {
+      deps, params: { filename: 'astrbot_backup.zip' },
+    });
+    expect(checked.body.data.format).toBe('astrbot');
+    expect(checked.body.data.valid).toBe(true);
+    expect(checked.body.data.can_import).toBe(true);
+    expect(checked.body.data.backup_version).toBe('4.9.0');
+    const plan = checked.body.data.backup_summary.import_plan;
+    expect(plan.mapped).toContainEqual({ kind: 'personas', count: 1 });
+    expect(plan.mapped).toContainEqual({ kind: 'providers', count: 1 });
+    expect(plan.mapped).toContainEqual({ kind: 'skills', count: 1 });
+    expect(plan.dropped.map((item: Rec) => item.kind)).toEqual(expect.arrayContaining([
+      'table:conversations_v3', 'table:api_keys', 'platform_adapters',
+      'directories:plugins', 'knowledge_bases', 'cron_jobs_unmappable',
+    ]));
+    expect(checked.body.data.warnings.join(' ')).toContain('partial import');
+
+    const imported = await call('POST', '/api/v1/backups/{filename}/import', {
+      deps, params: { filename: 'astrbot_backup.zip' }, body: { confirmed: true },
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.body.data.format).toBe('astrbot');
+    expect(imported.body.data.imported).toMatchObject({
+      personas: 1, persona_folders: 1, provider_sources: 1, providers: 1,
+      mcp_servers: 2, skills: 1, t2i_templates: 1, cron_jobs: 1,
+    });
+    expect(imported.body.data.pre_restore_backup).toMatch(/\.zip$/);
+    // Persona file + meta landed.
+    expect(fs.readFileSync(path.join(dataDir, 'characters', 'alice.md'), 'utf8'))
+      .toContain('You are Alice');
+    const meta = await storage.get<Rec>('persona-meta:v1');
+    expect(meta?.folders).toHaveLength(1);
+    expect(meta?.personas?.alice?.begin_dialogs).toEqual(['hi', 'hello']);
+    // Provider merged into config.json with the plaintext key env-ified.
+    const configJson = fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8');
+    expect(configJson).not.toContain('sk-plaintext-test-key');
+    expect(configJson).not.toContain('platform-token');
+    const parsedConfig = JSON.parse(configJson) as Rec;
+    expect(parsedConfig.provider_settings.default_provider_id).toBe('gpt-test');
+    expect(parsedConfig.provider_sources[0].key[0]).toMatch(/^\$\{ASTRBOT_IMPORT_/);
+    expect(parsedConfig.platform_settings.rate_limit).toEqual({ time: 60, count: 5 });
+    expect(parsedConfig.platform).toBeUndefined();
+    const envLocal = fs.readFileSync(path.join(dataDir, '.env.local'), 'utf8');
+    expect(envLocal).toContain('sk-plaintext-test-key');
+    expect(imported.body.data.env_vars.length).toBe(1);
+    // Skill + t2i + cron (disabled) landed; MCP disabled with secrets stripped.
+    expect(fs.existsSync(path.join(dataDir, 'skills', 'demo-skill', 'SKILL.md'))).toBe(true);
+    const cron = await call('GET', '/api/v1/cron/jobs', { deps });
+    const job = (cron.body.data.items as Rec[]).find((item) => item.id === 'job-1');
+    expect(job?.enabled).toBe(false);
+    expect(job?.payload).toMatchObject({ type: 'cron.prompt', channelId: '123456789' });
+    const systemConfig = await storage.get<Rec>('v1-config:system');
+    const servers = systemConfig?.mohobot?.mcp?.servers as Rec[] | undefined;
+    expect(servers?.map((server) => server.id).sort()).toEqual(['demo', 'remote']);
+    expect(servers?.every((server) => server.enabled === false)).toBe(true);
+    expect(JSON.stringify(servers)).not.toContain('mcp-secret');
+    expect(JSON.stringify(servers)).not.toContain('Bearer x');
+
+    // Re-import is a merge: existing skill/cron/mcp are skipped, not duplicated.
+    const again = await call('POST', '/api/v1/backups/{filename}/import', {
+      deps, params: { filename: 'astrbot_backup.zip' }, body: { confirmed: true },
+    });
+    expect(again.status).toBe(200);
+    expect(again.body.data.imported.skills).toBe(0);
+    expect(again.body.data.imported.cron_jobs).toBe(0);
+    expect(again.body.data.imported.mcp_servers).toBe(0);
+  });
+
+  it('AstrBot package with a bad checksum or nothing mappable cannot be imported', async () => {
+    const { deps } = await makeDeps();
+    const corrupt = zipStore([
+      {
+        name: 'manifest.json',
+        data: Buffer.from(JSON.stringify({
+          version: '1.1', astrbot_version: '4.9.0', has_config: true,
+          checksums: { 'config/cmd_config.json': `sha256:${'0'.repeat(64)}` },
+        })),
+      },
+      { name: 'config/cmd_config.json', data: Buffer.from('{"provider":[]}') },
+    ]);
+    await call('POST', '/api/v1/backups/upload', {
+      deps,
+      body: { fields: {}, files: [{ name: 'file', filename: 'corrupt.zip', contentType: 'application/zip', data: corrupt }] },
+    });
+    const checkedCorrupt = await call('POST', '/api/v1/backups/{filename}/check', {
+      deps, params: { filename: 'corrupt.zip' },
+    });
+    expect(checkedCorrupt.body.data.valid).toBe(false);
+    expect(checkedCorrupt.body.data.error).toContain('checksum mismatch');
+
+    const empty = zipStore([
+      { name: 'directories/plugins/demo/main.py', data: Buffer.from('print(1)') },
+      { name: 'databases/main_db.json', data: Buffer.from('{"conversations_v3":[{}]}') },
+    ]);
+    await call('POST', '/api/v1/backups/upload', {
+      deps,
+      body: { fields: {}, files: [{ name: 'file', filename: 'empty-astrbot.zip', contentType: 'application/zip', data: empty }] },
+    });
+    const checkedEmpty = await call('POST', '/api/v1/backups/{filename}/check', {
+      deps, params: { filename: 'empty-astrbot.zip' },
+    });
+    expect(checkedEmpty.body.data.valid).toBe(true);
+    expect(checkedEmpty.body.data.can_import).toBe(false);
+    expect(checkedEmpty.body.data.error).toContain('nothing in it maps');
+    const importedEmpty = await call('POST', '/api/v1/backups/{filename}/import', {
+      deps, params: { filename: 'empty-astrbot.zip' }, body: { confirmed: true },
+    });
+    expect(importedEmpty.status).toBe(422);
   });
 
   it('chunked backup upload reuses FilesStore sessions', async () => {

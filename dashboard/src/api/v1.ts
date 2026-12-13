@@ -1763,7 +1763,11 @@ export const statsApi = {
     return typed<StartTimeData>(openApiV1.getStartTime());
   },
   restart() {
-    return typed<OpenConfig>(openApiV1.restartCore());
+    // Backend requires confirmed=true once the restart opt-in is on;
+    // the confirmation nonce is auto-attached by the http interceptor.
+    return typed<OpenConfig>(
+      openApiV1.restartCore({ body: { confirmed: true } as any }),
+    );
   },
   storage() {
     return typed<OpenConfig>(openApiV1.getStorageStatus());
@@ -1773,6 +1777,22 @@ export const statsApi = {
       openApiV1.cleanupStorage({
         body: target ? { target } : undefined,
       }),
+    );
+  },
+};
+
+export const updatesApi = {
+  check() {
+    return typed<any>(openApiV1.checkUpdate());
+  },
+  applyCore() {
+    return typed<any>(
+      openApiV1.updateCore({ body: { confirmed: true } as any }),
+    );
+  },
+  progress(taskId: string) {
+    return typed<any>(
+      openApiV1.getUpdateProgress({ path: { task_id: taskId } }),
     );
   },
 };

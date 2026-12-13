@@ -18,7 +18,10 @@
  *   存 `<dataDir>/backups/`；分片上传复用 files 域 FilesStore 会话。
  *   恢复要求 route dangerous+confirmation 且 body confirmed=true，
  *   校验 manifest/路径白名单/hash/CRC 后先自动生成恢复前备份再落盘；
- *   外来（无 mohobot manifest）zip 一律 can_import=false 拒绝导入。
+ *   外来 zip 分两种：AstrBot 包（manifest.json+main_db/cmd_config）
+ *   部分导入（人格/provider 配置 env 化密钥/MCP 禁用/技能/t2i/cron
+ *   禁用，映射与丢弃逐项报告，见 AstrBot backup import 段）；
+ *   其余无法识别的 zip 一律 can_import=false 拒绝导入。
  *   密钥文件（.env*、*.db、*.key 等）永不进备份包。自动备份是 cron
  *   payload `backup.auto`（默认无 job 即关，见 backups 段）；保留策略
  *   只删 manifest source=auto 的包，手动/pre-restore/上传永不自动删。
@@ -1701,12 +1704,740 @@ async function deleteBackup(ctx: V1Context): Promise<Result> {
   return ok({ filename, deleted: true });
 }
 
+/* ------------------------------------------------- AstrBot backup import */
+
+/**
+ * AstrBot 备份包部分导入。包格式（上游 astrbot/core/backup/exporter.py）：
+ * `manifest.json`（version/astrbot_version/exported_at/tables/directories/
+ * checksums{path:"sha256:…"}）+ `databases/main_db.json`（表名->行数组，
+ * 含 personas/persona_folders/cron_jobs/…）+ `databases/kb_metadata.json`
+ * + `config/cmd_config.json` + `config/mcp_server.json` +
+ * `directories/{plugins,plugin_data,config,t2i_templates,webchat,temp,
+ * skills}/…` + `files/attachments/…`。
+ *
+ * 可映射（真接通）：personas/persona_folders -> characters/*.md +
+ * persona-meta KV；cmd_config 的 provider/provider_sources/
+ * provider_settings/platform_settings(已消费字段) -> <dataDir>/config.json
+ * （MohoBot 的 AstrBot 形状 canonical store，loader 真读；明文密钥
+ * env 化进 <dataDir>/.env.local，config.json 只留 ${VAR} 占位）；
+ * mcp_server.json -> mohobot.mcp.servers（导入为禁用，密钥字段剔除）；
+ * directories/skills -> <dataDir>/skills（同名跳过）；t2i_templates ->
+ * t2i KV（同名跳过，base 除外）；cron_jobs 中可映射为 cron.prompt 的
+ * -> cron KV（导入为禁用，启用前人工核对 bot/channel）。
+ * 其余（对话/知识库 FAISS/附件/Python 插件/平台适配器与 token/
+ * api_keys/preferences/统计等）明确丢弃并在 check/import 报告中逐项
+ * 列出，绝不假装整包恢复。导入是合并语义（不清空现有数据），
+ * 与 MohoBot 自有备份的覆盖恢复不同，UI 文案必须区分。
+ */
+interface AstrbotPlanItem { kind: string; count: number; reason?: string }
+interface AstrbotSkillPlan { name: string; files: Array<{ rel: string; entry: ZipEntry }> }
+interface AstrbotPlan {
+  astrbotVersion: string;
+  exportedAt: string | null;
+  tables: string[];
+  directories: string[];
+  hasKnowledgeBases: boolean;
+  hasConfig: boolean;
+  mapped: AstrbotPlanItem[];
+  dropped: AstrbotPlanItem[];
+  warnings: string[];
+  personas: Rec[];
+  personaFolders: Rec[];
+  cronJobs: Rec[];
+  cmdConfig: Rec | null;
+  mcpServers: Array<{ name: string; config: Rec }>;
+  skills: AstrbotSkillPlan[];
+  t2iTemplates: Array<{ name: string; entry: ZipEntry }>;
+}
+
+const ASTRBOT_DROPPED_TABLE_REASONS: Record<string, string> = {
+  conversations_v3: 'conversation history has no MohoBot import target (different session model)',
+  conversation_events: 'conversation history has no MohoBot import target (different session model)',
+  platform_message_history: 'platform message history is not imported',
+  webchat_threads: 'WebChat threads are not imported',
+  chatui_projects: 'ChatUI projects are not imported',
+  session_project_relations: 'ChatUI project relations are not imported',
+  attachments: 'attachment records/files are not imported (paths point at the AstrBot host)',
+  api_keys: 'API keys are never imported from a backup (re-issue them in MohoBot)',
+  preferences: 'AstrBot preferences (per-umo/plugin KV) have no MohoBot mapping',
+  command_configs: 'AstrBot command configs have no MohoBot mapping',
+  command_conflicts: 'AstrBot command conflicts have no MohoBot mapping',
+  umo_aliases: 'UMO aliases have no MohoBot mapping',
+  umo_senders: 'UMO sender records have no MohoBot mapping',
+  agent_configs: 'AstrBot agent config profiles are not imported (recreate config profiles in MohoBot)',
+  interactive_views: 'interactive view records are not imported',
+  interactive_view_actions: 'interactive view records are not imported',
+  platform_sessions: 'platform session records are not imported',
+  platform_stats: 'statistics are not imported',
+  provider_stats: 'statistics are not imported',
+  chat_request_stats: 'statistics are not imported',
+};
+const ASTRBOT_DROPPED_DIR_REASONS: Record<string, string> = {
+  plugins: 'AstrBot plugins are Python; MohoBot is a Node.js runtime and cannot load them',
+  plugin_data: 'Python plugin data has no consumer in MohoBot',
+  config: 'AstrBot config profiles (abconf_*.json) are not imported; only the main cmd_config provider section is mapped',
+  webchat: 'WebChat files are not imported',
+  temp: 'temporary files are not imported',
+};
+
+function recArray(value: unknown): Rec[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Rec => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+    : [];
+}
+function planAdd(list: AstrbotPlanItem[], kind: string, count: number, reason?: string): void {
+  if (count <= 0) return;
+  const found = list.find((item) => item.kind === kind);
+  if (found) found.count += count;
+  else list.push({ kind, count, ...(reason ? { reason } : {}) });
+}
+function zipJsonEntry(
+  data: Buffer, byName: Map<string, ZipEntry>, name: string,
+): { value?: unknown; error?: string } {
+  const entry = byName.get(name);
+  if (!entry) return {};
+  try {
+    return { value: JSON.parse(extractZipEntry(data, entry).toString('utf8')) as unknown };
+  } catch (error) {
+    return { error: `${name} is not valid JSON: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/** AstrBot cron job -> MohoBot cron.prompt 映射判定（与 cron 域同一口径）。 */
+function astrbotCronMapping(job: Rec): { session: string; note: string; botId: string; channelId: string } | null {
+  const payload = rec(job['payload']);
+  const session = str(payload['session']) || str(payload['umo']) || str(job['session']);
+  const note = str(payload['note']) || str(payload['prompt']) || str(payload['message']);
+  const expression = str(job['cron_expression']);
+  const runOnce = job['run_once'] === true;
+  if (!session || !note || note.length > 2000) return null;
+  if (!expression && !runOnce) return null;
+  if (expression) {
+    try { nextCronRun(expression, str(job['timezone']) || 'UTC', Date.now()); } catch { return null; }
+  }
+  const parts = session.split(':');
+  const [head, kind, target] = [parts[0] ?? '', parts[1] ?? '', parts.slice(2).join(':')];
+  if (kind !== 'GroupMessage' || !/^\d{1,32}$/.test(target) || !head) return null;
+  return { session, note, botId: head, channelId: target };
+}
+
+const ASTRBOT_SKILL_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const ASTRBOT_RESERVED_SKILLS = new Set(['batch', 'by-name', 'archive', 'files', 'file', 'neo']);
+
+/**
+ * 识别 + 预检 AstrBot 包（只读，不落盘）。返回 null = 不是 AstrBot 包
+ * （外来 zip）；{ error } = 像 AstrBot 包但损坏/校验失败。
+ */
+function buildAstrbotPlan(
+  data: Buffer, entries: ZipEntry[],
+): AstrbotPlan | { error: string } | null {
+  const byName = new Map<string, ZipEntry>();
+  for (const entry of entries) {
+    if (entry.name.endsWith('/')) continue;
+    if (byName.has(entry.name)) return { error: `duplicate zip entry: ${entry.name}` };
+    byName.set(entry.name, entry);
+  }
+  const manifestParsed = zipJsonEntry(data, byName, 'manifest.json');
+  if (manifestParsed.error) return { error: manifestParsed.error };
+  const manifest = rec(manifestParsed.value);
+  const isAstrbotManifest = typeof manifest['astrbot_version'] === 'string'
+    && (Boolean(rec(manifest['tables'])['main_db']) || 'schema_version' in manifest
+      || 'has_config' in manifest || 'has_knowledge_bases' in manifest);
+  const hasMainDb = byName.has('databases/main_db.json');
+  const hasCmdConfig = byName.has('config/cmd_config.json');
+  if (!isAstrbotManifest && !hasMainDb && !hasCmdConfig) return null;
+
+  const warnings: string[] = [];
+  if (!isAstrbotManifest) {
+    warnings.push('no AstrBot manifest.json; recognized by databases/main_db.json / config/cmd_config.json layout only, checksums unavailable');
+  }
+  // manifest checksums 真校验：列出的文件缺失或 sha256 不符 = 包损坏。
+  const checksums = rec(manifest['checksums']);
+  for (const [name, expected] of Object.entries(checksums)) {
+    if (typeof expected !== 'string' || !expected.startsWith('sha256:')) continue;
+    const entry = byName.get(name);
+    if (!entry) return { error: `manifest checksum lists a missing file: ${name}` };
+    let content: Buffer;
+    try {
+      content = extractZipEntry(data, entry);
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+    if (createHash('sha256').update(content).digest('hex') !== expected.slice('sha256:'.length)) {
+      return { error: `checksum mismatch: ${name} (package is corrupt or was modified)` };
+    }
+  }
+
+  const mainDbParsed = zipJsonEntry(data, byName, 'databases/main_db.json');
+  if (mainDbParsed.error) return { error: mainDbParsed.error };
+  const mainDb = rec(mainDbParsed.value);
+  const cmdParsed = zipJsonEntry(data, byName, 'config/cmd_config.json');
+  if (cmdParsed.error) return { error: cmdParsed.error };
+  const cmdConfig = cmdParsed.value === undefined ? null : rec(cmdParsed.value);
+  const mcpParsed = zipJsonEntry(data, byName, 'config/mcp_server.json');
+  if (mcpParsed.error) return { error: mcpParsed.error };
+
+  const mapped: AstrbotPlanItem[] = [];
+  const dropped: AstrbotPlanItem[] = [];
+
+  const personas = recArray(mainDb['personas'])
+    .filter((row) => str(row['persona_id']) && str(row['system_prompt']));
+  const personaRows = recArray(mainDb['personas']).length;
+  planAdd(mapped, 'personas', personas.length);
+  planAdd(dropped, 'personas_invalid', personaRows - personas.length,
+    'persona rows without persona_id/system_prompt cannot be imported');
+  const personaFolders = recArray(mainDb['persona_folders'])
+    .filter((row) => str(row['folder_id']) && str(row['name']));
+  planAdd(mapped, 'persona_folders', personaFolders.length);
+
+  const cronJobs = recArray(mainDb['cron_jobs']);
+  const mappableCron = cronJobs.filter((job) => astrbotCronMapping(job) !== null);
+  planAdd(mapped, 'cron_jobs', mappableCron.length);
+  planAdd(dropped, 'cron_jobs_unmappable', cronJobs.length - mappableCron.length,
+    'only jobs with a <bot>:GroupMessage:<numeric channel> session and a note map to MohoBot cron.prompt');
+
+  for (const [table, rows] of Object.entries(mainDb)) {
+    if (['personas', 'persona_folders', 'cron_jobs'].includes(table)) continue;
+    const count = Array.isArray(rows) ? rows.length : 0;
+    planAdd(dropped, `table:${table}`, count,
+      ASTRBOT_DROPPED_TABLE_REASONS[table] ?? 'no MohoBot import target for this AstrBot table');
+  }
+
+  if (cmdConfig) {
+    const sources = recArray(cmdConfig['provider_sources']).filter((row) => str(row['id']));
+    const providers = recArray(cmdConfig['provider']).filter((row) => str(row['id']));
+    planAdd(mapped, 'provider_sources', sources.length);
+    planAdd(mapped, 'providers', providers.length);
+    planAdd(dropped, 'provider_entries_without_id',
+      recArray(cmdConfig['provider_sources']).length - sources.length
+        + recArray(cmdConfig['provider']).length - providers.length,
+      'provider entries without an id cannot be merged into config.json');
+    if (Array.isArray(cmdConfig['platform']) && cmdConfig['platform'].length > 0) {
+      planAdd(dropped, 'platform_adapters', cmdConfig['platform'].length,
+        'AstrBot platform adapters (QQ/Telegram/…) and their tokens are not imported; configure MohoBot bots separately');
+    }
+    const handled = new Set(['provider', 'provider_sources', 'provider_settings', 'platform_settings', 'platform']);
+    for (const key of Object.keys(cmdConfig)) {
+      if (handled.has(key)) continue;
+      planAdd(dropped, `cmd_config:${key}`, 1,
+        key === 'dashboard'
+          ? 'AstrBot dashboard credentials/settings are not imported'
+          : 'no MohoBot consumer for this cmd_config section');
+    }
+  }
+
+  const mcpServers: AstrbotPlan['mcpServers'] = [];
+  const mcpRoot = rec(mcpParsed.value);
+  const mcpMap = rec(mcpRoot['mcpServers'] ?? mcpRoot['mcp_servers'] ?? mcpRoot['servers']);
+  for (const [name, config] of Object.entries(mcpMap)) {
+    if (name.trim() && config && typeof config === 'object' && !Array.isArray(config)) {
+      mcpServers.push({ name: name.trim(), config: config as Rec });
+    }
+  }
+  planAdd(mapped, 'mcp_servers', mcpServers.length);
+
+  // directories/skills/<name>/… 与 directories/t2i_templates/<name>.html
+  const skillFiles = new Map<string, Array<{ rel: string; entry: ZipEntry }>>();
+  const t2iTemplates: AstrbotPlan['t2iTemplates'] = [];
+  const dirFileCounts = new Map<string, number>();
+  for (const entry of byName.values()) {
+    const parts = entry.name.split('/');
+    if (parts[0] === 'directories' && parts[1]) {
+      dirFileCounts.set(parts[1], (dirFileCounts.get(parts[1]) ?? 0) + 1);
+      if (parts[1] === 'skills' && parts[2] && parts.length > 3) {
+        const list = skillFiles.get(parts[2]) ?? [];
+        list.push({ rel: parts.slice(3).join('/'), entry });
+        skillFiles.set(parts[2], list);
+      }
+      if (parts[1] === 't2i_templates' && parts.length === 3 && /\.html?$/i.test(parts[2] ?? '')) {
+        const name = (parts[2] ?? '').replace(/\.html?$/i, '');
+        if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) && entry.size <= 1_000_000) {
+          t2iTemplates.push({ name, entry });
+        } else {
+          planAdd(dropped, 't2i_templates_invalid', 1, 'template name invalid or larger than 1MB');
+        }
+      }
+    }
+    if (parts[0] === 'files' && parts[1]) {
+      planAdd(dropped, `files:${parts[1]}`, 1,
+        parts[1] === 'attachments'
+          ? 'attachment files are not imported'
+          : 'knowledge-base media files are not imported');
+    }
+    if (parts[0] === 'databases' && parts[1] !== 'main_db.json') {
+      planAdd(dropped, 'knowledge_bases', 1,
+        'knowledge bases (metadata/documents/FAISS index) are not imported: embedding model and index format differ; re-index documents in MohoBot');
+    }
+  }
+  const skills: AstrbotSkillPlan[] = [];
+  for (const [name, files] of skillFiles) {
+    const total = files.reduce((sum, file) => sum + file.entry.size, 0);
+    const valid = ASTRBOT_SKILL_NAME_RE.test(name) && !ASTRBOT_RESERVED_SKILLS.has(name)
+      && files.some((file) => file.rel === 'SKILL.md')
+      && files.length <= 256 && total <= 16 * 1024 * 1024
+      && files.every((file) => file.entry.size <= 2 * 1024 * 1024);
+    if (valid) skills.push({ name, files });
+    else {
+      planAdd(dropped, 'skills_invalid', 1,
+        `skill "${name}" skipped: needs a valid name, a root SKILL.md, <=256 files, <=2MB/file, <=16MB total`);
+    }
+  }
+  // Verify mapped file entries actually decompress (CRC/size) during
+  // preflight, so import cannot fail halfway through applying.
+  for (const skill of skills) {
+    for (const file of skill.files) {
+      try { extractZipEntry(data, file.entry); } catch (error) {
+        return { error: `skill "${skill.name}" file ${file.rel} is corrupt: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
+  }
+  for (const template of t2iTemplates) {
+    try { extractZipEntry(data, template.entry); } catch (error) {
+      return { error: `t2i template "${template.name}" is corrupt: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
+  planAdd(mapped, 'skills', skills.length);
+  planAdd(mapped, 't2i_templates', t2iTemplates.length);
+  for (const [dir, count] of dirFileCounts) {
+    if (dir === 'skills' || dir === 't2i_templates') continue;
+    planAdd(dropped, `directories:${dir}`, count,
+      ASTRBOT_DROPPED_DIR_REASONS[dir] ?? 'no MohoBot import target for this directory');
+  }
+
+  const tables = Array.isArray(rec(manifest['tables'])['main_db'])
+    ? (rec(manifest['tables'])['main_db'] as unknown[]).filter((t): t is string => typeof t === 'string')
+    : Object.keys(mainDb);
+  const directories = Array.isArray(manifest['directories'])
+    ? manifest['directories'].filter((d): d is string => typeof d === 'string')
+    : [...dirFileCounts.keys()];
+  if (dropped.length > 0) {
+    warnings.push('partial import: only the mapped items below are imported (merge, existing data is kept); '
+      + 'everything in the dropped list stays in the AstrBot package and is NOT restored');
+  }
+  warnings.push('plaintext provider keys in cmd_config.json are moved to <DATA_DIR>/.env.local as '
+    + 'ASTRBOT_IMPORT_* variables; config.json only stores ${VAR} placeholders');
+  warnings.push('imported MCP servers and cron jobs arrive disabled; review and enable them explicitly');
+
+  return {
+    astrbotVersion: str(manifest['astrbot_version']) || 'unknown',
+    exportedAt: str(manifest['exported_at']) || null,
+    tables,
+    directories,
+    hasKnowledgeBases: manifest['has_knowledge_bases'] === true
+      || [...byName.keys()].some((name) => name.startsWith('databases/kb_')),
+    hasConfig: Boolean(cmdConfig) || mcpServers.length > 0,
+    mapped,
+    dropped,
+    warnings,
+    personas,
+    personaFolders,
+    cronJobs: mappableCron,
+    cmdConfig,
+    mcpServers,
+    skills,
+    t2iTemplates,
+  };
+}
+
+const ASTRBOT_SECRET_FIELD_RE =
+  /^(key|api[_-]?key|apikey|token|secret|password|passwd|authorization|auth[_-]?token|access[_-]?token|private[_-]?key)$/i;
+const ENV_PLACEHOLDER_VALUE_RE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/;
+const ENV_REF_VALUE_RE = /^env:([A-Z_][A-Z0-9_]*)$/;
+
+interface EnvBag {
+  /** var name -> secret value, flushed to <dataDir>/.env.local */
+  pending: Map<string, string>;
+  existing: Map<string, string>;
+  envified: number;
+  droppedSecrets: number;
+}
+function readEnvLocal(dataDir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  try {
+    for (const line of fs.readFileSync(path.join(dataDir, '.env.local'), 'utf8').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      let key = trimmed.slice(0, eq).trim();
+      if (key.startsWith('export ')) key = key.slice('export '.length).trim();
+      let value = trimmed.slice(eq + 1).trim();
+      if (value.length >= 2
+        && ((value.startsWith('"') && value.endsWith('"'))
+          || (value.startsWith("'") && value.endsWith("'")))) {
+        value = value.slice(1, -1);
+      }
+      if (key) out.set(key, value);
+    }
+  } catch { /* no .env.local yet */ }
+  return out;
+}
+function envVarNameFor(bag: EnvBag, context: string, field: string, value: string): string | null {
+  if (/[\r\n]/.test(value)) return null;
+  const base = `ASTRBOT_IMPORT_${context}_${field}`
+    .toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+  for (let n = 1; ; n += 1) {
+    const name = n === 1 ? base : `${base}_${n}`;
+    const known = bag.pending.get(name) ?? bag.existing.get(name);
+    if (known === undefined) {
+      bag.pending.set(name, value);
+      return name;
+    }
+    if (known === value) return name;
+  }
+}
+/**
+ * 明文密钥 env 化：secret 字段的明文值移入 EnvBag（最终落
+ * <dataDir>/.env.local），原地只留 ${VAR} 占位；已有占位保留
+ * （env:NAME 归一为 ${NAME}）。绝不把明文写进 config.json/报告。
+ */
+function envifySecrets(value: unknown, context: string, bag: EnvBag, field = ''): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => envifySecrets(item, context, bag, field));
+  }
+  if (!value || typeof value !== 'object') {
+    if (typeof value === 'string' && ASTRBOT_SECRET_FIELD_RE.test(field)) {
+      const trimmed = value.trim();
+      if (!trimmed) return value;
+      const placeholder = ENV_PLACEHOLDER_VALUE_RE.exec(trimmed) ?? ENV_REF_VALUE_RE.exec(trimmed);
+      if (placeholder) return `\${${placeholder[1]}}`;
+      const name = envVarNameFor(bag, context, field, trimmed);
+      if (!name) {
+        bag.droppedSecrets += 1;
+        return '';
+      }
+      bag.envified += 1;
+      return `\${${name}}`;
+    }
+    return value;
+  }
+  const out: Rec = {};
+  for (const [key, child] of Object.entries(value as Rec)) {
+    out[key] = envifySecrets(child, context, bag, key);
+  }
+  return out;
+}
+function flushEnvBag(dataDir: string, bag: EnvBag): string[] {
+  const names = [...bag.pending.keys()].filter((name) => !bag.existing.has(name));
+  if (names.length === 0) return [];
+  const file = path.join(dataDir, '.env.local');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const lines = names.map((name) => {
+    const value = bag.pending.get(name)!;
+    const rendered = /^[A-Za-z0-9._\-+/=:@]+$/.test(value)
+      ? value
+      : !value.includes("'") ? `'${value}'` : `"${value}"`;
+    return `${name}=${rendered}`;
+  });
+  const prefix = fs.existsSync(file) && fs.readFileSync(file, 'utf8').length > 0 ? '\n' : '';
+  fs.appendFileSync(file, `${prefix}# imported from an AstrBot backup (${new Date().toISOString()})\n${lines.join('\n')}\n`);
+  try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
+  return names;
+}
+
+function slugPersonaId(raw: string): string {
+  return raw.trim().toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff_-]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+async function applyAstrbotPlan(
+  deps: MiscDeps, plan: AstrbotPlan, data: Buffer,
+): Promise<Rec> {
+  const dataDir = dataDirOf(deps);
+  const storage = storageOf(deps);
+  const bag: EnvBag = { pending: new Map(), existing: readEnvLocal(dataDir), envified: 0, droppedSecrets: 0 };
+  const imported: Record<string, number> = {
+    personas: 0, persona_folders: 0, provider_sources: 0, providers: 0,
+    mcp_servers: 0, skills: 0, t2i_templates: 0, cron_jobs: 0,
+  };
+  const skipped: string[] = [];
+  const notes: string[] = [];
+  const skip = (message: string) => { if (skipped.length < 50) skipped.push(message); };
+
+  /* personas + folders -> characters/*.md + persona-meta KV */
+  if (plan.personas.length > 0 || plan.personaFolders.length > 0) {
+    const charactersDir = path.join(dataDir, 'characters');
+    fs.mkdirSync(charactersDir, { recursive: true });
+    let overwritten = 0;
+    const renamed: string[] = [];
+    const metaPersonas: Record<string, Rec> = {};
+    for (const row of plan.personas) {
+      const originalId = str(row['persona_id']);
+      const id = slugPersonaId(originalId);
+      if (!id) { skip(`persona "${originalId}": id cannot be mapped to a character file name`); continue; }
+      if (id !== originalId) renamed.push(`${originalId} -> ${id}`);
+      const prompt = String(row['system_prompt'] ?? '').trim();
+      const file = path.join(charactersDir, `${id}.md`);
+      if (fs.existsSync(file)) overwritten += 1;
+      const body = prompt.startsWith('# ') ? `${prompt}\n` : `# ${id}\n\n${prompt}\n`;
+      fs.writeFileSync(file, body, 'utf8');
+      imported['personas'] = (imported['personas'] ?? 0) + 1;
+      metaPersonas[id] = {
+        folder_id: str(row['folder_id']) || null,
+        sort_order: typeof row['sort_order'] === 'number' ? row['sort_order'] : 0,
+        begin_dialogs: Array.isArray(row['begin_dialogs'])
+          ? row['begin_dialogs'].filter((item): item is string => typeof item === 'string') : [],
+        tools: Array.isArray(row['tools'])
+          ? row['tools'].filter((item): item is string => typeof item === 'string') : null,
+        skills: Array.isArray(row['skills'])
+          ? row['skills'].filter((item): item is string => typeof item === 'string') : null,
+        custom_error_message: typeof row['custom_error_message'] === 'string'
+          ? row['custom_error_message'] : null,
+        created_at: typeof row['created_at'] === 'string' ? row['created_at'] : null,
+      };
+    }
+    if (overwritten > 0) notes.push(`${overwritten} existing character file(s) overwritten by imported personas (pre-restore backup covers characters/)`);
+    if (renamed.length > 0) notes.push(`persona ids renamed to file-safe ids: ${renamed.join(', ')}`);
+    if (storage) {
+      const current = rec(await kvGet<unknown>(storage, 'persona-meta:v1'));
+      const folders = recArray(current['folders']);
+      const folderIds = new Set(folders.map((folder) => str(folder['folder_id'])));
+      for (const row of plan.personaFolders) {
+        const folderId = str(row['folder_id']);
+        if (folderIds.has(folderId)) { skip(`persona folder "${str(row['name'])}": already exists`); continue; }
+        folders.push({
+          folder_id: folderId,
+          name: str(row['name']),
+          parent_id: str(row['parent_id']) || null,
+          description: typeof row['description'] === 'string' ? row['description'] : null,
+          sort_order: typeof row['sort_order'] === 'number' ? row['sort_order'] : 0,
+          created_at: typeof row['created_at'] === 'string' ? row['created_at'] : new Date().toISOString(),
+          updated_at: typeof row['updated_at'] === 'string' ? row['updated_at'] : new Date().toISOString(),
+        });
+        folderIds.add(folderId);
+        imported['persona_folders'] = (imported['persona_folders'] ?? 0) + 1;
+      }
+      const personasMeta = { ...rec(current['personas']), ...metaPersonas };
+      await storage.save('persona-meta:v1', { version: 1, folders, personas: personasMeta });
+    } else if (plan.personaFolders.length > 0 || Object.keys(metaPersonas).length > 0) {
+      notes.push('persona folders/begin_dialogs/tools/skills metadata not imported: KV storage unavailable (character files were imported)');
+    }
+  }
+
+  /* cmd_config provider section -> <dataDir>/config.json (merge by id) */
+  if (plan.cmdConfig) {
+    const configFile = path.join(dataDir, 'config.json');
+    let existing: Rec = {};
+    if (fs.existsSync(configFile)) {
+      const parsed = JSON.parse(fs.readFileSync(configFile, 'utf8')) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new MiscError(422, 'existing <DATA_DIR>/config.json is not a JSON object; refusing to merge AstrBot providers into it');
+      }
+      existing = parsed as Rec;
+    }
+    const mergeById = (key: string): number => {
+      const incoming = recArray(plan.cmdConfig![key]).filter((row) => str(row['id']));
+      if (incoming.length === 0) return 0;
+      const current = recArray(existing[key]);
+      const byId = new Map(current.map((row) => [str(row['id']), row]));
+      for (const row of incoming) {
+        byId.set(str(row['id']), envifySecrets(row, str(row['id']), bag) as Rec);
+      }
+      existing[key] = [...byId.values()];
+      return incoming.length;
+    };
+    imported['provider_sources'] = mergeById('provider_sources');
+    imported['providers'] = mergeById('provider');
+    const providerSettings = rec(plan.cmdConfig['provider_settings']);
+    if (Object.keys(providerSettings).length > 0) {
+      const mergedSettings: Rec = {
+        ...rec(existing['provider_settings']),
+        ...(envifySecrets(providerSettings, 'provider_settings', bag) as Rec),
+      };
+      const defaultId = str(mergedSettings['default_provider_id']);
+      const providerIds = new Set(recArray(existing['provider']).map((row) => str(row['id'])));
+      if (defaultId && !providerIds.has(defaultId)) {
+        delete mergedSettings['default_provider_id'];
+        notes.push(`provider_settings.default_provider_id "${defaultId}" dropped: no such provider after merge`);
+      }
+      existing['provider_settings'] = mergedSettings;
+    }
+    const platformSettings = rec(plan.cmdConfig['platform_settings']);
+    const consumedPlatform: Rec = {};
+    for (const key of ['id_blacklist', 'rate_limit', 'unique_session']) {
+      if (platformSettings[key] !== undefined) consumedPlatform[key] = platformSettings[key];
+    }
+    if (Object.keys(consumedPlatform).length > 0) {
+      existing['platform_settings'] = { ...rec(existing['platform_settings']), ...consumedPlatform };
+    }
+    const otherPlatformKeys = Object.keys(platformSettings)
+      .filter((key) => !['id_blacklist', 'rate_limit', 'unique_session'].includes(key));
+    if (otherPlatformKeys.length > 0) {
+      notes.push(`platform_settings keys not imported (no MohoBot consumer): ${otherPlatformKeys.join(', ')}`);
+    }
+    fs.mkdirSync(dataDir, { recursive: true });
+    const tmp = `${configFile}.tmp-${randomUUID()}`;
+    fs.writeFileSync(tmp, `${JSON.stringify(existing, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, configFile);
+  }
+
+  /* mcp_server.json -> mohobot.mcp.servers (disabled, secret fields stripped) */
+  if (plan.mcpServers.length > 0) {
+    try {
+      const store = resolveConfigStore(deps);
+      const system = await store.getSystemConfig();
+      const mohobot = rec(system['mohobot']);
+      const mcp = rec(mohobot['mcp']);
+      const servers = recArray(mcp['servers']);
+      const known = new Set(servers.map((server) => str(server['id'])));
+      let strippedSecrets = 0;
+      const stripSecretMap = (value: unknown): Record<string, string> => {
+        const out: Record<string, string> = {};
+        for (const [key, item] of Object.entries(rec(value))) {
+          if (typeof item !== 'string') continue;
+          if (ASTRBOT_SECRET_FIELD_RE.test(key) || /(key|token|secret|password)/i.test(key)) {
+            strippedSecrets += 1;
+            continue;
+          }
+          out[key] = item;
+        }
+        return out;
+      };
+      for (const { name, config } of plan.mcpServers) {
+        if (known.has(name)) { skip(`mcp server "${name}": already configured`); continue; }
+        const url = str(config['url']);
+        const command = str(config['command']);
+        if (!url && !command) { skip(`mcp server "${name}": neither url nor command`); continue; }
+        servers.push(url
+          ? { id: name, enabled: false, transport: 'http', url, headers: stripSecretMap(config['headers']) }
+          : {
+            id: name, enabled: false, transport: 'stdio', command,
+            args: Array.isArray(config['args'])
+              ? config['args'].filter((item): item is string => typeof item === 'string') : [],
+            env: stripSecretMap(config['env']),
+            ...(str(config['cwd']) ? { cwd: str(config['cwd']) } : {}),
+          });
+        known.add(name);
+        imported['mcp_servers'] = (imported['mcp_servers'] ?? 0) + 1;
+      }
+      if ((imported['mcp_servers'] ?? 0) > 0) {
+        await store.updateSystemConfig({
+          mohobot: { mcp: { enabled: mcp['enabled'] === true, servers } },
+        });
+        notes.push('MCP servers imported disabled; secret env/header values were stripped and must be re-entered before enabling');
+        if (strippedSecrets > 0) notes.push(`${strippedSecrets} MCP secret env/header value(s) stripped on import`);
+      }
+    } catch (error) {
+      notes.push(`MCP servers not imported: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /* directories/skills -> <dataDir>/skills (existing dirs kept) */
+  for (const skill of plan.skills) {
+    const targetDir = path.join(dataDir, 'skills', skill.name);
+    if (fs.existsSync(targetDir)) { skip(`skill "${skill.name}": already installed`); continue; }
+    let written = 0;
+    for (const file of skill.files) {
+      if (isSecretName(file.rel) || path.basename(file.rel) === '.mohobot-skill.json') {
+        skip(`skill "${skill.name}": file ${file.rel} skipped (secret/sidecar name)`);
+        continue;
+      }
+      const target = path.resolve(targetDir, file.rel);
+      if (!target.startsWith(path.resolve(targetDir) + path.sep)) {
+        skip(`skill "${skill.name}": unsafe path ${file.rel}`);
+        continue;
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, extractZipEntry(data, file.entry), { flag: 'wx' });
+      written += 1;
+    }
+    if (written > 0) imported['skills'] = (imported['skills'] ?? 0) + 1;
+  }
+
+  /* t2i templates -> KV (existing kept, base may be overridden) */
+  if (plan.t2iTemplates.length > 0) {
+    if (!storage) {
+      notes.push('t2i templates not imported: KV storage unavailable');
+    } else {
+      for (const template of plan.t2iTemplates) {
+        if (template.name !== 'base' && await loadT2i(storage, template.name)) {
+          skip(`t2i template "${template.name}": already exists`);
+          continue;
+        }
+        await storage.save(kvKey('t2i', template.name), {
+          name: template.name,
+          content: extractZipEntry(data, template.entry).toString('utf8'),
+          updated_at: new Date().toISOString(),
+        } satisfies T2iRecord);
+        imported['t2i_templates'] = (imported['t2i_templates'] ?? 0) + 1;
+      }
+    }
+  }
+
+  /* cron jobs -> KV records, disabled until reviewed */
+  if (plan.cronJobs.length > 0) {
+    if (!storage) {
+      notes.push('cron jobs not imported: KV storage unavailable');
+    } else {
+      for (const job of plan.cronJobs) {
+        const mapping = astrbotCronMapping(job)!;
+        const id = str(job['job_id']) || randomUUID();
+        if (await kvGet<CronJobRecord>(storage, kvKey('cron', id))) {
+          skip(`cron job "${str(job['name']) || id}": already exists`);
+          continue;
+        }
+        const payload = rec(job['payload']);
+        const now = new Date().toISOString();
+        const record: CronJobRecord = {
+          id,
+          name: str(job['name']) || 'imported AstrBot job',
+          cron_expression: str(job['cron_expression']) || null,
+          timezone: str(job['timezone']) || 'UTC',
+          session: mapping.session,
+          note: mapping.note,
+          description: str(job['description']),
+          persona_id: str(payload['persona_id']),
+          provider_id: str(payload['provider_id']),
+          enabled: false,
+          run_once: job['run_once'] === true,
+          run_at: job['run_once'] === true && typeof job['next_run_time'] === 'string'
+            ? job['next_run_time'] : null,
+          payload: {
+            type: 'cron.prompt', botId: mapping.botId,
+            channelId: mapping.channelId, prompt: mapping.note,
+          },
+          future_task_id: null,
+          next_run_at: null,
+          last_run_at: typeof job['last_run_at'] === 'string' ? job['last_run_at'] : null,
+          created_at: typeof job['created_at'] === 'string' ? job['created_at'] : now,
+          updated_at: now,
+        };
+        await storage.save(kvKey('cron', id), record);
+        imported['cron_jobs'] = (imported['cron_jobs'] ?? 0) + 1;
+      }
+      if ((imported['cron_jobs'] ?? 0) > 0) {
+        notes.push('cron jobs imported disabled; verify bot/channel ids exist in MohoBot before enabling');
+      }
+    }
+  }
+
+  const envVars = flushEnvBag(dataDir, bag);
+  if (bag.envified > 0) {
+    notes.push(`${bag.envified} plaintext provider key(s) moved to <DATA_DIR>/.env.local (${envVars.join(', ') || 'already present'}); restart required for the loader to pick them up`);
+  }
+  if (bag.droppedSecrets > 0) {
+    notes.push(`${bag.droppedSecrets} secret value(s) could not be env-ified (newline in value) and were dropped`);
+  }
+  return {
+    format: 'astrbot',
+    astrbot_version: plan.astrbotVersion,
+    imported,
+    dropped: plan.dropped,
+    skipped,
+    notes,
+    env_vars: envVars,
+    restart_required: true,
+  };
+}
+
 interface BackupCheck {
   valid: boolean;
   can_import: boolean;
   error?: string;
   warnings: string[];
   manifest?: BackupManifest;
+  astrbot?: AstrbotPlan;
   entries?: ZipEntry[];
   data?: Buffer;
 }
@@ -1720,9 +2451,27 @@ function checkBackupData(deps: MiscDeps, data: Buffer): BackupCheck {
   }
   const manifest = readManifest(data, entries);
   if (!manifest) {
+    const astrbot = buildAstrbotPlan(data, entries);
+    if (astrbot && 'error' in astrbot) {
+      return { valid: false, can_import: false, warnings, entries, data, error: astrbot.error };
+    }
+    if (astrbot) {
+      const mappedCount = astrbot.mapped.reduce((sum, item) => sum + item.count, 0);
+      return {
+        valid: true,
+        can_import: mappedCount > 0,
+        warnings: [...warnings, ...astrbot.warnings],
+        astrbot, entries, data,
+        ...(mappedCount > 0 ? {} : {
+          error: 'AstrBot backup recognized, but nothing in it maps to MohoBot '
+            + '(see dropped list); refusing a no-op import',
+        }),
+      };
+    }
     return {
       valid: false, can_import: false, warnings, entries, data,
-      error: 'not a MohoBot backup (missing mohobot-backup.json manifest); foreign/AstrBot backups cannot be imported',
+      error: 'not a recognized backup: expected a MohoBot backup (mohobot-backup.json manifest) '
+        + 'or an AstrBot backup (manifest.json + databases/main_db.json / config/cmd_config.json)',
     };
   }
   const byName = new Map(entries.map((e) => [e.name, e]));
@@ -1759,6 +2508,32 @@ function checkBackupData(deps: MiscDeps, data: Buffer): BackupCheck {
   return { valid: true, can_import: true, warnings, manifest, entries, data };
 }
 function checkView(deps: MiscDeps, filename: string, check: BackupCheck): Rec {
+  if (check.astrbot) {
+    const plan = check.astrbot;
+    return {
+      filename,
+      format: 'astrbot',
+      valid: check.valid,
+      can_import: check.can_import,
+      error: check.error ?? null,
+      warnings: check.warnings,
+      backup_version: plan.astrbotVersion,
+      current_version: miscVersion(rootDirOf(deps)),
+      // Cross-product package: never "same version"; UI renders the
+      // partial-import plan from format/import_plan instead.
+      version_status: 'different',
+      backup_time: plan.exportedAt,
+      backup_summary: {
+        tables: plan.tables,
+        has_knowledge_bases: plan.hasKnowledgeBases,
+        has_config: plan.hasConfig,
+        directories: plan.directories,
+        file_count: check.entries?.length ?? 0,
+        format: 'astrbot',
+        import_plan: { mapped: plan.mapped, dropped: plan.dropped },
+      },
+    };
+  }
   const manifest = check.manifest;
   const directories = manifest
     ? [...new Set(manifest.files.map((f) => f.path.split('/')[0] ?? '').filter(Boolean))]
@@ -1799,23 +2574,57 @@ async function importBackup(ctx: V1Context): Promise<Result> {
   const abs = backupPath(deps, filename);
   if (!fs.existsSync(abs)) throw notFound('backup not found');
   const check = checkBackupData(deps, fs.readFileSync(abs));
-  if (!check.valid || !check.can_import || !check.manifest || !check.entries || !check.data) {
+  if (!check.valid || !check.can_import || !check.entries || !check.data
+    || (!check.manifest && !check.astrbot)) {
     throw new MiscError(422, check.error ?? 'backup cannot be imported');
   }
   const dataDir = dataDirOf(deps);
+  if (check.astrbot) {
+    // Preflight the merge target before the pre-restore backup so a
+    // corrupt existing config.json fails with nothing changed.
+    if (check.astrbot.cmdConfig) {
+      const configFile = path.join(dataDir, 'config.json');
+      if (fs.existsSync(configFile)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(configFile, 'utf8')) as unknown;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('not a JSON object');
+          }
+        } catch (error) {
+          throw new MiscError(422,
+            `existing <DATA_DIR>/config.json is unreadable (${error instanceof Error ? error.message : String(error)}); `
+            + 'fix or remove it before importing AstrBot providers');
+        }
+      }
+    }
+    const preRestore = createBackupFile(deps, [], [], 'pre-restore');
+    const report = await applyAstrbotPlan(deps, check.astrbot, check.data);
+    const imported = report['imported'] as Record<string, number>;
+    const result = {
+      filename,
+      ...report,
+      restored_files: Object.values(imported).reduce((sum, count) => sum + count, 0),
+      pre_restore_backup: preRestore.filename,
+      note: 'AstrBot package partially imported (merge; existing data kept, dropped items listed in dropped); '
+        + 'restart the runtime to reload configuration and provider keys',
+    };
+    const taskId = recordBackupTask(result);
+    return ok({ task_id: taskId, status: 'completed', ...result });
+  }
+  const manifest = check.manifest!;
   // 恢复前自动备份当前白名单数据，失败则中止恢复。
   const preRestore = createBackupFile(deps, [], [], 'pre-restore');
   const staging = path.join(dataDir, `.backup-restore-${randomUUID()}`);
   fs.mkdirSync(staging, { recursive: true });
   try {
     const byName = new Map(check.entries.map((e) => [e.name, e]));
-    for (const file of check.manifest.files) {
+    for (const file of manifest.files) {
       const content = extractZipEntry(check.data, byName.get(`data/${file.path}`)!);
       const staged = path.join(staging, file.path);
       fs.mkdirSync(path.dirname(staged), { recursive: true });
       fs.writeFileSync(staged, content, { flag: 'wx' });
     }
-    for (const file of check.manifest.files) {
+    for (const file of manifest.files) {
       const staged = path.join(staging, file.path);
       const target = path.join(dataDir, file.path);
       fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -1826,7 +2635,7 @@ async function importBackup(ctx: V1Context): Promise<Result> {
   }
   const result = {
     filename,
-    restored_files: check.manifest.files.length,
+    restored_files: manifest.files.length,
     pre_restore_backup: preRestore.filename,
     restart_required: true,
     note: 'files restored under data/; restart the runtime to reload configuration',

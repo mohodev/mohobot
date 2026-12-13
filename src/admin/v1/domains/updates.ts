@@ -262,10 +262,11 @@ export async function checkForUpdates(
   const now = deps.now ?? Date.now;
   const ttlMs = deps.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
   const cacheKey = path.resolve(rootDir);
+  const optIn = dashboardUpdateOptIn(deps.env ?? process.env);
   if (!options.refresh) {
     const hit = checkCache.get(cacheKey);
     if (hit && hit.expiresAt > now()) {
-      return ok({ ...hit.payload, cached: true });
+      return ok({ ...hit.payload, dashboard_update: optIn, cached: true });
     }
   }
   const payload = await runCheck(rootDir, deps, now);
@@ -274,7 +275,7 @@ export async function checkForUpdates(
     expiresAt: now() + (failed ? Math.min(ttlMs, FAILURE_CACHE_TTL_MS) : ttlMs),
     payload,
   });
-  return ok({ ...payload, cached: false });
+  return ok({ ...payload, dashboard_update: optIn, cached: false });
 }
 
 async function runCheck(rootDir: string, deps: UpdatesDeps, now: () => number): Promise<Rec> {
@@ -624,6 +625,43 @@ export function optInEnabled(
   return ['1', 'true', 'yes'].includes((env[name] ?? '').trim().toLowerCase());
 }
 
+export interface OptInStatus {
+  env: string;
+  enabled: boolean;
+  /** Exact host-side switch; the dashboard itself can never flip it. */
+  how_to_enable: string;
+  /** What actually happens once enabled (no fake availability). */
+  behavior: string;
+}
+
+/**
+ * UI-facing opt-in status: the dashboard renders current state + how to
+ * enable + post-enable behavior from this, and disables the button while
+ * off instead of letting the click bounce off a 409.
+ */
+export function optInStatus(
+  env: Record<string, string | undefined>, name: string, behavior: string,
+): OptInStatus {
+  return {
+    env: name,
+    enabled: optInEnabled(env, name),
+    how_to_enable: `set ${name}=1 in the host environment (process env or <DATA_DIR>/.env.local) and restart the runtime; `
+      + 'the dashboard cannot enable it by itself (safe default: off)',
+    behavior,
+  };
+}
+
+export const UPDATE_OPT_IN_BEHAVIOR =
+  'starts the guarded host update flow (scripts/update.ts) as a detached child: verified SQLite backup first, '
+  + 'ff-only merge, npm ci/setup/preflight/typecheck/test/build; progress + log on disk, '
+  + 'no percentage progress, and no automatic restart afterwards (restart is a separate explicit step)';
+
+export function dashboardUpdateOptIn(
+  env: Record<string, string | undefined> = process.env,
+): OptInStatus {
+  return optInStatus(env, UPDATE_OPT_IN_ENV, UPDATE_OPT_IN_BEHAVIOR);
+}
+
 interface UpdateTaskRecord {
   task_id: string;
   kind: 'core' | 'dashboard';
@@ -769,7 +807,7 @@ export function updateApplyRefusal(kind: 'core' | 'dashboard'): Result {
     {
       degraded: true,
       kind,
-      opt_in: { env: UPDATE_OPT_IN_ENV, enabled: false },
+      opt_in: dashboardUpdateOptIn(),
       controlled_flow: [...CONTROLLED_FLOW],
       check_endpoint: 'GET /api/v1/updates/check',
       progress_endpoint: 'GET /api/v1/updates/progress/{task_id}',
