@@ -41,9 +41,26 @@
         </v-card>
       </v-window-item>
       <v-window-item value="tokens">
+        <v-card class="mb-4">
+          <v-card-title>创建临时令牌</v-card-title>
+          <v-card-text>
+            <div class="d-flex flex-wrap ga-2">
+              <v-text-field v-model="tokenForm.label" label="标签" variant="outlined" density="compact" hide-details style="max-width: 200px" />
+              <v-select v-model="tokenForm.role" :items="['viewer', 'operator', 'admin', 'developer']" label="角色（不高于自身）" variant="outlined" density="compact" hide-details style="max-width: 200px" />
+              <v-text-field v-model.number="tokenForm.ttlMinutes" label="有效期（分钟，1–10080）" type="number" variant="outlined" density="compact" hide-details style="max-width: 220px" />
+              <v-btn color="primary" variant="tonal" :loading="submitting" @click="submitToken">创建</v-btn>
+            </div>
+            <v-alert v-if="createdToken" type="warning" variant="tonal" class="mt-3">
+              令牌只显示一次，请立即保存：<code>{{ createdToken }}</code>
+            </v-alert>
+          </v-card-text>
+        </v-card>
         <v-card>
           <v-data-table :headers="tokenHeaders" :items="tokens" :loading="loading" density="compact" :items-per-page="20">
             <template #item.expiresAt="{ item }">{{ formatTime(item.expiresAt) }}</template>
+            <template #item.actions="{ item }">
+              <v-btn size="small" variant="text" color="error" @click="revokeToken(item)">撤销</v-btn>
+            </template>
           </v-data-table>
         </v-card>
       </v-window-item>
@@ -106,6 +123,8 @@ const users = ref<UserRow[]>([]);
 const authSessions = ref<SessionRow[]>([]);
 const tokens = ref<TokenRow[]>([]);
 const createForm = reactive({ username: '', password: '', role: 'viewer' });
+const tokenForm = reactive({ label: '', role: 'viewer', ttlMinutes: 60 });
+const createdToken = ref('');
 
 const userHeaders = [
   { title: '用户名', key: 'username' },
@@ -129,6 +148,7 @@ const tokenHeaders = [
   { title: '角色', key: 'role' },
   { title: '创建者', key: 'createdBy' },
   { title: '过期时间', key: 'expiresAt' },
+  { title: '操作', key: 'actions', sortable: false },
 ];
 
 function formatTime(v: unknown): string {
@@ -250,6 +270,50 @@ async function revokeSession(row: SessionRow) {
   } catch (e) {
     if (e instanceof Error && e.message === '操作已取消') return;
     error.value = e instanceof Error ? e.message : '撤销失败';
+  }
+}
+
+async function submitToken() {
+  const payload = { label: tokenForm.label.trim(), role: tokenForm.role, ttlMinutes: Number(tokenForm.ttlMinutes) };
+  if (!payload.label || !Number.isSafeInteger(payload.ttlMinutes) || payload.ttlMinutes < 1 || payload.ttlMinutes > 10080) {
+    error.value = '请填写标签，有效期须为 1–10080 分钟。';
+    return;
+  }
+  submitting.value = true;
+  error.value = '';
+  try {
+    const res = await confirmed(
+      `创建临时令牌 ${payload.label}（${payload.role}）`,
+      'POST',
+      '/api/v1/moho/auth/temporary-tokens',
+      payload,
+      (h) => mohoV1.tokensCreate({ body: payload, headers: h }),
+    );
+    createdToken.value = String((res.data as Record<string, unknown>)?.token ?? '');
+    notice.value = '临时令牌已创建。';
+    await loadAll();
+  } catch (e) {
+    if (e instanceof Error && e.message === '操作已取消') return;
+    error.value = e instanceof Error ? e.message : '创建令牌失败';
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function revokeToken(row: TokenRow) {
+  try {
+    await confirmed(
+      `撤销临时令牌 ${row.label || row.id}`,
+      'DELETE',
+      `/api/v1/moho/auth/temporary-tokens/${encodeURIComponent(row.id)}`,
+      {},
+      (h) => mohoV1.tokensRevoke({ path: { tokenId: row.id }, headers: h }),
+    );
+    notice.value = '临时令牌已撤销。';
+    await loadAll();
+  } catch (e) {
+    if (e instanceof Error && e.message === '操作已取消') return;
+    error.value = e instanceof Error ? e.message : '撤销令牌失败';
   }
 }
 

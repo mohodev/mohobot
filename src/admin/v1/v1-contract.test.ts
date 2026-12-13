@@ -34,7 +34,7 @@ describe('v1 registry contract', () => {
     // remaining legacy providers aliases, providers set-default, and the
     // four knowledge search/bindings mirrors of the old /api surface.
     expect(sdk.size).toBe(334);
-    expect(v1Registry.routes).toHaveLength(421);
+    expect(v1Registry.routes).toHaveLength(422);
     expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
     expect(missing).toEqual([]);
     expect(extra).toEqual([
@@ -58,6 +58,7 @@ describe('v1 registry contract', () => {
       'GET /api/v1/moho/debug/chat/capabilities',
       'GET /api/v1/moho/device',
       'GET /api/v1/moho/extensions',
+      'GET /api/v1/moho/features',
       'GET /api/v1/moho/guild/inventory',
       'GET /api/v1/moho/mcp/audit',
       'GET /api/v1/moho/mcp/policy',

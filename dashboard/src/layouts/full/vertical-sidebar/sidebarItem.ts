@@ -9,6 +9,7 @@ import {
   House,
   Puzzle,
   SlidersHorizontal,
+  Sparkles,
   Users,
 } from '@lucide/vue';
 
@@ -97,6 +98,26 @@ const sidebarItem: menu[] = [
     title: 'core.navigation.cron',
     icon: markRaw(Clock3),
     to: '/tasks'
+  },
+  {
+    header: 'core.navigation.groups.moho',
+    collapsible: true,
+    groupToggle: true,
+  },
+  {
+    title: 'core.navigation.mohoHub',
+    icon: markRaw(Sparkles),
+    to: '/moho'
+  },
+  {
+    title: 'core.navigation.mohoBots',
+    icon: markRaw(Bot),
+    to: '/bots'
+  },
+  {
+    title: 'core.navigation.models',
+    icon: markRaw(Box),
+    to: '/models'
   },
 
 ];

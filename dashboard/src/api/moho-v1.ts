@@ -38,7 +38,7 @@ export interface MohoV1Response {
 }
 
 async function rawCall(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   options: MohoV1CallOptions = {},
 ): Promise<{ ok: boolean; data: Record<string, unknown> }> {
@@ -54,12 +54,14 @@ async function rawCall(
   const fields =
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)
-      : {};
+      : Array.isArray(payload)
+        ? { items: payload }
+        : {};
   return { ok: envelope.status === 'ok', data: fields };
 }
 
 async function call(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   options: MohoV1CallOptions = {},
 ): Promise<MohoV1Response> {
@@ -69,7 +71,7 @@ async function call(
 
 /** 形状适配后返回：adapt 把 v1 data 翻成页面读的旧字段。 */
 async function adapted(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   options: MohoV1CallOptions,
   adapt: (data: Record<string, unknown>) => Record<string, unknown>,
@@ -246,6 +248,87 @@ export const mohoV1 = {
     call('POST', `/api/v1/moho/tasks/${enc(options.path?.taskId ?? '')}/resume`, options),
   futureTasksReconcile: (options: MohoV1CallOptions) =>
     call('POST', `/api/v1/moho/tasks/future/${enc(options.path?.taskId ?? '')}/reconcile`, options),
+
+  // ---- MohoBot 功能总览（docs/MOHO_WEBUI.md）：此前无 UI 的 moho 域端点 ----
+  featuresRead: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/features', options),
+  // 开关写入走已有 bots 更新（深合并 bot 配置文件，热重载生效，confirmation）
+  botConfigPatch: (options: MohoV1CallOptions) =>
+    call('PUT', `/api/v1/bots/${enc(options.path?.botId ?? '')}`, options),
+  guildApply: (options?: MohoV1CallOptions) => call('POST', '/api/v1/moho/guild/apply', options),
+  tokensCreate: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/auth/temporary-tokens', options),
+  tokensRevoke: (options: MohoV1CallOptions) =>
+    call('DELETE', `/api/v1/moho/auth/temporary-tokens/${enc(options.path?.tokenId ?? '')}`, options),
+  worldScheduleCreate: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/world/schedule', options),
+  worldScheduleDryRun: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/world/schedule/dry-run', options),
+  worldTrace: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/world/trace', options),
+  expressionsList: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/memory/expressions', options),
+  expressionsApprove: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/memory/expressions/approve', options),
+  expressionsReject: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/memory/expressions/reject', options),
+  expressionsBulkDelete: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/memory/expressions/bulk-delete', options),
+  expressionsRecycleBin: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/memory/expressions/recycle-bin', options),
+  expressionsRestore: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/memory/expressions/restore', options),
+  expressionsExport: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/memory/expressions/export', options),
+  semanticBulkDelete: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/memory/semantic/bulk-delete', options),
+  semanticRecycleBin: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/memory/semantic/recycle-bin', options),
+  semanticRestore: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/memory/semantic/restore', options),
+  semanticExport: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/memory/semantic/export', options),
+  semanticImportDryRun: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/memory/semantic/import-dry-run', options),
+  behaviorDryRun: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/behavior/dry-run', options),
+  charactersImport: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/characters/import', options),
+  charactersCrossChat: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/characters/cross-chat', options),
+  adminActions: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/admin/actions', options),
+  operatorTools: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/ops/operator-tools', options),
+  mcpPolicy: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/mcp/policy', options),
+  mcpAudit: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/mcp/audit', options),
+  mcpCall: (options?: MohoV1CallOptions) => call('POST', '/api/v1/moho/mcp/call', options),
+  configPublication: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/config/publication', options),
+  configPublish: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/config/publish', options),
+  configAck: (options?: MohoV1CallOptions) => call('POST', '/api/v1/moho/config/ack', options),
+  configRollback: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/config/rollback', options),
+  configActivationReceipts: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/config/activation-receipts', options),
+  configActivationReceipt: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/moho/config/activation-receipt', options),
+  extensionsList: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/extensions', options),
+  debugChatCapabilities: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/moho/debug/chat/capabilities', options),
+  // Neo skills（skills 域，此前无 UI）
+  skillsList: (options?: MohoV1CallOptions) => call('GET', '/api/v1/skills', options),
+  skillUpdate: (options?: MohoV1CallOptions) => call('PATCH', '/api/v1/skills/by-name', options),
+  neoCandidates: (options?: MohoV1CallOptions) =>
+    call('GET', '/api/v1/skills/neo/candidates', options),
+  neoReleases: (options?: MohoV1CallOptions) => call('GET', '/api/v1/skills/neo/releases', options),
+  neoPayload: (options?: MohoV1CallOptions) => call('GET', '/api/v1/skills/neo/payload', options),
+  neoEvaluate: (options?: MohoV1CallOptions) => call('POST', '/api/v1/skills/neo/evaluate', options),
+  neoPromote: (options?: MohoV1CallOptions) => call('POST', '/api/v1/skills/neo/promote', options),
+  neoRollback: (options?: MohoV1CallOptions) => call('POST', '/api/v1/skills/neo/rollback', options),
+  neoSync: (options?: MohoV1CallOptions) => call('POST', '/api/v1/skills/neo/sync', options),
+  neoCandidateDelete: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/skills/neo/candidates/delete', options),
+  neoReleaseDelete: (options?: MohoV1CallOptions) =>
+    call('POST', '/api/v1/skills/neo/releases/delete', options),
 };
 
 export interface MohoLogEntry {

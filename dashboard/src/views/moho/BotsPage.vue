@@ -124,6 +124,10 @@
             <v-chip size="small" variant="tonal">设主题 {{ guildPlan.summary.topic }}</v-chip>
             <v-chip size="small" variant="tonal">保留频道 {{ guildPlan.preservedCount }}</v-chip>
           </div>
+          <div class="d-flex ga-2 mb-4">
+            <v-btn color="warning" variant="tonal" :loading="guildApplying" @click="applyGuildPlan">应用规划（改 Discord 服务器结构）</v-btn>
+            <span class="text-caption text-medium-emphasis align-self-center">应用前校验清单摘要，清单变了会拒绝并要求重新规划；需输入「确认」。</span>
+          </div>
           <v-table density="compact" class="mb-4">
             <tbody>
               <tr><td>服务器 ID</td><td>{{ guildPlan.guildId }}</td></tr>
@@ -188,6 +192,8 @@ const guildBotId = ref('');
 const guildId = ref('');
 const guildInventory = ref<GuildInventory | null>(null);
 const guildPlan = ref<GuildPlan | null>(null);
+const guildRawPlan = ref<Record<string, unknown> | null>(null);
+const guildApplying = ref(false);
 
 const botHeaders = [
   { title: 'ID', key: 'id' },
@@ -307,6 +313,7 @@ async function loadGuild() {
     const res = await mohoV1.guildInventory({ query: { botId: guildBotId.value.trim(), guildId: guildId.value.trim() } });
     guildInventory.value = normalizeGuildInventory(res.data ?? {});
     guildPlan.value = null;
+    guildRawPlan.value = null;
   } catch (e) {
     error.value = pageErrorMessage(e, '读取服务器清单失败');
   } finally {
@@ -321,11 +328,37 @@ async function loadGuildPlan() {
   try {
     const res = await mohoV1.guildPlan({ body: { botId: guildBotId.value.trim(), guildId: guildId.value.trim() } });
     guildPlan.value = normalizeGuildPlan(res.data ?? {});
+    guildRawPlan.value = ((res.data as Record<string, unknown>)?.plan ?? null) as Record<string, unknown> | null;
     guildInventory.value = null;
   } catch (e) {
     error.value = pageErrorMessage(e, '生成规划失败');
   } finally {
     guildLoading.value = false;
+  }
+}
+
+async function applyGuildPlan() {
+  if (!guildPlan.value || !guildRawPlan.value) { error.value = '请先生成规划。'; return; }
+  const body = {
+    botId: guildBotId.value.trim(),
+    plan: guildRawPlan.value,
+    expectedDigest: guildPlan.value.digest,
+    idempotencyKey: `webui-${Date.now()}`,
+  };
+  guildApplying.value = true;
+  error.value = '';
+  try {
+    await confirmed('应用 guild 规划（将修改 Discord 服务器频道结构）', 'POST', '/api/v1/moho/guild/apply', body,
+      (h) => mohoV1.guildApply({ body, headers: h }));
+    notice.value = 'guild 规划已应用。';
+    guildPlan.value = null;
+    guildRawPlan.value = null;
+    await loadGuild();
+  } catch (e) {
+    if (e instanceof Error && e.message === '操作已取消') return;
+    error.value = pageErrorMessage(e, '应用规划失败');
+  } finally {
+    guildApplying.value = false;
   }
 }
 

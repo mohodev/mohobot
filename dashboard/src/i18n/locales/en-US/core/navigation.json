@@ -81,5 +81,7 @@
     "title": "Page not found",
     "description": "This address does not match any page. It may have been moved or mistyped.",
     "backHome": "Back to overview"
-  }
+  },
+  "mohoHub": "Feature Hub",
+  "mohoBots": "Bot Runtime"
 }
