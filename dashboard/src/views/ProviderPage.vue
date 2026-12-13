@@ -12,7 +12,22 @@
         style="max-width: 240px"
         prepend-inner-icon="mdi-magnify"
       />
-      <v-btn variant="tonal" @click="openSourceDialog()">新增模型商</v-btn>
+      <v-menu>
+        <template #activator="{ props }">
+          <v-btn variant="tonal" v-bind="props" append-icon="mdi-chevron-down">新增模型商</v-btn>
+        </template>
+        <v-list density="compact" max-height="420">
+          <v-list-item title="自定义（OpenAI Compatible）" @click="openSourceDialog()" />
+          <v-divider />
+          <v-list-item
+            v-for="preset in vendorPresets"
+            :key="preset.id"
+            :title="preset.title"
+            :subtitle="preset.apiBase"
+            @click="openSourceDialog(undefined, preset)"
+          />
+        </v-list>
+      </v-menu>
       <v-btn variant="tonal" @click="openProviderDialog()">新增模型</v-btn>
       <v-btn variant="tonal" :loading="loading" @click="load">刷新</v-btn>
     </div>
@@ -39,6 +54,12 @@
       OpenAI 兼容端点；Bedrock/Vertex/Azure 经典部署等原生协议不支持，保存时会明确拒绝并给出替代路径。
       标为 bot-config 的条目是从机器人配置投影的：可编辑物化为可管理条目，但不可在此删除。
     </v-alert>
+
+    <v-tabs v-model="capabilityTab" class="mb-4">
+      <v-tab v-for="tab in capabilityTabs" :key="tab.value" :value="tab.value">
+        {{ tab.title }}（{{ tabCount(tab.value) }}）
+      </v-tab>
+    </v-tabs>
 
     <v-row class="mb-4">
       <v-col v-for="stat in stats" :key="stat.label" cols="6" md="3">
@@ -79,6 +100,11 @@
             hide-details
             @update:model-value="toggleSource(item, $event)"
           />
+        </template>
+        <template #no-data>
+          <div class="py-6 text-center text-medium-emphasis">
+            当前能力 tab 下暂无模型商，点「新增模型商」从厂商预设或自定义添加。
+          </div>
         </template>
         <template #item.actions="{ item }">
           <v-btn size="small" variant="text" @click="openSourceDialog(item)">编辑</v-btn>
@@ -357,6 +383,54 @@ const sources = ref<SourceRow[]>([]);
 const providers = ref<ProviderRow[]>([]);
 const testResults = reactive<Record<string, { ok: boolean; label: string; detail: string }>>({});
 
+const capabilityTab = ref('chat_completion');
+const capabilityTabs = [
+  { title: '对话', value: 'chat_completion' },
+  { title: '语音转文字', value: 'speech_to_text' },
+  { title: '文字转语音', value: 'text_to_speech' },
+  { title: '嵌入', value: 'embedding' },
+  { title: '重排序', value: 'rerank' },
+];
+// 厂商预设：只填 id/provider/base_url 模板（能力类型随当前 tab），不含任何 key。
+// provider slug 与后端 COMPATIBLE_VENDOR_PROVIDERS 适配名单对齐，其余走
+// openai-compatible 通用运行时。
+interface VendorPreset { id: string; title: string; provider: string; apiBase: string }
+const vendorPresets: VendorPreset[] = [
+  { id: 'openai', title: 'OpenAI', provider: 'openai', apiBase: 'https://api.openai.com/v1' },
+  { id: 'deepseek', title: 'DeepSeek', provider: 'deepseek', apiBase: 'https://api.deepseek.com/v1' },
+  { id: 'moonshot', title: 'Kimi / Moonshot', provider: 'moonshot', apiBase: 'https://api.moonshot.cn/v1' },
+  { id: 'zhipu', title: '智谱 Zhipu', provider: 'zhipu', apiBase: 'https://open.bigmodel.cn/api/paas/v4' },
+  { id: 'siliconflow', title: 'SiliconFlow', provider: 'siliconflow', apiBase: 'https://api.siliconflow.cn/v1' },
+  { id: 'dashscope', title: 'DashScope（通义兼容模式）', provider: 'dashscope', apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { id: 'openrouter', title: 'OpenRouter', provider: 'openrouter', apiBase: 'https://openrouter.ai/api/v1' },
+  { id: 'groq', title: 'Groq', provider: 'groq', apiBase: 'https://api.groq.com/openai/v1' },
+  { id: 'xai', title: 'xAI', provider: 'xai', apiBase: 'https://api.x.ai/v1' },
+  { id: 'minimax', title: 'MiniMax', provider: 'minimax', apiBase: 'https://api.minimax.chat/v1' },
+  { id: 'mistral', title: 'Mistral', provider: 'mistral', apiBase: 'https://api.mistral.ai/v1' },
+  { id: 'gemini', title: 'Google Gemini（OpenAI 兼容端点）', provider: 'gemini-openai', apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  { id: 'anthropic', title: 'Anthropic（OpenAI 兼容端点）', provider: 'anthropic-openai', apiBase: 'https://api.anthropic.com/v1' },
+  { id: 'modelscope', title: 'ModelScope', provider: 'openai-compatible', apiBase: 'https://api-inference.modelscope.cn/v1' },
+  { id: 'aihubmix', title: 'AIHubMix', provider: 'openai-compatible', apiBase: 'https://aihubmix.com/v1' },
+  { id: '302ai', title: '302.AI', provider: 'openai-compatible', apiBase: 'https://api.302.ai/v1' },
+  { id: 'nvidia', title: 'NVIDIA', provider: 'openai-compatible', apiBase: 'https://integrate.api.nvidia.com/v1' },
+  { id: 'volcengine', title: '火山引擎 Ark', provider: 'volcengine', apiBase: 'https://ark.cn-beijing.volces.com/api/v3' },
+  { id: 'ollama', title: 'Ollama（本地）', provider: 'ollama', apiBase: 'http://127.0.0.1:11434/v1' },
+  { id: 'lmstudio', title: 'LM Studio（本地）', provider: 'lmstudio', apiBase: 'http://127.0.0.1:1234/v1' },
+];
+function inCapabilityTab(providerType: string): boolean {
+  // decision 无 AstrBot 对应 tab，归入对话 tab 一并管理（能力列仍标 decision）。
+  if (capabilityTab.value === 'chat_completion') {
+    return providerType === 'chat_completion' || providerType === 'decision';
+  }
+  return providerType === capabilityTab.value;
+}
+function tabCount(value: string): number {
+  return providers.value.filter((p) =>
+    value === 'chat_completion'
+      ? p.providerType === 'chat_completion' || p.providerType === 'decision'
+      : p.providerType === value).length;
+}
+
 const sourceDialog = ref(false);
 const providerDialog = ref(false);
 const sourceForm = reactive({
@@ -435,8 +509,10 @@ function matches(row: Record<string, unknown>): boolean {
     .toLowerCase()
     .includes(q);
 }
-const filteredSources = computed(() => sources.value.filter((s) => matches(s)));
-const filteredProviders = computed(() => providers.value.filter((p) => matches(p)));
+const filteredSources = computed(() =>
+  sources.value.filter((s) => inCapabilityTab(s.providerType) && matches(s)));
+const filteredProviders = computed(() =>
+  providers.value.filter((p) => inCapabilityTab(p.providerType) && matches(p)));
 
 async function load() {
   loading.value = true;
@@ -477,14 +553,14 @@ function reportWrite(action: string, data: unknown) {
   notice.value = note ? `${action}。${note}` : `${action}。`;
 }
 
-function openSourceDialog(item?: SourceRow) {
+function openSourceDialog(item?: SourceRow, preset?: VendorPreset) {
   dialogError.value = '';
   Object.assign(sourceForm, {
     editingId: item?.id ?? '',
-    id: item?.id ?? '',
-    provider: item?.provider ?? 'openai-compatible',
-    providerType: item?.providerType ?? 'chat_completion',
-    apiBase: item?.apiBase ?? '',
+    id: item?.id ?? preset?.id ?? '',
+    provider: item?.provider ?? preset?.provider ?? 'openai-compatible',
+    providerType: item?.providerType ?? capabilityTab.value,
+    apiBase: item?.apiBase ?? preset?.apiBase ?? '',
     // 已知 env 名回填占位；明文永不回填，留空 = 保留原值。
     keyEnv: item?.keyEnv ? `\${${item.keyEnv}}` : '',
     keyPlaintext: '',
@@ -590,7 +666,7 @@ function openProviderDialog(item?: ProviderRow) {
     id: item?.id ?? '',
     model: item?.model ?? '',
     sourceId: item?.sourceId || null,
-    providerType: item?.providerType ?? 'chat_completion',
+    providerType: item?.providerType ?? capabilityTab.value,
     modalities: item?.modalities?.join(', ') ?? 'text',
     maxContextTokens: item?.maxContextTokens ?? 0,
     enabled: item?.enabled ?? true,
