@@ -2,8 +2,10 @@
  * Bot config-file store for the AstrBot `/api/v1/bots*` write paths.
  *
  * MohoBot bots are config-file driven: one YAML file per bot under
- * `<rootDir>/data/config/bots/<id>.yaml` (an optional `<id>.local.yaml`
- * deep-merges over it in the loader and is never a bot by itself). This
+ * `<dataDir>/config/bots/<id>.yaml` (the default dataDir is
+ * `<rootDir>/data`, so the in-tree layout is unchanged; an optional
+ * `<id>.local.yaml` deep-merges over it in the loader and is never a bot
+ * by itself). This
  * store is the only writer the v1 bots domain uses for create / update /
  * delete / persisted enable-disable, so the rules live in one place:
  *
@@ -26,7 +28,7 @@
  *   and formatting of untouched sections survive.
  *
  * Effect on the running process is NOT this store's job: the config
- * hot-reloader (default on, watches `data/config`) registers/starts new
+ * hot-reloader (default on, watches `<dataDir>/config`) registers/starts new
  * bots, stops/unregisters removed or disabled ones and restarts changed
  * ones; with hot reload off the file takes effect on process restart.
  * The domain layer states that in every write response.
@@ -264,11 +266,11 @@ function applyPatchToDocument(doc: Document, patch: Rec, at: string[] = []): voi
 const writeChains = new Map<string, Promise<unknown>>();
 
 export interface BotsConfigStoreOptions {
-  /** Project root; bots live in `<rootDir>/data/config/bots`. */
-  rootDir?: string;
-  /** Mutable data dir; bots live in `<dataDir>/config/bots`. */
+  /** Mutable data dir; bots live in `<dataDir>/config/bots`. Wins over rootDir. */
   dataDir?: string;
-  /** Explicit bots config directory (wins over rootDir/dataDir). */
+  /** Project root; fallback only, bots live in `<rootDir>/data/config/bots`. */
+  rootDir?: string;
+  /** Explicit bots config directory (wins over dataDir/rootDir). */
   botsDir?: string;
 }
 
@@ -276,10 +278,15 @@ export class BotsConfigStore {
   readonly botsDir: string;
 
   constructor(options: BotsConfigStoreOptions) {
+    // dataDir wins over rootDir, matching every other store
+    // (core/data-dir.ts resolveDataDir): with an external MOHO_DATA_DIR
+    // the config hot-reloader watches <dataDir>/config, so writing under
+    // <rootDir>/data would land where nothing picks it up. In the default
+    // in-tree layout dataDir IS <rootDir>/data, so nothing moves.
     if (options.botsDir) this.botsDir = path.resolve(options.botsDir);
-    else if (options.rootDir) this.botsDir = path.join(path.resolve(options.rootDir), 'data', 'config', 'bots');
     else if (options.dataDir) this.botsDir = path.join(path.resolve(options.dataDir), 'config', 'bots');
-    else throw new Error('BotsConfigStore requires rootDir, dataDir or botsDir');
+    else if (options.rootDir) this.botsDir = path.join(path.resolve(options.rootDir), 'data', 'config', 'bots');
+    else throw new Error('BotsConfigStore requires dataDir, rootDir or botsDir');
   }
 
   /** All bot config files (valid and invalid), sorted by filename. */
@@ -553,19 +560,22 @@ function asStore(value: unknown): BotsConfigStore | undefined {
 }
 
 /**
- * Resolve the config store from domain deps. Real wiring always carries
- * `rootDir` (V1Deps), so write paths are live in production; a bare
- * unit-test deps object without any directory yields undefined and the
- * domain answers an explicit 409 instead of writing somewhere guessed.
+ * Resolve the config store from domain deps. Real wiring carries both
+ * `rootDir` and the resolved `dataDir` (V1Deps); dataDir wins so an
+ * external MOHO_DATA_DIR receives the writes the hot-reloader watches
+ * (rootDir alone would write into APP_ROOT/data and enable/disable would
+ * never take effect). A bare unit-test deps object without any directory
+ * yields undefined and the domain answers an explicit 409 instead of
+ * writing somewhere guessed.
  */
 export function resolveBotsConfigStore(deps: BotsStoreDeps): BotsConfigStore | undefined {
   const prebuilt = asStore(deps.botsStore ?? deps.botsConfigStore ?? deps.opts?.botsStore ?? deps.opts?.botsConfigStore);
   if (prebuilt) return prebuilt;
   const botsDir = deps.botsConfigDir ?? deps.opts?.botsConfigDir;
   if (botsDir) return new BotsConfigStore({ botsDir });
-  const rootDir = deps.rootDir ?? deps.opts?.rootDir;
-  if (typeof rootDir === 'string' && rootDir !== '') return new BotsConfigStore({ rootDir });
   const dataDir = deps.dataDir ?? deps.opts?.dataDir;
   if (typeof dataDir === 'string' && dataDir !== '') return new BotsConfigStore({ dataDir });
+  const rootDir = deps.rootDir ?? deps.opts?.rootDir;
+  if (typeof rootDir === 'string' && rootDir !== '') return new BotsConfigStore({ rootDir });
   return undefined;
 }

@@ -133,4 +133,28 @@ describe('BotsConfigStore', () => {
     expect(resolveBotsConfigStore({ dataDir: path.join(root, 'data') })?.botsDir).toBe(botsDir);
     expect(resolveBotsConfigStore({})).toBeUndefined();
   });
+
+  it('external dataDir wins over rootDir: writes land in <dataDir>/config/bots, not APP_ROOT/data', async () => {
+    // Production deps carry BOTH rootDir and the resolved dataDir; with an
+    // external MOHO_DATA_DIR the hot-reloader watches <dataDir>/config, so
+    // rootDir must not shadow it (regression: enable never took effect).
+    const external = path.join(root, 'external-data');
+    const externalBots = path.join(external, 'config', 'bots');
+    expect(resolveBotsConfigStore({ rootDir: root, dataDir: external })?.botsDir).toBe(externalBots);
+    expect(resolveBotsConfigStore({ opts: { rootDir: root, dataDir: external } })?.botsDir).toBe(externalBots);
+    expect(new BotsConfigStore({ rootDir: root, dataDir: external }).botsDir).toBe(externalBots);
+    // Explicit botsConfigDir still wins over both.
+    expect(
+      resolveBotsConfigStore({ rootDir: root, dataDir: external, botsConfigDir: botsDir })?.botsDir,
+    ).toBe(botsDir);
+
+    const externalStore = resolveBotsConfigStore({ rootDir: root, dataDir: external })!;
+    await externalStore.create({ id: 'ext' });
+    expect(await fs.readFile(path.join(externalBots, 'ext.yaml'), 'utf8')).toContain('id: ext');
+    await expect(fs.stat(path.join(botsDir, 'ext.yaml'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    // Default in-tree layout is unchanged: dataDir=<root>/data resolves to
+    // exactly the rootDir-only directory.
+    expect(resolveBotsConfigStore({ rootDir: root, dataDir: path.join(root, 'data') })?.botsDir).toBe(botsDir);
+  });
 });
