@@ -177,6 +177,27 @@ scope 而非角色（`apiKeyScopesFor`），无 scope 映射的管理路由直�
   通过 confirmation 链，不要求 viewer 角色过 `can()`。
 - 每次签发尝试（成功/拒绝）都以 apikey id 写审计。
 
+### API key 读写分级（access）
+
+scope（bot/provider/persona/…）只分领域，不分读写；读写由与 scope 正交的
+`access` 字段分级，服务端强制：
+
+- 创建 `POST /api/v1/api-keys` 可传 `access: 'read' | 'write'`，
+  **省略默认 `'read'`（最小权限）**；非法值 400。dashboard 创建表单有
+  读写选择器，默认只读，选可写有警告。
+- `'read'` key 只能调读路由，调写路由一律 403（`forbidden: api key
+  scope`），包括为写路由领 confirmation nonce。判定按注册表元数据
+  （`risk` + RBAC `permission`，见 `isWriteRoute`），不只看 HTTP 方法：
+  GET 的 chat/ws、chat/sessions/new 是写；POST 的 conversations/export、
+  dry-run 等纯读查询仍可读；PUT/PATCH/DELETE 恒为写。access 是上限：
+  只读 key 即使带 `config:edit_admin`/`chat:admin` 也写不了。
+- `'write'` key 在其 scope 内可读可写（仍受 confirmation 等既有链约束）。
+- **存量 key 兼容**：分级前创建的 key 在 `api-keys.db` 里 `access` 为
+  NULL，迁移只加列不改行；这类 key 保持原有可写行为，列表/创建响应以
+  `access: 'write', legacy: true` 标注，dashboard 显示「旧版·可写」。
+  建议轮换：吊销旧 key，按实际需要重建只读或可写 key。新 key 一律存
+  显式 access，不再产生 legacy。
+
 ### Logs live（SSE）
 
 `GET /api/v1/logs/live` 为 real SSE（`transport: 'sse'`，`logs.read`）：

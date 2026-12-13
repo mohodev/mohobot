@@ -321,7 +321,8 @@
       "status": "Status",
       "lastUsed": "Last Used",
       "createdAt": "Created At",
-      "actions": "Actions"
+      "actions": "Actions",
+      "access": "Access"
     },
     "messages": {
       "loadFailed": "Failed to load API keys",
@@ -334,6 +335,15 @@
       "deleteFailed": "Failed to delete API key",
       "copySuccess": "API key copied",
       "copyFailed": "Failed to copy API key"
-    }
+    },
+    "access": "Access",
+    "accessOptions": {
+      "read": "Read-only",
+      "write": "Read/write"
+    },
+    "writeWarning": "A read/write key can modify data (including deletes) within its scopes. Grant it only when the caller truly needs to write; read-only is the default.",
+    "readHint": "A read-only key can only call read endpoints; write endpoints are refused (403).",
+    "legacy": "Legacy · write",
+    "legacyHint": "This key predates the read/write split and keeps write behaviour. Revoke it and recreate as read-only or read/write (rotate)."
   }
 }

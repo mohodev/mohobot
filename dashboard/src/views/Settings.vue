@@ -276,6 +276,14 @@
                                             density="compact"
                                             hide-details
                                         />
+                                        <v-select
+                                            v-model="newApiKeyAccess"
+                                            :items="apiKeyAccessOptions"
+                                            :label="tm('apiKey.access')"
+                                            variant="outlined"
+                                            density="compact"
+                                            hide-details
+                                        />
                                         <v-btn
                                             color="primary"
                                             variant="tonal"
@@ -296,6 +304,19 @@
                                     >
                                         {{ tm('apiKey.permanentWarning') }}
                                     </v-alert>
+
+                                    <v-alert
+                                        v-if="newApiKeyAccess === 'write'"
+                                        type="warning"
+                                        variant="tonal"
+                                        density="comfortable"
+                                        class="my-3"
+                                    >
+                                        {{ tm('apiKey.writeWarning') }}
+                                    </v-alert>
+                                    <div v-else class="text-caption text-medium-emphasis my-3">
+                                        {{ tm('apiKey.readHint') }}
+                                    </div>
 
                                     <div class="text-caption text-medium-emphasis mb-1">{{ tm('apiKey.scopes') }}</div>
                                     <div class="api-key-scope-list mb-3">
@@ -371,6 +392,7 @@
                                                 <tr>
                                                     <th>{{ tm('apiKey.table.name') }}</th>
                                                     <th>{{ tm('apiKey.table.scopes') }}</th>
+                                                    <th>{{ tm('apiKey.table.access') }}</th>
                                                     <th>{{ tm('apiKey.table.status') }}</th>
                                                     <th>{{ tm('apiKey.table.lastUsed') }}</th>
                                                     <th>{{ tm('apiKey.table.createdAt') }}</th>
@@ -386,6 +408,16 @@
                                                         </div>
                                                     </td>
                                                     <td>{{ (item.scopes || []).join(', ') }}</td>
+                                                    <td>
+                                                        <v-chip
+                                                            size="small"
+                                                            :color="item.legacy ? 'warning' : item.access === 'write' ? 'error' : 'info'"
+                                                            variant="tonal"
+                                                            :title="item.legacy ? tm('apiKey.legacyHint') : ''"
+                                                        >
+                                                            {{ item.legacy ? tm('apiKey.legacy') : tm(`apiKey.accessOptions.${item.access === 'write' ? 'write' : 'read'}`) }}
+                                                        </v-chip>
+                                                    </td>
                                                     <td>
                                                         <v-chip
                                                             size="small"
@@ -420,7 +452,7 @@
                                                     </td>
                                                 </tr>
                                                 <tr v-if="apiKeys.length === 0">
-                                                    <td colspan="6" class="text-center text-medium-emphasis">
+                                                    <td colspan="7" class="text-center text-medium-emphasis">
                                                         {{ tm('apiKey.empty') }}
                                                     </td>
                                                 </tr>
@@ -540,6 +572,7 @@ const apiKeyCreating = ref(false);
 const newApiKeyName = ref('');
 const newApiKeyExpiresInDays = ref(30);
 const newApiKeyScopes = ref(['bot', 'provider', 'im', 'chat', 'file']);
+const newApiKeyAccess = ref('read');
 const createdApiKeyPlaintext = ref('');
 const systemConfigData = ref({});
 const systemConfigMetadata = ref({});
@@ -561,6 +594,11 @@ const apiKeyExpiryOptions = computed(() => [
     { title: tm('apiKey.expiryOptions.day30'), value: 30 },
     { title: tm('apiKey.expiryOptions.day90'), value: 90 },
     { title: tm('apiKey.expiryOptions.permanent'), value: 'permanent' }
+]);
+
+const apiKeyAccessOptions = computed(() => [
+    { title: tm('apiKey.accessOptions.read'), value: 'read' },
+    { title: tm('apiKey.accessOptions.write'), value: 'write' }
 ]);
 
 const availableScopes = [
@@ -927,13 +965,13 @@ const createApiKey = async () => {
     const selectedSensitiveScopes = selectedScopes.filter((scope) => (
         sensitiveApiKeyScopes.includes(scope)
     ));
-    const confirmationMessage = selectedSensitiveScopes.length > 0
+    const confirmationMessage = (selectedSensitiveScopes.length > 0
         ? tm('apiKey.sensitiveCreateConfirm', {
             scopes: selectedSensitiveScopes.join(', ')
         })
         : tm('apiKey.createConfirm', {
             scopes: selectedScopes.join(', ')
-        });
+        })) + `\n\n${tm('apiKey.access')}: ${tm(`apiKey.accessOptions.${newApiKeyAccess.value}`)}`;
     if (!(await askForConfirmation(confirmationMessage, confirmDialog))) {
         return;
     }
@@ -941,7 +979,8 @@ const createApiKey = async () => {
     try {
         const payload = {
             name: newApiKeyName.value,
-            scopes: selectedScopes
+            scopes: selectedScopes,
+            access: newApiKeyAccess.value
         };
         if (newApiKeyExpiresInDays.value !== 'permanent') {
             payload.expires_in_days = Number(newApiKeyExpiresInDays.value);
@@ -954,6 +993,7 @@ const createApiKey = async () => {
         createdApiKeyPlaintext.value = res.data.data?.api_key || '';
         newApiKeyName.value = '';
         newApiKeyExpiresInDays.value = 30;
+        newApiKeyAccess.value = 'read';
         showToast(tm('apiKey.messages.createSuccess'), 'success');
         await loadApiKeys();
     } catch (e) {

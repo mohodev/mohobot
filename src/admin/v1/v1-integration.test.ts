@@ -224,6 +224,74 @@ describe("v1 integration (AdminServer full chain)", () => {
     expect(denied.status).toBe(403);
   });
 
+  it("api key read/write access: read keys cannot write, write and legacy keys can", async () => {
+    const { token } = await setupAndLogin();
+    async function makeKey(body: Record<string, unknown>) {
+      const nonce = await confirmation(token, "POST", "/api/v1/api-keys", body);
+      const created = await req("POST", "/api/v1/api-keys", { token, body, confirmation: nonce });
+      expect(created.status).toBe(201);
+      return created.data.data;
+    }
+
+    // Default access is read: reads pass, writes and confirmation
+    // issuance for a write target are 403.
+    const readKey = await makeKey({ name: "reader", scopes: ["persona"] });
+    expect(readKey).toMatchObject({ access: "read", legacy: false });
+    const readList = await req("GET", "/api/v1/personas", { token: readKey.api_key });
+    expect(readList.status).toBe(200);
+    const personaBody = {
+      persona_id: "read-key-attempt",
+      system_prompt: "You are a helpful test persona with a sufficiently long prompt.",
+    };
+    const readWrite = await req("POST", "/api/v1/personas", { token: readKey.api_key, body: personaBody });
+    expect(readWrite.status).toBe(403);
+    const readNonce = await req("POST", "/api/confirmations", {
+      token: readKey.api_key,
+      body: { method: "POST", path: "/api/v1/personas", body: personaBody },
+    });
+    expect(readNonce.status).toBe(403);
+
+    // Explicit write access: confirmation issuance + write succeed.
+    const writeKey = await makeKey({ name: "writer", scopes: ["persona"], access: "write" });
+    expect(writeKey).toMatchObject({ access: "write", legacy: false });
+    const writeNonce = await confirmation(writeKey.api_key, "POST", "/api/v1/personas", personaBody);
+    const written = await req("POST", "/api/v1/personas", {
+      token: writeKey.api_key, body: personaBody, confirmation: writeNonce,
+    });
+    expect(written.status).toBe(201);
+
+    // Invalid access is rejected at creation.
+    const badBody = { name: "bad", scopes: ["persona"], access: "admin" };
+    const badNonce = await confirmation(token, "POST", "/api/v1/api-keys", badBody);
+    const bad = await req("POST", "/api/v1/api-keys", { token, body: badBody, confirmation: badNonce });
+    expect(bad.status).toBe(400);
+
+    // Legacy compatibility: a pre-split key (access NULL in the db)
+    // keeps write behaviour and is flagged legacy in the listing.
+    const legacyKey = await makeKey({ name: "legacy", scopes: ["persona"] });
+    const Database = (await import("better-sqlite3")).default;
+    const db = new Database(path.join(root, "data", "api-keys.db"));
+    try {
+      db.prepare("UPDATE api_keys SET access = NULL WHERE id = ?").run(legacyKey.key_id);
+    } finally {
+      db.close();
+    }
+    const legacyBody = {
+      persona_id: "legacy-key-write",
+      system_prompt: "You are a helpful test persona with a sufficiently long prompt.",
+    };
+    const legacyNonce = await confirmation(legacyKey.api_key, "POST", "/api/v1/personas", legacyBody);
+    const legacyWritten = await req("POST", "/api/v1/personas", {
+      token: legacyKey.api_key, body: legacyBody, confirmation: legacyNonce,
+    });
+    expect(legacyWritten.status).toBe(201);
+    const keys = await req("GET", "/api/v1/api-keys", { token });
+    const legacyListed = keys.data.data.find((k: any) => k.key_id === legacyKey.key_id);
+    expect(legacyListed).toMatchObject({ access: "write", legacy: true });
+    const readListed = keys.data.data.find((k: any) => k.key_id === readKey.key_id);
+    expect(readListed).toMatchObject({ access: "read", legacy: false });
+  });
+
   it("knowledge/chat/plugins/misc domains: read + confirmation write", async () => {
     const { token } = await setupAndLogin();
 
@@ -327,7 +395,7 @@ describe("v1 integration (AdminServer full chain)", () => {
     const { token } = await setupAndLogin();
 
     async function createKey(name: string, scopes: string[]): Promise<string> {
-      const body = { name, scopes };
+      const body = { name, scopes, access: "write" };
       const nonce = await confirmation(token, "POST", "/api/v1/api-keys", body);
       const created = await req("POST", "/api/v1/api-keys", { token, body, confirmation: nonce });
       expect(created.status).toBe(201);
