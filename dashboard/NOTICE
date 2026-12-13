@@ -11,6 +11,11 @@ notice is the MIT license of the underlying CodedThemes template that
 AstrBot's dashboard is built on; it does not replace the AGPL-3.0 terms
 that apply to AstrBot's own dashboard code.
 
+The AstrBot version/commit this copy was taken from was not recorded
+at import time (imported into this repository on 2026-11-22) and is
+currently unknown; see docs/ASTRBOT_PARITY.md. Do not claim alignment
+with a specific AstrBot release until that pin is recorded here.
+
 This copy has been adapted to run against the MohoBot Admin API
 (see `../docs/openapi.yaml`) instead of the AstrBot Python backend.
 MohoBot itself remains MIT licensed; the dashboard code in this

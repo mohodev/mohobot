@@ -116,6 +116,11 @@ function attachAxiosHeaders(config: InternalAxiosRequestConfig) {
 // ---------------------------------------------------------------------------
 // MohoBot confirmation nonce 自动补齐（仅 /api/v1 写请求）
 //
+// 语义：这是自动补齐，不是人工确认/安全审批——没有人批过这次操作。
+// nonce 的作用是绑定 principal+permission+method/path+payload、
+// 单次消费、防重放与防挪用；权限边界仍是认证+RBAC/scope+审计。
+// 防误触只来自页面对话框与 moho.ts confirmed() 的人工输入。
+//
 // 服务端对 confirmation 路由要求 x-admin-confirmation nonce（绑定
 // principal + permission + action + payload，一次性），AstrBot 页面
 // 不带这个头，保存会 409。旧 /api 写操作有 moho.ts confirmed() 的

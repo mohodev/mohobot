@@ -140,6 +140,22 @@ openapi.yaml 的 v1 段）。
 
 ### Confirmation 自动 nonce（前端）
 
+**语义先说清：v1 的 confirmation 不是人工确认，也不是安全审批。**
+AstrBot 页面不懂这套流程，前端 http 拦截器会自动领取 nonce 并补齐
+（见下），整个过程没有人看过、批过这次操作；任何持有有效 session
+或 scope 覆盖目标路由的 API key 的调用方，也都能直接
+`POST /api/confirmations` 程序化领 nonce。因此不要把
+「带了 confirmation nonce」当作「管理员已确认/已批准」的证据，
+它不抬高权限门槛，安全边界仍是认证 + RBAC/API-key scope + 审计。
+nonce 本身的真实作用是绑定与防重放：服务端把 nonce 绑在
+principal + permission + method/path + payload 摘要上，单次消费、
+短 TTL（session 5 分钟、API key 60 秒），使一次签发不能被挪用到
+别的操作、别的主体或改过的请求体上，也不能重放。防误触只来自
+页面自身的确认对话框，以及 MohoBot 专属页/旧 `/api/*` 写操作
+`confirmed()` 的人工输入「确认」流程（`dashboard/src/api/moho.ts`，
+该路径带已有 header，拦截器跳过自动补齐）；AstrBot v1 页面没有
+这层人工环节。机制保留不变，变的只是文案不把它包装成安全确认。
+
 服务端 confirmation 链不因 v1 放宽：confirmation 路由仍要求
 `x-admin-confirmation` nonce（绑定 method+path+body）。AstrBot 页面不懂
 这套流程，由前端 http 拦截器自动补齐（`dashboard/src/api/http.ts`，

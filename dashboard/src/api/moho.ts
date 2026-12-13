@@ -65,7 +65,7 @@ export async function confirmed<T>(
   run: (headers: Record<string, string>) => Promise<T>,
 ): Promise<T> {
   const phrase = window.prompt(
-    `${description}\n\n这是受保护的管理操作。输入“确认”继续：`,
+    `${description}\n\n输入“确认”以防误触，继续执行：`,
   );
   if (phrase !== '确认') throw new Error('操作已取消');
   const nonce = await issueConfirmation(method, path, body);
