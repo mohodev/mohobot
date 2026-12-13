@@ -16941,6 +16941,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /api/v1/sessions:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.sessions.list
+      operationId: v1.sessions.list
+      x-moho-action: v1.sessions.list
+      x-moho-permission: sessions.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: json
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /api/v1/sessions/active-umos:
     get:
       tags:
@@ -16995,6 +17039,50 @@ paths:
       x-moho-permission: sessions.read
       x-moho-risk: read
       x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: json
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/sessions/provider:
+    patch:
+      tags:
+      - AstrBotV1
+      summary: v1.sessions.provider.update
+      operationId: v1.sessions.provider.update
+      x-moho-action: v1.sessions.provider.update
+      x-moho-permission: sessions.write
+      x-moho-risk: impact
+      x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: real
       x-moho-transport: json
@@ -17170,6 +17258,50 @@ paths:
       x-moho-permission: sessions.read
       x-moho-risk: read
       x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: json
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/sessions/service:
+    patch:
+      tags:
+      - AstrBotV1
+      summary: v1.sessions.service.update
+      operationId: v1.sessions.service.update
+      x-moho-action: v1.sessions.service.update
+      x-moho-permission: sessions.write
+      x-moho-risk: impact
+      x-moho-confirmation: true
       x-moho-auth: session
       x-moho-status: real
       x-moho-transport: json

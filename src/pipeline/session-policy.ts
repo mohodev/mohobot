@@ -22,10 +22,19 @@
  * - platform_settings.unique_session-> channel-shared vs per-user session
  * - disabled_plugins / plugin_set   -> plugin hooks skipped for session
  *
+ * Per-session provider/service switches (PATCH /api/v1/sessions/provider
+ * and /service, AstrBot 4.28 batch shapes) are stored on the session rule
+ * (`session_provider` / `session_service`): chat_completion provider is
+ * resolved per message by the pipeline (sessionChatProvider), and
+ * session/LLM service-off disables the AI reply like
+ * provider_settings.enable=false. STT/TTS provider ids and tts_enabled
+ * are persisted and reported in the sessions list; the capability
+ * endpoints (chat/transcriptions, chat/tts, live-chat) take an explicit
+ * provider_id per request and do not read per-session values yet.
+ *
  * Everything else in a profile (default_provider_id, retries, streaming,
- * provider lists, ...) is stored-only: the provider is fixed per bot at
- * load time and there is no per-session provider switch. The admin API
- * reports these as `stored_only_fields` instead of pretending.
+ * provider lists, ...) is stored-only. The admin API reports these as
+ * `stored_only_fields` instead of pretending.
  *
  * Resolution is fail-open: any storage error yields `undefined` and the
  * message travels the pipeline exactly as before. Group membership is
@@ -47,8 +56,17 @@ export interface SessionPolicy {
   profileId: string;
   /** Where the profile came from, for traces/admin preview. */
   profileSource: 'session-rule' | 'config-route' | 'session-group' | 'default';
-  /** provider_settings.enable === false. */
+  /** provider_settings.enable === false, or session/LLM service off. */
   providerDisabled: boolean;
+  /** Per-session chat provider (PATCH /api/v1/sessions/provider). */
+  chatProviderId?: string;
+  /** Per-session STT/TTS provider ids (stored for capability consumers). */
+  sttProviderId?: string;
+  ttsProviderId?: string;
+  /** Batch service switches (PATCH /api/v1/sessions/service). */
+  sessionEnabled: boolean;
+  llmEnabled: boolean;
+  ttsEnabled: boolean;
   /** platform_settings.id_blacklist (author ids). */
   idBlacklist: string[];
   /** platform_settings.rate_limit when count > 0. */
@@ -228,6 +246,12 @@ export class SessionPolicyResolver {
     config = deepMerge(deepMerge(config, groupOverrides), sessionOverrides);
 
     const providerSettings = isRec(config['provider_settings']) ? config['provider_settings'] : {};
+    const sessionService = isRec(rule?.rules?.['session_service']) ? rule.rules['session_service'] as Rec : {};
+    const sessionProvider = isRec(rule?.rules?.['session_provider']) ? rule.rules['session_provider'] as Rec : {};
+    const sessionEnabled = sessionService['session_enabled'] !== false;
+    const llmEnabled = sessionService['llm_enabled'] !== false;
+    const providerIdOf = (value: unknown): string | undefined =>
+      typeof value === 'string' && value.trim() ? value.trim() : undefined;
     const platformSettings = isRec(config['platform_settings']) ? config['platform_settings'] : {};
     const rate = isRec(platformSettings['rate_limit']) ? platformSettings['rate_limit'] : {};
     const rateCount = typeof rate['count'] === 'number' ? Math.trunc(rate['count']) : 0;
@@ -238,7 +262,19 @@ export class SessionPolicyResolver {
       umo,
       profileId,
       profileSource,
-      providerDisabled: providerSettings['enable'] === false,
+      providerDisabled: providerSettings['enable'] === false || !sessionEnabled || !llmEnabled,
+      ...(providerIdOf(sessionProvider['chat_completion'])
+        ? { chatProviderId: providerIdOf(sessionProvider['chat_completion']) }
+        : {}),
+      ...(providerIdOf(sessionProvider['speech_to_text'])
+        ? { sttProviderId: providerIdOf(sessionProvider['speech_to_text']) }
+        : {}),
+      ...(providerIdOf(sessionProvider['text_to_speech'])
+        ? { ttsProviderId: providerIdOf(sessionProvider['text_to_speech']) }
+        : {}),
+      sessionEnabled,
+      llmEnabled,
+      ttsEnabled: sessionService['tts_enabled'] !== false,
       idBlacklist: (Array.isArray(platformSettings['id_blacklist']) ? platformSettings['id_blacklist'] : [])
         .filter((v) => typeof v === 'string' || typeof v === 'number').map(String),
       ...(rateCount > 0 && rateTime > 0

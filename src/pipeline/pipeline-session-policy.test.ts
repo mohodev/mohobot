@@ -30,11 +30,17 @@ function policy(overrides: Partial<SessionPolicy> = {}): SessionPolicy {
     disabledPlugins: [],
     pluginSetRestricted: false,
     pluginSet: [],
+    sessionEnabled: true,
+    llmEnabled: true,
+    ttsEnabled: true,
     ...overrides,
   };
 }
 
-async function harness(sessionPolicy: (m: MohoMessage) => Promise<SessionPolicy | undefined>) {
+async function harness(
+  sessionPolicy: (m: MohoMessage) => Promise<SessionPolicy | undefined>,
+  sessionChatProvider?: (providerId: string) => Promise<any>,
+) {
   const stateRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'mohobot-policy-'));
   roots.push(stateRoot);
   const base = BotConfigSchema.parse({ id: 'main', rateLimit: { enabled: false } });
@@ -65,7 +71,7 @@ async function harness(sessionPolicy: (m: MohoMessage) => Promise<SessionPolicy 
     isTriggerContent() { return false; },
   };
   const pipeline = new MessagePipeline({
-    config, stateRoot, sessionPolicy,
+    config, stateRoot, sessionPolicy, sessionChatProvider,
     plugins: plugins as never,
     topicBuffer: new TopicBuffer({ quietMs: 5 }),
     provider: { name: 'test', model: 'test', async chat() { calls += 1; return { content: '收到。', model: 'test', ms: 0 }; }, async health() { return { ok: true }; } },
@@ -121,6 +127,31 @@ describe('pipeline session policy', () => {
     const h = await harness(async () => policy({ uniqueSession: true }));
     await h.say('user-1');
     expect(h.sessionKeys.at(-1)?.scope).toBe('channel');
+  });
+
+  it('per-session chat provider overrides the bot provider; failure falls back', async () => {
+    let overrideCalls = 0;
+    const h = await harness(
+      async () => policy({ chatProviderId: 'alt/model' }),
+      async (providerId) => {
+        expect(providerId).toBe('alt/model');
+        return {
+          name: 'alt', model: 'alt',
+          async chat() { overrideCalls += 1; return { content: 'alt reply', model: 'alt', ms: 0 }; },
+          async health() { return { ok: true }; },
+        };
+      },
+    );
+    await h.say('user-1');
+    expect(overrideCalls).toBe(1);
+    expect(h.modelCalls()).toBe(0);
+
+    const fallback = await harness(
+      async () => policy({ chatProviderId: 'gone/model' }),
+      async () => { throw new Error('provider gone'); },
+    );
+    await fallback.say('user-1');
+    expect(fallback.modelCalls()).toBe(1);
   });
 
   it('disabled_plugins and plugin_set restrict plugin hooks per session', async () => {

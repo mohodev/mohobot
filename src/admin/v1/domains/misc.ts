@@ -83,6 +83,9 @@ import {
 import type { TaskControlFacade } from '../../task-control.js';
 import { FilesStore, FilesStoreError } from './files-store.js';
 import { resolveConfigStore } from './config-store.js';
+import {
+  loadConfiguredProviders, providerTypeOf,
+} from '../../../ai/configured-providers.js';
 import { renderT2iSvg, substituteTemplate, T2I_BASE_TEMPLATE, T2I_CAPABILITIES } from '../../../media/t2i-render.js';
 import {
   resolveTraceStore, TraceStoreError, type TraceStore,
@@ -614,6 +617,258 @@ async function listSessionSenders(ctx: V1Context): Promise<Result> {
   const total = senders.length;
   const items = senders.slice((page - 1) * limit, page * limit);
   return ok({ senders: items, total, page, has_more: page * limit < total });
+}
+
+
+/* AstrBot 4.28 sessions list + batch provider/service (对照补齐) */
+
+const SESSION_PROVIDER_TYPES = ['chat_completion', 'speech_to_text', 'text_to_speech'] as const;
+type SessionProviderType = (typeof SESSION_PROVIDER_TYPES)[number];
+
+function sessionServiceOf(rule: SessionRuleRecord | undefined): {
+  session_enabled: boolean; llm_enabled: boolean; tts_enabled: boolean;
+} {
+  const service = rec(rule?.rules['session_service']);
+  const overrides = rec(rec(rule?.rules['config_overrides'])['provider_settings']);
+  const llm = service['llm_enabled'] !== false && overrides['enable'] !== false;
+  return {
+    session_enabled: service['session_enabled'] !== false,
+    llm_enabled: llm,
+    tts_enabled: service['tts_enabled'] !== false,
+  };
+}
+function sessionProvidersOf(rule: SessionRuleRecord | undefined): Record<SessionProviderType, string | null> {
+  const stored = rec(rule?.rules['session_provider']);
+  const overrides = rec(rec(rule?.rules['config_overrides'])['provider_settings']);
+  const pick = (value: unknown): string | null => (str(value) ? str(value) : null);
+  return {
+    chat_completion: pick(stored['chat_completion']) ?? pick(overrides['default_provider_id']),
+    speech_to_text: pick(stored['speech_to_text']) ?? pick(overrides['default_stt_provider_id']),
+    text_to_speech: pick(stored['text_to_speech']) ?? pick(overrides['default_tts_provider_id']),
+  };
+}
+function umoParts(umo: string): { platform: string; message_type: string; target: string } {
+  const [platform = '', messageType = '', ...rest] = umo.split(':');
+  return { platform, message_type: messageType, target: rest.join(':') };
+}
+
+async function sessionUniverse(storage: MiscKv): Promise<{
+  umos: string[];
+  keys: Map<string, SessionKeyInfo>;
+  rules: Map<string, SessionRuleRecord>;
+  groups: SessionGroupRecord[];
+}> {
+  const [infos, ruleRows, groups] = await Promise.all([
+    sessionKeys(storage),
+    kvList<SessionRuleRecord>(storage, 'session-rule'),
+    kvList<SessionGroupRecord>(storage, 'session-group'),
+  ]);
+  const keys = new Map<string, SessionKeyInfo>();
+  for (const info of infos) if (!keys.has(info.umo)) keys.set(info.umo, info);
+  const rules = new Map<string, SessionRuleRecord>();
+  for (const rule of ruleRows) if (typeof rule.umo === 'string' && rule.umo) rules.set(rule.umo, rule);
+  const umos = [...new Set([...keys.keys(), ...rules.keys()])].sort((a, b) => a.localeCompare(b));
+  return { umos, keys, rules, groups: groups.filter((g) => Array.isArray(g.umos)) };
+}
+
+async function listSessions(ctx: V1Context): Promise<Result> {
+  const storage = storageOf(depsOf(ctx));
+  const query = queryOf(ctx);
+  const page = Math.max(1, Math.trunc(Number(query['page'])) || 1);
+  const pageSize = Math.min(500, Math.max(1, Math.trunc(Number(query['page_size'])) || 20));
+  const search = str(query['search']).toLowerCase();
+  const messageType = str(query['message_type']) || 'all';
+  const platform = str(query['platform']);
+  const universe = storage
+    ? await sessionUniverse(storage)
+    : { umos: [] as string[], keys: new Map(), rules: new Map(), groups: [] as SessionGroupRecord[] };
+  let items = universe.umos.map((umo) => {
+    const rule = universe.rules.get(umo);
+    const key = universe.keys.get(umo);
+    const parts = umoParts(umo);
+    const providers = sessionProvidersOf(rule);
+    return {
+      umo,
+      platform: parts.platform,
+      message_type: parts.message_type,
+      display_name: rule?.user_alias || umo,
+      user_alias: rule?.user_alias ?? '',
+      sender_id: key?.sender_id ?? (parts.message_type === 'FriendMessage' ? parts.target : ''),
+      channel_id: key?.channel_id ?? (parts.message_type === 'GroupMessage' ? parts.target : ''),
+      profile_id: rule?.profile_id ?? null,
+      provider_id: providers.chat_completion,
+      providers,
+      ...sessionServiceOf(rule),
+      groups: universe.groups.filter((g) => g.umos.includes(umo)).map((g) => g.id),
+      active: Boolean(key),
+      has_rule: Boolean(rule),
+      updated_at: rule?.updated_at ?? null,
+    };
+  });
+  if (messageType !== 'all') items = items.filter((i) => i.message_type === messageType);
+  if (platform) items = items.filter((i) => i.platform === platform);
+  if (search) {
+    items = items.filter((i) => i.umo.toLowerCase().includes(search)
+      || i.display_name.toLowerCase().includes(search)
+      || i.sender_id.toLowerCase().includes(search));
+  }
+  const total = items.length;
+  const sessions = items.slice((page - 1) * pageSize, page * pageSize);
+  return ok({ sessions, items: sessions, total, page, page_size: pageSize });
+}
+
+/** Resolve batch targets: explicit umo/umos, or scope over the known universe. */
+async function resolveSessionTargets(
+  storage: MiscKv,
+  body: Rec,
+): Promise<string[]> {
+  const explicit = [...new Set([
+    ...(str(body['umo']) ? [str(body['umo'])] : []),
+    ...strArray(body['umos']),
+  ])];
+  for (const umo of explicit) {
+    if (umo.length > 512) throw bad('invalid umo');
+  }
+  if (explicit.length > 0) return explicit;
+  const scope = str(body['scope']);
+  if (!scope) throw bad('umo/umos/scope is required');
+  if (!['all', 'group', 'private', 'custom_group'].includes(scope)) {
+    throw bad('scope must be all, group, private or custom_group');
+  }
+  if (scope === 'custom_group') {
+    const groupId = str(body['group_id']);
+    if (!groupId) throw bad('group_id is required for scope=custom_group');
+    const group = await kvGet<SessionGroupRecord>(storage, kvKey('session-group', groupId));
+    if (!group) throw notFound('session group not found');
+    return [...new Set(group.umos)];
+  }
+  const { umos } = await sessionUniverse(storage);
+  if (scope === 'all') return umos;
+  return umos.filter((umo) => scope === 'group'
+    ? umo.includes(':GroupMessage:')
+    : !umo.includes(':GroupMessage:'));
+}
+
+async function mutateSessionRules(
+  storage: MiscKv,
+  umos: string[],
+  mutate: (record: SessionRuleRecord) => void,
+): Promise<number> {
+  let updated = 0;
+  for (const umo of umos) {
+    const existing = await loadRule(storage, umo);
+    const record: SessionRuleRecord = existing ?? {
+      umo, profile_id: null, user_alias: '', rules: {}, updated_at: '',
+    };
+    record.rules = { ...(record.rules ?? {}) };
+    mutate(record);
+    record.updated_at = new Date().toISOString();
+    await storage.save(kvKey('session-rule', umo), record);
+    updated += 1;
+  }
+  return updated;
+}
+
+async function patchSessionProvider(ctx: V1Context): Promise<Result> {
+  const deps = depsOf(ctx);
+  const storage = requireStorage(deps);
+  const body = bodyOf(ctx);
+  const providerType = (str(body['provider_type']) || 'chat_completion') as SessionProviderType;
+  if (!SESSION_PROVIDER_TYPES.includes(providerType)) {
+    throw bad('provider_type must be chat_completion, speech_to_text or text_to_speech');
+  }
+  if (!('provider_id' in body)) throw bad('provider_id is required (null clears the per-session provider)');
+  const rawId = body['provider_id'];
+  if (rawId !== null && typeof rawId !== 'string') throw bad('provider_id must be a string or null');
+  const providerId = str(rawId) || null;
+  if (providerId) {
+    // Whitelist: only providers already configured in config.json may be
+    // selected; a batch switch to a phantom provider must fail up front,
+    // not silently fall back at message time.
+    const store = await loadConfiguredProviders({
+      rootDir: rootDirOf(deps), dataDir: dataDirOf(deps),
+    });
+    const entry = store.providers.find((p) => p['id'] === providerId);
+    if (!entry) throw bad(`provider not configured: ${providerId}`);
+    const sourceId = str(entry['provider_source_id']);
+    const source = sourceId ? store.sources.find((x) => x['id'] === sourceId) : undefined;
+    const actual = providerTypeOf(entry, source);
+    if (actual !== providerType) {
+      throw bad(`provider ${providerId} is provider_type ${actual}, not ${providerType}`);
+    }
+    if (entry['enable'] === false) throw bad(`provider ${providerId} is disabled`);
+  }
+  const umos = await resolveSessionTargets(storage, body);
+  if (umos.length === 0) throw bad('no sessions matched the requested scope');
+  const overrideKey = providerType === 'chat_completion'
+    ? 'default_provider_id'
+    : providerType === 'speech_to_text' ? 'default_stt_provider_id' : 'default_tts_provider_id';
+  const updated = await mutateSessionRules(storage, umos, (record) => {
+    const providers = { ...rec(record.rules['session_provider']) };
+    if (providerId) providers[providerType] = providerId;
+    else delete providers[providerType];
+    record.rules['session_provider'] = providers;
+    const overrides = { ...rec(record.rules['config_overrides']) };
+    const settings = { ...rec(overrides['provider_settings']) };
+    if (providerId) settings[overrideKey] = providerId;
+    else delete settings[overrideKey];
+    overrides['provider_settings'] = settings;
+    record.rules['config_overrides'] = overrides;
+  });
+  return ok({
+    updated,
+    umos,
+    provider_id: providerId,
+    provider_type: providerType,
+    applied: true,
+    consumed_fields: providerType === 'chat_completion'
+      ? ['session_provider.chat_completion']
+      : [],
+    stored_only_fields: providerType === 'chat_completion'
+      ? []
+      : [`session_provider.${providerType}`],
+    note: providerType === 'chat_completion'
+      ? 'chat provider resolved per message by the pipeline (session-policy); clearing restores the bot provider'
+      : 'persisted and reported in GET /api/v1/sessions; capability endpoints take an explicit provider_id per request and do not read per-session values yet',
+  });
+}
+
+async function patchSessionService(ctx: V1Context): Promise<Result> {
+  const storage = requireStorage(depsOf(ctx));
+  const body = bodyOf(ctx);
+  const fields = ['session_enabled', 'llm_enabled', 'tts_enabled'] as const;
+  const patch: Partial<Record<(typeof fields)[number], boolean>> = {};
+  for (const field of fields) {
+    if (body[field] !== undefined && body[field] !== null) {
+      if (typeof body[field] !== 'boolean') throw bad(`${field} must be a boolean`);
+      patch[field] = body[field] as boolean;
+    }
+  }
+  if (Object.keys(patch).length === 0) {
+    throw bad('at least one of session_enabled/llm_enabled/tts_enabled is required');
+  }
+  const umos = await resolveSessionTargets(storage, body);
+  if (umos.length === 0) throw bad('no sessions matched the requested scope');
+  const updated = await mutateSessionRules(storage, umos, (record) => {
+    const service = { ...sessionServiceOf(record), ...patch };
+    record.rules['session_service'] = service;
+    // Mirror into the consumed override so provider_settings.enable and
+    // the service switches can never disagree at message time.
+    const overrides = { ...rec(record.rules['config_overrides']) };
+    const settings = { ...rec(overrides['provider_settings']) };
+    settings['enable'] = service.session_enabled && service.llm_enabled;
+    overrides['provider_settings'] = settings;
+    record.rules['config_overrides'] = overrides;
+  });
+  return ok({
+    updated,
+    umos,
+    ...patch,
+    applied: true,
+    consumed_fields: ['session_service.session_enabled', 'session_service.llm_enabled'],
+    stored_only_fields: ['session_service.tts_enabled'],
+    note: 'session/LLM off disables the AI reply per session (session-policy); tts_enabled is persisted and reported in GET /api/v1/sessions (no per-session TTS consumer yet)',
+  });
 }
 
 /* session-groups */
@@ -3840,6 +4095,9 @@ export const routes: V1Route[] = [
   route('PUT', '/api/v1/config-routes/{umo}', 'v1.config-routes.upsert', write('config.write'), upsertConfigRoute),
   route('DELETE', '/api/v1/config-routes/{umo}', 'v1.config-routes.delete', write('config.write'), deleteConfigRoute),
   // sessions 规则 / overrides / active / senders
+  route('GET', '/api/v1/sessions', 'v1.sessions.list', read('sessions.read'), listSessions),
+  route('PATCH', '/api/v1/sessions/provider', 'v1.sessions.provider.update', write('sessions.write'), patchSessionProvider),
+  route('PATCH', '/api/v1/sessions/service', 'v1.sessions.service.update', write('sessions.write'), patchSessionService),
   route('GET', '/api/v1/sessions/active-umos', 'v1.sessions.active-umos', read('sessions.read'), listActiveUmos),
   route('GET', '/api/v1/sessions/senders', 'v1.sessions.senders', read('sessions.read'), listSessionSenders),
   route('GET', '/api/v1/sessions/overrides', 'v1.sessions.overrides', read('sessions.read'), async (ctx) => {

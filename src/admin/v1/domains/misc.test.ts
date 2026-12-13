@@ -903,3 +903,113 @@ describe('updates / trace / t2i / bridge surface', () => {
     expect(reset.body.data.content).toContain('{{ text | safe }}');
   });
 });
+
+describe('AstrBot 4.28 sessions list + batch provider/service', () => {
+  async function seedSessions() {
+    const ctx = await makeDeps();
+    const { storage, dataDir } = ctx;
+    await storage.save('session:main:chan-1', { messages: [] });
+    await storage.save('session:main:dm-1:user-9', { messages: [] });
+    fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
+      provider_sources: [
+        { id: 'src', type: 'openai_chat_completion', api_base: 'https://example.invalid/v1', key: ['${TEST_KEY}'] },
+        { id: 'tts-src', type: 'openai_tts_api', api_base: 'https://example.invalid/v1', key: ['${TEST_KEY}'] },
+      ],
+      provider: [
+        { id: 'alt/model', provider_source_id: 'src', model: 'model', enable: true },
+        { id: 'tts/voice', provider_source_id: 'tts-src', model: 'voice', enable: true },
+        { id: 'off/model', provider_source_id: 'src', model: 'model', enable: false },
+      ],
+      provider_settings: {},
+    }), 'utf8');
+    return ctx;
+  }
+
+  it('GET /sessions lists the unified UMO table with filters + pagination', async () => {
+    const { deps } = await seedSessions();
+    const all = await call('GET', '/api/v1/sessions', { deps, query: {} });
+    expect(all.status).toBe(200);
+    expect(all.body.data.total).toBe(2);
+    expect(all.body.data.sessions.map((s: Rec) => s.umo).sort()).toEqual([
+      'main:FriendMessage:user-9', 'main:GroupMessage:chan-1',
+    ]);
+    const group = await call('GET', '/api/v1/sessions', {
+      deps, query: { message_type: 'GroupMessage', platform: 'main', page: '1', page_size: '1' },
+    });
+    expect(group.body.data.total).toBe(1);
+    expect(group.body.data.sessions[0]).toMatchObject({
+      umo: 'main:GroupMessage:chan-1', platform: 'main',
+      session_enabled: true, llm_enabled: true, tts_enabled: true,
+      provider_id: null, active: true,
+    });
+    const search = await call('GET', '/api/v1/sessions', { deps, query: { search: 'user-9' } });
+    expect(search.body.data.total).toBe(1);
+  });
+
+  it('PATCH provider validates against configured providers and persists per session', async () => {
+    const { deps } = await seedSessions();
+    const bad = await call('PATCH', '/api/v1/sessions/provider', {
+      deps, body: { umo: 'main:GroupMessage:chan-1', provider_id: 'nope/model' },
+    });
+    expect(bad.status).toBe(400);
+    const wrongType = await call('PATCH', '/api/v1/sessions/provider', {
+      deps, body: { umo: 'main:GroupMessage:chan-1', provider_id: 'tts/voice' },
+    });
+    expect(wrongType.status).toBe(400);
+    const disabled = await call('PATCH', '/api/v1/sessions/provider', {
+      deps, body: { umo: 'main:GroupMessage:chan-1', provider_id: 'off/model' },
+    });
+    expect(disabled.status).toBe(400);
+
+    const okRes = await call('PATCH', '/api/v1/sessions/provider', {
+      deps, body: { scope: 'group', provider_id: 'alt/model', provider_type: 'chat_completion' },
+    });
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.data).toMatchObject({ updated: 1, provider_id: 'alt/model', applied: true });
+    const listed = await call('GET', '/api/v1/sessions', { deps, query: { message_type: 'GroupMessage' } });
+    expect(listed.body.data.sessions[0].provider_id).toBe('alt/model');
+    expect(listed.body.data.sessions[0].providers.chat_completion).toBe('alt/model');
+
+    const tts = await call('PATCH', '/api/v1/sessions/provider', {
+      deps,
+      body: { umos: ['main:GroupMessage:chan-1'], provider_id: 'tts/voice', provider_type: 'text_to_speech' },
+    });
+    expect(tts.status).toBe(200);
+    expect(tts.body.data.stored_only_fields).toContain('session_provider.text_to_speech');
+
+    const cleared = await call('PATCH', '/api/v1/sessions/provider', {
+      deps, body: { umo: 'main:GroupMessage:chan-1', provider_id: null },
+    });
+    expect(cleared.status).toBe(200);
+    const after = await call('GET', '/api/v1/sessions', { deps, query: { message_type: 'GroupMessage' } });
+    expect(after.body.data.sessions[0].provider_id).toBeNull();
+    expect(after.body.data.sessions[0].providers.text_to_speech).toBe('tts/voice');
+  });
+
+  it('PATCH service batch-toggles session/LLM/TTS and mirrors provider enable', async () => {
+    const { deps, storage } = await seedSessions();
+    const res = await call('PATCH', '/api/v1/sessions/service', {
+      deps, body: { scope: 'all', llm_enabled: false, tts_enabled: false },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.updated).toBe(2);
+    const listed = await call('GET', '/api/v1/sessions', { deps, query: {} });
+    for (const session of listed.body.data.sessions) {
+      expect(session).toMatchObject({ session_enabled: true, llm_enabled: false, tts_enabled: false });
+    }
+    const rule = await storage.get<Rec>(
+      `v1-misc:session-rule:${encodeURIComponent('main:GroupMessage:chan-1')}`,
+    );
+    expect(rule?.rules.config_overrides.provider_settings.enable).toBe(false);
+
+    expect((await call('PATCH', '/api/v1/sessions/service', {
+      deps, body: { scope: 'all' },
+    })).status).toBe(400);
+    expect((await call('PATCH', '/api/v1/sessions/service', {
+      deps, body: { scope: 'custom_group', llm_enabled: true },
+    })).status).toBe(400);
+    expect((await call('PATCH', '/api/v1/sessions/provider', {
+      deps, body: { provider_id: 'alt/model' },
+    })).status).toBe(400);
+  });
+});

@@ -34,7 +34,7 @@ describe('v1 registry contract', () => {
     // remaining legacy providers aliases, providers set-default, and the
     // four knowledge search/bindings mirrors of the old /api surface.
     expect(sdk.size).toBe(334);
-    expect(v1Registry.routes).toHaveLength(425);
+    expect(v1Registry.routes).toHaveLength(428);
     expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
     expect(missing).toEqual([]);
     expect(extra).toEqual([
@@ -86,9 +86,12 @@ describe('v1 registry contract', () => {
       'GET /api/v1/moho/world/schedule',
       'GET /api/v1/moho/world/trace',
       'GET /api/v1/providers/embedding-dimension',
+      'GET /api/v1/sessions',
       'GET /api/v1/subagents/available-tools',
       'GET /api/v1/subagents/config',
       'PATCH /api/v1/moho/users/{user_id}',
+      'PATCH /api/v1/sessions/provider',
+      'PATCH /api/v1/sessions/service',
       'POST /api/v1/bots/{bot_id}/restart',
       'POST /api/v1/chat/tts',
       'POST /api/v1/knowledge-bases/{kb_id}/bindings',
@@ -149,7 +152,7 @@ describe('v1 registry contract', () => {
     expect(ratchet.count).toBe(20);
     const byStatus = { real: 0, degraded: 0, unsupported: 0 } as Record<string, number>;
     for (const route of v1Registry.routes) byStatus[route.status] = (byStatus[route.status] ?? 0) + 1;
-    expect(byStatus).toEqual({ real: 405, degraded: 20, unsupported: 0 });
+    expect(byStatus).toEqual({ real: 408, degraded: 20, unsupported: 0 });
     // The reclassified routes must stay degraded until they really
     // work by default (market/index, subagent executor, opt-in on).
     for (const key of [

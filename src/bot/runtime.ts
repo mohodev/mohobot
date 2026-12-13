@@ -63,7 +63,9 @@ import {
 import { JargonMemory } from '../memory/jargon-memory.js';
 import { rebaseDataPath } from '../core/data-dir.js';
 import { KnowledgeBaseStore } from '../knowledge/store.js';
-import { loadConfiguredProviders, resolveCapabilityEndpoint } from '../ai/configured-providers.js';
+import { loadConfiguredProviders, resolveCapabilityEndpoint, resolveChatSelection } from '../ai/configured-providers.js';
+import { OpenAICompatibleProvider } from '../ai/openai-compatible.js';
+import { AIConfigSchema } from '../config/schema.js';
 import { OpenAIRerankProvider } from '../ai/rerank.js';
 import {
   resolveEmbeddingProvider,
@@ -740,6 +742,36 @@ export class BotRuntime implements Managed {
       sessionPolicy: this.#deps.storage
         ? (() => { const resolver = new SessionPolicyResolver(this.#deps.storage!); return (message: MohoMessage) => resolver.resolve(message); })()
         : undefined,
+      // Per-session chat provider (PATCH /api/v1/sessions/provider):
+      // whitelist-resolve against <DATA_DIR>/config.json like the webchat
+      // selected_provider path, cached briefly per provider id.
+      sessionChatProvider: (() => {
+        const cache = new Map<string, { at: number; provider?: AIProvider; error?: string }>();
+        return async (providerId: string): Promise<AIProvider | undefined> => {
+          const hit = cache.get(providerId);
+          if (hit && Date.now() - hit.at < 30_000) {
+            if (hit.provider) return hit.provider;
+            throw new Error(hit.error ?? 'session provider unavailable');
+          }
+          try {
+            const store = await loadConfiguredProviders({ rootDir: this.#deps.rootDir, dataDir: this.#deps.dataDir });
+            const endpoint = resolveChatSelection(store, { selectedProvider: providerId });
+            const cfg = AIConfigSchema.parse({
+              provider: 'openai-compatible', baseUrl: endpoint.apiBase,
+              apiKey: endpoint.apiKey, model: endpoint.model,
+              ...(endpoint.timeoutMs ? { timeoutMs: endpoint.timeoutMs } : {}),
+            });
+            const provider = new OpenAICompatibleProvider(cfg, {
+              logger: this.#logger.child({ component: 'session-provider', providerId: endpoint.providerId, model: endpoint.model }),
+            });
+            cache.set(providerId, { at: Date.now(), provider });
+            return provider;
+          } catch (error) {
+            cache.set(providerId, { at: Date.now(), error: error instanceof Error ? error.message : String(error) });
+            throw error;
+          }
+        };
+      })(),
       talkGovernorStore,
       typing: async (channelId) => {
         await this.#gateway?.typing(channelId);

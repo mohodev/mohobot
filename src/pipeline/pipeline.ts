@@ -158,6 +158,13 @@ export interface PipelineDeps {
    */
   sessionPolicy?: (message: MohoMessage) => Promise<SessionPolicy | undefined>;
   /**
+   * Resolve a per-session chat provider id (PATCH /api/v1/sessions/provider)
+   * to a callable provider. Fail-open: undefined/throw keeps the bot's
+   * configured provider and traces the fallback. A per-request
+   * providerOverride (webchat selected_provider) always wins.
+   */
+  sessionChatProvider?: (providerId: string) => Promise<AIProvider | undefined>;
+  /**
    * Commands/tools governance policy loader (admin misc domain). Defaults
    * to a KV resolver over `storage`; omitted storage = empty policy.
    */
@@ -326,6 +333,16 @@ export class MessagePipeline {
       context.policy = await this.#deps.sessionPolicy(message).catch(() => undefined);
       // id_blacklist: ignored before the topic buffer so blacklisted text
       // cannot leak into a merged turn, same as bans.
+      if (context.policy?.chatProviderId && !context.providerOverride && this.#deps.sessionChatProvider) {
+        try {
+          const resolved = await this.#deps.sessionChatProvider(context.policy.chatProviderId);
+          if (resolved) context.providerOverride = resolved;
+          else this.#trace(trace, 'ignored', { reason: 'session-provider-unresolved', providerId: context.policy.chatProviderId });
+        } catch (error) {
+          this.#logger.warn({ err: error instanceof Error ? error.message : String(error), providerId: context.policy.chatProviderId }, 'per-session provider resolution failed; keeping bot provider');
+          this.#trace(trace, 'ignored', { reason: 'session-provider-unresolved', providerId: context.policy.chatProviderId });
+        }
+      }
       if (context.policy?.idBlacklist.includes(message.author.id)) {
         this.#stats.skipped += 1;
         this.#trace(trace, 'ignored', { reason: 'session-policy:id-blacklist', umo: context.policy.umo });

@@ -142,3 +142,27 @@ describe('session policy resolution', () => {
     expect(await broken.resolve(message())).toBeUndefined();
   });
 });
+
+describe('per-session provider/service switches (AstrBot 4.28 batch shapes)', () => {
+  it('session_provider + session_service on the rule resolve into the policy', async () => {
+    const { storage, resolver } = await setup();
+    await storage.save(`v1-misc:session-rule:${encodeURIComponent('main:GroupMessage:chan-1')}`, {
+      umo: 'main:GroupMessage:chan-1',
+      profile_id: null,
+      user_alias: '',
+      rules: {
+        session_provider: { chat_completion: 'alt/model', text_to_speech: 'tts/voice' },
+        session_service: { session_enabled: true, llm_enabled: false, tts_enabled: false },
+        config_overrides: { provider_settings: { enable: false, default_provider_id: 'alt/model' } },
+      },
+      updated_at: '',
+    });
+    const policy = await resolver.resolve(message());
+    expect(policy?.chatProviderId).toBe('alt/model');
+    expect(policy?.ttsProviderId).toBe('tts/voice');
+    expect(policy?.sessionEnabled).toBe(true);
+    expect(policy?.llmEnabled).toBe(false);
+    expect(policy?.ttsEnabled).toBe(false);
+    expect(policy?.providerDisabled).toBe(true);
+  });
+});
