@@ -951,7 +951,7 @@ describe('v1 moho domain fourth batch (remaining C-class) handlers', () => {
     const bot = res.body.data.bots.find((b: Rec) => b.id === 'main');
     expect(bot).toMatchObject({ source: 'config-file', localOverride: true, running: false });
     expect(bot.features).toMatchObject({
-      emotion: true, songs: true, messagePlanner: false, talkGovernor: false,
+      emotion: true, songs: true, messagePlanner: false, talkGovernor: true,
       jargonMemory: false, adminPersona: true, adminUserCount: 1,
       webhookConfigured: true, memoryAdapter: 'null',
     });

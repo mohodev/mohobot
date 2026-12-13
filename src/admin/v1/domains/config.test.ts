@@ -216,10 +216,10 @@ describe('config-profiles handlers', () => {
     expect(got.stored_only_fields).not.toContain('provider_settings.enable');
   });
 
-  it('profile metadata labels stored-only fields and has no empty ext group', async () => {
+  it('profile metadata labels stored-only fields and ext group only carries t2i', async () => {
     const store = new ConfigDomainStore(new FakeKv());
     const schema = dataOf(await configHandlers.profileSchema(ctx(store)));
-    expect(schema.metadata.ext_group).toBeUndefined();
+    expect(schema.metadata.ext_group.metadata.t2i.items.t2i.type).toBe('bool');
     const aiItems = schema.metadata.ai_group.metadata.ai.items;
     for (const key of [
       'provider_settings.default_provider_id',

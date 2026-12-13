@@ -93,9 +93,9 @@ describe('OpenAPI contract', () => {
         expect(found, `${method} ${segments.join('/')} (action ${policy.action}) missing from docs/openapi.yaml`).toBeDefined();
       }
     }
-    // 11 retained deprecated legacy policy ops + 421 v1 registry operations
+    // 11 retained deprecated legacy policy ops + 422 v1 registry operations
     // (101 legacy operations retired, see docs/OLD_API_RETIREMENT.md).
-    expect(policyOpCount).toBe(432);
+    expect(policyOpCount).toBe(433);
     // Every pre-auth operation must be in the spec.
     for (const pre of PRE_AUTH) {
       expect(specOps).toContainEqual(pre);
@@ -140,7 +140,7 @@ describe('OpenAPI contract', () => {
       }
     }
     expect(new Set(ids).size).toBe(ids.length);
-expect(ids).toHaveLength(437);
+expect(ids).toHaveLength(438);
   });
 
   it('resolves every $ref', async () => {

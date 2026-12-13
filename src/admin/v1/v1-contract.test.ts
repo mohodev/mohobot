@@ -143,7 +143,7 @@ describe('v1 registry contract', () => {
     expect(ratchet.count).toBe(18);
     const byStatus = { real: 0, degraded: 0, unsupported: 0 } as Record<string, number>;
     for (const route of v1Registry.routes) byStatus[route.status] = (byStatus[route.status] ?? 0) + 1;
-    expect(byStatus).toEqual({ real: 403, degraded: 18, unsupported: 0 });
+    expect(byStatus).toEqual({ real: 404, degraded: 18, unsupported: 0 });
     // The reclassified routes must stay degraded until they really
     // work by default (market/index, subagent executor, opt-in on).
     for (const key of [

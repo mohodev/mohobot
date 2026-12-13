@@ -144,6 +144,7 @@ function botToAstrBot(bot: BotSnapshot): Rec {
     // Lifecycle state + scrubbed start error: a crashed bot must be
     // distinguishable from a deliberately stopped one, with the reason
     // visible so the operator can fix config and hit restart.
+    state: bot.state ?? (bot.running ? 'running' : 'stopped'),
     bot_state: bot.state ?? (bot.running ? 'running' : 'stopped'),
     last_error: bot.lastError ?? null,
     restarts: typeof bot.restarts === 'number' ? bot.restarts : 0,
@@ -468,7 +469,8 @@ async function testBot(ctx: V1Context, botId: string): Promise<Result> {
     status: connected ? 'ok' : 'error',
     running: Boolean(bot.running),
     connected,
-    state,
+    state: bot.state ?? (bot.running ? 'running' : 'stopped'),
+    gateway_state: state,
     configured: typeof gateway.configured === 'boolean' ? gateway.configured : connected,
     fallback: gateway.fallback === true,
     ...(typeof gateway.fallbackReason === 'string'
