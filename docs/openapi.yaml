@@ -9429,6 +9429,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /api/v1/moho/features:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.moho.features.read
+      operationId: v1.moho.features.read
+      x-moho-action: v1.moho.features.read
+      x-moho-permission: config.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: json
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /api/v1/moho/guild/apply:
     post:
       tags:

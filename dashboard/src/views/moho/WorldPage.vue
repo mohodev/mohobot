@@ -61,10 +61,29 @@
             <v-btn color="primary" :loading="busy === 'event'" :disabled="!eventText.trim()" @click="submitEvent">写入事件</v-btn>
           </v-card-text>
         </v-card>
+        <v-card class="mb-4">
+          <v-card-title>新建日程 / 演算</v-card-title>
+          <v-card-text>
+            <v-row>
+              <v-col cols="12" sm="6"><v-select v-model="schedForm.kind" :items="kindItems" label="类型" variant="outlined" density="compact" hide-details /></v-col>
+              <v-col cols="12" sm="6"><v-text-field v-model="schedForm.title" label="标题" variant="outlined" density="compact" hide-details /></v-col>
+              <v-col cols="12" sm="6"><v-text-field v-model="schedForm.location" label="地点" variant="outlined" density="compact" hide-details /></v-col>
+              <v-col cols="12" sm="6"><v-text-field v-model="schedForm.startsAt" label="开始（ISO 时间）" variant="outlined" density="compact" hide-details /></v-col>
+              <v-col cols="12" sm="6"><v-text-field v-model="schedForm.endsAt" label="结束（ISO 时间）" variant="outlined" density="compact" hide-details /></v-col>
+            </v-row>
+            <div class="d-flex ga-2 mt-3">
+              <v-btn color="primary" variant="tonal" :loading="busy === 'schedule'" @click="submitSchedule(false)">写入（候选）</v-btn>
+              <v-btn variant="tonal" :loading="busy === 'dry'" @click="submitSchedule(true)">演算（不落盘）</v-btn>
+              <v-btn variant="tonal" :loading="busy === 'trace'" @click="loadTrace">世界轨迹</v-btn>
+            </div>
+            <p class="text-caption text-medium-emphasis mt-2">新建日程强制为候选（candidate），在下方日程表确认后才生效；演算只预览演化结果。</p>
+            <pre v-if="traceText" class="result-box mt-3">{{ traceText }}</pre>
+          </v-card-text>
+        </v-card>
         <v-card>
           <v-card-title>日程</v-card-title>
           <v-data-table :headers="scheduleHeaders" :items="schedule" density="compact" :items-per-page="10">
-            <template #item.at="{ item }">{{ formatEpoch(item.at) }}</template>
+            <template #item.startsAt="{ item }">{{ item.startsAt }}</template>
             <template #item.trust="{ item }">
               <v-chip size="small" :color="item.trust === 'confirmed' ? 'success' : item.trust === 'rejected' ? 'error' : 'warning'">
                 {{ trustLabel(item.trust) }}
@@ -86,14 +105,15 @@ import { computed, onMounted, ref } from 'vue';
 import { confirmed } from '@/api/moho';
 import { mohoV1 } from '@/api/moho-v1';
 import { pageErrorMessage } from '@/utils/mohoPages.mjs';
-import { formatEpoch, formatSigned, normalizeDayPlan } from './displayFormat.mjs';
+import { formatSigned, normalizeDayPlan } from './displayFormat.mjs';
 
 interface WorldState {
   clock?: string; weather?: string; location?: string; activity?: string;
   mood?: Record<string, number>; appliedPhases?: string[];
 }
 interface ScheduledEvent {
-  id: string; at: number; type: string; text?: string;
+  id: string; kind?: string; title?: string; location?: string;
+  startsAt?: string; endsAt?: string;
   trust?: 'candidate' | 'confirmed' | 'rejected';
 }
 
@@ -110,12 +130,16 @@ const eventType = ref('note');
 const eventText = ref('');
 
 const scheduleHeaders = [
-  { title: '时间', key: 'at' },
-  { title: '类型', key: 'type' },
-  { title: '内容', key: 'text' },
+  { title: '开始', key: 'startsAt' },
+  { title: '类型', key: 'kind' },
+  { title: '标题', key: 'title' },
+  { title: '地点', key: 'location' },
   { title: '信任', key: 'trust' },
   { title: '操作', key: 'actions', sortable: false },
 ];
+const kindItems = ['trip', 'concert', 'rehearsal', 'rest', 'news'];
+const schedForm = ref({ kind: 'rest', title: '', location: '', startsAt: '', endsAt: '' });
+const traceText = ref('');
 
 const moodText = computed(() => {
   const mood = world.value?.mood;
@@ -214,5 +238,48 @@ async function setTrust(event: ScheduledEvent, trust: 'confirmed' | 'rejected') 
   }
 }
 
+async function submitSchedule(dry: boolean) {
+  const body = { ...schedForm.value, title: schedForm.value.title.trim(), location: schedForm.value.location.trim() };
+  if (!body.title || !body.location || !body.startsAt || !body.endsAt) {
+    error.value = '请填写日程标题、地点与起止时间。';
+    return;
+  }
+  busy.value = dry ? 'dry' : 'schedule';
+  error.value = '';
+  try {
+    const res = dry
+      ? await mohoV1.worldScheduleDryRun({ body })
+      : await mohoV1.worldScheduleCreate({ body });
+    if (dry) {
+      traceText.value = JSON.stringify((res.data as Record<string, unknown>)?.world ?? res.data, null, 2);
+      notice.value = '演算完成（未落盘）。';
+    } else {
+      notice.value = '日程已写入（候选，待确认）。';
+      await load();
+    }
+  } catch (e) {
+    fail(e, dry ? '演算失败' : '写入日程失败');
+  } finally {
+    busy.value = '';
+  }
+}
+
+async function loadTrace() {
+  busy.value = 'trace';
+  error.value = '';
+  try {
+    const res = await mohoV1.worldTrace({ query: { limit: 20 } });
+    traceText.value = JSON.stringify((res.data as Record<string, unknown>)?.traces ?? [], null, 2);
+  } catch (e) {
+    fail(e, '读取世界轨迹失败');
+  } finally {
+    busy.value = '';
+  }
+}
+
 onMounted(load);
 </script>
+
+<style scoped>
+.result-box { max-height: 280px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+</style>

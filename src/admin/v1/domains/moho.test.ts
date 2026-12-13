@@ -167,9 +167,11 @@ describe('v1 moho domain metadata parity with legacy /api policies', () => {
     ['POST', '/api/v1/moho/config/activation-receipt', 'config.publish', 'impact', true],
     ['GET', '/api/v1/moho/extensions', 'extensions.read', 'read', false],
     ['GET', '/api/v1/moho/debug/chat/capabilities', 'debug.chat', 'read', false],
+    // WebUI 功能总览薄适配（无旧路由对应物）
+    ['GET', '/api/v1/moho/features', 'config.read', 'read', false],
   ];
 
-  it('registers exactly the 74 first+third+fourth-batch routes with legacy-aligned metadata', () => {
+  it('registers exactly the 75 moho-domain routes (74 legacy twins + features) with legacy-aligned metadata', () => {
     expect(routes).toHaveLength(expected.length);
     for (const [method, routePath, permission, risk, confirmation] of expected) {
       const route = routes.find((r) => r.method === method && r.path === routePath);
@@ -935,5 +937,25 @@ describe('v1 moho domain fourth batch (remaining C-class) handlers', () => {
       { id: 'main', model: 'unavailable', available: false },
     ]);
     expect(caps.body.data.capabilities.limits.maxInputChars).toBeGreaterThan(0);
+  });
+
+  it('features projects bot-config toggles with defaults, local override merged, no secrets', async () => {
+    const botsDir = path.join(root, 'data', 'config', 'bots');
+    await fs.mkdir(botsDir, { recursive: true });
+    await fs.writeFile(path.join(botsDir, 'main.yaml'),
+      'id: main\nname: Main\nemotion:\n  enabled: true\nadmin:\n  enabled: true\n  userIds: ["111"]\nwebhook:\n  uuid: 123e4567-e89b-12d3-a456-426614174000\n');
+    await fs.writeFile(path.join(botsDir, 'main.local.yaml'), 'songs:\n  enabled: true\n');
+    const res = await call('GET', '/api/v1/moho/features');
+    expect(res.status).toBe(200);
+    expect(res.body.data.scope).toBe('bot-config-file');
+    const bot = res.body.data.bots.find((b: Rec) => b.id === 'main');
+    expect(bot).toMatchObject({ source: 'config-file', localOverride: true, running: false });
+    expect(bot.features).toMatchObject({
+      emotion: true, songs: true, messagePlanner: false, talkGovernor: false,
+      jargonMemory: false, adminPersona: true, adminUserCount: 1,
+      webhookConfigured: true, memoryAdapter: 'null',
+    });
+    expect(JSON.stringify(bot)).not.toContain('123e4567');
+    expect(JSON.stringify(bot)).not.toContain('111');
   });
 });

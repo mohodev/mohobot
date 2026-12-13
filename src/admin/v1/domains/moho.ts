@@ -68,6 +68,12 @@ import { defaultPolicy as mcpDefaultPolicy } from '../../../mcp/permissions.js';
 import type { McpManager } from '../../../mcp/manager.js';
 import type { ExtensionsControl } from '../../extensions-control.js';
 import type { DebugChatFacade } from '../../debug-chat.js';
+import { BotsConfigStore } from './bots-store.js';
+import { BotConfigSchema } from '../../../config/schema.js';
+import { deepMerge } from '../../../config/loader.js';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 
 type Rec = Record<string, unknown>;
 type Result = { status: number; body: unknown };
@@ -266,6 +272,105 @@ interface ConfigPublicationLike {
 }
 function configPublicationOf(ctx: V1Context): ConfigPublicationLike | undefined {
   return depValue(ctx, 'configPublication') as ConfigPublicationLike | undefined;
+}
+
+/**
+ * MohoBot 独有功能开关投影（WebUI 功能总览用，docs/MOHO_WEBUI.md）。
+ * 只暴露布尔/计数/非敏感标量，绝不回吐原始配置（admin.userIds 只给计数，
+ * webhook uuid 只给是否已配置）。开关真值来自 bot 配置文件（含
+ * `<id>.local.yaml` 深合并，与 loader 一致）经 BotConfigSchema 补默认值；
+ * 运行状态来自 snapshots。无配置文件的 runtime-only bot 标 source，
+ * features 为 null（后端未暴露其配置，不假装默认值就是真值）。
+ */
+async function botFeatures(ctx: V1Context): Promise<Rec> {
+  const deps = rec(ctx.deps);
+  const dataDir = deps.dataDir ?? rec(deps.opts).dataDir;
+  const store = new BotsConfigStore({
+    ...(typeof dataDir === 'string' && dataDir ? { dataDir } : { rootDir: rootDirOf(ctx) }),
+  });
+  const snapshots = snapshotsOf(ctx);
+  const byId = new Map<string, Rec>();
+  for (const record of await store.list()) {
+    let config: Rec = rec(record.config);
+    if (record.localOverride) {
+      for (const suffix of ['.local.yaml', '.local.yml']) {
+        try {
+          const local = parseYaml(await fs.readFile(path.join(store.botsDir, `${record.stem}${suffix}`), 'utf8'));
+          if (local && typeof local === 'object' && !Array.isArray(local)) {
+            config = deepMerge(config, local) as Rec;
+          }
+          break;
+        } catch { /* 本地覆盖不可读时以主文件为准，下方 invalid 仍如实标注 */ }
+      }
+    }
+    const snap = snapshots.find((b) => b.id === record.id);
+    let features: Rec | null = null;
+    let invalid = record.invalid;
+    if (!invalid) {
+      const parsed = BotConfigSchema.safeParse({ ...config, id: record.id });
+      if (parsed.success) {
+        const c = parsed.data;
+        features = {
+          emotion: c.emotion.enabled,
+          songs: c.songs.enabled,
+          messagePlanner: c.messagePlanner.enabled,
+          useDecisionProvider: c.messagePlanner.useDecisionProvider,
+          decisionThreshold: c.messagePlanner.decisionThreshold,
+          proactiveParticipation: c.social.proactiveParticipation,
+          proactiveChance: c.social.proactiveChance,
+          talkGovernor: c.social.talkGovernor.enabled,
+          talkGovernorHourlyBudget: c.social.talkGovernor.hourlyBudget,
+          talkGovernorCooldownMs: c.social.talkGovernor.cooldownMs,
+          jargonMemory: c.jargonMemory.enabled,
+          personaAb: c.personaAb.enabled,
+          presence: c.presence.enabled,
+          adminPersona: c.admin.enabled,
+          adminUserCount: c.admin.userIds.length,
+          adminGuildCount: c.admin.guildIds.length,
+          memoryEnabled: c.memory.enabled ?? true,
+          memoryAdapter: c.memory.adapter ?? 'null',
+          media: c.media.enabled ?? false,
+          mediaVision: c.media.vision?.enabled ?? false,
+          mediaOcr: c.media.ocr?.enabled ?? false,
+          knowledge: c.knowledge.enabled,
+          skills: c.skills.enabled,
+          aiTools: c.ai.tools?.enabled ?? false,
+          repeatGuard: c.repeatGuard.enabled,
+          rateLimit: c.rateLimit.enabled,
+          webhookEnabled: c.webhook.enabled,
+          webhookConfigured: Boolean(c.webhook.uuid),
+          discordRespondToMentionsOnly: c.discord.respondToMentionsOnly,
+          discordRespondToDM: c.discord.respondToDM,
+          discordIgnoreBots: c.discord.ignoreBots,
+          discordLogChannelConfigured: Boolean(c.discord.logChannelId),
+          sessionPersist: c.session.persist ?? true,
+          contextSummary: c.session.contextSummary?.enabled ?? true,
+        };
+      } else {
+        invalid = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+      }
+    }
+    byId.set(record.id, {
+      id: record.id, name: record.name, adapter: record.adapter,
+      enabled: record.enabled, running: Boolean(snap?.running),
+      gatewayConnected: Boolean(snap?.gateway?.connected),
+      source: 'config-file', configFile: `data/config/bots/${record.file}`,
+      localOverride: record.localOverride,
+      ...(invalid ? { invalid } : {}),
+      features,
+    });
+  }
+  for (const snap of snapshots) {
+    if (byId.has(snap.id)) continue;
+    byId.set(snap.id, {
+      id: snap.id, name: snap.name, adapter: snap.adapter,
+      enabled: true, running: Boolean(snap.running),
+      gatewayConnected: Boolean(snap.gateway?.connected),
+      source: 'runtime-only', configFile: null, localOverride: false,
+      features: null,
+    });
+  }
+  return { bots: [...byId.values()], scope: 'bot-config-file' };
 }
 
 const AFFINITY_REASONS = new Set<AffinityDeltaReason>([
@@ -1399,5 +1504,14 @@ export const routes: V1Route[] = [
       if (!debugChat) throw new HttpError(409, 'debug chat unavailable');
       return ok({ capabilities: debugChat.capabilities() });
     },
+  }),
+
+  // MohoBot 独有功能开关状态（WebUI 功能总览；无旧路由对应物，
+  // 薄适配：只读投影 bot 配置文件 + snapshots，见 botFeatures）。
+  defineRoute({
+    method: 'GET', path: '/api/v1/moho/features', action: 'v1.moho.features.read',
+    permission: 'config.read', risk: 'read', confirmation: false,
+    auth: 'session', status: 'real', transport: 'json',
+    handler: async (ctx) => ok(await botFeatures(ctx)),
   }),
 ];

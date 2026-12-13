@@ -81,5 +81,7 @@
     "title": "ページが見つかりません",
     "description": "このアドレスに対応するページはありません。移動したか、入力ミスの可能性があります。",
     "backHome": "概要に戻る"
-  }
+  },
+  "mohoHub": "Feature Hub",
+  "mohoBots": "Bot Runtime"
 }

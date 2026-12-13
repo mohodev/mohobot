@@ -213,6 +213,11 @@ const MainRoutes = {
     { path: '/sessions', redirect: { name: 'DataSessions' } },
     { path: '/users', redirect: '/settings#access' },
     {
+      name: 'MohoHub',
+      path: '/moho',
+      component: () => import('@/views/moho/MohoHubPage.vue')
+    },
+    {
       name: 'MohoBots',
       path: '/bots',
       component: () => import('@/views/moho/BotsPage.vue')
