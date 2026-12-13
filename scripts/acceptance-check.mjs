@@ -1857,7 +1857,7 @@ async function main() {
     fail(`${missing.method} ${missing.path}`, 'sdk-unregistered', `frontend SDK ${missing.name} has no registered route`);
   }
 
-  // Sidebar/router static inventory (9 entries + chat/settings/auth).
+  // Sidebar/router static inventory (12 entries incl. MohoBot hub + chat/settings/auth).
   const sidebarSource = await fsp.readFile(
     path.join(root, 'dashboard/src/layouts/full/vertical-sidebar/sidebarItem.ts'), 'utf8',
   );
@@ -1867,10 +1867,10 @@ async function main() {
     'dashboard/src/router/AuthRoutes.ts',
     'dashboard/src/router/ChatBoxRoutes.ts',
   ].map((f) => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
-  const expectedEntries = ['/welcome', '/platforms', '/providers', '/extension', '/config', '/data', '/persona', '/knowledge-base', '/tasks'];
+  const expectedEntries = ['/welcome', '/platforms', '/providers', '/extension', '/config', '/data', '/persona', '/knowledge-base', '/tasks?tab=cron', '/moho', '/bots', '/models'];
   for (const entry of expectedEntries) {
     if (!sidebarTargets.includes(entry)) fail(`sidebar:${entry}`, 'frontend-entry', 'missing from sidebarItem.ts');
-    if (!routerSource.includes(`'${entry}'`)) fail(`route:${entry}`, 'frontend-entry', 'missing from router sources');
+    if (!routerSource.includes(`'${entry.split('?')[0]}'`)) fail(`route:${entry}`, 'frontend-entry', 'missing from router sources');
   }
   if (sidebarTargets.length !== expectedEntries.length) {
     warnings.push(`sidebar has ${sidebarTargets.length} entries (${sidebarTargets.join(', ')}), matrix documents ${expectedEntries.length}`);
