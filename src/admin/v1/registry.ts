@@ -148,6 +148,8 @@ export interface V1Context {
   query: URLSearchParams;
   /** Parsed request body: JSON value, multipart `{fields, files}`, Buffer, or `{}`. */
   body: unknown;
+  /** Exact JSON request-body bytes when available (raw-body signature checks). */
+  rawBody?: Buffer;
   /** Authenticated principal; absent on public routes without a session. */
   principal?: AdminPrincipal;
   /** Full authenticated admin record when a session was presented. */

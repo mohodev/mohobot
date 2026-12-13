@@ -59,7 +59,7 @@ legacy 形状兜底 `src/admin/astrbot-v1.ts` 已删除、legacy 域已清空
 （`domains/legacy.ts` 注册 0 条）；旧 `/api` 迁移的 v1 侧完成
 （moho 域 74 条全 real），旧后端路由一条未删。
 新能力一句话：skills 本地包 + Neo 本地候选/发布流水线真实现、
-trace 摘要历史、webhooks HMAC 回调、三条 chat WS（chat/ws +
+trace 摘要历史、webhooks HMAC 回调（签名格式见 [WEBHOOKS.md](WEBHOOKS.md)：GitHub 式 X-Hub-Signature-256 标准头 + Moho 头兼容）、三条 chat WS（chat/ws +
 unified-chat/ws + live-chat/ws 语音管线真 WebSocket）、TTS
 （chat/tts）、embedding（knowledge chunk 向量索引+混合检索、维度
 真测）、decision（opt-in message planner，probe 真探活）、

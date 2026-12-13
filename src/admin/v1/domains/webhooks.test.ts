@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../registry.js', () => ({ defineRoute: (route: unknown) => route }));
 
-import { routes as webhookRoutes, signWebhookPayload } from './webhooks.js';
+import {
+  buildWebhookDeliveryHeaders,
+  routes as webhookRoutes,
+  signHubSignature,
+  signWebhookPayload,
+} from './webhooks.js';
 import { WebhooksStore } from './webhooks-store.js';
 
 type Rec = Record<string, any>;
@@ -233,5 +239,154 @@ describe('v1 webhooks domain', () => {
     const unconfigured = await call('GET', { deps: baseDeps({ webhookEnv: {} }), query });
     expect(unconfigured.status).toBe(503);
     expect(JSON.stringify(unconfigured.body)).not.toContain('challenge-value');
+  });
+});
+
+describe('standard (GitHub-style) webhook signatures', () => {
+  function hubHeader(secret: string, raw: string): string {
+    // Independent computation, exactly as GitHub documents it.
+    return `sha256=${createHmac('sha256', secret).update(raw, 'utf8').digest('hex')}`;
+  }
+
+  it('accepts x-hub-signature-256 over the raw non-canonical body bytes', async () => {
+    const runner = vi.fn(async () => ({ outcome: 'replied', reply: 'pong' }));
+    // Key order + spacing deliberately non-canonical: only raw-byte
+    // verification (as GitHub sends it) can pass this.
+    const raw = '{ "content" : "ping", "author_id" : "u1", "type" : "message" }';
+    const headers = {
+      'x-hub-signature-256': hubHeader(SECRET, raw),
+      'x-github-delivery': 'delivery-1',
+      'x-github-event': 'message',
+    };
+    const res = await call('POST', {
+      deps: baseDeps({ webhookRunner: runner }),
+      body: JSON.parse(raw),
+      rawBody: Buffer.from(raw, 'utf8'),
+      headers,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ accepted: true, duplicate: false, outcome: 'replied' });
+    expect(runner).toHaveBeenCalledTimes(1);
+
+    // Same delivery id replayed: deduped, pipeline not re-entered.
+    const replay = await call('POST', {
+      deps: baseDeps({ webhookRunner: runner }),
+      body: JSON.parse(raw),
+      rawBody: Buffer.from(raw, 'utf8'),
+      headers,
+    });
+    expect(replay.status).toBe(200);
+    expect(replay.body.data).toMatchObject({ accepted: false, duplicate: true });
+    expect(runner).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a wrong or malformed x-hub-signature-256', async () => {
+    const raw = '{"type":"platform.ping"}';
+    const wrong = await call('POST', {
+      deps: baseDeps(),
+      body: JSON.parse(raw),
+      rawBody: Buffer.from(raw, 'utf8'),
+      headers: { 'x-hub-signature-256': hubHeader('wrong-secret-0123456789abcd', raw) },
+    });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.data.code).toBe('signature_mismatch');
+
+    for (const malformed of [hubHeader(SECRET, raw).slice('sha256='.length), `sha1=${'a'.repeat(40)}`, 'sha256=xyz']) {
+      const res = await call('POST', {
+        deps: baseDeps(),
+        body: JSON.parse(raw),
+        rawBody: Buffer.from(raw, 'utf8'),
+        headers: { 'x-hub-signature-256': malformed },
+      });
+      expect(res.status).toBe(401);
+      expect(res.body.data.accepted).toBe(false);
+    }
+  });
+
+  it('falls back to canonical-json bytes when no raw body is available', async () => {
+    const body = { type: 'platform.ping', data: { ok: true } };
+    const canonical = '{"data":{"ok":true},"type":"platform.ping"}';
+    const res = await call('POST', {
+      deps: baseDeps(),
+      body,
+      headers: { 'x-hub-signature-256': hubHeader(SECRET, canonical), 'x-moho-webhook-id': 'evt-hub-canon' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ accepted: true, recorded: true });
+  });
+
+  it('still enforces the replay window when a timestamp header is present', async () => {
+    const raw = '{"type":"platform.ping"}';
+    const res = await call('POST', {
+      deps: baseDeps(),
+      body: JSON.parse(raw),
+      rawBody: Buffer.from(raw, 'utf8'),
+      headers: {
+        'x-hub-signature-256': hubHeader(SECRET, raw),
+        'x-moho-webhook-timestamp': String(Math.floor(Date.now() / 1000) - 3600),
+      },
+    });
+    expect(res.status).toBe(401);
+    expect(res.body.data.code).toBe('stale_timestamp');
+  });
+
+  it('records the x-github-event type for body shapes without one', async () => {
+    const raw = '{"zen":"Keep it logically awesome.","hook_id":42}';
+    const res = await call('POST', {
+      deps: baseDeps(),
+      body: JSON.parse(raw),
+      rawBody: Buffer.from(raw, 'utf8'),
+      headers: {
+        'x-hub-signature-256': hubHeader(SECRET, raw),
+        'x-github-delivery': 'delivery-ping',
+        'x-github-event': 'ping',
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ accepted: true, recorded: true, event_type: 'ping' });
+  });
+
+  it('outbound delivery headers carry both schemes and verify inbound either way', async () => {
+    const body = { type: 'message', content: 'hello', author_id: 'u9' };
+    const delivery = buildWebhookDeliveryHeaders(SECRET, body, { eventId: 'evt-out-1' });
+    expect(delivery.headers['x-hub-signature-256']).toBe(hubHeader(SECRET, delivery.body));
+    expect(delivery.headers['x-hub-signature-256']).toBe(signHubSignature(SECRET, delivery.body));
+    expect(delivery.headers['x-moho-webhook-signature']).toMatch(/^sha256=[0-9a-f]{64}$/);
+    expect(delivery.headers['x-moho-webhook-timestamp']).toMatch(/^[0-9]+$/);
+
+    const runner = vi.fn(async () => ({ outcome: 'replied' }));
+    const both = await call('POST', {
+      deps: baseDeps({ webhookRunner: runner }),
+      body: JSON.parse(delivery.body),
+      rawBody: Buffer.from(delivery.body, 'utf8'),
+      headers: delivery.headers,
+    });
+    expect(both.status).toBe(200);
+    expect(both.body.data.accepted).toBe(true);
+
+    // Standard header alone (Moho pair stripped) still verifies.
+    const hubOnly: Rec = { ...delivery.headers, 'x-moho-webhook-id': 'evt-out-2' };
+    delete hubOnly['x-moho-webhook-signature'];
+    delete hubOnly['x-moho-webhook-timestamp'];
+    const hubRes = await call('POST', {
+      deps: baseDeps({ webhookRunner: runner }),
+      body: JSON.parse(delivery.body),
+      rawBody: Buffer.from(delivery.body, 'utf8'),
+      headers: hubOnly,
+    });
+    expect(hubRes.status).toBe(200);
+    expect(hubRes.body.data.accepted).toBe(true);
+
+    // Legacy Moho pair alone (standard header stripped) still verifies.
+    const mohoOnly: Rec = { ...delivery.headers, 'x-moho-webhook-id': 'evt-out-3' };
+    delete mohoOnly['x-hub-signature-256'];
+    const mohoRes = await call('POST', {
+      deps: baseDeps({ webhookRunner: runner }),
+      body: JSON.parse(delivery.body),
+      rawBody: Buffer.from(delivery.body, 'utf8'),
+      headers: mohoOnly,
+    });
+    expect(mohoRes.status).toBe(200);
+    expect(mohoRes.body.data.accepted).toBe(true);
   });
 });
