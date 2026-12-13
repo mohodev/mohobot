@@ -187,6 +187,7 @@ describe('v1 auth setup', () => {
     expect(await setupStatusHandler(ctx())).toEqual({
       initialized: false,
       setup_required: true,
+      setup_allowed: true,
       users: 0,
     });
     await setupHandler(
@@ -201,6 +202,7 @@ describe('v1 auth setup', () => {
     expect(await setupStatusHandler(ctx())).toEqual({
       initialized: true,
       setup_required: false,
+      setup_allowed: false,
       users: 1,
     });
   });

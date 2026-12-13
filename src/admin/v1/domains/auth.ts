@@ -241,6 +241,7 @@ export async function setupStatusHandler(ctx: V1Context): Promise<Body> {
     initialized: status.initialized,
     // AstrBot 前端期望字段；initialized/users 与旧 /api/setup/status 一致。
     setup_required: !status.initialized,
+    setup_allowed: status.setupAllowed,
     users: status.users,
   };
 }
@@ -257,15 +258,13 @@ export async function setupHandler(
   if (confirm !== undefined && String(confirm) !== password) {
     throw new HttpError(400, '两次输入的密码不一致');
   }
-  // 本地常驻部署语义：首个到达 loopback admin 端口的人完成初始化，
-  // SetupControl 以 master token 是否存在判定 initialized，已初始化
-  // 一律拒绝（already_initialized -> 409），不存在抢注窗口的二次开放。
-  //
-  // Maritime 兼容检查点（本包不实现预置）：若部署环境通过 env secret
-  // 预置了 MOHO_ADMIN_TOKEN，AdminServer 的 token 非空，status()
-  // 已是 initialized，init 会被拒绝——预置部署天然关闭 setup。
-  // 框架/部署层若将来支持非 loopback 暴露，必须在此之前确认 env
-  // 预置已注入或显式禁用本 public 路由，禁止公网抢注首个管理员。
+  // 本地常驻部署语义：首个到达 loopback admin 端口的人完成初始化。
+  // SetupControl 以 master token 存在或已有任一管理员账号判定
+  // initialized（.env.local 丢失/空 env 覆盖也不能重开抢注），已
+  // 初始化一律拒绝（already_initialized -> 409），并发 init 只有一个
+  // 成功。非 loopback 绑定未预置 MOHO_ADMIN_TOKEN 时 setup 直接拒绝
+  // （setup_disabled -> 403），禁止公网抢注首个管理员；预置 token 的
+  // 部署（Maritime/容器）天然已 initialized，同样关闭 setup。
   try {
     const result = await setup.init({ username, password });
     deps.onSetupInitialized?.(result.masterToken);
@@ -296,7 +295,9 @@ export async function setupHandler(
           ? 409
           : error.code === 'invalid_input'
             ? 400
-            : 500;
+            : error.code === 'setup_disabled'
+              ? 403
+              : 500;
       throw new HttpError(status, error.message);
     }
     throw error;

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { EventBus } from '../core/event.js';
 import { createNullLogger, type Logger } from '../core/logger.js';
-import { ConfigLoader, parseEnvFile } from './loader.js';
+import { ConfigLoader, mergeEnvLayer, parseEnvFile } from './loader.js';
 
 const logger = createNullLogger();
 
@@ -81,6 +81,20 @@ describe('parseEnvFile', () => {
       ADAPTER: 'console',
     });
   });
+
+  it('never lets a blank duplicate erase an earlier value', () => {
+    const parsed = parseEnvFile(['MOHO_ADMIN_TOKEN=preset-token', 'MOHO_ADMIN_TOKEN=', 'AI_MODEL=', 'AI_MODEL=late-model'].join('\n'));
+    expect(parsed).toEqual({ MOHO_ADMIN_TOKEN: 'preset-token', AI_MODEL: 'late-model' });
+  });
+
+  it('mergeEnvLayer: blank values never overwrite a real value', () => {
+    const target: Record<string, string | undefined> = { MOHO_ADMIN_TOKEN: 'preset-token', EMPTY: '' };
+    mergeEnvLayer(target, { MOHO_ADMIN_TOKEN: '', AI_MODEL: '  ', NEW_KEY: 'value' });
+    expect(target['MOHO_ADMIN_TOKEN']).toBe('preset-token');
+    expect(target['NEW_KEY']).toBe('value');
+    mergeEnvLayer(target, { MOHO_ADMIN_TOKEN: 'rotated-token' });
+    expect(target['MOHO_ADMIN_TOKEN']).toBe('rotated-token');
+  });
 });
 
 describe('ConfigLoader', () => {
@@ -148,6 +162,28 @@ describe('ConfigLoader', () => {
     expect(process.env['SNAPSHOT_ONLY']).toBeUndefined();
     await rm(path.join(rootDir, '.env.local'));
     expect((await loader.reload()).global.ai.model).not.toBe('file-two');
+  });
+
+  it('empty env values never shadow the preset admin token or model', async () => {
+    await writeGlobal('logLevel: info\n');
+    await writeBot('main.yaml', 'name: Main\n');
+    await writeFile(path.join(rootDir, '.env'), 'MOHO_ADMIN_TOKEN=preset-admin-token\nAI_MODEL=file-model\n');
+    await mkdir(path.join(rootDir, 'data'), { recursive: true });
+    // Blank .env.local entries and blank process-env variables (as a
+    // container runtime may inject) must not erase the preset values:
+    // an erased master token would reopen unauthenticated setup.
+    await writeFile(path.join(rootDir, 'data', '.env.local'), 'MOHO_ADMIN_TOKEN=\nAI_MODEL=\n');
+    const prevToken = process.env['MOHO_ADMIN_TOKEN'];
+    process.env['MOHO_ADMIN_TOKEN'] = '';
+    process.env['AI_MODEL'] = '   ';
+    try {
+      const cfg = await newLoader().load();
+      expect(cfg.global.admin.token).toBe('preset-admin-token');
+      expect(cfg.global.ai.model).toBe('file-model');
+    } finally {
+      if (prevToken === undefined) delete process.env['MOHO_ADMIN_TOKEN'];
+      else process.env['MOHO_ADMIN_TOKEN'] = prevToken;
+    }
   });
 
   it('deep-merges global, bot and provider local overrides without creating duplicate bots', async () => {

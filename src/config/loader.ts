@@ -177,9 +177,30 @@ export function parseEnvFile(text: string): Record<string, string> {
       const comment = value.search(/\s#/);
       if (comment >= 0) value = value.slice(0, comment).trimEnd();
     }
+    // A blank duplicate never erases an earlier real value in the same
+    // file (e.g. an appended empty MOHO_ADMIN_TOKEN= line).
+    if (value.trim().length === 0 && (out[key] ?? '').trim().length > 0) continue;
     out[key] = value;
   }
   return out;
+}
+
+/**
+ * Merge one env layer over another. Blank values are "unset": they never
+ * overwrite a non-blank value from an earlier layer. Without this, an
+ * empty MOHO_ADMIN_TOKEN in .env.local (or an empty process-env variable
+ * injected by a container runtime) would shadow the real master token,
+ * making a live deployment look uninitialized and reopening setup.
+ */
+export function mergeEnvLayer(
+  target: Record<string, string | undefined>,
+  source: Readonly<Record<string, string | undefined>>,
+): void {
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    if (value.trim().length === 0 && (target[key] ?? '').trim().length > 0) continue;
+    target[key] = value;
+  }
 }
 
 export class ConfigLoader {
@@ -412,14 +433,16 @@ export class ConfigLoader {
       for (const dir of [this.#rootDir, this.#dataDir]) {
         const envPath = path.join(dir, filename);
         try {
-          Object.assign(files, parseEnvFile(await readFile(envPath, 'utf8')));
+          mergeEnvLayer(files, parseEnvFile(await readFile(envPath, 'utf8')));
         } catch (error) {
           const code = (error as NodeJS.ErrnoException).code;
           if (code !== 'ENOENT') this.#log.warn({ file: envPath, error: errText(error) }, `unable to read ${filename}`);
         }
       }
     }
-    const snapshot = Object.freeze({ ...files, ...process.env });
+    const merged: Record<string, string | undefined> = { ...files };
+    mergeEnvLayer(merged, process.env);
+    const snapshot = Object.freeze(merged);
     this.#log.debug({ fileKeys: Object.keys(files).length }, 'built isolated environment snapshot');
     return snapshot;
   }

@@ -25,7 +25,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { parseEnvFile } from '../config/loader.js';
+import { mergeEnvLayer, parseEnvFile } from '../config/loader.js';
 import { resolveDataDir } from '../core/data-dir.js';
 import { registerSecret } from '../core/logger.js';
 
@@ -154,17 +154,14 @@ export async function loadProviderEnv(
   for (const filename of ['.env', '.env.local']) {
     for (const dir of [rootDir, dataDir]) {
       try {
-        Object.assign(files, parseEnvFile(await readFile(path.join(dir, filename), 'utf8')));
+        mergeEnvLayer(files, parseEnvFile(await readFile(path.join(dir, filename), 'utf8')));
       } catch {
         /* missing/unreadable env file: loader parity, ignore */
       }
     }
   }
   const env: Record<string, string | undefined> = { ...files };
-  for (const [key, value] of Object.entries(overlay ?? process.env)) {
-    if (typeof value === 'string' && value.trim() !== '') env[key] = value;
-    else if (value !== undefined && !(key in env)) env[key] = value;
-  }
+  mergeEnvLayer(env, overlay ?? process.env);
   return env;
 }
 

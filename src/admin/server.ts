@@ -349,7 +349,14 @@ export class AdminServer {
     this.#modelDashboard=new ModelOperationsDashboard({snapshots:opts.snapshots,usage:{totals:(botId,days)=>opts.snapshots().find((snapshot)=>snapshot.id===botId)?.usage?.totals(botId,days)??Promise.resolve([])}});
     this.#futureTasks=new FutureTaskStore(opts.storage);
     this.#token = opts.token;
-    this.#setup = new SetupControl({ rootDir: opts.rootDir, dataDir: this.#dataDir, auth: this.#auth, token: () => this.#token });
+    this.#setup = new SetupControl({
+      rootDir: opts.rootDir, dataDir: this.#dataDir, auth: this.#auth, token: () => this.#token,
+      // Unauthenticated first-run setup is a loopback-only trust model.
+      // On a non-loopback binding the deployment must preset
+      // MOHO_ADMIN_TOKEN; setup/init is refused (setup_disabled)
+      // instead of letting the first remote caller claim the deployment.
+      allowUnauthenticatedSetup: loopbackHost(opts.host),
+    });
     this.#apiRouter = new AdminApiRouter({
       opts: this.#opts,
       dataDir: this.#dataDir,
@@ -424,6 +431,7 @@ export class AdminServer {
     // MOHO_ADMIN_ALLOW_NON_LOOPBACK=1 (see docs/DEPLOY.md).
     if (!loopbackHost(this.#opts.host) && process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK !== '1') throw new Error('admin server must bind to a loopback host; use an HTTPS reverse proxy for remote access, or set MOHO_ADMIN_ALLOW_NON_LOOPBACK=1 for container deployments');
     if (!loopbackHost(this.#opts.host)) this.#opts.logger.warn({ host: this.#opts.host, port: this.#opts.port }, 'admin WebUI binding non-loopback host (MOHO_ADMIN_ALLOW_NON_LOOPBACK=1); keep the deployment private or behind an HTTPS reverse proxy');
+    if (!loopbackHost(this.#opts.host) && !this.#token.trim()) this.#opts.logger.warn({ host: this.#opts.host, port: this.#opts.port }, 'non-loopback binding without a preset MOHO_ADMIN_TOKEN: unauthenticated setup is disabled; preset the token in the environment or bind to loopback to initialize');
     this.#server = http.createServer((req, res) => void this.#handle(req, res));
     this.#server.on('upgrade', (req, socket, head) => void this.#handleV1Upgrade(req, socket as Socket, head));
     await new Promise<void>((resolve, reject) => {
@@ -1021,7 +1029,7 @@ export class AdminServer {
       json(res, 201, { ok: true, token: result.token, auth: result.auth, masterToken: result.masterToken });
     } catch (error) {
       if (error instanceof SetupError) {
-        const status = error.code === 'already_initialized' ? 409 : error.code === 'invalid_input' ? 400 : 500;
+        const status = error.code === 'already_initialized' ? 409 : error.code === 'invalid_input' ? 400 : error.code === 'setup_disabled' ? 403 : 500;
         await this.#audit(undefined, method, pathname, status, 'denied', `setup init refused: ${error.code}`);
         json(res, status, { ok: false, error: error.message });
         return;

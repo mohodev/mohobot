@@ -127,3 +127,106 @@ describe('AdminServer setup routes', () => {
     expect(again.status).toBe(409);
   });
 });
+
+describe('SetupControl security regressions', () => {
+  let root: string;
+  let storage: MemoryStorage;
+  let auth: AdminAuthService;
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'mohobot-setup-guard-'));
+    storage = new MemoryStorage({ logger: createNullLogger() });
+    await storage.init();
+    auth = new AdminAuthService({ storage });
+  });
+
+  afterEach(async () => {
+    await storage.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('refuses unauthenticated re-setup when accounts exist but the master token is gone', async () => {
+    // .env.local lost / token shadowed by an empty env value: token()
+    // reads empty, yet the deployment already has an administrator.
+    await auth.createUser({ username: 'owner', password: 'owner password 123', role: 'developer', enabled: true });
+    const setup = new SetupControl({ rootDir: root, auth, token: () => '' });
+    const status = await setup.status();
+    expect(status).toMatchObject({ initialized: true, users: 1, setupAllowed: false });
+    await expect(setup.init({ username: 'mallory', password: 'attacker password 1' }))
+      .rejects.toMatchObject({ code: 'already_initialized' });
+    // No new account, no freshly minted master token handed out.
+    expect((await auth.listUsers()).map((user) => user.username)).toEqual(['owner']);
+    await expect(fs.access(path.join(root, 'data', '.env.local'))).rejects.toThrow();
+  });
+
+  it('lets exactly one of two concurrent inits succeed (same instance)', async () => {
+    const setup = new SetupControl({ rootDir: root, auth, token: () => '' });
+    const results = await Promise.allSettled([
+      setup.init({ username: 'first', password: 'first password 123' }),
+      setup.init({ username: 'second', password: 'second password 123' }),
+    ]);
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.filter((result) => result.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ code: 'already_initialized' });
+    expect(await auth.listUsers()).toHaveLength(1);
+  });
+
+  it('lets exactly one of two concurrent inits succeed (separate instances, lock file)', async () => {
+    const a = new SetupControl({ rootDir: root, auth, token: () => '' });
+    const b = new SetupControl({ rootDir: root, auth, token: () => '' });
+    const results = await Promise.allSettled([
+      a.init({ username: 'first', password: 'first password 123' }),
+      b.init({ username: 'second', password: 'second password 123' }),
+    ]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.filter((result) => result.status === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ code: 'already_initialized' });
+    expect(await auth.listUsers()).toHaveLength(1);
+    // The claim lock is released after init, not left behind.
+    await expect(fs.access(path.join(root, 'data', '.setup-init.lock'))).rejects.toThrow();
+  });
+
+  it('refuses setup when unauthenticated setup is not allowed (non-loopback, no preset token)', async () => {
+    const setup = new SetupControl({ rootDir: root, auth, token: () => '', allowUnauthenticatedSetup: false });
+    expect(await setup.status()).toMatchObject({ initialized: false, users: 0, setupAllowed: false });
+    await expect(setup.init({ username: 'mallory', password: 'attacker password 1' }))
+      .rejects.toMatchObject({ code: 'setup_disabled' });
+    expect(await auth.listUsers()).toHaveLength(0);
+    await expect(fs.access(path.join(root, 'data', '.env.local'))).rejects.toThrow();
+  });
+
+  it('refuses setup over HTTP on a non-loopback binding without a preset token', async () => {
+    await fs.mkdir(path.join(root, 'webui'), { recursive: true });
+    await fs.writeFile(path.join(root, 'webui', 'index.html'), '<h1>Moho</h1>');
+    const prev = process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK;
+    process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK = '1';
+    const server = new AdminServer({
+      rootDir: root, host: '0.0.0.0', port: 0, token: '', logger: createNullLogger(), storage,
+      snapshots: () => [],
+    });
+    try {
+      await server.start();
+      const base = `http://127.0.0.1:${server.port}`;
+      const status = await fetch(`${base}/api/setup/status`);
+      expect(status.status).toBe(200);
+      expect(await status.json()).toMatchObject({ initialized: false, setupAllowed: false });
+      const init = await fetch(`${base}/api/setup/init`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: 'mallory', password: 'attacker password 1' }),
+      });
+      expect(init.status).toBe(403);
+      const body = await init.json() as { ok: boolean; error: string };
+      expect(body.ok).toBe(false);
+      expect(body.error).toContain('MOHO_ADMIN_TOKEN');
+      expect(await auth.listUsers()).toHaveLength(0);
+    } finally {
+      await server.stop();
+      if (prev === undefined) delete process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK;
+      else process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK = prev;
+    }
+  });
+});
