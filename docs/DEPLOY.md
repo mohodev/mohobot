@@ -24,9 +24,11 @@ npm start            # node app.js，加载 dist/
 
 - 管理控制台默认绑定 `127.0.0.1:3210`，远程访问请走 HTTPS 反向代理，不要直接
   把 admin 端口暴露到公网。
-- 常驻守护可用 pm2（仓库根 `ecosystem.config.cjs`，注意把其中的绝对路径改成
-  本机路径）或 systemd；进程内已有 Supervisor 与热重载，守护工具只做进程级
-  拉起，不要开 watch。
+- 常驻守护可用 pm2（仓库根 `ecosystem.config.cjs`，路径由配置文件所在目录
+  推导、任意 checkout 位置可用；要指向别的代码树就在 `pm2 start` 时设进程
+  环境 `MOHO_ROOT`，状态拆到树外设 `MOHO_DATA_DIR`，pm2 日志随之落
+  `<DATA_DIR>/logs/`）或 systemd；进程内已有 Supervisor 与热重载，守护工具
+  只做进程级拉起，不要开 watch。
 - 默认布局所有可变状态都在 `data/`，备份/迁移就是备份整个 `data/`。也可以把
   状态拆到代码树外：进程环境设 `MOHO_DATA_DIR=/srv/mohobot-data`（必须是进程
   环境变量，写进 `.env.local` 不生效，因为解析发生在读 `.env*` 之前），首次
@@ -72,7 +74,12 @@ Maritime 上进程退出把生命周期交给平台，拉起时机是平台语�
 3. `runtime`：`node:22-bookworm-slim` + `ca-certificates` + `gosu`，只带
    `dist/`、`webui/`、生产 `node_modules` 与一份 `data-seed/` 种子模板
    （约 228K；`MOHO_SEED_DIR=/app/data-seed` 使其同时是应用原生 seed 与
-   入口脚本首跑全量 seed 的来源，镜像内不再有 `/app/data`）。
+   入口脚本首跑 seed 的来源，镜像内不再有 `/app/data`）。种子是
+   allowlist-only：Dockerfile 按名逐个 `COPY` 模板文件（与
+   `src/core/data-dir.ts` 的 `SEED_FILES` 同一份名单）、`.dockerignore`
+   对 `data/` 默认拒绝（只有名单内文件进构建上下文，builder 阶段亦然）、
+   入口脚本首跑也只拷名单内文件——部署者本地 `data/` 里的 `.env*`、
+   `*.local.*` overlay、数据库、私人笔记不会被种子进镜像或数据卷。
 
 ```bash
 docker build -t mohobot .
@@ -94,8 +101,9 @@ docker run -d --name mohobot \
   部署的状态本来就在 `/data/mohobot-data`，已有卷零迁移；`TMPDIR=/data/tmp`
   与平台的 `HOME=/data` 也留在状态树之外，备份就是备份这一个目录。只需挂
   一个 `/data` 卷即可持久化全部状态。
-- 首跑：入口脚本在数据目录为空时把 `data-seed/` 全量 seed 进去（含人格
-  prompt 库）；之后每次启动应用原生 `seedDataDir` 从同一 `MOHO_SEED_DIR`
+- 首跑：入口脚本在数据目录为空时把 `data-seed/` 的 allowlist 模板
+  seed 进去（含人格 prompt 库，名单外文件一律不拷、符号链接拒绝）；
+  之后每次启动应用原生 `seedDataDir` 从同一 `MOHO_SEED_DIR`
   只 fill-missing 补 allowlist 模板（seed v2 起含人格库与来源记录），
   永不覆盖用户文件，升级新增模板自动补齐、改动过的模板不自动合并
   （按 `<DATA_DIR>/.moho-seed.json` 的版本标记手动比对）。种子
@@ -136,8 +144,11 @@ exec 应用。应用本体（含 better-sqlite3）只需要写 `MOHO_DATA_DIR` �
   Docker 用法要么传 `-e PORT=3210`（如上），要么显式设
   `MOHO_ADMIN_HOST=0.0.0.0`。
 - 逻辑测试：`bash scripts/docker-entrypoint.test.sh` 用临时目录模拟
-  seed / 旧软链迁移 / 已有数据 / 双边冲突 / 旧 opt-out / TMPDIR 回退，
-  不需要 Docker。
+  seed（种子树里放 `.env.local`/数据库/overlay/符号链接等诱饵，断言
+  只拷 allowlist）/ 旧软链迁移 / 已有数据 / 双边冲突 / 旧 opt-out /
+  TMPDIR 回退，不需要 Docker；Dockerfile / 入口脚本 / `.dockerignore`
+  三份名单与 `SEED_FILES` 的一致性由
+  `src/core/deploy-hardening.test.ts` 锁定。
 
 ### admin 非 loopback 绑定与首跑 setup 安全
 

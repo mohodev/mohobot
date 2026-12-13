@@ -15,7 +15,12 @@
 #      without data-seed/ falls back to /app/data), exported so the app
 #      itself does fill-missing seeding of its allowlisted templates
 #      from the same source on every boot (seedDataDir), so upgrades add
-#      new templates without ever overwriting user files.
+#      new templates without ever overwriting user files. Both seed paths
+#      copy ONLY the allowlisted templates below (mirror of SEED_FILES in
+#      src/core/data-dir.ts): anything else sitting in the seed tree --
+#      .env*, local overlays, databases, private notes -- is never copied
+#      into the data volume, even if an operator points MOHO_SEED_DIR at
+#      a live data/ directory.
 #   3. Point TMPDIR under /data (persistent volume) when writable.
 #   4. Map an injected $PORT (Maritime) onto the admin server:
 #      MOHO_ADMIN_PORT=$PORT and MOHO_ADMIN_HOST=0.0.0.0, unless already set.
@@ -100,6 +105,44 @@ has_user_state() {
   return 1
 }
 
+# Seed allowlist: the ONLY files copied from SEED_DIR into a fresh
+# DATA_DIR on first boot, one relative path per line. Mirrors SEED_FILES
+# in src/core/data-dir.ts (the app's fill-missing list) and the explicit
+# COPY list in the Dockerfile; src/core/deploy-hardening.test.ts fails
+# if the three drift apart. Default-deny: a file not listed here --
+# .env*, *.local.*, *.db, operator notes -- never reaches the volume,
+# however it got into the seed tree. Keep in sync by editing all three.
+seed_allowlist() {
+  cat <<'MOHO_SEED_ALLOWLIST'
+config/global.yaml
+config/bots/main.yaml
+config/global.local.example.yaml
+provider.yaml
+provider.example.yaml
+config.example.json
+.env.example
+characters/moho.md
+prompts/moho-system.md
+models/free-endpoint-catalog.json
+prompts/V6 图片识别提示词.txt
+prompts/乐正绫1.0.txt
+prompts/初音未来1.0.txt
+prompts/墨清弦1.0.txt
+prompts/天依1.0.txt
+prompts/天依测试.txt
+prompts/心华1.0.txt
+prompts/摩柯1.0.txt
+prompts/星尘1.0.txt
+prompts/海伊1.0.txt
+prompts/言和1.0.txt
+prompts/诗岸1.0.txt
+prompts/赤羽1.0.txt
+prompts/龙牙1.0.txt
+admin/prompt-source.json
+admin/prompt-source-vc.json
+MOHO_SEED_ALLOWLIST
+}
+
 # 1. localhost in /etc/hosts (best effort: the file may be read-only).
 if ! grep -qsE '(^|[[:space:]])localhost([[:space:]]|$)' "$HOSTS_FILE"; then
   echo "127.0.0.1 localhost" >> "$HOSTS_FILE" 2>/dev/null || true
@@ -153,15 +196,29 @@ if ! mkdir -p "$DATA_DIR" 2>/dev/null; then
   echo "[entrypoint] ERROR: mount a writable volume at /data, or set MOHO_DATA_DIR to a writable path" >&2
   exit 1
 fi
-# First-boot full-tree seed, only into an empty data dir and never from
+# First-boot allowlist seed, only into an empty data dir and never from
 # the data dir onto itself (old-layout SEED_DIR=/app/data adopted as
 # DATA_DIR, or an operator pointing both at one place). This also
 # covers the legacy in-tree opt-out (MOHO_DATA_LINK=0): /app/data does
 # not exist in the single-seed image, so it is created and seeded here;
 # the app's fill-missing seed from $MOHO_SEED_DIR covers later boots.
+# Only seed_allowlist() files are copied, each by explicit name -- never
+# a whole-tree cp, which would carry any .env*/overlay/database that
+# happens to sit in the seed tree into the volume. Symlinked seed files
+# are refused for the same reason (a link could point at host secrets);
+# missing templates are skipped, matching seedDataDir's tolerance.
 if [ -d "$SEED_DIR" ] && [ "$SEED_DIR" != "$DATA_DIR" ] && ! dir_nonempty "$DATA_DIR"; then
-  cp -a "$SEED_DIR/." "$DATA_DIR/"
-  log "seeded $DATA_DIR from $SEED_DIR (first boot; app fill-missing seeding takes over from here)"
+  seed_allowlist | while IFS= read -r seed_rel; do
+    [ -n "$seed_rel" ] || continue
+    if [ -L "$SEED_DIR/$seed_rel" ]; then
+      warn "refusing symlinked seed file $seed_rel"
+      continue
+    fi
+    [ -f "$SEED_DIR/$seed_rel" ] || continue
+    mkdir -p "$DATA_DIR/$(dirname "$seed_rel")" || exit 1
+    cp -a "$SEED_DIR/$seed_rel" "$DATA_DIR/$seed_rel" || exit 1
+  done
+  log "seeded $DATA_DIR from $SEED_DIR (first boot, allowlisted templates only; app fill-missing seeding takes over from here)"
 fi
 MOHO_DATA_DIR="$DATA_DIR"
 export MOHO_DATA_DIR

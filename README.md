@@ -63,7 +63,9 @@ npm start                            # node app.js，加载 dist/ 编译产物
   开发时用 `npm run dev`（tsx watch 源码）+ `npm run dashboard:dev`。
 - 进程守护二选一：仓库带 PM2 定义 `ecosystem.config.cjs`
   （单实例 fork、autorestart、watch 关闭——热重载由应用自己管；
-  其中 `cwd`/`MOHO_ROOT`/日志路径是示例机器的绝对路径，**部署前改成自己的**），
+  `cwd`/`MOHO_ROOT`/日志路径由配置文件所在目录推导，任意 checkout
+  位置直接可用，要指向别的代码树/状态目录在 `pm2 start` 时设进程
+  环境 `MOHO_ROOT`/`MOHO_DATA_DIR`），
   或用 systemd 等系统服务管理器拉起 `node app.js`，工作目录设为仓库根。
   Discord 网关只能单实例，不要 cluster/多开。
 - 全部可变状态在 `data/`（配置、`.env.local`、SQLite、日志缓存）；

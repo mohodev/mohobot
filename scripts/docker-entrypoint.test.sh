@@ -8,6 +8,11 @@
 # -- first-boot seed, legacy symlink migration, pre-existing data --
 # plus the conflict, legacy opt-out, stateful /app/data, old-layout
 # (data/-only) seed fallback, explicit MOHO_SEED_DIR and TMPDIR edges.
+# The seed tree also carries decoy non-allowlist files (.env.local,
+# config.json, a database, a *.local.* overlay/note, a private key, a
+# non-allowlist example, a symlinked allowlisted name pointing outside
+# the tree): first-boot seeding is allowlist-only, so none of them may
+# ever land in the data dir.
 #
 # Run: bash scripts/docker-entrypoint.test.sh
 set -u
@@ -28,9 +33,20 @@ make_layout() {
   ROOT="$1"
   APP="$ROOT/app"
   VOL="$ROOT/data"
-  mkdir -p "$APP/data-seed/config" "$VOL"
+  mkdir -p "$APP/data-seed/config/bots" "$APP/data-seed/prompts" \
+    "$APP/data-seed/models" "$APP/data-seed/characters" "$VOL"
   echo "seed-global" > "$APP/data-seed/config/global.yaml"
-  echo "seed-persona" > "$APP/data-seed/prompts.txt"
+  echo "seed-persona" > "$APP/data-seed/prompts/moho-system.md"
+  # Decoys: none of these are on the seed allowlist.
+  echo "SECRET=decoy" > "$APP/data-seed/.env.local"
+  echo "{}" > "$APP/data-seed/config.json"
+  echo "db" > "$APP/data-seed/mohobot.db"
+  echo "overlay" > "$APP/data-seed/config/bots/evil.local.yaml"
+  echo "operator note" > "$APP/data-seed/prompts/moho-persona-acceptance.local.md"
+  echo "example" > "$APP/data-seed/models/cosmos.example.yaml"
+  echo "key" > "$APP/data-seed/private.key"
+  echo "outside-secret" > "$ROOT/outside-secret.txt"
+  ln -s "$ROOT/outside-secret.txt" "$APP/data-seed/characters/moho.md"
   echo "127.0.0.1 localhost" > "$ROOT/hosts"
 }
 
@@ -59,7 +75,13 @@ run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data" PORT=18789
 check "s1 exit 0" test "$STATUS" -eq 0
 check "s1 data dir resolved" test "$(probe DATA_DIR)" = "$VOL/mohobot-data"
 check "s1 seeded config" test "$(cat "$VOL/mohobot-data/config/global.yaml")" = "seed-global"
-check "s1 seeded full seed tree (persona file)" test -f "$VOL/mohobot-data/prompts.txt"
+check "s1 seeded allowlisted persona file" test "$(cat "$VOL/mohobot-data/prompts/moho-system.md")" = "seed-persona"
+for decoy in .env.local config.json mohobot.db private.key \
+  config/bots/evil.local.yaml prompts/moho-persona-acceptance.local.md \
+  models/cosmos.example.yaml characters/moho.md; do
+  check "s1 decoy not seeded: $decoy" test ! -e "$VOL/mohobot-data/$decoy"
+done
+check "s1 symlinked seed file refused with warning" grep -q "refusing symlinked seed file characters/moho.md" <<<"$ERR"
 check "s1 no symlink created at /app/data" test ! -L "$APP/data"
 check "s1 /app/data not recreated (single seed copy)" test ! -e "$APP/data"
 check "s1 MOHO_SEED_DIR exported for the app" test "$(probe SEED_DIR)" = "$APP/data-seed"
@@ -90,7 +112,7 @@ echo "db" > "$VOL/mohobot-data/mohobot.db"
 run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data"
 check "s3 exit 0" test "$STATUS" -eq 0
 check "s3 user config preserved" test "$(cat "$VOL/mohobot-data/config/global.yaml")" = "user-global"
-check "s3 entrypoint seed skipped on non-empty dir" test ! -e "$VOL/mohobot-data/prompts.txt"
+check "s3 entrypoint seed skipped on non-empty dir" test ! -e "$VOL/mohobot-data/prompts/moho-system.md"
 
 # --- Scenario 4: both legacy and resolved hold state -> resolved wins ---
 make_layout "$WORK/s4"

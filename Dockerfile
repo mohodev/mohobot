@@ -120,16 +120,48 @@ COPY dashboard/package.json dashboard/package.json
 COPY plugins ./plugins
 COPY extensions ./extensions
 
-# Seed templates from data/ (tracked config/prompts only; .dockerignore
-# keeps out databases, .env files and local overlays), shipped ONCE as
-# data-seed/ (~228K): MOHO_SEED_DIR (above) makes it both the app's
-# native seed source (seedDataDir() copies its allowlisted templates
-# fill-missing into MOHO_DATA_DIR on every boot) and the entrypoint's
-# first-boot full-tree seed. There is deliberately no /app/data in the
-# image: state belongs in MOHO_DATA_DIR, and a volume/symlink mounted
-# at /app/data by a legacy deployment is adopted by the entrypoint
-# exactly as before.
-COPY data ./data-seed
+# Seed templates from data/, shipped ONCE as data-seed/ (~228K):
+# MOHO_SEED_DIR (above) makes it both the app's native seed source
+# (seedDataDir() copies its allowlisted templates fill-missing into
+# MOHO_DATA_DIR on every boot) and the entrypoint's first-boot seed.
+# There is deliberately no /app/data in the image: state belongs in
+# MOHO_DATA_DIR, and a volume/symlink mounted at /app/data by a legacy
+# deployment is adopted by the entrypoint exactly as before.
+#
+# ALLOWLIST, default-deny: each template is copied by explicit name --
+# never `COPY data ./data-seed`. A whole-tree copy would bake whatever
+# else happens to sit in the builder's data/ (local overlays, .env*,
+# databases, private notes) into the image; .dockerignore additionally
+# keeps everything under data/ out of the build context except these
+# same files. This list mirrors SEED_FILES in src/core/data-dir.ts and
+# the entrypoint's seed allowlist; src/core/deploy-hardening.test.ts
+# fails if the three drift apart.
+COPY data/config/global.yaml data-seed/config/global.yaml
+COPY data/config/bots/main.yaml data-seed/config/bots/main.yaml
+COPY data/config/global.local.example.yaml data-seed/config/global.local.example.yaml
+COPY data/provider.yaml data-seed/provider.yaml
+COPY data/provider.example.yaml data-seed/provider.example.yaml
+COPY data/config.example.json data-seed/config.example.json
+COPY data/.env.example data-seed/.env.example
+COPY data/characters/moho.md data-seed/characters/moho.md
+COPY data/prompts/moho-system.md data-seed/prompts/moho-system.md
+COPY data/models/free-endpoint-catalog.json data-seed/models/free-endpoint-catalog.json
+COPY ["data/prompts/V6 图片识别提示词.txt", "data-seed/prompts/V6 图片识别提示词.txt"]
+COPY data/prompts/乐正绫1.0.txt data-seed/prompts/乐正绫1.0.txt
+COPY data/prompts/初音未来1.0.txt data-seed/prompts/初音未来1.0.txt
+COPY data/prompts/墨清弦1.0.txt data-seed/prompts/墨清弦1.0.txt
+COPY data/prompts/天依1.0.txt data-seed/prompts/天依1.0.txt
+COPY data/prompts/天依测试.txt data-seed/prompts/天依测试.txt
+COPY data/prompts/心华1.0.txt data-seed/prompts/心华1.0.txt
+COPY data/prompts/摩柯1.0.txt data-seed/prompts/摩柯1.0.txt
+COPY data/prompts/星尘1.0.txt data-seed/prompts/星尘1.0.txt
+COPY data/prompts/海伊1.0.txt data-seed/prompts/海伊1.0.txt
+COPY data/prompts/言和1.0.txt data-seed/prompts/言和1.0.txt
+COPY data/prompts/诗岸1.0.txt data-seed/prompts/诗岸1.0.txt
+COPY data/prompts/赤羽1.0.txt data-seed/prompts/赤羽1.0.txt
+COPY data/prompts/龙牙1.0.txt data-seed/prompts/龙牙1.0.txt
+COPY data/admin/prompt-source.json data-seed/admin/prompt-source.json
+COPY data/admin/prompt-source-vc.json data-seed/admin/prompt-source-vc.json
 
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
