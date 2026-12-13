@@ -2,6 +2,7 @@
 import { computed, watch } from "vue";
 import { RouterLink, RouterView, useRoute } from "vue-router";
 import {
+  ChartColumn,
   Logs,
   MessageSquareText,
   Users,
@@ -13,6 +14,12 @@ const { t } = useI18n();
 const route = useRoute();
 
 const tabs = computed(() => [
+  {
+    value: "statistics",
+    label: t("core.navigation.dataTabs.statistics"),
+    routeName: "DataStatistics",
+    icon: ChartColumn,
+  },
   {
     value: "conversations",
     label: t("core.navigation.dataTabs.conversations"),
@@ -39,7 +46,7 @@ const tabs = computed(() => [
   },
 ]);
 
-const activeTab = computed(() => String(route.meta.dataTab || "conversations"));
+const activeTab = computed(() => String(route.meta.dataTab || "statistics"));
 
 // Watch the route metadata directly so leaving this workspace does not save
 // the last opened tab incorrectly.

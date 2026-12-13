@@ -166,14 +166,20 @@ const MainRoutes = {
       name: 'Data',
       path: '/data',
       component: () => import('@/views/DataPage.vue'),
-      // Reopen the last visited tab, falling back to Conversations by default.
+      // Reopen the last visited tab, falling back to Statistics (AstrBot default).
       redirect: (to: RouteLocationNormalized) => {
         const lastTab = localStorage.getItem('data_last_tab');
         return redirectToDataTab(
-          lastTab && ['Conversation', 'Console', 'DataSessions', 'DataTrace'].includes(lastTab) ? lastTab : 'Conversation'
+          lastTab && ['DataStatistics', 'Conversation', 'Console', 'DataSessions', 'DataTrace'].includes(lastTab) ? lastTab : 'DataStatistics'
         )(to);
       },
       children: [
+        {
+          name: 'DataStatistics',
+          path: 'statistics',
+          component: () => import('@/views/StatisticsPage.vue'),
+          meta: { dataTab: 'statistics' }
+        },
         {
           name: 'Conversation',
           path: 'conversations',
