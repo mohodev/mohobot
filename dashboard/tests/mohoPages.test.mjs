@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   APP_NAME,
@@ -16,11 +17,13 @@ import {
   buildProviderConfig,
   buildProviderSourceConfig,
   effectiveNote,
+  isProviderDefault,
   normalizeBot,
   normalizeEnvPlaceholder,
   normalizeProvider,
   normalizeProviderSource,
   pageErrorMessage,
+  providerClearDefaultPlan,
   providerDefaultOutcome,
   providerDefaultPlan,
   providerTestOutcome,
@@ -309,4 +312,94 @@ test('providerDefaultOutcome never claims applied without backend proof', () => 
   const bare = providerDefaultOutcome({});
   assert.equal(bare.applied, false);
   assert.match(bare.note, /尚未确认切换/);
+});
+
+test('provider default plans accept drawer raw rows and clear only the default', () => {
+  // 聊天抽屉原始行形状（后端 schema providerView）。
+  const raw = {
+    id: 'openai/gpt-4o-mini',
+    provider_type: 'chat_completion',
+    type: 'openai_chat_completion',
+    enable: true,
+    is_default: false
+  };
+  assert.equal(isProviderDefault(raw), false);
+  assert.deepEqual(providerDefaultPlan(raw), { kind: 'set' });
+  assert.equal(providerDefaultPlan({ ...raw, is_default: true }).kind, 'noop');
+  assert.equal(providerDefaultPlan({ ...raw, enable: false }).kind, 'blocked');
+  assert.equal(
+    providerDefaultPlan({ ...raw, managed_by: 'bot-config' }).kind,
+    'blocked'
+  );
+  assert.equal(isProviderDefault({ isDefault: true }), true);
+  assert.equal(isProviderDefault(null), false);
+
+  assert.deepEqual(providerClearDefaultPlan({ ...raw, is_default: true }), {
+    kind: 'clear'
+  });
+  assert.deepEqual(providerClearDefaultPlan({ id: raw.id, isDefault: true }), {
+    kind: 'clear'
+  });
+  assert.equal(providerClearDefaultPlan(raw).kind, 'noop');
+  assert.equal(providerClearDefaultPlan({}).kind, 'blocked');
+  assert.equal(providerClearDefaultPlan(null).kind, 'blocked');
+});
+
+test('providerDefaultOutcome treats cleared default as unapplied until verified', () => {
+  // 后端清除默认恒 applied=false（回退 bot/env 未实测）。
+  const cleared = providerDefaultOutcome(
+    {
+      provider: null,
+      default_provider_id: null,
+      effective: {
+        saved: true,
+        applied: false,
+        restart_required: false,
+        detail: 'Default provider cleared or disabled; Not verified as applied yet.',
+        default_provider_id: null
+      }
+    },
+    null
+  );
+  assert.equal(cleared.cleared, true);
+  assert.equal(cleared.applied, false);
+  assert.equal(cleared.defaultProviderId, '');
+  assert.match(cleared.note, /Not verified/);
+
+  const bareCleared = providerDefaultOutcome({}, null);
+  assert.equal(bareCleared.cleared, true);
+  assert.equal(bareCleared.applied, false);
+  assert.match(bareCleared.note, /尚未确认回退/);
+
+  const inferred = providerDefaultOutcome({ default_provider_id: null });
+  assert.equal(inferred.cleared, true);
+  const set = providerDefaultOutcome(
+    { default_provider_id: 'openai/gpt-4o-mini' },
+    'openai/gpt-4o-mini'
+  );
+  assert.equal(set.cleared, false);
+});
+
+test('drawer and entry page share the default-provider wiring', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const entry = read('../src/views/ProviderPage.vue');
+  assert.match(entry, /清除默认/);
+  assert.match(entry, /providerClearDefaultPlan/);
+  assert.match(entry, /applyDefaultChange\(item, null\)/);
+  assert.match(entry, /providerApi\.setDefault\(targetId\)/);
+
+  const panel = read('../src/components/provider/ProviderModelsPanel.vue');
+  assert.match(panel, /isProviderDefault\(entry\.provider\)/);
+  assert.match(panel, /models\.defaultBadge/);
+  assert.match(panel, /emit\('set-default-provider', entry\.provider\)/);
+
+  const sources = read('../src/composables/useProviderSources.ts');
+  assert.match(sources, /providerDefaultPlan\(provider\)/);
+  assert.match(sources, /providerApi\.setDefault\(String\(provider\.id\)\)/);
+  assert.match(sources, /providerDefaultOutcome\(/);
+  assert.match(sources, /outcome\.applied/);
+
+  const menu = read('../src/components/shared/ProviderSelectMenu.vue');
+  assert.match(menu, /provider\.is_default/);
+  assert.match(menu, /models\.defaultBadge/);
 });

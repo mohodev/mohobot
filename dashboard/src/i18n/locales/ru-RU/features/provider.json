@@ -179,6 +179,9 @@
         "manualModelExists": "Эта модель уже добавлена",
         "configure": "Настроить",
         "testButton": "Тестировать модель",
+        "defaultBadge": "По умолчанию",
+        "setDefault": "Сделать по умолчанию",
+        "currentDefault": "Текущий по умолчанию",
         "metadata": {
             "image": "Ввод изображений",
             "audio": "Ввод аудио",

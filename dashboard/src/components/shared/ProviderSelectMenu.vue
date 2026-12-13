@@ -215,6 +215,14 @@
               >
                 <v-list-item-title class="provider-item-title">
                   {{ provider.id }}
+                  <v-chip
+                    v-if="provider.is_default"
+                    size="x-small"
+                    color="primary"
+                    class="ml-1"
+                  >
+                    {{ providerTm("models.defaultBadge") }}
+                  </v-chip>
                 </v-list-item-title>
                 <v-list-item-subtitle class="provider-subtitle">
                   <span class="model-name">
@@ -476,6 +484,7 @@ interface ProviderConfig extends ProviderMetadataSource {
   type?: string;
   provider_type?: string;
   provider_source_id?: string;
+  is_default?: boolean;
   enable?: boolean;
   api_base?: string;
   embedding_api_base?: string;

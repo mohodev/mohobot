@@ -179,6 +179,9 @@
     "manualModelExists": "このモデルはすでに存在します",
     "configure": "設定",
     "testButton": "モデルをテスト",
+    "defaultBadge": "デフォルト",
+    "setDefault": "デフォルトに設定",
+    "currentDefault": "現在のデフォルト",
     "metadata": {
       "image": "画像入力",
       "audio": "音声入力",

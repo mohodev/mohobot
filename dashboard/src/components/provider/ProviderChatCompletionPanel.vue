@@ -119,11 +119,13 @@
                 :format-context-limit="formatContextLimit"
                 :saving-providers="savingProviderToggles"
                 :testing-providers="testingProviders"
+                :setting-default-providers="settingDefaultProviders"
                 :tm="tm"
                 @fetch-models="fetchAvailableModels"
                 @open-manual-model="openManualModelDialog"
                 @open-provider-edit="openProviderEdit"
                 @toggle-provider-enable="toggleProviderEnable"
+                @set-default-provider="setDefaultProvider"
                 @test-provider="testProvider"
                 @delete-provider="deleteProvider"
                 @add-model-provider="openModelAddDialog"
@@ -247,6 +249,7 @@ const {
   loadingModels,
   savingSource,
   savingProviderToggles,
+  settingDefaultProviders,
   testingProviders,
   isSourceModified,
   configSchema,
@@ -276,6 +279,7 @@ const {
   deleteProvider,
   testProvider,
   toggleProviderEnable,
+  setDefaultProvider,
   loadConfig,
   modelAlreadyConfigured
 } = useProviderSources({
