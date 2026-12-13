@@ -87,7 +87,7 @@ test('v1 write requests auto-issue confirmation nonces', async (t) => {
     if (!issued) return false
     try {
       assert.deepEqual(
-        digestOf(asBytes(data), contentType.toLowerCase()),
+        digestOf(asBytes(data), contentType),
         issued.body
       )
       return true
@@ -277,7 +277,8 @@ test('v1 write requests auto-issue confirmation nonces', async (t) => {
       assert.equal(issued.method, 'POST')
       assert.equal(issued.path, '/api/v1/backups/upload/chunk')
       assert.equal(issued.body.__v1Transport, 'multipart')
-      // boundary 全小写，服务端 toLowerCase 后仍能切分。
+      // 自序列化 boundary 全小写；digest 的 contentType 与实际
+      // 请求头原值一致（服务端按原值切分/绑定）。
       assert.match(
         issued.body.contentType,
         /^multipart\/form-data; boundary=----moho[0-9a-f]{32}$/
