@@ -285,7 +285,7 @@ describe('v1 plugins domain', () => {
     expect(route('PATCH', '/api/v1/plugins/enabled')).toMatchObject({
       permission: 'plugins.write', confirmation: true,
     });
-    expect(route('GET', '/api/v1/plugins/market')).toMatchObject({ status: 'real' });
+    expect(route('GET', '/api/v1/plugins/market')).toMatchObject({ status: 'degraded' });
     expect(route('POST', '/api/v1/plugins/install/url')).toMatchObject({
       permission: 'plugins.write', risk: 'dangerous', confirmation: true, status: 'real',
     });
@@ -296,10 +296,12 @@ describe('v1 plugins domain', () => {
     expect(route('POST', '/api/v1/plugins/{plugin_id}/update')).toMatchObject({
       risk: 'dangerous', confirmation: true, status: 'real',
     });
-    // Exactly these four stay degraded, each with an explicit blocker.
-    // (source bind and install/git both flipped real: bound
-    // update_source is consumed by locator-less update; git clone
-    // lands disabled by default. Ratchet shrinks on regen.)
+    // Exactly these seven stay degraded, each with an explicit
+    // blocker: market/categories + plugin-sources list are the
+    // always-empty catalogue (no MohoBot market/index; AstrBot market
+    // plugins are Python-incompatible), and source writes would store
+    // state nothing fetches. Labelling the empty reads `real` was
+    // inflated (2026-12-13 honesty reclassification).
     const degraded = (routes as unknown as Rec[])
       .filter((r) => r.status === 'degraded')
       .map((r) => `${r.method} ${r.path}`)
@@ -307,6 +309,9 @@ describe('v1 plugins domain', () => {
     expect(degraded).toEqual([
       'DELETE /api/v1/plugin-sources/by-id',
       'DELETE /api/v1/plugin-sources/{source_id}',
+      'GET /api/v1/plugin-sources',
+      'GET /api/v1/plugins/market',
+      'GET /api/v1/plugins/market/categories',
       'POST /api/v1/plugin-sources',
       'PUT /api/v1/plugin-sources',
     ]);
@@ -690,7 +695,7 @@ describe('v1 plugins domain: installed (uploaded) plugins', () => {
 });
 
 describe('v1 plugins domain: market / remote install / update / version / config-files', () => {
-  it('market, categories and plugin-sources list are the real empty set; source writes stay degraded', async () => {
+  it('market, categories and plugin-sources list are the degraded empty set; source writes stay degraded', async () => {
     const { deps } = fixture();
     const market = await call('GET', '/api/v1/plugins/market', { deps });
     expect(market.status).toBe(200);
@@ -701,7 +706,7 @@ describe('v1 plugins domain: market / remote install / update / version / config
     expect(categories.body.data).toEqual([]);
     expect(categories.body.message).toContain('no compatible plugin market');
     const sources = await call('GET', '/api/v1/plugin-sources', { deps });
-    expect(sources.body.data).toEqual({ sources: [] });
+    expect(sources.body.data).toEqual({ sources: [], degraded: true });
     expect(sources.body.message).toContain('never be fetched');
     for (const [method, pathName, ctx, expected] of [
       ['POST', '/api/v1/plugin-sources', { body: { url: 'https://example.com' } }, 409],

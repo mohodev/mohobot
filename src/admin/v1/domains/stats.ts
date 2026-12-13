@@ -10,7 +10,8 @@
  * 统计含其占用与条数，cleanup 对它跑 trace store 的保留策略清理
  * （过期/超量真删，removed_traces 如实计数）；旧版 `<dataDir>/traces`
  * 目录若仍有残留文件，一并计入统计并在 cleanup 时删除。
- * system/restart：dangerous + confirmation，默认拒绝（409，重启由
+ * system/restart：dangerous + confirmation，路由标 `degraded`
+ * （默认部署只会拒绝，标 real 是注水；2026-12-13 诚实化），默认拒绝（409，重启由
  * 宿主进程管理）；仅当运维显式 opt-in（MOHO_ALLOW_DASHBOARD_RESTART=1，
  * 默认关）+ body confirmed=true 时才真重启——响应先回 202，再对自身
  * 发 SIGTERM 走 index.ts 既有优雅关停（gateway/admin/tasks/storage
@@ -1108,6 +1109,7 @@ function systemRestart(ctx: V1Context): Result {
     try { signal('SIGTERM'); } catch { /* 响应已回；信号失败则进程继续运行，前端等待超时如实报 */ }
   }, delayMs);
   return ok({
+    degraded: false,
     restarting: true,
     signal: 'SIGTERM',
     exit_code: 0,
@@ -1232,8 +1234,10 @@ export const routes: V1Route[] = [
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/system/restart', action: 'v1.system.restart',
-    permission: 'runtime.restart', risk: 'dangerous', confirmation: true, auth: 'session', status: 'real', transport: 'json',
-    // 默认拒绝；opt-in + confirmed 后真发 SIGTERM 优雅重启（见 systemRestart）。
+    permission: 'runtime.restart', risk: 'dangerous', confirmation: true, auth: 'session', status: 'degraded', transport: 'json',
+    // 默认拒绝（opt-in 关），故 degraded 而非 real；opt-in + confirmed
+    // 后真发 SIGTERM 优雅重启（见 systemRestart，成功 payload 带
+    // degraded:false + opt_in.enabled:true 明示真执行）。
     handler: (ctx: V1Context) => systemRestart(ctx),
   }),
   defineRoute({

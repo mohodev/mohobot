@@ -11,7 +11,10 @@
  *
  * When a domain package implements routes for real, the coordinator
  * re-runs this script: those routes drop out of degraded-all and the
- * ratchet count shrinks. The ratchet count must never grow.
+ * ratchet count shrinks. The ratchet count must never grow except by
+ * an explicit honesty reclassification of an inflated `real` label
+ * (2026-12-13: market/plugin-sources/agent-configs/updates/restart,
+ * 6 -> 18; see the status semantics in src/admin/v1/registry.ts).
  *
  * Usage: `node scripts/gen-degraded-all.mjs [--check]`
  */
@@ -359,7 +362,7 @@ export function generate() {
   ].join('\n');
 
   const ratchet = `${JSON.stringify({
-    description: 'Degraded/unsupported /api/v1 routes. Count may only shrink; regenerate with scripts/gen-degraded-all.mjs.',
+    description: 'Degraded/unsupported /api/v1 routes. Count may only shrink, except explicit honesty reclassification of inflated real labels (2026-12-13: 6 -> 18); regenerate with scripts/gen-degraded-all.mjs.',
     expires: RATCHET_EXPIRES,
     count: ratchetRoutes.length,
     routes: ratchetRoutes,

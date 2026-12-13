@@ -19,7 +19,8 @@
  * - progress 真查 scripts/update.ts 的锁目录 `.mohobot-update.lock/owner.json`
  *   与 pid 存活；update 脚本不发布百分比进度，progress=null 明说。
  *   无锁/任务 id 不匹配明确 404。
- * - apply（core/dashboard）默认拒绝（409 + 受控步骤）；仅当运维显式
+ * - apply（core/dashboard）路由标 `degraded`（默认部署只会拒绝，
+ *   标 real 是注水；2026-12-13 诚实化）：默认拒绝（409 + 受控步骤）；仅当运维显式
  *   opt-in（MOHO_ALLOW_DASHBOARD_UPDATE=1，默认关）+ route
  *   dangerous/confirmation + body confirmed=true 时，才以 detached
  *   子进程启动同一条宿主护栏流程 scripts/update.ts（锁、脏树/分叉拒绝、

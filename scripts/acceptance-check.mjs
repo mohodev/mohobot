@@ -20,9 +20,17 @@
  *                     explicit degraded/applied:false marker in the
  *                     payload, real routes answering 2xx with a
  *                     degraded/unsupported marker in the payload, real
- *                     collection reads (GET without path params, other
- *                     than the query-required reads below) that do not
- *                     succeed, and any fixture failure.
+ *                     routes whose error payload/message declares the
+ *                     route itself degraded-by-default (`degraded:true`
+ *                     in error data, opt-in-off / disabled-by-default /
+ *                     no-market / no-executor wording — that is an
+ *                     inflated `real` label, not an acceptable
+ *                     rejection), real collection reads (GET without
+ *                     path params, other than the query-required reads
+ *                     below) that do not succeed, a real-success ratio
+ *                     that is not a strict majority (>50%, see the
+ *                     guard at the end of the crawl), and any fixture
+ *                     failure.
  *   ACCEPTABLE        explicit, explained refusals, each counted and
  *                     listed separately in the summary so a wall of
  *                     rejections can never silently pass: real routes
@@ -40,9 +48,15 @@
  *                     consumed by the runtime — declared, not fake);
  *                     and a forged public plugin-view asset token
  *                     (`/_t/{token}/`, public + HMAC by design)
- *                     answering 403. Fixtures prove the success paths,
- *                     collection reads must succeed, and a minimum
- *                     real-success ratio is asserted.
+ *                     answering 403. Acceptable verdicts require the
+ *                     error envelope (`status:'error'`) — an ok
+ *                     envelope with an error HTTP status is a failure,
+ *                     not an explained refusal. Fixtures prove the
+ *                     success paths, collection reads must succeed,
+ *                     and the anti-fake-green guard asserts real
+ *                     successes are a strict majority of real routes
+ *                     (>50%; the exact success rate is printed in the
+ *                     summary, never rounded into a PASS claim).
  *   PASS              real 2xx (SSE streams: 200 + text/event-stream +
  *                     a first frame read before disconnecting; real WS
  *                     routes: a verified 101 upgrade — RFC 6455 accept
@@ -51,7 +65,12 @@
  *                     and anonymous / query-token upgrades refused 401),
  *                     degraded reads answering a shape-correct empty
  *                     state, degraded/unsupported writes and streams
- *                     answering explicit 409/501.
+ *                     answering explicit 409/501, and degraded
+ *                     opt-in writes that prove real execution under
+ *                     opt-in (`degraded:false` + `opt_in.enabled:true`
+ *                     + an execution receipt such as `restarting:true`
+ *                     or a running task id — counted separately, never
+ *                     as real-route success).
  *
  * Confirmation routes are exercised through the real nonce chain
  * (POST /api/confirmations, digest binding for multipart), the same way
@@ -414,6 +433,50 @@ function jsonBodyFor(route) {
       return { scope: 'global', expectedStateVersion: 999999 };
     case 'POST /api/v1/knowledge-bases':
       return { kb_name: 'acceptance-kb-crawl', description: 'acceptance crawl', embedding_provider_id: fx.provider };
+    // Valid bodies for writes whose success is safe in the throwaway
+    // root (empty batch deletes, a crawl project, a supported cron
+    // payload, loopback-only probes). These used to stop at parameter
+    // validation and count as acceptable rejections; walking the
+    // success path is strictly stronger evidence, and it is what lets
+    // the >50% real-success guard pass without widening ACCEPTABLE.
+    case 'POST /api/v1/chat/projects':
+      return { title: 'acceptance-crawl-project' };
+    case 'POST /api/v1/chat/sessions/batch-delete':
+      return { session_ids: [] };
+    case 'POST /api/v1/conversations/batch-delete':
+      return { conversations: [] };
+    case 'POST /api/v1/t2i/render':
+      return { text: 'acceptance render' };
+    case 'POST /api/v1/cron/jobs':
+      return {
+        name: 'acceptance-crawl-cron', run_once: true,
+        run_at: new Date(Date.now() + 3_600_000).toISOString(),
+        payload: { type: 'world.tick', botId: 'main' },
+      };
+    case 'POST /api/v1/knowledge-bases/{kb_id}/retrieve':
+      return { query: 'acceptance' };
+    case 'POST /api/v1/knowledge-bases/{kb_id}/bindings':
+      return { target_type: 'bot', target_id: 'main' };
+    case 'PUT /api/v1/providers/default':
+      return { provider_id: fx.provider };
+    case 'POST /api/v1/mcp/servers':
+      return {
+        name: 'acceptance-crawl-mcp', transport: 'streamable_http',
+        url: 'http://127.0.0.1:9/mcp', active: false, timeout: 1,
+      };
+    case 'POST /api/v1/moho/memory/expressions/bulk-delete':
+    case 'POST /api/v1/moho/memory/semantic/bulk-delete':
+      return { botId: 'main', userId: 'acceptance-nonexistent' };
+    case 'POST /api/v1/moho/memory/semantic/import-dry-run':
+      return { data: '' };
+    case 'POST /api/v1/plugins/version-support/check':
+      return { mohobot_version: '>=0.0.0' };
+    case 'POST /api/v1/stats/ghproxy/test':
+    case 'POST /api/v1/stats/ghproxy/speed':
+      return { proxy_url: 'http://127.0.0.1:9' };
+    case 'POST /api/v1/stats/pypi-index/test':
+    case 'POST /api/v1/stats/pypi-index/speed':
+      return { index_url: 'http://127.0.0.1:9/simple' };
     default:
       return {};
   }
@@ -501,6 +564,27 @@ function degradedMarker(data) {
 function notAppliedMarker(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
   return data.applied === false ? 'applied:false' : undefined;
+}
+
+/**
+ * A real route refusing because the route itself is degraded by
+ * default (opt-in off, no market/index, no executor, disabled in the
+ * default deployment) is an inflated `real` label. That must FAIL,
+ * never count as an acceptable rejection — this is the regression
+ * guard for the 2026-12-13 reclassification (market x2,
+ * plugin-sources list, agent-configs x6, updates apply x2, restart).
+ * State/config-dependent refusals (unknown entity, invalid input,
+ * already-initialized, a provider type with no embedding dimension,
+ * a bot that cannot be stopped while others can start) do not match
+ * and stay acceptable where the branches below allow them.
+ */
+const DEGRADED_BY_DEFAULT = /opt-in off|disabled \(opt-in|is disabled \(|no compatible .*market|no subagent executor|has no executor|no .*market\/index|never be fetched/i;
+function degradedByDefaultRefusal(res, message) {
+  const data = res.data?.data;
+  if (data && typeof data === 'object' && !Array.isArray(data) && data.degraded === true) {
+    return 'degraded:true in error data';
+  }
+  return DEGRADED_BY_DEFAULT.test(message) ? 'degraded-by-default wording' : undefined;
 }
 
 // --- harness ----------------------------------------------------------------
@@ -826,16 +910,30 @@ function classify(route, res) {
     if (collectionRead) {
       return { outcome: 'fail', category: 'real-collection-read', detail: `real collection read -> HTTP ${res.status} ${JSON.stringify(message)}` };
     }
-    if ((res.status === 400 || res.status === 422) && explicitMessage) {
+    // An inflated `real` label refusing as degraded-by-default is a
+    // failure, not an acceptable rejection (see degradedByDefaultRefusal).
+    const inflated = degradedByDefaultRefusal(res, message);
+    if (inflated) {
+      return {
+        outcome: 'fail', category: 'real-degraded-refusal',
+        detail: `real route -> HTTP ${res.status} ${JSON.stringify(message)} (${inflated}); `
+          + 'relabel degraded or implement it — acceptable must not mask this',
+      };
+    }
+    // Acceptable refusals must carry the error envelope; an ok
+    // envelope with an error HTTP status is a shape failure.
+    const errorEnvelope = res.data?.status === 'error';
+    if ((res.status === 400 || res.status === 422) && explicitMessage && errorEnvelope) {
       return { outcome: 'acceptable', category: 'validation-rejected', detail: `HTTP ${res.status} ${JSON.stringify(message)}` };
     }
-    // Entity-level 404 for a synthetic id; "is not available" is the
-    // MCP manager's wording for an unknown/disabled server (subsystem
-    // unavailability is 409 in this API, never 404).
-    if (res.status === 404 && /not found|unknown|not available/i.test(message)) {
+    // Entity-level 404 for a synthetic id; "'<name>' is not available"
+    // is the MCP manager's wording for an unknown server (subsystem
+    // unavailability is 409 in this API, never a bare 404).
+    if (res.status === 404 && errorEnvelope
+      && /not found|unknown|'[^']+' is not available/i.test(message)) {
       return { outcome: 'acceptable', category: 'entity-404', detail: `HTTP 404 ${JSON.stringify(message)}` };
     }
-    if (res.status === 409 && explicitMessage) {
+    if (res.status === 409 && explicitMessage && errorEnvelope) {
       return { outcome: 'acceptable', category: 'conflict-explicit', detail: `HTTP 409 ${JSON.stringify(message)}` };
     }
     return {
@@ -848,14 +946,34 @@ function classify(route, res) {
   // degraded / unsupported
   if (isWrite || isStream) {
     if (res.status < 400) {
+      // Opt-in execution routes (updates apply, system restart) are
+      // degraded because they refuse by default; under explicit
+      // opt-in a 2xx that proves execution (degraded:false +
+      // opt_in.enabled:true + restarting/task receipt) is a real
+      // execution, counted separately — never as real success and
+      // never as an acceptable rejection.
+      const data = res.data?.data;
+      const optInExecuted = data && typeof data === 'object' && !Array.isArray(data)
+        && data.degraded === false && data.opt_in?.enabled === true
+        && (data.restarting === true
+          || (typeof data.task_id === 'string' && data.status === 'running'));
+      if (!sseSuccess && optInExecuted && res.data?.status === 'ok') {
+        return { outcome: 'pass', category: 'degraded-opt-in-executed' };
+      }
       // Persisted-but-not-consumed writes are honest only when the
-      // payload declares it; undeclared 2xx is still fake success.
+      // payload declares it *with a reason* (degraded_reason or an
+      // explanatory message); a bare marker or undeclared 2xx is
+      // still fake success.
       const declared = marker ?? notApplied;
-      if (!sseSuccess && declared !== undefined && res.data?.status === 'ok') {
+      const reason = typeof data?.degraded_reason === 'string' && data.degraded_reason.length >= 8
+        ? data.degraded_reason
+        : (explicitMessage ? message : undefined);
+      if (!sseSuccess && declared !== undefined && reason !== undefined
+        && res.data?.status === 'ok') {
         return {
           outcome: 'acceptable',
           category: 'degraded-persisted-not-applied',
-          detail: `HTTP ${res.status} with declared marker (${declared}); persisted, runtime does not consume it yet`,
+          detail: `HTTP ${res.status} with declared marker (${declared}): ${reason}`,
         };
       }
       return { outcome: 'fail', category: 'degraded-fake-success', detail: `${route.status} ${route.risk} route -> HTTP ${res.status} without degraded/applied:false marker (fake success)` };
@@ -1796,13 +1914,21 @@ async function main() {
     }
   }
 
-  // Anti-fake-green guard: acceptable rejections must stay a minority of
-  // the real surface; fixtures + collection reads carry the rest.
+  // Anti-fake-green guard: real successes must be a strict majority
+  // (>50%) of real routes, i.e. acceptable rejections stay a minority
+  // of the real surface. (This was 35% while the comment claimed a
+  // minority — at 49.4% real success the crawl still PASSed, which is
+  // exactly the fake-green this guard exists to prevent. The fix is
+  // the stricter threshold plus success-path bodies/fixtures, never
+  // a wider ACCEPTABLE.) The exact rate is reported in the summary.
   const realResults = results.filter((r) => r.status === 'real');
   const realSuccess = realResults.filter((r) => r.outcome === 'pass').length;
-  if (!opt.only && realResults.length > 0 && realSuccess < Math.ceil(realResults.length * 0.35)) {
+  const realSuccessRate = realResults.length > 0 ? realSuccess / realResults.length : 0;
+  if (!opt.only && realResults.length > 0 && realSuccess * 2 <= realResults.length) {
     fail('guard:real-success-ratio', 'guard',
-      `only ${realSuccess}/${realResults.length} real routes succeeded (<35%); acceptable rejections are masking the real surface`);
+      `only ${realSuccess}/${realResults.length} real routes succeeded `
+      + `(${(realSuccessRate * 100).toFixed(1)}%, not a strict majority >50%); `
+      + 'acceptable rejections are masking the real surface');
   }
 
   const countBy = (items, fn) => items.reduce((acc, item) => {
@@ -1834,6 +1960,11 @@ async function main() {
     real: {
       total: realResults.length,
       success: realSuccess,
+      // Exact rate, always reported: a PASS must never be read as
+      // "all real routes work" when half only rejected explicitly.
+      successRate: Number(realSuccessRate.toFixed(4)),
+      successRatePercent: `${(realSuccessRate * 100).toFixed(1)}%`,
+      guard: 'real success must be a strict majority (>50%) of real routes',
       acceptable: realResults.filter((r) => r.outcome === 'acceptable').length,
       failed: realResults.filter((r) => r.outcome === 'fail').length,
     },
@@ -1855,7 +1986,9 @@ async function main() {
       console.log(`  fixture ${f.ok ? 'ok  ' : 'FAIL'} ${f.name}${f.detail ? ` — ${f.detail}` : ''}`);
     }
     console.log(`crawled: ${summary.crawled} routes, passed=${summary.passed}, acceptable=${summary.acceptable}, failed=${summary.failedRoutes}`);
-    console.log(`real routes: ${summary.real.success}/${summary.real.total} succeeded, ${summary.real.acceptable} acceptable rejections, ${summary.real.failed} failed`);
+    console.log(`real routes: ${summary.real.success}/${summary.real.total} succeeded `
+      + `(${summary.real.successRatePercent} real success rate; guard: strict majority >50%), `
+      + `${summary.real.acceptable} acceptable rejections, ${summary.real.failed} failed`);
     if (acceptable.length > 0) {
       console.log(`acceptable rejections (${acceptable.length}): `
         + Object.entries(summary.acceptableByCategory).map(([k, v]) => `${k}x${v}`).join(' '));

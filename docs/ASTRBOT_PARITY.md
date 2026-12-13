@@ -13,6 +13,16 @@ acceptance 爬虫 421 路由复跑 PASS；后端 vitest 全量与
 棘轮历史峰值 322（框架期）→ 243（integration wire 1）→ 140 → 133 →
 … → 31 → 8 → 6。
 本文数字均按该提交的代码逐项核对；与代码不一致时以代码为准，并请顺手修本文。
+**2026-12-13 诚实化修订（fix/registry-honesty，基线 `9b4a236` 之上）**：
+复审发现 real 标签注水 12 条——plugins/market×2、plugin-sources 列表
+（恒空目录）、agent-configs×6（无子 Agent 执行器）、updates/core+
+dashboard 与 system/restart（opt-in 默认关）——已改标 degraded，
+注册表变为 **421 = real 403 / degraded 18 / unsupported 0**，棘轮
+6→18（只许因诚实改标增长，此后只许缩小；见 registry.ts 的 status
+语义）。acceptance 护栏同步收紧：real 成功须严格过半（>50%，原
+35% 与注释矛盾），报告明示 real 成功率；本包实测见提交说明。
+下文 b7b5108 基线数字（415/6、棘轮 6、acceptance 205/415=49.4%）
+为历史快照，已被本修订取代，集成时连同基线 commit 一并刷新。
 
 目标：MohoBot 控制台与 AstrBot **外观、交互、导航、路由、API 形状**尽量无差别；
 后端只支持 Discord 平台（不做 QQ/OneBot/WebChat 平台适配）。

@@ -3858,11 +3858,11 @@ export const routes: V1Route[] = [
   route('GET', '/api/v1/tools', 'v1.tools.list', read('tools.read'), listTools),
   route('PATCH', '/api/v1/tools/{tool_id}/enabled', 'v1.tools.enabled', write('tools.write'), setToolEnabled),
   route('PATCH', '/api/v1/tools/{tool_id}/permission', 'v1.tools.permission', write('tools.write'), setToolPermission),
-  // updates / changelogs（读做真；apply opt-in 受控执行 real，pip 无消费者保持 degraded）
+  // updates / changelogs（读做真；apply 默认 opt-in 关、默认部署只会 409 拒绝，故 degraded 而非 real，opt-in 后受控执行；pip 无消费者 degraded）
   route('GET', '/api/v1/updates/check', 'v1.updates.check', read('updates.read'), checkUpdate),
   route('GET', '/api/v1/updates/releases', 'v1.updates.releases', read('updates.read'), listReleases),
-  route('POST', '/api/v1/updates/core', 'v1.updates.core', danger('updates.write'), updateCore),
-  route('POST', '/api/v1/updates/dashboard', 'v1.updates.dashboard', danger('updates.write'), updateDashboard),
+  route('POST', '/api/v1/updates/core', 'v1.updates.core', danger('updates.write', 'degraded'), updateCore),
+  route('POST', '/api/v1/updates/dashboard', 'v1.updates.dashboard', danger('updates.write', 'degraded'), updateDashboard),
   route('GET', '/api/v1/updates/progress/{task_id}', 'v1.updates.progress', read('updates.read'), updateProgress),
   route('POST', '/api/v1/pip/install', 'v1.pip.install', danger('updates.write', 'degraded'), pipInstallDegraded),
   route('GET', '/api/v1/changelogs', 'v1.changelogs.list', read('updates.read'), listChangelogs),

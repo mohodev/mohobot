@@ -12,12 +12,17 @@
  * 用独立前缀 `v1-agent-config:` 存记录，不建第二份存储、不新增 JSON
  * 文件。
  *
- * 运行时消费者说明：MohoBot 目前没有子 Agent 执行器，agent-config 的
- * 持久化与引用完整性（删除时查 config-profiles / system-config 引用）
- * 是真的；`runtime` 只接受已注册的原生运行时 `astrbot`，外部运行时
- * 明确 409 拒绝，不存一份永远跑不起来的假配置。agent-runtimes 只在
- * 有真实运行中的 bot 时报告 `astrbot` 运行时（附 bot 摘要），无 bot
- * 时返回空数组，前端据此禁用创建/启用。
+ * 运行时消费者说明（2026-12-13 诚实化）：MohoBot 目前没有子 Agent
+ * 执行器，所以本域 6 条路由全部 `degraded`，不是 `real`。持久化与
+ * 引用完整性（删除时查 config-profiles / system-config 引用）是真
+ * 的，但存下的配置没有任何运行时消费：create/update 的响应带
+ * `degraded:true, applied:false` 明示「已存、未生效」，delete 带
+ * `degraded:true, applied:true`（记录真删）。`runtime` 只接受兼容
+ * 标签 `astrbot`（外部运行时明确 409 拒绝），但该标签不代表有可
+ * 执行的运行时。agent-runtimes 因此恒返回空数组——没有已注册的
+ * 子 Agent 运行时，前端据此禁用创建/启用/保存，只保留查看与删除
+ * 存量记录；此前「有 bot 在跑就报告 astrbot 运行时可用」是把主
+ * pipeline 冒充子 Agent 执行器，已移除。
  *
  * 密钥规则：config 里 credential 形状的键只接受 `${ENV_NAME}` 占位，
  * 明文值在落盘前丢弃，响应永不回显明文密钥。
@@ -128,8 +133,16 @@ async function listRecords(kv: ConfigKv): Promise<AgentConfigRecord[]> {
       || a.config_id.localeCompare(b.config_id));
 }
 
+export const NO_EXECUTOR_REASON =
+  'no subagent executor is registered in MohoBot; agent configs are '
+  + 'persisted for compatibility but nothing runs them (applied:false)';
+
 function view(record: AgentConfigRecord): Rec {
   return {
+    // Honest degraded marker on every record view: stored, not run.
+    degraded: true,
+    applied: false,
+    degraded_reason: NO_EXECUTOR_REASON,
     config_id: record.config_id,
     name: record.name,
     description: record.description ?? '',
@@ -161,9 +174,10 @@ function validateInput(body: Rec): ValidatedInput | Result {
   const runtime = str(body['runtime']);
   if (!runtime) return err(400, 'runtime is required');
   if (runtime !== NATIVE_RUNTIME) {
-    return err(409, `agent runtime '${runtime}' is not registered in MohoBot; only '${NATIVE_RUNTIME}' is available`, {
+    return err(409, `agent runtime '${runtime}' is not registered in MohoBot; `
+      + `no subagent runtime is available ('${NATIVE_RUNTIME}' is only a stored compatibility label)`, {
       degraded: true,
-      available_runtimes: [NATIVE_RUNTIME],
+      available_runtimes: [],
     });
   }
   const config = body['config'] === undefined ? {} : body['config'];
@@ -287,7 +301,7 @@ async function deleteAgentConfig(ctx: V1Context): Promise<Result> {
     return err(409, 'agent config is still referenced and cannot be deleted', { references });
   }
   await kv.delete(PREFIX + id);
-  return ok({ deleted: true, config_id: id, references_checked: checked });
+  return ok({ deleted: true, config_id: id, references_checked: checked, degraded: true, applied: true, degraded_reason: NO_EXECUTOR_REASON });
 }
 
 export interface BotSummary {
@@ -338,46 +352,38 @@ export function botSummaries(deps: Rec): BotSummary[] {
   }).filter((bot) => bot.id);
 }
 
-async function listAgentRuntimes(ctx: V1Context): Promise<Result> {
-  const running = botSummaries(depsOf(ctx)).filter((bot) => bot.running);
-  if (running.length === 0) return ok([]);
-  // One registered callable runtime: MohoBot's native agent pipeline,
-  // hosted by the running bot(s). `config` is the template the dashboard
-  // clones into a new agent config (persona/model selection).
-  return ok([{
-    runtime: NATIVE_RUNTIME,
-    config: {
-      persona: { persona_id: '' },
-      model: { provider_id: '' },
-    },
-    available: true,
-    bots: running,
-  }]);
+async function listAgentRuntimes(_ctx: V1Context): Promise<Result> {
+  // No subagent executor is registered, so no runtime is available —
+  // regardless of running bots (the main pipeline is not a subagent
+  // runtime). The dashboard disables create/enable/save on an empty
+  // list, which is the honest state; stored configs stay listable
+  // and deletable above.
+  return ok([]);
 }
 
 export const routes: V1Route[] = [
   defineRoute({
-    method: 'GET', path: '/api/v1/agent-configs', action: 'v1.agent-configs.list-agent-configs', permission: 'config.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',
+    method: 'GET', path: '/api/v1/agent-configs', action: 'v1.agent-configs.list-agent-configs', permission: 'config.read', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
     handler: (ctx: V1Context) => listAgentConfigs(ctx),
   }),
   defineRoute({
-    method: 'POST', path: '/api/v1/agent-configs', action: 'v1.agent-configs.create-agent-config', permission: 'config.write', risk: 'impact', confirmation: true, auth: 'session', status: 'real', transport: 'json',
+    method: 'POST', path: '/api/v1/agent-configs', action: 'v1.agent-configs.create-agent-config', permission: 'config.write', risk: 'impact', confirmation: true, auth: 'session', status: 'degraded', transport: 'json',
     handler: (ctx: V1Context) => createAgentConfig(ctx),
   }),
   defineRoute({
-    method: 'GET', path: '/api/v1/agent-configs/{config_id}', action: 'v1.agent-configs.get-agent-config', permission: 'config.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',
+    method: 'GET', path: '/api/v1/agent-configs/{config_id}', action: 'v1.agent-configs.get-agent-config', permission: 'config.read', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
     handler: (ctx: V1Context) => getAgentConfig(ctx),
   }),
   defineRoute({
-    method: 'PUT', path: '/api/v1/agent-configs/{config_id}', action: 'v1.agent-configs.update-agent-config', permission: 'config.write', risk: 'impact', confirmation: true, auth: 'session', status: 'real', transport: 'json',
+    method: 'PUT', path: '/api/v1/agent-configs/{config_id}', action: 'v1.agent-configs.update-agent-config', permission: 'config.write', risk: 'impact', confirmation: true, auth: 'session', status: 'degraded', transport: 'json',
     handler: (ctx: V1Context) => updateAgentConfig(ctx),
   }),
   defineRoute({
-    method: 'DELETE', path: '/api/v1/agent-configs/{config_id}', action: 'v1.agent-configs.delete-agent-config', permission: 'config.write', risk: 'impact', confirmation: true, auth: 'session', status: 'real', transport: 'json',
+    method: 'DELETE', path: '/api/v1/agent-configs/{config_id}', action: 'v1.agent-configs.delete-agent-config', permission: 'config.write', risk: 'impact', confirmation: true, auth: 'session', status: 'degraded', transport: 'json',
     handler: (ctx: V1Context) => deleteAgentConfig(ctx),
   }),
   defineRoute({
-    method: 'GET', path: '/api/v1/agent-runtimes', action: 'v1.agent-runtimes.list-agent-runtimes', permission: 'status.read', risk: 'read', confirmation: false, auth: 'session', status: 'real', transport: 'json',
+    method: 'GET', path: '/api/v1/agent-runtimes', action: 'v1.agent-runtimes.list-agent-runtimes', permission: 'status.read', risk: 'read', confirmation: false, auth: 'session', status: 'degraded', transport: 'json',
     handler: (ctx: V1Context) => listAgentRuntimes(ctx),
   }),
 ];
