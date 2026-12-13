@@ -1,6 +1,10 @@
 import {
   EXTENSION_DETAILS_ROUTE_NAME,
-  EXTENSION_ROUTE_NAME
+  EXTENSION_ROUTE_NAME,
+  NOT_FOUND_ROUTE_NAME,
+  NOT_FOUND_ROUTE_PATH,
+  PLUGIN_VIEW_ROUTE_NAME,
+  PLUGIN_VIEW_ROUTE_PATH
 } from './routeConstants.mjs';
 import type { RouteLocationNormalized } from 'vue-router';
 
@@ -262,6 +266,25 @@ const MainRoutes = {
       name: 'Settings',
       path: '/settings',
       component: () => import('@/views/Settings.vue')
+    },
+    {
+      // Sidebar plugin pages (usePluginSidebarItems) link here; the page
+      // renders the plugin's static view via PluginViewFrame, backed by
+      // GET /api/v1/plugins/view (content_path + token-scoped assets).
+      name: PLUGIN_VIEW_ROUTE_NAME,
+      path: PLUGIN_VIEW_ROUTE_PATH,
+      component: () => import('@/views/PluginViewPage.vue'),
+      props: true
+    },
+    {
+      // Catch-all: unknown paths render an honest 404 inside the shell
+      // instead of a blank screen. Must stay last; vue-router ranks it
+      // below every concrete route (incl. /auth/* and /chatbox/*).
+      // Inherits requiresAuth from MainRoutes, so unauthenticated
+      // visitors are sent to login first and land here after sign-in.
+      name: NOT_FOUND_ROUTE_NAME,
+      path: NOT_FOUND_ROUTE_PATH,
+      component: () => import('@/views/NotFoundPage.vue')
     },
   ]
 };

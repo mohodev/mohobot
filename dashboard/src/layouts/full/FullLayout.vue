@@ -22,8 +22,11 @@ const routerLoadingStore = useRouterLoadingStore();
 const isCurrentChatRoute = computed(
   () => route.path === "/chat" || route.path.startsWith("/chat/"),
 );
-// MohoBot has no plugin custom pages (AstrBot's /plugin-view routes were removed).
-const isPluginViewRoute = computed(() => false);
+// Plugin pages (/plugin-view/:pluginId/:viewName) manage their own
+// internal scrolling like chat, so they get the fullscreen treatment.
+const isPluginViewRoute = computed(
+  () => route.path === "/plugin-view" || route.path.startsWith("/plugin-view/"),
+);
 const isProviderPageRoute = computed(() => route.path === "/providers");
 const isPlatformPageRoute = computed(() => route.path === "/platforms");
 const isViewportLockedRoute = computed(

@@ -76,5 +76,10 @@
   "users": "Users",
   "models": "Models",
   "debug": "Debug",
-  "health": "Service health"
+  "health": "Service health",
+  "notFoundPage": {
+    "title": "Page not found",
+    "description": "This address does not match any page. It may have been moved or mistyped.",
+    "backHome": "Back to overview"
+  }
 }
