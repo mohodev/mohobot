@@ -193,16 +193,17 @@ async function serializedFromBytes(
   const sha256 = [...new Uint8Array(digest)]
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('');
-  // 服务端先把 Content-Type 整体 toLowerCase 再算摘要，这里同步。
-  const normalizedContentType = contentType.toLowerCase();
+  // 服务端摘要里的 contentType 是请求头原值（boundary 大小写
+  // 敏感，见 transport.ts），这里必须原样填，不能 toLowerCase；
+  // 只有判断 multipart 还是 binary 时才折叠大小写。
   return {
     bytes,
     contentType,
     payload: {
-      __v1Transport: normalizedContentType.startsWith('multipart/form-data')
+      __v1Transport: contentType.toLowerCase().startsWith('multipart/form-data')
         ? 'multipart'
         : 'binary',
-      contentType: normalizedContentType,
+      contentType,
       size: bytes.byteLength,
       sha256,
     },
@@ -218,11 +219,11 @@ function escapeDispositionValue(value: string): string {
 
 /**
  * 把上传体序列化成确定字节 + Content-Type，并算好 digest payload。
- * FormData 自行序列化且 boundary 全小写：服务端 transport 把
- * Content-Type 整体 toLowerCase 后再按 boundary 切分，浏览器默认
- * boundary（如 ----WebKitFormBoundary…）含大写，切分必然失败、
- * 文件字段为空。自序列化同时让 409 重试能原样重发同一份字节。
- * 失败返回 null，调用方保持原样发出。
+ * FormData 自行序列化是为了在发出前就知道确切字节（预拿
+ * confirmation nonce、409 重试原样重发同一份字节）；浏览器默认
+ * boundary 含大写（----WebKitFormBoundary…）服务端现已按原值
+ * 切分，不再需要靠全小写 boundary 绕开。失败返回 null，
+ * 调用方保持原样发出。
  */
 async function serializeUploadBody(
   body: UploadBody,

@@ -26,6 +26,8 @@
  * is the body itself (legacy semantics). For multipart/binary/non-object
  * bodies the payload is `{ __v1Transport, contentType, size, sha256 }`
  * so a nonce is bound to the exact bytes without canonicalizing them.
+ * `contentType` there is the request header verbatim (boundary case
+ * included); clients issuing a nonce must copy it exactly as sent.
  */
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -79,7 +81,13 @@ async function readRaw(req: IncomingMessage, limit: number): Promise<Buffer> {
 }
 
 function parseMultipart(raw: Buffer, contentType: string): V1MultipartBody {
-  const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
+  // RFC 2046: the boundary value is case-sensitive and must be matched
+  // verbatim against the body (browsers emit mixed-case boundaries such
+  // as ----WebKitFormBoundary...); only the media type and the parameter
+  // name are case-insensitive. Callers must pass the raw header value.
+  const boundaryMatch = contentType.match(
+    /(?:^|;)\s*boundary\s*=\s*(?:"([^"]+)"|([^;]+))/i,
+  );
   const boundary = boundaryMatch?.[1] ?? boundaryMatch?.[2]?.trim();
   if (!boundary) throw new HttpError(400, 'multipart boundary required');
   const delimiter = Buffer.from(`--${boundary}`);
@@ -128,12 +136,16 @@ function digestPayload(kind: string, contentType: string, raw: Buffer): Record<s
 
 /** Parse a v1 request body according to its Content-Type. */
 export async function parseV1Body(req: IncomingMessage, method: string): Promise<V1ParsedBody> {
-  const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+  // Keep the header verbatim: the multipart boundary inside it is
+  // case-sensitive, and the confirmation digest binds this exact
+  // contentType string. Only the media-type dispatch below folds case.
+  const contentType = String(req.headers['content-type'] ?? '');
+  const mediaType = contentType.toLowerCase();
   const hasBody = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
     && (req.headers['content-length'] !== undefined || req.headers['transfer-encoding'] !== undefined);
   if (!hasBody) return { body: {}, confirmationPayload: {}, contentType, size: 0 };
 
-  if (contentType.startsWith('multipart/form-data')) {
+  if (mediaType.startsWith('multipart/form-data')) {
     const raw = await readRaw(req, V1_UPLOAD_BODY_LIMIT);
     return {
       body: parseMultipart(raw, contentType),
@@ -142,7 +154,7 @@ export async function parseV1Body(req: IncomingMessage, method: string): Promise
       size: raw.length,
     };
   }
-  if (contentType.startsWith('application/json') || contentType === '') {
+  if (mediaType.startsWith('application/json') || mediaType === '') {
     const raw = await readRaw(req, V1_JSON_BODY_LIMIT);
     if (raw.length === 0) return { body: {}, confirmationPayload: {}, contentType, size: 0 };
     let parsed: unknown;

@@ -1,8 +1,15 @@
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { defineRoute, type V1Route } from './registry.js';
-import { createV1RequestSignal, writeV1Result } from './transport.js';
+import {
+  createV1RequestSignal,
+  parseV1Body,
+  writeV1Result,
+  type V1MultipartBody,
+} from './transport.js';
 
 class MockReq extends EventEmitter {
   socket = { destroyed: false };
@@ -270,5 +277,76 @@ describe('writeV1Result disconnect handling', () => {
     await writing;
     expect(res.chunks).toEqual(['chunk-1']);
     expect(cleaned).toBe(true);
+  });
+});
+
+describe('parseV1Body multipart boundary case handling', () => {
+  function multipartRaw(boundary: string): Buffer {
+    return Buffer.from([
+      '--' + boundary,
+      'Content-Disposition: form-data; name="note"',
+      '',
+      'hello',
+      '--' + boundary,
+      'Content-Disposition: form-data; name="file"; filename="a.txt"',
+      'Content-Type: text/plain',
+      '',
+      'file-bytes',
+      '--' + boundary + '--',
+      '',
+    ].join('\r\n'));
+  }
+
+  async function parse(raw: Buffer, contentType: string) {
+    const req = Readable.from([raw]) as unknown as IncomingMessage;
+    (req as { headers: Record<string, string> }).headers = {
+      'content-type': contentType,
+      'content-length': String(raw.length),
+    };
+    return parseV1Body(req, 'POST');
+  }
+
+  it('parses a browser-style mixed-case boundary verbatim', async () => {
+    // Chrome/Safari default shape; regression: the whole Content-Type
+    // used to be lowercased before splitting, so files came out empty.
+    const boundary = '----WebKitFormBoundary7MA4YWxkTrZu0gW';
+    const raw = multipartRaw(boundary);
+    const contentType = 'multipart/form-data; boundary=' + boundary;
+    const parsed = await parse(raw, contentType);
+    const body = parsed.body as V1MultipartBody;
+    expect(body.fields).toEqual({ note: 'hello' });
+    expect(body.files).toHaveLength(1);
+    expect(body.files[0]).toMatchObject({
+      name: 'file', filename: 'a.txt', contentType: 'text/plain',
+    });
+    expect(body.files[0]!.data.toString('utf8')).toBe('file-bytes');
+    // Confirmation digest binds the header exactly as sent.
+    expect(parsed.contentType).toBe(contentType);
+    expect(parsed.confirmationPayload).toEqual({
+      __v1Transport: 'multipart',
+      contentType,
+      size: raw.length,
+      sha256: crypto.createHash('sha256').update(raw).digest('hex'),
+    });
+  });
+
+  it('accepts quoted boundary and any-case media type / parameter name', async () => {
+    const boundary = '----MixedCaseBoundaryAbC123';
+    const raw = multipartRaw(boundary);
+    const parsed = await parse(
+      raw,
+      `Multipart/Form-Data; Boundary="${boundary}"`,
+    );
+    const body = parsed.body as V1MultipartBody;
+    expect(body.fields).toEqual({ note: 'hello' });
+    expect(body.files[0]!.data.toString('utf8')).toBe('file-bytes');
+  });
+
+  it('still parses the dashboard self-serialized lowercase boundary', async () => {
+    const boundary = '----moho0123456789abcdef0123456789abcdef';
+    const raw = multipartRaw(boundary);
+    const parsed = await parse(raw, 'multipart/form-data; boundary=' + boundary);
+    const body = parsed.body as V1MultipartBody;
+    expect(body.files[0]!.data.toString('utf8')).toBe('file-bytes');
   });
 });

@@ -132,7 +132,9 @@ describe('v1 framework dispatch (AdminServer)', () => {
 
   it('parses multipart uploads through the real files domain', async () => {
     const token = await adminToken();
-    const boundary = '----mohobot-test-boundary';
+    // Browser-default mixed-case boundary: must be matched verbatim,
+    // not lowercased (regression: files silently came out empty).
+    const boundary = '----WebKitFormBoundary7MA4YWxkTrZu0gW';
     const raw = Buffer.from([
       '--' + boundary,
       'Content-Disposition: form-data; name="note"',
@@ -157,6 +159,64 @@ describe('v1 framework dispatch (AdminServer)', () => {
     const download = await req('GET', '/api/v1/files/' + r.data.data.attachment_id + '/content', { token });
     expect(download.status).toBe(200);
     expect(download.text).toBe('file-bytes');
+  });
+
+  it('mixed-case boundary upload keeps the confirmation nonce valid (backup chunk)', async () => {
+    const token = await adminToken();
+    const initBody = { filename: 'mixed.zip', total_size: 11 };
+    const initNonce = await confirmation(
+      token, 'POST', '/api/v1/backups/upload/init', initBody,
+    );
+    const init = await req('POST', '/api/v1/backups/upload/init', {
+      token, body: initBody, confirmation: initNonce,
+    });
+    expect(init.status).toBe(200);
+    const uploadId = init.data.data.upload_id as string;
+
+    const boundary = '----WebKitFormBoundary7MA4YWxkTrZu0gW';
+    const raw = Buffer.from([
+      '--' + boundary,
+      'Content-Disposition: form-data; name="upload_id"',
+      '',
+      uploadId,
+      '--' + boundary,
+      'Content-Disposition: form-data; name="chunk_index"',
+      '',
+      '0',
+      '--' + boundary,
+      'Content-Disposition: form-data; name="chunk"; filename="part.bin"',
+      'Content-Type: application/octet-stream',
+      '',
+      'chunk-bytes',
+      '--' + boundary + '--',
+      '',
+    ].join('\r\n'));
+    const contentType = 'multipart/form-data; boundary=' + boundary;
+    const payload = {
+      __v1Transport: 'multipart',
+      contentType,
+      size: raw.length,
+      sha256: crypto.createHash('sha256').update(raw).digest('hex'),
+    };
+    // A nonce bound to a lowercased contentType must not validate:
+    // the digest binds the header exactly as sent.
+    const wrongNonce = await confirmation(
+      token, 'POST', '/api/v1/backups/upload/chunk',
+      { ...payload, contentType: contentType.toLowerCase() },
+    );
+    const wrong = await req('POST', '/api/v1/backups/upload/chunk', {
+      token, rawBody: raw, contentType, confirmation: wrongNonce,
+    });
+    expect(wrong.status).toBe(409);
+
+    const nonce = await confirmation(
+      token, 'POST', '/api/v1/backups/upload/chunk', payload,
+    );
+    const r = await req('POST', '/api/v1/backups/upload/chunk', {
+      token, rawBody: raw, contentType, confirmation: nonce,
+    });
+    expect(r.status).toBe(200);
+    expect(r.data.data.received_count).toBe(1);
   });
 
   it('rejects plugin view assets without a valid HMAC token', async () => {
