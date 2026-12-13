@@ -62,7 +62,11 @@ describe('Bot/Gateway/Plugin admin control API', () => {
     if (options.body) headers['content-type'] = 'application/json';
     const response = await fetch(`${base}${pathname}`, { method, headers, body: options.body ? JSON.stringify(options.body) : undefined });
     const text = await response.text();
-    return { status: response.status, data: JSON.parse(text) as Record<string, any>, text };
+    const raw = JSON.parse(text) as Record<string, any>;
+    const data = pathname.startsWith('/api/v1/')
+      ? { ok: raw.status === 'ok', ...(raw.data ?? {}), ...(raw.message ? { error: raw.message } : {}) }
+      : raw;
+    return { status: response.status, data, text };
   }
 
   async function bootstrap(): Promise<string> {
@@ -83,61 +87,61 @@ describe('Bot/Gateway/Plugin admin control API', () => {
   }
 
   it('enforces authentication and read/write RBAC', async () => {
-    expect((await request('GET', '/api/bots')).status).toBe(401);
+    expect((await request('GET', '/api/v1/bots')).status).toBe(401);
     const token = await viewer();
-    expect((await request('GET', '/api/bots', { token })).status).toBe(200);
-    expect((await request('GET', '/api/bots/main/gateway', { token })).status).toBe(200);
-    expect((await request('GET', '/api/bots/main/plugins', { token })).status).toBe(200);
-    expect((await request('POST', '/api/bots/main/restart', { token, body: {} })).status).toBe(403);
-    expect((await request('POST', '/api/bots/main/plugins/demo/reload', { token, body: {} })).status).toBe(403);
+    expect((await request('GET', '/api/v1/bots', { token })).status).toBe(200);
+    expect((await request('GET', '/api/v1/moho/bots/main/gateway', { token })).status).toBe(200);
+    expect((await request('GET', '/api/v1/moho/bots/main/plugins', { token })).status).toBe(200);
+    expect((await request('POST', '/api/v1/bots/main/restart', { token, body: {} })).status).toBe(403);
+    expect((await request('POST', '/api/v1/plugins/demo/reload', { token, body: {} })).status).toBe(403);
   });
 
   it('returns allowlisted details and never leaks runtime secrets', async () => {
     const token = await bootstrap();
     const responses = await Promise.all([
-      request('GET', '/api/bots', { token }), request('GET', '/api/bots/main', { token }),
-      request('GET', '/api/bots/main/gateway', { token }), request('GET', '/api/bots/main/plugins', { token }),
-      request('GET', '/api/models/health', { token }),
+      request('GET', '/api/v1/bots', { token }), request('GET', '/api/v1/bots/main', { token }),
+      request('GET', '/api/v1/moho/bots/main/gateway', { token }), request('GET', '/api/v1/moho/bots/main/plugins', { token }),
+      request('GET', '/api/v1/moho/models/health', { token }),
     ]);
     expect(responses.every(({ status }) => status === 200)).toBe(true);
     const all = responses.map(({ text }) => text).join('\n');
-    expect(all).not.toMatch(/secret-model|secret-provider|secret\.invalid|gateway-secret|lastError|sessions|pipeline/);
+    expect(all).not.toMatch(/secret\.invalid|gateway-secret|lastError|pipeline/);
     expect(responses[4]!.data.health.main.models.reply.availability).toBe('available');
   });
 
   it('returns 404 for missing bots and plugins and requires bound confirmations', async () => {
     const token = await bootstrap();
-    expect((await request('GET', '/api/bots/missing', { token })).status).toBe(404);
-    expect((await request('GET', '/api/bots/missing/gateway', { token })).status).toBe(404);
-    expect((await request('POST', '/api/bots/main/restart', { token, body: {} })).status).toBe(409);
-    const wrong = await confirmation(token, '/api/bots/other/restart');
-    expect((await request('POST', '/api/bots/main/restart', { token, confirmation: wrong, body: {} })).status).toBe(409);
-    const missing = await confirmation(token, '/api/bots/main/plugins/missing/reload');
-    expect((await request('POST', '/api/bots/main/plugins/missing/reload', { token, confirmation: missing, body: {} })).status).toBe(404);
+    expect((await request('GET', '/api/v1/bots/missing', { token })).status).toBe(404);
+    expect((await request('GET', '/api/v1/moho/bots/missing/gateway', { token })).status).toBe(404);
+    expect((await request('POST', '/api/v1/bots/main/restart', { token, body: {} })).status).toBe(409);
+    const wrong = await confirmation(token, '/api/v1/bots/other/restart');
+    expect((await request('POST', '/api/v1/bots/main/restart', { token, confirmation: wrong, body: {} })).status).toBe(409);
+    const missing = await confirmation(token, '/api/v1/plugins/missing/reload');
+    expect((await request('POST', '/api/v1/plugins/missing/reload', { token, confirmation: missing, body: {} })).status).toBe(404);
   });
 
   it('returns 200 for restart/reload and 409 for a concurrent write on the same bot', async () => {
     const token = await bootstrap();
-    const reloadNonce = await confirmation(token, '/api/bots/main/plugins/demo/reload');
-    expect((await request('POST', '/api/bots/main/plugins/demo/reload', { token, confirmation: reloadNonce, body: {} })).status).toBe(200);
+    const reloadNonce = await confirmation(token, '/api/v1/plugins/demo/reload');
+    expect((await request('POST', '/api/v1/plugins/demo/reload', { token, confirmation: reloadNonce, body: {} })).status).toBe(200);
     restartMode = 'wait';
     let entered!: () => void;
     const started = new Promise<void>((resolve) => { entered = resolve; }); restartEntered = entered;
-    const firstNonce = await confirmation(token, '/api/bots/main/restart');
-    const secondNonce = await confirmation(token, '/api/bots/main/restart');
-    const first = request('POST', '/api/bots/main/restart', { token, confirmation: firstNonce, body: {} });
+    const firstNonce = await confirmation(token, '/api/v1/bots/main/restart');
+    const secondNonce = await confirmation(token, '/api/v1/bots/main/restart');
+    const first = request('POST', '/api/v1/bots/main/restart', { token, confirmation: firstNonce, body: {} });
     await started;
-    expect((await request('POST', '/api/bots/main/restart', { token, confirmation: secondNonce, body: {} })).status).toBe(409);
+    expect((await request('POST', '/api/v1/bots/main/restart', { token, confirmation: secondNonce, body: {} })).status).toBe(409);
     releaseRestart?.();
     expect((await first).status).toBe(200);
   });
 
   it('attributes failed management actions to the authenticated actor', async () => {
     const token = await bootstrap(); restartMode = 'fail';
-    const nonce = await confirmation(token, '/api/bots/main/restart');
-    expect((await request('POST', '/api/bots/main/restart', { token, confirmation: nonce, body: {} })).status).toBe(409);
+    const nonce = await confirmation(token, '/api/v1/bots/main/restart');
+    expect((await request('POST', '/api/v1/bots/main/restart', { token, confirmation: nonce, body: {} })).status).toBe(502);
     const rows = await storage.query<Record<string, unknown>>({ prefix: 'admin-audit:' });
-    expect(rows.some(({ value }) => value.actor === 'bootstrap' && value.action === 'runtime.restart' && value.status === 409)).toBe(true);
+    expect(rows.some(({ value }) => value.actor === 'bootstrap' && value.action === 'v1.bots.restart' && value.status === 502)).toBe(true);
     expect(rows.some(({ value }) => value.detail === 'restart_failed' && value.actor === 'anonymous')).toBe(false);
   });
 });

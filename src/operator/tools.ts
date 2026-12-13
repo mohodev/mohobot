@@ -4,7 +4,7 @@
  * Single source of truth for the operator tool set: the chat plugin
  * (plugins/operator) re-exports this module, the ACP server injects
  * `operatorTools` into `tools/list` / `tools/call`, and the admin server
- * exposes descriptors via GET /api/ops/operator-tools.
+ * exposes descriptors via GET /api/v1/moho/ops/operator-tools.
  *
  * Everything here is argument-validated before it can reach `exec`, and the
  * validation is pure so it is unit-tested without spawning anything. Adding a
@@ -467,7 +467,7 @@ export interface OperatorToolDescriptor {
   confirm: boolean;
 }
 
-/** Data-only view of the registry, shared by `GET /api/ops/operator-tools` and the WebUI. */
+/** Data-only view of the registry, shared by `GET /api/v1/moho/ops/operator-tools` and the WebUI. */
 export function listOperatorToolDescriptors(tools: readonly OperatorTool[] = operatorTools): OperatorToolDescriptor[] {
   return tools.map(({ name, risk, usage, description, confirm }) => ({
     name,

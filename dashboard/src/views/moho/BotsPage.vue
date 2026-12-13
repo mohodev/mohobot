@@ -196,7 +196,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { confirmed, mohoApi } from '@/api/moho';
+import { confirmed } from '@/api/moho';
 import { mohoV1 } from '@/api/moho-v1';
 import { gatewayStatusLabel, pageErrorMessage } from '@/utils/mohoPages.mjs';
 import {

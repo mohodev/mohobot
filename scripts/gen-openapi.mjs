@@ -3,7 +3,8 @@
  * Generate the `/api/v1` section of `docs/openapi.yaml` from the v1
  * route registry (literal route metadata in `src/admin/v1/domains/*.ts`).
  *
- * Merge strategy: the legacy `/api/*` part of the document is preserved
+ * Merge strategy: the retained deprecated legacy `/api/*` part (16 operations,
+ * see docs/OLD_API_RETIREMENT.md) is preserved
  * byte-for-byte; the contiguous block of `  /api/v1...` path entries
  * (which sits at the end of `paths:`, before `components:`) is replaced
  * with a deterministically sorted generated block. If the v1 block is

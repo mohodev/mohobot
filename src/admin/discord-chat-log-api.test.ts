@@ -42,7 +42,11 @@ describe('admin Discord chat log API', () => {
 
   async function request(pathname: string, token?: string): Promise<Reply> {
     const response = await fetch(`${base}${pathname}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
-    return { status: response.status, data: await response.json() as Record<string, any> };
+    const raw = await response.json() as Record<string, any>;
+    const data = pathname.startsWith('/api/v1/')
+      ? { ok: raw.status === 'ok', ...(raw.data ?? {}), ...(raw.message ? { error: raw.message } : {}) }
+      : raw;
+    return { status: response.status, data };
   }
 
   async function bootstrap(): Promise<string> {
@@ -53,17 +57,17 @@ describe('admin Discord chat log API', () => {
   async function login(role: 'viewer' | 'operator'): Promise<string> {
     const admin = await bootstrap();
     const body = { username: `${role}-chat`, password: `long ${role} password`, role, enabled: true };
-    const confirmed = await fetch(`${base}/api/confirmations`, { method: 'POST', headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json' }, body: JSON.stringify({ method: 'POST', path: '/api/admin/users', body }) });
+    const confirmed = await fetch(`${base}/api/confirmations`, { method: 'POST', headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json' }, body: JSON.stringify({ method: 'POST', path: '/api/v1/moho/users', body }) });
     expect(confirmed.status).toBe(201);
     const nonce = ((await confirmed.json() as Record<string, any>).confirmation as Record<string, any>).nonce as string;
-    const created = await fetch(`${base}/api/admin/users`, { method: 'POST', headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json', 'x-admin-confirmation': nonce }, body: JSON.stringify(body) });
+    const created = await fetch(`${base}/api/v1/moho/users`, { method: 'POST', headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json', 'x-admin-confirmation': nonce }, body: JSON.stringify(body) });
     expect(created.status).toBe(201);
     const session = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: body.username, password: body.password }) });
     return ((await session.json()) as Record<string, any>).token as string;
   }
 
   it('guards the route with the dedicated chats.log.read permission', () => {
-    const policy = routePolicy('GET', '/api/ops/discord-chat-log');
+    const policy = routePolicy('GET', '/api/v1/moho/ops/discord-chat-log');
     expect(policy).toMatchObject({ permission: 'chats.log.read', risk: 'read', confirmation: false });
     expect(can({ id: 'v', role: 'viewer', enabled: true }, 'chats.log.read')).toBe(false);
     expect(can({ id: 'o', role: 'operator', enabled: true }, 'chats.log.read')).toBe(true);
@@ -75,10 +79,10 @@ describe('admin Discord chat log API', () => {
     chatLog.record({ platform: 'discord', direction: 'out', botId: 'main', channelId: 'chan-7', userId: 'main', content: 'r'.repeat(600), outcome: 'delivered', traceId: 'ct_2', time: 222 });
 
     const viewer = await login('viewer');
-    expect((await request('/api/ops/discord-chat-log', viewer)).status).toBe(403);
+    expect((await request('/api/v1/moho/ops/discord-chat-log', viewer)).status).toBe(403);
 
     const operator = await login('operator');
-    const ok = await request('/api/ops/discord-chat-log?limit=10', operator);
+    const ok = await request('/api/v1/moho/ops/discord-chat-log?limit=10', operator);
     expect(ok.status).toBe(200);
     const messages = ok.data.messages as Array<Record<string, any>>;
     expect(messages).toHaveLength(2);
@@ -87,10 +91,10 @@ describe('admin Discord chat log API', () => {
     expect(messages[0]!.time).toBe(222);
     expect(messages[1]!).toMatchObject({ direction: 'in', userId: 'user-1', summary: 'hi there', outcome: 'received' });
 
-    expect((await request('/api/ops/discord-chat-log?direction=in', operator)).data.messages).toHaveLength(1);
-    expect((await request('/api/ops/discord-chat-log?channelId=chan-7&botId=main', operator)).data.messages).toHaveLength(2);
-    expect((await request('/api/ops/discord-chat-log?direction=sideways', operator)).status).toBe(400);
-    expect((await request('/api/ops/discord-chat-log?limit=500', operator)).status).toBe(400);
+    expect((await request('/api/v1/moho/ops/discord-chat-log?direction=in', operator)).data.messages).toHaveLength(1);
+    expect((await request('/api/v1/moho/ops/discord-chat-log?channelId=chan-7&botId=main', operator)).data.messages).toHaveLength(2);
+    expect((await request('/api/v1/moho/ops/discord-chat-log?direction=sideways', operator)).status).toBe(400);
+    expect((await request('/api/v1/moho/ops/discord-chat-log?limit=500', operator)).status).toBe(400);
     expect(JSON.stringify(ok.data)).not.toContain('r'.repeat(501));
   });
 
@@ -99,10 +103,10 @@ describe('admin Discord chat log API', () => {
     await bare.start();
     try {
       const operator = await login('operator');
-      expect((await request('/api/ops/discord-chat-log', operator)).status).toBe(200);
+      expect((await request('/api/v1/moho/ops/discord-chat-log', operator)).status).toBe(200);
       // Sessions live in the shared storage, so a main-server token also authorizes the bare server.
-      expect((await fetch(`http://127.0.0.1:${bare.port}/api/ops/discord-chat-log`)).status).toBe(401);
-      expect((await fetch(`http://127.0.0.1:${bare.port}/api/ops/discord-chat-log`, { headers: { authorization: `Bearer ${operator}` } })).status).toBe(409);
+      expect((await fetch(`http://127.0.0.1:${bare.port}/api/v1/moho/ops/discord-chat-log`)).status).toBe(401);
+      expect((await fetch(`http://127.0.0.1:${bare.port}/api/v1/moho/ops/discord-chat-log`, { headers: { authorization: `Bearer ${operator}` } })).status).toBe(409);
     } finally {
       await bare.stop();
     }

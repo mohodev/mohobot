@@ -3,7 +3,7 @@
  *
  * 数据模型：
  * - 人格正文仍是 CharacterCatalog 的 `data/characters/*.md` 文件，
- *   旧 `/api/characters` API 的形状与行为不变；
+ *   旧 `/api/characters` API 已退役，本域为其等价面；
  * - 文件夹树、persona 的 `folder_id` / `sort_order`，以及 AstrBot 专有字段
  *   （begin_dialogs / tools / skills / custom_error_message）持久化在共享
  *   （后四者目前没有运行时消费者：不注入预设对话、不按人格限制工具/技能、

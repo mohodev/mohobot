@@ -7,7 +7,7 @@
  * 退场标准第 2 条允许的路径）。本域是旧路由的等价迁移：
  * - 业务直接复用旧 handler 背后的同一批 store（WorldStore /
  *   DeviceStore / AffinityStore / MemoryAdminService / JargonMemory），
- *   不复制业务逻辑；旧 `/api/*` 路由保留不动，删除门槛见退场文档。
+ *   不复制业务逻辑；旧 `/api/*` 对应路由已在退役批删除（见退场文档）。
  * - permission / risk / confirmation 与旧 route-policy 逐条对齐，
  *   不降级（见每条 defineRoute 上方的旧路由标注）。
  * - 响应走 v1 envelope `{ status:'ok', data:{...} }`，data 内部字段

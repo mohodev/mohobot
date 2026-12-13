@@ -3,7 +3,7 @@
 // 数据形状以后端投影为准，容忍信封（{ ok, ...payload }）与裸 payload 两种入参：
 // - 模型总览 / 供应商健康 / Bot 用量：src/ai/model-operations.ts
 // - 模型健康（按 botId 分组的 HealthSnapshot）：src/ai/health-coordinator.ts
-// - 模型目录（/api/models 的 catalog）：src/ai/model-catalog.ts
+// - 模型目录（/api/v1/moho/models 的 catalog）：src/ai/model-catalog.ts
 // - 网关 GatewayControlView：src/admin/bot-control.ts
 // - Discord 清单 / 规划 GuildInventory / GuildPlan：src/platform/guild.ts
 // - 今日计划 DayPlan：src/admin/day-planner.ts
@@ -163,7 +163,7 @@ export function modelEventKindLabel(kind) {
 }
 
 /**
- * /api/models/health 的 health 字段：{ [botId]: HealthSnapshot | { configured:false } }，
+ * /api/v1/moho/models/health 的 health 字段：{ [botId]: HealthSnapshot | { configured:false } }，
  * 未配置时整体为 { configured:false }。统一成按 Bot 分组列表。
  */
 export function normalizeHealthByBot(raw) {
@@ -238,7 +238,7 @@ export function normalizeBotUsage(raw) {
   };
 }
 
-/** /api/models 的 catalog（ModelCatalogSnapshot）。 */
+/** /api/v1/moho/models 的 catalog（ModelCatalogSnapshot）。 */
 export function normalizeModelCatalog(raw) {
   const catalog = unwrap(raw, 'catalog');
   const models = asArray(catalog.models).map((rawModel) => {

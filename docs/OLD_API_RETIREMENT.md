@@ -1,5 +1,18 @@
 # 旧 /api 退场盘点与路线
 
+> **删除批已执行（2026-12-13，基线 `9b4a236`）**：117 个旧操作中
+> **101 个已移除、16 个保留 deprecated**。移除条件逐条核实：dashboard
+> 零引用（残余 `runtimeStatus` 已迁 `mohoV1.runtimeStatus`、generated
+> 旧 client `dashboard/src/api/generated/moho` 116 操作整删、
+> `generate:api` 脚本删除）+ 有 real v1 等价（moho 域镜像 71 条 +
+> AstrBot 域等价 30 条）。保留的 16 条 = confirmation 发行、auth
+> me/logout、bootstrap 5 条、README/DEPLOY 公开的 status/health、
+> docs/MCP.md 公开的 mcp 4 条、以及无 v1 等价的 ops/chat-log
+> （SessionsPage 在用）与 memory/semantic/index。保留面响应统一带
+> `Deprecation: true` 头，`docs/openapi.yaml` 中标 `deprecated: true`；
+> 被移除操作无 route policy，请求 fail-closed 403。逐条处置见文末
+> 「删除批逐条处置表」。下文为删除前的盘点记录（历史）。
+
 核对日期：2026-12-13（docs-final2 终刷，最终基线 `b7b5108`；
 docs-refresh2 基线 `f811940`、第一批基线 `c717f9b`、第二批基线
 `279cc69` 为历史）。本文是
@@ -403,3 +416,137 @@ mcp、config 发布、expressions/semantic 治理、setup/auth 旧入口等，
    legacy `astrbot-v1.ts` 已删除、legacy 域清空。
 5. **删除批**：A 类先行（外部确认后），随后按域推进；
    confirmation/bootstrap 最后，待 v1 发行口与拦截器同步切换。
+
+## 删除批逐条处置表（117 操作，2026-12-13）
+
+口径：policy 展开 112 操作 + pre-auth bootstrap 5 操作。消费者盘点：
+dashboard（手写字面量 + generated client 调用点）、后端测试、docs、
+plugins/extensions/scripts（插件/扩展无旧 /api 引用，scripts 仅
+acceptance 用 confirmations/bootstrap、update 健康检查示例用
+/api/status）。「文档公开」指 README/DEPLOY/MCP 等用户面文档点名
+的端点，保留 deprecated；openapi.yaml 旧段随删除同步移除 90 路径
+（433 → 343 路径，437 操作）。
+
+| 方法 | 旧路径 | 处置 | v1 等价 | 理由 |
+|---|---|---|---|---|
+| GET | `/api/auth/me` | 保留 deprecated | GET /api/v1/auth/me | auth 入口，外部脚本可能依赖 |
+| POST | `/api/auth/logout` | 保留 deprecated | POST /api/v1/auth/logout | auth 入口 |
+| GET | `/api/auth/sessions` | 已移除 | GET /api/v1/moho/auth/sessions | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/auth/temporary-tokens` | 已移除 | GET /api/v1/moho/auth/temporary-tokens | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/auth/temporary-tokens` | 已移除 | POST /api/v1/moho/auth/temporary-tokens | 前端零引用（generated client 已删）+ v1 等价 real |
+| DELETE | `/api/auth/temporary-tokens/{id}` | 已移除 | DELETE /api/v1/moho/auth/temporary-tokens/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| DELETE | `/api/auth/sessions/{id}` | 已移除 | DELETE /api/v1/moho/auth/sessions/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/metrics` | 已移除 | GET /api/v1/moho/metrics | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/logs` | 已移除 | GET /api/v1/logs/history | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/models` | 已移除 | GET /api/v1/moho/models | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/models/health` | 已移除 | GET /api/v1/moho/models/health | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/models/dashboard` | 已移除 | GET /api/v1/moho/models/dashboard | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/models/usage/{id}` | 已移除 | GET /api/v1/moho/models/usage/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/models/health/{id}` | 已移除 | GET /api/v1/moho/models/health/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/world/schedule` | 已移除 | GET /api/v1/moho/world/schedule | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/world/trace` | 已移除 | GET /api/v1/moho/world/trace | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/tasks/future` | 已移除 | GET /api/v1/cron/jobs?type=future | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/tasks/future/schedule` | 已移除 | POST /api/v1/cron/jobs（run_once） | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/tasks/future/{id}/reconcile` | 已移除 | POST /api/v1/moho/tasks/future/{id}/reconcile | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/providers` | 已移除 | GET /api/v1/providers | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/extensions` | 已移除 | GET /api/v1/moho/extensions | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/providers/{id}/probe` | 已移除 | POST /api/v1/providers/{id}/test | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/status` | 保留 deprecated | GET /api/v1/bots | README 健康检查公开文档 |
+| GET | `/api/debug/chat/capabilities` | 已移除 | GET /api/v1/moho/debug/chat/capabilities | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/debug/chat` | 已移除 | POST /api/v1/chat | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/bots` | 已移除 | GET /api/v1/bots | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/bots/{id}` | 已移除 | GET /api/v1/bots/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/bots/{id}/gateway` | 已移除 | GET /api/v1/moho/bots/{id}/gateway | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/bots/{id}/plugins` | 已移除 | GET /api/v1/moho/bots/{id}/plugins | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/bots/{id}/restart` | 已移除 | POST /api/v1/bots/{id}/restart | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/bots/{id}/plugins/{id}/reload` | 已移除 | POST /api/v1/plugins/{id}/reload | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/admin/actions` | 已移除 | GET /api/v1/moho/admin/actions | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/admin/audit` | 已移除 | GET /api/v1/moho/admin/audit | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/ops/sessions` | 已移除 | GET /api/v1/conversations | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/ops/chat-log` | 保留 deprecated | —（logs/history?source=chat 需 channel_id 且权限面不同） | dashboard SessionsPage 在用，无等价 v1 |
+| GET | `/api/ops/discord-chat-log` | 已移除 | GET /api/v1/moho/ops/discord-chat-log | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/ops/operator-audit` | 已移除 | GET /api/v1/moho/ops/operator-audit | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/ops/operator-tools` | 已移除 | GET /api/v1/moho/ops/operator-tools | 前端零引用（generated client 已删）+ v1 等价 real |
+| DELETE | `/api/ops/sessions/{id}` | 已移除 | DELETE /api/v1/conversations/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/tasks` | 已移除 | GET /api/v1/cron/jobs?type=interval | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/tasks/{id}/pause` | 已移除 | POST /api/v1/moho/tasks/{id}/pause | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/tasks/{id}/resume` | 已移除 | POST /api/v1/moho/tasks/{id}/resume | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/tasks/{id}/run` | 已移除 | POST /api/v1/cron/jobs/interval:{id}/run | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/admin/health` | 保留 deprecated | GET /api/v1/stats | DEPLOY.md 公开文档 |
+| GET | `/api/admin/users` | 已移除 | GET /api/v1/moho/users | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/admin/users` | 已移除 | POST /api/v1/moho/users | 前端零引用（generated client 已删）+ v1 等价 real |
+| PATCH | `/api/admin/users/{id}` | 已移除 | PATCH /api/v1/moho/users/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/admin/users/{id}/password` | 已移除 | POST /api/v1/moho/users/{id}/password | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/confirmations` | 保留 deprecated | —（无 v1 发行口） | dashboard/acceptance/API-key 通道在用 |
+| GET | `/api/characters` | 已移除 | GET /api/v1/personas | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/characters` | 已移除 | POST /api/v1/personas | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/characters/{id}` | 已移除 | GET /api/v1/personas/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| PUT | `/api/characters/{id}` | 已移除 | PUT /api/v1/personas/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/characters/import` | 已移除 | POST /api/v1/moho/characters/import | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/characters/cross-chat` | 已移除 | POST /api/v1/moho/characters/cross-chat | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/mcp/policy` | 保留 deprecated | GET /api/v1/moho/mcp/policy | docs/MCP.md 公开文档 |
+| GET | `/api/mcp/tools` | 保留 deprecated | GET /api/v1/tools | docs/MCP.md 公开文档 |
+| GET | `/api/mcp/audit` | 保留 deprecated | GET /api/v1/moho/mcp/audit | docs/MCP.md 公开文档 |
+| POST | `/api/mcp/call` | 保留 deprecated | POST /api/v1/moho/mcp/call | docs/MCP.md 公开文档 |
+| GET | `/api/memory` | 已移除 | GET /api/v1/moho/memory | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/memory/{id}` | 已移除 | GET /api/v1/moho/memory/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| DELETE | `/api/memory/{id}` | 已移除 | DELETE /api/v1/moho/memory/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/behavior/dry-run` | 已移除 | POST /api/v1/moho/behavior/dry-run | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/knowledge-bases` | 已移除 | GET /api/v1/knowledge-bases | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/knowledge-bases` | 已移除 | POST /api/v1/knowledge-bases | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/knowledge-bases/{id}` | 已移除 | GET /api/v1/knowledge-bases/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| DELETE | `/api/knowledge-bases/{id}` | 已移除 | DELETE /api/v1/knowledge-bases/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/knowledge-bases/{id}/documents` | 已移除 | GET /api/v1/knowledge-bases/{id}/documents | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/knowledge-bases/{id}/documents` | 已移除 | POST /api/v1/knowledge-bases/{id}/documents | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/knowledge-bases/{id}/documents/{id}` | 已移除 | GET /api/v1/knowledge-bases/{id}/documents/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| DELETE | `/api/knowledge-bases/{id}/documents/{id}` | 已移除 | DELETE /api/v1/knowledge-bases/{id}/documents/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/knowledge-bases/{id}/search` | 已移除 | GET /api/v1/knowledge-bases/{id}/search | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/knowledge-bases/{id}/bindings` | 已移除 | GET /api/v1/knowledge-bases/{id}/bindings | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/knowledge-bases/{id}/bindings` | 已移除 | POST /api/v1/knowledge-bases/{id}/bindings | 前端零引用（generated client 已删）+ v1 等价 real |
+| DELETE | `/api/knowledge-bases/{id}/bindings/{id}/{id}` | 已移除 | DELETE /api/v1/knowledge-bases/{id}/bindings/{id}/{id} | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/memory/jargon` | 已移除 | GET /api/v1/moho/memory/jargon | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/memory/jargon/approve` | 已移除 | POST /api/v1/moho/memory/jargon/approve | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/memory/jargon/reject` | 已移除 | POST /api/v1/moho/memory/jargon/reject | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/memory/expressions` | 已移除 | GET /api/v1/moho/memory/expressions | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/memory/expressions/approve` | 已移除 | POST /api/v1/moho/memory/expressions/approve | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/memory/expressions/reject` | 已移除 | POST /api/v1/moho/memory/expressions/reject | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/memory/expressions/bulk-delete` | 已移除 | POST /api/v1/moho/memory/expressions/bulk-delete | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/memory/expressions/recycle-bin` | 已移除 | GET /api/v1/moho/memory/expressions/recycle-bin | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/memory/expressions/restore` | 已移除 | POST /api/v1/moho/memory/expressions/restore | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/memory/expressions/export` | 已移除 | GET /api/v1/moho/memory/expressions/export | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/memory/semantic/index` | 保留 deprecated | —（无 v1 等价） | 语义索引回填，无等价 v1 |
+| POST | `/api/memory/semantic/bulk-delete` | 已移除 | POST /api/v1/moho/memory/semantic/bulk-delete | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/memory/semantic/recycle-bin` | 已移除 | GET /api/v1/moho/memory/semantic/recycle-bin | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/memory/semantic/restore` | 已移除 | POST /api/v1/moho/memory/semantic/restore | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/memory/semantic/export` | 已移除 | GET /api/v1/moho/memory/semantic/export | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/memory/semantic/import-dry-run` | 已移除 | POST /api/v1/moho/memory/semantic/import-dry-run | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/world` | 已移除 | GET /api/v1/moho/world | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/world/day-plan` | 已移除 | GET /api/v1/moho/world/day-plan | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/world/schedule` | 已移除 | POST /api/v1/moho/world/schedule | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/world/schedule/dry-run` | 已移除 | POST /api/v1/moho/world/schedule/dry-run | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/world/schedule/{id}/trust` | 已移除 | POST /api/v1/moho/world/schedule/{id}/trust | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/world/tick` | 已移除 | POST /api/v1/moho/world/tick | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/world/events` | 已移除 | POST /api/v1/moho/world/events | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/device` | 已移除 | GET /api/v1/moho/device | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/device/transition` | 已移除 | POST /api/v1/moho/device/transition | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/affinity` | 已移除 | GET /api/v1/moho/affinity | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/affinity/adjust` | 已移除 | POST /api/v1/moho/affinity/adjust | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/config/publication` | 已移除 | GET /api/v1/moho/config/publication | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/config/publish` | 已移除 | POST /api/v1/moho/config/publish | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/config/ack` | 已移除 | POST /api/v1/moho/config/ack | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/config/rollback` | 已移除 | POST /api/v1/moho/config/rollback | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/config/activation-receipts` | 已移除 | GET /api/v1/moho/config/activation-receipts | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/config/activation-receipt` | 已移除 | POST /api/v1/moho/config/activation-receipt | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/guild/inventory` | 已移除 | GET /api/v1/moho/guild/inventory | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/guild/plan` | 已移除 | POST /api/v1/moho/guild/plan | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/guild/apply` | 已移除 | POST /api/v1/moho/guild/apply | 前端零引用（generated client 已删）+ v1 等价 real |
+| GET | `/api/social/disclosure-audit` | 已移除 | GET /api/v1/moho/social/disclosure-audit | 前端零引用（generated client 已删）+ v1 等价 real |
+| POST | `/api/auth/login` | 保留 deprecated | POST /api/v1/auth/login | bootstrap 例外，README/authFlow 引用 |
+| POST | `/api/auth/session` | 保留 deprecated | —（master token 换 session，无 v1 等价） | bootstrap 例外，README/authFlow 引用 |
+| POST | `/api/auth/bootstrap/session` | 保留 deprecated | —（master token 换 session，无 v1 等价） | bootstrap 例外，README/authFlow 引用 |
+| GET | `/api/setup/status` | 保留 deprecated | GET /api/v1/auth/setup-status | bootstrap 例外，README/authFlow 引用 |
+| POST | `/api/setup/init` | 保留 deprecated | POST /api/v1/auth/setup | bootstrap 例外，README/authFlow 引用 |
+
+后续：保留面何时删，取决于 v1 confirmation 发行口、ops/chat-log 与
+semantic/index 的 v1 等价、以及公开文档端点的外部调用确认；在此
+之前不再新增旧 /api 路由。
