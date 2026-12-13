@@ -163,6 +163,13 @@ export interface ChatViewPart {
   };
 }
 
+/** Binary attachment carried alongside an outbound message (e.g. t2i image). */
+export interface OutboundAttachment {
+  name: string;
+  contentType: string;
+  data: Buffer;
+}
+
 /** Everything needed to send something back out through a gateway. */
 export interface OutboundMessage {
   channelId: string;
@@ -188,6 +195,14 @@ export interface OutboundMessage {
    * sink turns it into a `type: 'view'` stream part + persisted part.
    */
   view?: ChatViewPart;
+  /**
+   * Optional file attachments (t2i rendered reply image). Gateways
+   * that support files send them alongside `content` (Discord file,
+   * webchat image part persisted via the files store); gateways that
+   * cannot attach files ignore them and send only `content`, which
+   * therefore always carries the full text as fallback.
+   */
+  attachments?: OutboundAttachment[];
 }
 
 /** A single tool (function) call requested by the model. */

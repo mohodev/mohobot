@@ -254,6 +254,14 @@ export function createPipelineChatRunner(deps: {
     selectedProvider?: string;
     selectedModel?: string;
   }) => Promise<AIProvider>;
+  /**
+   * Files store for outbound attachments (t2i rendered reply image):
+   * bytes are persisted so the webchat image part resolves through
+   * the same attachment_id content URL as user uploads. Omitted or
+   * failing = text-only delivery (content fallback), never a fake
+   * image part pointing at nothing.
+   */
+  filesStore?: () => FilesStore | undefined;
 }): ChatRunner {
   return async (input) => {
     let bots: PipelineChatBot[] = [];
@@ -327,6 +335,7 @@ export function createPipelineChatRunner(deps: {
 
     const segments: string[] = [];
     const viewParts: unknown[] = [];
+    const imageParts: unknown[] = [];
     const outcome = await bot.handle(message, {
       signal: input.signal,
       ...(providerOverride ? { providerOverride } : {}),
@@ -335,6 +344,38 @@ export function createPipelineChatRunner(deps: {
         if (out.view) {
           viewParts.push(out.view);
           input.emit({ type: 'view', data: out.view });
+        }
+        // Outbound attachments (t2i image): persist into the files
+        // store and stream an `image` part in the frontend's
+        // [IMAGE]stored|display shape; the persisted part mirrors
+        // normalized user attachment refs. Any failure leaves the
+        // plain-text segment below as the honest fallback.
+        for (const attachment of out.attachments ?? []) {
+          try {
+            const store = deps.filesStore?.();
+            if (!store) break;
+            const meta = store.put({
+              filename: attachment.name,
+              contentType: attachment.contentType,
+              data: attachment.data,
+              owner: input.creator,
+            });
+            imageParts.push({
+              type: fileKind(meta.contentType),
+              attachment_id: meta.id,
+              filename: meta.storedFilename,
+              stored_filename: meta.storedFilename,
+              original_name: meta.originalName,
+              content_type: meta.contentType,
+              size: meta.size,
+            });
+            input.emit({
+              type: fileKind(meta.contentType),
+              data: `[IMAGE]${meta.storedFilename}|${meta.originalName}`,
+            });
+          } catch {
+            // Text fallback already carries the full reply.
+          }
         }
         const text = outboundText(out);
         if (text) {
@@ -367,10 +408,17 @@ export function createPipelineChatRunner(deps: {
       outcome: outcome.outcome,
       reason: outcome.reason,
       text,
-      // Persist view cards alongside the text so history reload keeps
-      // the card (its instance snapshot is re-read by PluginViewCard).
-      ...(viewParts.length > 0
-        ? { parts: [...(text ? [{ type: 'plain', text }] : []), ...viewParts] }
+      // Persist view cards / t2i image parts alongside the text so
+      // history reload keeps them (view snapshot is re-read by
+      // PluginViewCard; image resolves via attachment_id).
+      ...(viewParts.length > 0 || imageParts.length > 0
+        ? {
+            parts: [
+              ...(text ? [{ type: 'plain', text }] : []),
+              ...imageParts,
+              ...viewParts,
+            ],
+          }
         : {}),
       ...identity,
     };

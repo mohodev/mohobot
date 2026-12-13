@@ -6,12 +6,11 @@ import {
   renderT2iSvg,
   sanitizeTemplateHtml,
   substituteTemplate,
+  T2I_BASE_TEMPLATE,
+  T2I_CAPABILITIES,
 } from './t2i-render.js';
 
-const BASE = '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><style>'
-  + 'body{background:#ffffff;color:#1f2328;font-family:sans-serif;font-size:28px}'
-  + '.t2i{max-width:800px;padding:32px;white-space:pre-wrap}</style></head>'
-  + '<body><div class="t2i">{{ text | safe }}</div></body></html>\n';
+const BASE = T2I_BASE_TEMPLATE;
 
 describe('t2i SVG renderer', () => {
   it('renders real SVG with template style hints and wrapped CJK text', () => {
@@ -122,5 +121,21 @@ describe('t2i template sanitize + substitute (html format)', () => {
 
   it('escapeXmlText strips XML-invalid control characters', () => {
     expect(escapeXmlText('a\u0000b\u0007c<d>')).toBe('abc&lt;d&gt;');
+  });
+});
+
+describe('t2i capabilities (SVG-only honesty)', () => {
+  it('declares svg/html supported and PNG unavailable with reason + hint', () => {
+    expect(T2I_CAPABILITIES.supported_formats).toEqual(['svg', 'html']);
+    expect(T2I_CAPABILITIES.png.available).toBe(false);
+    expect(T2I_CAPABILITIES.png.reason).toContain('no server-side rasterizer');
+    expect(T2I_CAPABILITIES.png.hint).toContain('format=svg');
+    expect(T2I_CAPABILITIES.png.hint).toContain('browser');
+  });
+
+  it('base template renders through the same path as stored templates', () => {
+    const result = renderT2iSvg({ template: T2I_BASE_TEMPLATE, text: '你好世界' });
+    expect(result.svg).toContain('你好世界');
+    expect(result.width).toBe(800);
   });
 });

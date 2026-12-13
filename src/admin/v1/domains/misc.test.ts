@@ -664,12 +664,39 @@ describe('updates / trace / t2i / bridge surface', () => {
     expect(html.body.data.html).not.toContain('<script');
     expect(html.body.data.html).not.toContain('evil.example');
 
-    // No rasterizer dependency -> PNG is an explicit 422, never a fake image.
+    // No rasterizer dependency -> PNG is an explicit structured 422
+    // (SVG-only capabilities), never a fake image.
     const png = await call('POST', '/api/v1/t2i/render', {
       deps, body: { text: 'hi', format: 'png' },
     });
     expect(png.status).toBe(422);
+    expect(png.body.message).toContain('SVG-only');
     expect(png.body.message).toContain('format=svg');
+    expect(png.body.data.capabilities).toMatchObject({
+      supported_formats: ['svg', 'html'],
+      png: { available: false },
+    });
+    expect(png.body.data.capabilities.png.hint).toContain('browser');
+    // Success responses carry the same capability block.
+    expect(rendered.body.data.capabilities.png.available).toBe(false);
+
+    // Inline template_content renders unsaved editor content, same
+    // sanitization, without persisting a template.
+    const inline = await call('POST', '/api/v1/t2i/render', {
+      deps,
+      body: {
+        text: 'inline <b>preview</b>',
+        template_content: '<style>body{background:#000000;color:#ffffff}</style>'
+          + '<script src="https://evil.example/x.js"></script>{{ text | safe }}',
+      },
+    });
+    expect(inline.status).toBe(200);
+    expect(inline.body.data.template).toBe('inline');
+    expect(inline.body.data.svg).toContain('fill="#000000"');
+    expect(inline.body.data.svg).toContain('&lt;b&gt;');
+    expect(inline.body.data.svg).not.toContain('evil.example');
+    const listAfter = await call('GET', '/api/v1/t2i/templates', { deps });
+    expect(listAfter.body.data).not.toContain('inline');
 
     const missing = await call('POST', '/api/v1/t2i/render', {
       deps, body: { text: 'hi', template: 'nope' },

@@ -41,6 +41,7 @@ async function main(): Promise<void> {
     retryBaseDelayMs: 500,
     stream: true,
     replyFilter: true,
+    t2i: { enabled: false, wordThreshold: 150 },
     tools: { enabled: false, maxRounds: 3, allow: [] },
     fallbackReply: '',
     options: {},

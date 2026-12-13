@@ -667,21 +667,31 @@ export class DiscordGateway implements Gateway {
     // Plain text path - also the fallback when an embed would overflow the limits.
     const text = sanitizeOutbound(out.content, { suppressMentions: suppress });
     const chunks = chunkContent(text, this.#config.discord.maxReplyLength);
-    if (chunks.length === 0) return { status: 'delivered' };
+    const files = out.attachments?.length
+      ? out.attachments.map((a) => ({ attachment: a.data, name: a.name }))
+      : undefined;
+    if (chunks.length === 0 && !files) return { status: 'delivered' };
 
     try {
       const channel = await this.#resolveSendable(out.channelId);
       let lastMessageId: string | undefined;
 
-      for (const [index, chunk] of chunks.entries()) {
-        const payload: MessageCreateOptions = { content: chunk };
+      // Attachment-only message (no text chunks): one file message.
+      const parts = chunks.length > 0 ? chunks : [''];
+      for (const [index, chunk] of parts.entries()) {
+        const payload: MessageCreateOptions = chunk ? { content: chunk } : {};
+        // t2i image rides on the first chunk; note Discord does not
+        // inline-preview SVG, it arrives as a downloadable file (the
+        // server renders SVG-only, no PNG rasterizer — see
+        // media/t2i-render.ts). Text remains the readable fallback.
+        if (index === 0 && files) payload.files = files;
         if (index === 0 && out.replyToId) {
           payload.reply = { messageReference: out.replyToId, failIfNotExists: false };
         }
         if (allowedMentions) payload.allowedMentions = allowedMentions;
         const sent = await channel.send(payload);
         lastMessageId = sent.id;
-        if (index < chunks.length - 1) await sleep(CHUNK_DELAY_MS);
+        if (index < parts.length - 1) await sleep(CHUNK_DELAY_MS);
       }
       return { status: 'delivered', messageId: lastMessageId };
     } catch (error) {

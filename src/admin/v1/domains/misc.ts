@@ -36,10 +36,12 @@
  *   provider_settings.enable、disabled_plugins/plugin_set），响应带
  *   `applied: true` 与 consumed/stored-only 字段清单；无法按会话强制的
  *   字段（default_provider_id 等）明示 stored-only。
- * - t2i 模板持久化到同一 KV，active 模板被 POST /t2i/render 真消费：
- *   纯 Node 把文本按模板呈现提示排版成 SVG（无光栅化依赖，PNG
- *   明确 422 不造假）；format=html 返回消毒+变量替换后的预览 HTML。
- *   模板 markup 永不原样进 SVG，文本始终转义（见 t2i-render.ts）。
+ * - t2i 模板持久化到同一 KV，active 模板被 POST /t2i/render 与聊天
+ *   管线（ai.t2i 长回复转图）真消费：纯 Node 把文本按模板呈现提示
+ *   排版成 SVG（服务端无光栅化/字体依赖，PNG 结构化 422 明示
+ *   SVG-only 不造假；dashboard 编辑器用浏览器 canvas 导出真 PNG）；
+ *   format=html 返回消毒+变量替换后的预览 HTML。
+ *   模板 markup 永不原样进 SVG，文本始终转义（见 media/t2i-render.ts）。
  * - updates/changelogs 已做真（见 updates.ts）：check 真查本地版本/git +
  *   配置 remote 的 ls-remote（缓存、失败如实报、has_update 不编造），
  *   releases/changelogs 读本地 tag/CHANGELOG/git log，progress 合并
@@ -78,7 +80,7 @@ import {
 import type { TaskControlFacade } from '../../task-control.js';
 import { FilesStore, FilesStoreError } from './files-store.js';
 import { resolveConfigStore } from './config-store.js';
-import { renderT2iSvg, substituteTemplate } from './t2i-render.js';
+import { renderT2iSvg, substituteTemplate, T2I_BASE_TEMPLATE, T2I_CAPABILITIES } from '../../../media/t2i-render.js';
 import {
   resolveTraceStore, TraceStoreError, type TraceStore,
 } from './trace-store.js';
@@ -167,7 +169,12 @@ type Result = { status: number; body: unknown; headers?: Record<string, string> 
 type Rec = Record<string, unknown>;
 
 class MiscError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+    /** Optional machine-readable detail merged into the error body's data. */
+    readonly data?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = 'MiscError';
   }
@@ -180,8 +187,8 @@ function degraded(message: string): MiscError { return new MiscError(409, `degra
 function ok(data: unknown, status = 200): Result {
   return { status, body: { status: 'ok', data } };
 }
-function err(status: number, message: string): Result {
-  return { status, body: { status: 'error', message, data: {} } };
+function err(status: number, message: string, data: Record<string, unknown> = {}): Result {
+  return { status, body: { status: 'error', message, data } };
 }
 function rec(value: unknown): Rec {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Rec) : {};
@@ -242,7 +249,7 @@ function guard(handler: (ctx: V1Context) => Promise<Result> | Result) {
     try {
       return await handler(ctx);
     } catch (error) {
-      if (error instanceof MiscError) return err(error.status, error.message);
+      if (error instanceof MiscError) return err(error.status, error.message, error.data);
       if (error instanceof FilesStoreError) return err(error.status, error.message);
       throw error;
     }
@@ -2764,10 +2771,7 @@ async function updateTraceSettings(ctx: V1Context): Promise<Result> {
 
 /* -------------------------------------------------------------------- t2i */
 
-const T2I_BASE_CONTENT = '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><style>'
-  + 'body{background:#ffffff;color:#1f2328;font-family:sans-serif;font-size:28px}'
-  + '.t2i{max-width:800px;padding:32px;white-space:pre-wrap}</style></head>'
-  + '<body><div class="t2i">{{ text | safe }}</div></body></html>\n';
+const T2I_BASE_CONTENT = T2I_BASE_TEMPLATE;
 interface T2iRecord { name: string; content: string; updated_at: string }
 function validateT2iName(raw: unknown): string {
   const name = str(raw);
@@ -2842,12 +2846,14 @@ async function resetDefaultT2iTemplate(ctx: V1Context): Promise<Result> {
 
 /**
  * POST /api/v1/t2i/render — the consumer that makes templates real:
- * renders text with the active template (or a named one) into SVG.
- * Frontend has no render call today (its preview is a local iframe);
- * this is a registry-only route like the knowledge mirrors, so chat /
- * plugins / a future preview can consume the active template.
- * format=png is refused 422: no rasterizer in the dependency tree,
- * and a fake PNG would be a lie. format=html returns sanitized,
+ * renders text with the active template (or a named one, or inline
+ * `template_content` for unsaved editor previews) into SVG. The
+ * dashboard editor consumes this for its render preview + PNG export
+ * (browser canvas rasterizes the SVG); the chat pipeline consumes
+ * the same renderer + active template for long replies (ai.t2i).
+ * format=png is refused with a structured 422 carrying
+ * T2I_CAPABILITIES: no rasterizer/font in the dependency tree, and a
+ * fake PNG would be a lie. format=html returns sanitized,
  * variable-substituted template HTML for browser preview.
  */
 async function renderT2i(ctx: V1Context): Promise<Result> {
@@ -2860,8 +2866,11 @@ async function renderT2i(ctx: V1Context): Promise<Result> {
   const format = typeof body['format'] === 'string' ? body['format'].toLowerCase() : 'svg';
   if (format === 'png') {
     throw new MiscError(422,
-      't2i PNG rendering is not available: MohoBot has no rasterizer dependency '
-      + '(sharp/canvas/resvg/headless browser); use format=svg');
+      't2i PNG rendering is not available server-side (SVG-only): '
+      + 'MohoBot has no rasterizer/font dependency '
+      + '(sharp/canvas/resvg/headless browser); use format=svg, or export '
+      + 'PNG from the dashboard editor (browser canvas rasterization)',
+      { capabilities: T2I_CAPABILITIES });
   }
   if (format !== 'svg' && format !== 'html') throw bad(`unsupported t2i format: ${format}`);
   let width: number | undefined;
@@ -2873,7 +2882,16 @@ async function renderT2i(ctx: V1Context): Promise<Result> {
   }
   let name: string;
   let content: string;
-  if (body['template'] !== undefined) {
+  if (body['template_content'] !== undefined) {
+    // Inline template (dashboard editor preview of unsaved edits).
+    // Same sanitization path as stored templates; never persisted.
+    if (typeof body['template_content'] !== 'string'
+      || body['template_content'].length > 200_000) {
+      throw bad('template_content must be a string (max 200000 chars)');
+    }
+    name = 'inline';
+    content = body['template_content'];
+  } else if (body['template'] !== undefined) {
     name = validateT2iName(body['template']);
     const record = await loadT2i(storage, name);
     if (record) content = record.content;
@@ -2891,6 +2909,7 @@ async function renderT2i(ctx: V1Context): Promise<Result> {
       format: 'html',
       content_type: 'text/html; charset=utf-8',
       template: name,
+      capabilities: T2I_CAPABILITIES,
       sanitized: true,
       html: substituteTemplate(content, { text, version: miscVersion(rootDirOf(deps)) }),
     });
@@ -2900,6 +2919,7 @@ async function renderT2i(ctx: V1Context): Promise<Result> {
     format: 'svg',
     content_type: 'image/svg+xml',
     template: name,
+    capabilities: T2I_CAPABILITIES,
     renderer: 'mohobot-svg-text',
     sanitized: true,
     width: rendered.width,
@@ -3043,8 +3063,8 @@ export const routes: V1Route[] = [
   route('GET', '/api/v1/trace/settings', 'v1.trace.settings.get', read('trace.read'), getTraceSettings),
   route('PUT', '/api/v1/trace/settings', 'v1.trace.settings.update', write('trace.write'), updateTraceSettings),
   route('GET', '/api/v1/trace/{trace_id}', 'v1.trace.detail', read('trace.read'), getTraceDetail),
-  // t2i（模板持久化 + render 真消费 active 模板 -> real；render 为
-  // registry-only 路由，前端预览仍是本地 iframe；active/default 字面量先于 {name}）
+  // t2i（模板持久化 + render 真消费 active 模板 -> real；编辑器渲染
+  // 预览/PNG 导出与聊天管线 ai.t2i 均消费；active/default 字面量先于 {name}）
   route('GET', '/api/v1/t2i/templates', 'v1.t2i.templates.list', read('t2i.read'), listT2iTemplates),
   route('POST', '/api/v1/t2i/templates', 'v1.t2i.templates.create', write('t2i.write'), createT2iTemplate),
   route('GET', '/api/v1/t2i/templates/active', 'v1.t2i.templates.active.get', read('t2i.read'), getActiveT2iTemplate),

@@ -897,3 +897,68 @@ describe('per-request provider selection', () => {
     expect(events[2]!.data).toMatchObject({ code: 'selected_provider_unavailable' });
   });
 });
+
+describe('createPipelineChatRunner t2i image attachments', () => {
+  const input = (over: Partial<ChatRunnerInput> = {}): ChatRunnerInput => ({
+    runId: 'run-t2i', sessionId: 's1', turnId: 't1', creator: 'alice',
+    platformId: 'webchat', text: 'hello', parts: [{ type: 'plain', text: 'hello' }],
+    signal: new AbortController().signal, emit: () => {},
+    ...over,
+  });
+  const botSendingAttachment = {
+    id: 'main', running: true, provider: 'openai', model: 'm',
+    handle: async (message: Rec, options: Rec) => {
+      await options.send({
+        channelId: message.channel.id,
+        content: 'long reply text',
+        attachments: [{
+          name: 't2i.svg', contentType: 'image/svg+xml',
+          data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200"></svg>'),
+        }],
+      });
+      return { outcome: 'replied' as const };
+    },
+  };
+
+  it('persists the image into the files store, streams and saves an image part', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moho-t2i-chat-'));
+    const store = new FilesStore({ dataDir: dir });
+    try {
+      const emitted: Rec[] = [];
+      const runner = createPipelineChatRunner({
+        bots: () => [botSendingAttachment as never],
+        filesStore: () => store,
+      });
+      const result = await runner(input({ emit: (e) => emitted.push(e) }));
+      expect(result.text).toBe('long reply text');
+      const imageEvent = emitted.find((e) => e.type === 'image');
+      expect(imageEvent).toBeDefined();
+      expect(String(imageEvent!.data)).toMatch(/^\[IMAGE\].+\.svg\|t2i\.svg$/);
+      const parts = result.parts as Rec[];
+      expect(parts[0]).toMatchObject({ type: 'plain', text: 'long reply text' });
+      const imagePart = parts.find((part) => part.type === 'image')!;
+      expect(imagePart).toMatchObject({
+        original_name: 't2i.svg', content_type: 'image/svg+xml',
+      });
+      // The persisted attachment_id resolves to the exact SVG bytes.
+      const stored = store.get(imagePart.attachment_id as string);
+      expect(stored).toBeDefined();
+      expect(stored!.owner).toBe('alice');
+      expect(store.read(stored!.id).data.toString('utf8')).toContain('<svg ');
+    } finally {
+      store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('without a files store the reply stays text-only, no fake image part', async () => {
+    const emitted: Rec[] = [];
+    const runner = createPipelineChatRunner({
+      bots: () => [botSendingAttachment as never],
+    });
+    const result = await runner(input({ emit: (e) => emitted.push(e) }));
+    expect(result.text).toBe('long reply text');
+    expect(emitted.some((e) => e.type === 'image')).toBe(false);
+    expect(result.parts).toBeUndefined();
+  });
+});

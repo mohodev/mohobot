@@ -5,6 +5,7 @@ import { chatLogInsert } from '../storage/chatlog.js';
 import type { ChatTraceStore } from './chat-trace.js';
 import { stripReplyArtifacts } from './reply-filter.js';
 import { deliverySegments, type ReplyPlan } from './reply-plan.js';
+import { renderT2iSvg, T2I_BASE_TEMPLATE } from '../media/t2i-render.js';
 
 export interface ReplyDeliveryDeps {
   config: ResolvedBotConfig;
@@ -23,6 +24,12 @@ export interface ReplyDeliveryDeps {
     stage: Parameters<ChatTraceStore['addById']>[1],
     detail?: Parameters<ChatTraceStore['addById']>[2],
   ) => void;
+  /**
+   * Active t2i template resolver (shared-KV `v1-misc:t2i*` records,
+   * same source as POST /api/v1/t2i/render). Only consulted when
+   * `config.ai.t2i.enabled`; omitted/failing = built-in base template.
+   */
+  t2iTemplate?: () => Promise<string | undefined>;
 }
 
 /** Send a single reply and reconcile its delivery result, chat log and trace. */
@@ -37,11 +44,35 @@ export async function deliverReply(
   const embed = typeof content === 'object' ? content : undefined;
   const text = typeof content === 'object' ? '' : content;
   const safeContent = embed && text.length === 0 ? (embed.description ?? '') : text;
+  // t2i: long reply segments also go out as a rendered image
+  // attachment (active template, SVG — server has no PNG rasterizer,
+  // see media/t2i-render.ts). Text always rides along as fallback;
+  // any render failure degrades to plain text, never a lost reply.
+  let attachments: OutboundMessage['attachments'];
+  const t2i = deps.config.ai.t2i;
+  if (!embed && t2i?.enabled && text.length >= t2i.wordThreshold) {
+    try {
+      const template = await deps.t2iTemplate?.().catch(() => undefined)
+        || T2I_BASE_TEMPLATE;
+      const rendered = renderT2iSvg({ template, text });
+      attachments = [{
+        name: 't2i.svg',
+        contentType: 'image/svg+xml',
+        data: Buffer.from(rendered.svg, 'utf8'),
+      }];
+    } catch (error) {
+      deps.logger.warn(
+        { err: error instanceof Error ? error.message : String(error), channel: message.channel.id },
+        't2i render failed; sending plain text',
+      );
+    }
+  }
   try {
     const delivery = await deps.send({
       channelId: message.channel.id,
       content: safeContent,
       embed,
+      ...(attachments ? { attachments } : {}),
       replyToId: !quote || message.channel.dm ? undefined : message.id,
       suppressMentions: true,
       mentionUserId: mentionAuthor ? message.author.id : undefined,
