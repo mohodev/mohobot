@@ -206,8 +206,11 @@ function isSpaFallback(method: string, pathname: string, accept: string | undefi
 function securityHeaders(): Record<string, string> {
   return {
     'cache-control': 'no-store',
-    // img-src allows data: for inline SVG/data-URI images in the React bundle.
-    'content-security-policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'",
+    // img-src allows data: for inline SVG/data-URI images in the dashboard
+    // bundle. style-src needs 'unsafe-inline' (Vuetify sets inline styles at
+    // runtime; without it buttons/chips render as black blobs) plus Google
+    // Fonts, which the dashboard index.html links; font-src mirrors that.
+    'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'",
     'cross-origin-opener-policy': 'same-origin',
     'permissions-policy': 'camera=(), microphone=(), geolocation=()',
     'referrer-policy': 'no-referrer',
