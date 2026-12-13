@@ -354,17 +354,6 @@ export class AdminServer {
       opts: this.#opts,
       dataDir: this.#dataDir,
       auth: this.#auth,
-      characters: this.#characters,
-      affinity: this.#affinity,
-      device: this.#device,
-      catalog: this.#catalog,
-      memories: this.#memories,
-      expressionGov: this.#expressionGov,
-      semanticGov: this.#semanticGov,
-      jargon: this.#jargon,
-      knowledge: this.#knowledge,
-      modelDashboard: this.#modelDashboard,
-      futureTasks: this.#futureTasks,
       issueConfirmation: (auth, input) => this.#issueConfirmation(auth, input),
     });
     this.#v1Facades = createDefaultFacades(opts.v1Facades);
@@ -459,6 +448,12 @@ export class AdminServer {
       }
       if (!pathname.startsWith('/api/')) return await this.#static(req, res, pathname, method);
       if (isV1Path(pathname)) return await this.#handleV1(req, res, method, url);
+      // Retained legacy /api surface is deprecated (docs/OLD_API_RETIREMENT.md):
+      // stamp every legacy response so external callers can discover the
+      // migration path. Removed operations fall through to the policy
+      // check below and fail closed with 403.
+      res.setHeader('deprecation', 'true');
+      res.setHeader('link', '</api/openapi.json>; rel="deprecation"; type="application/json"');
       const input = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readBody(req) : {};
 
       if (method === 'POST' && (pathname === '/api/auth/bootstrap/session' || pathname === '/api/auth/session')) {

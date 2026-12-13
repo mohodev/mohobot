@@ -23,10 +23,12 @@ React 控制中心与原生经典控制台（均为历史，已退场）。
   `dashboard/src/api/generated/openapi-v1/`，334 操作 / 249 路径；
   统一 envelope、degraded 降级与棘轮见 [`ADMIN_API.md`](ADMIN_API.md)）。
 - MohoBot 专属页（`dashboard/src/views/moho/`，并入 Persona/Data/Settings
-  等 AstrBot 入口）仍走旧 `/api/*`，退场标准见
-  [`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md)。
+  等 AstrBot 入口）走 `/api/v1/moho/*` 专属域；旧 `/api/*` 101 操作已
+  退役，dashboard 仅剩 confirmation 发行与 ops/chat-log 两个 deprecated
+  调用，见 [`OLD_API_RETIREMENT.md`](OLD_API_RETIREMENT.md)。
 - 前端请求层在 `dashboard/src/api/`（`http.ts` 拦截器含 v1 confirmation
-  自动 nonce、`moho.ts` 旧接口显式两步确认、`v1.ts` v1 封装）。
+  自动 nonce、`moho-v1.ts` 专属域客户端、`moho.ts` 保留旧面显式两步确认、
+  `v1.ts` v1 封装）。
   契约由 `src/admin/webui-contract.test.ts` 与
   `src/admin/v1/v1-contract.test.ts` 守护。
 

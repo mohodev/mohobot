@@ -7,7 +7,6 @@
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "generate:api": "openapi-ts -i ../docs/openapi.yaml -o src/api/generated/moho -c @hey-api/client-axios",
     "preview": "vite preview --port 5050"
   },
   "dependencies": {

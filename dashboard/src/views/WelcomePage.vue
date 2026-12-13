@@ -83,7 +83,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from 'vue';
 import OverviewStatus from '@/components/overview/OverviewStatus.vue';
-import { mohoApi } from '@/api/moho';
 import { mohoV1 } from '@/api/moho-v1';
 import { useI18n, useModuleI18n } from '@/i18n/composables';
 

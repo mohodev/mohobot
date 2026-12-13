@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { mohoApi } from "@/api/moho";
+import { mohoV1 } from "@/api/moho-v1";
 import { httpClient } from "@/api/http";
 import { normalizeVersion, versionFromStatsPayload } from "@/brand.mjs";
 
@@ -17,16 +17,15 @@ export const useCommonStore = defineStore("common", {
     pluginMarketDataBySource: {},
   }),
   actions: {
-    // MohoBot exposes no process start-time endpoint (GET /api/status only
-    // returns the current time and bot snapshots), so restart detection is
+    // MohoBot exposes no process start-time endpoint, so restart detection is
     // done by probing liveness instead: see probeBackend().
     async fetchStartTime() {
       return 0;
     },
-    // True when the MohoBot backend answers GET /api/status, false otherwise.
+    // True when the MohoBot backend answers GET /api/v1/bots, false otherwise.
     async probeBackend() {
       try {
-        await mohoApi.runtimeStatus();
+        await mohoV1.runtimeStatus();
         return true;
       } catch (_error) {
         return false;

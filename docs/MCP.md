@@ -56,6 +56,11 @@ mcp:
 | GET | `/api/mcp/audit` | `mcp.read` | 最近调用记录（已脱敏） |
 | POST | `/api/mcp/call` | `mcp.call` | 调用一个工具，**需二次确认**；调用者角色取自已认证的管理主体 |
 
+上表旧 `/api/mcp/*` 为保留的 deprecated 兼容面（响应带
+`Deprecation: true`）；新调用走 v1 等价：`GET /api/v1/moho/mcp/policy`、
+`GET /api/v1/tools`、`GET /api/v1/moho/mcp/audit`、
+`POST /api/v1/moho/mcp/call`，权限/confirmation 与旧面一致。
+
 WebUI「MCP 工具」页（`mcp.read` 门控）展示策略/工具/审计；调用表单仅对
 `mcp.call` 可见。角色门控见 `src/admin/rbac.ts`：`mcp.read` 自 viewer 起，
 `mcp.call` 自 admin 起。

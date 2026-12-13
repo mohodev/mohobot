@@ -98,7 +98,7 @@ chat/embedding/tts/stt/rerank/decision 均已 runtime 消费，
 ### Envelope
 
 v1 统一信封（`src/admin/v1/envelope.ts`），只适用于 `/api/v1` 前缀，
-旧 `/api/*` 保持 `{ ok, ... }` 形状：
+保留的 deprecated 旧 `/api/*`（16 操作，见 OLD_API_RETIREMENT.md）保持 `{ ok, ... }` 形状并带 `Deprecation: true` 头：
 
 - 成功：`{ status: 'ok', data }`
 - 错误：`{ status: 'error', message, data: {} }`
@@ -150,8 +150,8 @@ openapi.yaml 的 v1 段）。
 2. 带 nonce 重试原请求一次；之后同路由预先领 nonce 再发；
 3. 第二次仍失败则原样抛给页面——不无限循环、不关闭 confirmation。
 
-旧 `/api/*` 写操作不走自动补齐，仍由页面显式两步确认
-（`dashboard/src/api/moho.ts`）。因此 `POST /api/confirmations` 在
+专属页的 v1 写操作由页面显式两步确认（`dashboard/src/api/moho.ts`
+的 `confirmed()`，目标为 v1 路径）。因此 `POST /api/confirmations` 在
 v1 等价签发口出现前是保留接口，见 parity 文档的旧 /api 退场标准。
 已知限制（bridge multipart 上传 confirmation）：前端自动补 nonce
 只能绑定 JSON object 请求体，FormData/二进制无法按 object 绑定

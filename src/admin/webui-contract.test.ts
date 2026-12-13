@@ -32,7 +32,7 @@ describe('Vue control center API contract', () => {
   it('issues the server confirmation method/path/body contract and never bypasses route policy', async () => {
     const api = await readFile(new URL('api/moho.ts', SRC), 'utf8');
     // Confirmation is requested with the exact replay payload the server verifies.
-    expect(api).toContain('body: { method, path, body }');
+    expect(api).toContain("httpClient.post('/api/confirmations', { method, path, body })");
     expect(api).toContain("phrase !== '确认'");
     expect(api).toContain("'X-Admin-Confirmation': nonce");
     expect(api).not.toContain("'CONFIRM'");

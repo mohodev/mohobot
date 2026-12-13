@@ -72,7 +72,7 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import { confirmed, mohoApi } from '@/api/moho';
+import { confirmed } from '@/api/moho';
 import { futureScheduleBody, mohoV1 } from '@/api/moho-v1';
 
 interface TaskRow {
