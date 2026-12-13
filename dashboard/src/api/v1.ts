@@ -1568,6 +1568,16 @@ export const skillApi = {
       }),
     );
   },
+  // scripts_enabled: PATCH /api/v1/skills/by-name 的同名字段。后端补上
+  // 该字段前页面开关置灰（list 不带字段即视为不支持），不会走到这里；
+  // 后端接受后响应 SkillView 带回 scripts_enabled。
+  setScriptsEnabled(skillName: string, scriptsEnabled: boolean) {
+    return typed<OpenConfig>(
+      openApiV1.updateSkillByName({
+        body: { skill_name: skillName, scripts_enabled: scriptsEnabled },
+      }),
+    );
+  },
   delete(skillName: string) {
     return typed<OpenConfig>(
       openApiV1.deleteSkillByName({ query: { skill_name: skillName } }),

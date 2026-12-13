@@ -112,6 +112,15 @@ describe('config-profiles handlers', () => {
     expect(schema.metadata.ai_group.metadata.agent.items['provider_settings.enable'].type).toBe('bool');
     expect(schema.metadata.platform_group).toBeDefined();
     expect(schema.metadata.plugin_group).toBeDefined();
+    // ext_group t2i 项：开关 + 阈值进档案默认值，模板项走
+    // ConfigItemRenderer 的 t2i_template 特殊渲染（/api/v1/t2i/templates）。
+    expect(schema.config.t2i).toBe(false);
+    expect(schema.config.t2i_word_threshold).toBe(100);
+    const t2iItems = schema.metadata.ext_group.metadata.t2i.items;
+    expect(t2iItems.t2i.type).toBe('bool');
+    expect(t2iItems.t2i.description).toBe('ext_group.t2i.t2i.description');
+    expect(t2iItems.t2i_word_threshold.type).toBe('int');
+    expect(t2iItems.t2i_template._special).toBe('t2i_template');
 
     const initial = dataOf(await configHandlers.listProfiles(ctx(store)));
     expect(initial.info_list).toHaveLength(1);

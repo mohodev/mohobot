@@ -1252,7 +1252,7 @@
       "description": "Text-to-Image",
       "t2i": {
         "description": "Text-to-Image Output",
-        "hint": "Convert model replies to images before sending to avoid flooding the chat."
+        "hint": "Convert model replies to images before sending to avoid flooding the chat.MohoBot currently only stores this switch and the word threshold in the config profile; replies are not yet converted to images automatically. Templates can be managed below."
       },
       "t2i_word_threshold": {
         "description": "Text-to-Image Word Count Threshold"

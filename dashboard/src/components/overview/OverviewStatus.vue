@@ -47,12 +47,19 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { mohoV1 } from '@/api/moho-v1';
 import { useModuleI18n } from '@/i18n/composables';
+import { botIssues } from './overviewStatus.mjs';
 
 const { tm } = useModuleI18n('features/welcome');
 
 interface BotSnapshot {
-  id: string; name?: string; adapter?: string; running?: boolean; sessions?: number;
-  gateway?: { connected?: boolean; state?: string; configured?: boolean; fallback?: boolean; fallbackReason?: string; ping?: number; reconnects?: number };
+  id: string; name?: string; adapter?: string; type?: string; platform?: string;
+  mode?: string; state?: string; status?: string; console?: boolean;
+  is_console?: boolean; running?: boolean; sessions?: number;
+  gateway?: {
+    connected?: boolean; state?: string; configured?: boolean; fallback?: boolean;
+    fallbackReason?: string; ping?: number; reconnects?: number;
+    platform?: string; mode?: string; status?: string; console?: boolean;
+  };
 }
 
 const bots = ref<BotSnapshot[]>([]);
@@ -62,8 +69,10 @@ const loadFailed = ref(false);
 const showDialog = ref(false);
 let refreshTimer: ReturnType<typeof setInterval>;
 
-// A bot is an issue when it is not running or its gateway is disconnected.
-const issues = computed(() => bots.value.filter((bot) => !bot.running || bot.gateway?.connected === false));
+// A bot is an issue when it is not running or its gateway is disconnected,
+// except console-mode bots (no external gateway) and explicit
+// disabled/console states; see overviewStatus.mjs for the tolerant shapes.
+const issues = computed(() => botIssues(bots.value) as BotSnapshot[]);
 const statusLabel = computed(() => {
   if (loadFailed.value) return tm('health.unavailable');
   if (!loaded.value) return tm('health.checking');

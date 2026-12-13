@@ -335,6 +335,10 @@
   },
   "skills": {
     "searchPlaceholder": "Search skills...",
+    "pageSubtitle": "Enablement and script-execution permission for installed skills.",
+    "scriptsEnabled": "Allow skill scripts",
+    "scriptsEnabledHint": "When on, scripts bundled with this skill may run. Only enable for trusted skills.",
+    "scriptsUnsupported": "The backend does not provide scripts_enabled yet; this switch activates once script-execution support is merged.",
     "noSearchResult": "No matching skills found",
     "modeLocal": "Local Skills",
     "modeNeo": "Neo Skills",
