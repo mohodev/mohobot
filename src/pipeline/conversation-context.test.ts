@@ -181,9 +181,10 @@ describe('buildConversationContext', () => {
     attachments: { accepted: [], rejected: [], totalBytes: 0, context: '' },
   };
 
-  it('knowledge defaults to disabled and injects nothing even when bound', async () => {
+  it('knowledge defaults to enabled; explicit opt-out injects nothing even when bound', async () => {
     const botConfig = config();
-    expect(botConfig.knowledge).toMatchObject({ enabled: false, topK: 5, maxChars: 4_000 });
+    expect(botConfig.knowledge).toMatchObject({ enabled: true, topK: 5, maxChars: 4_000 });
+    botConfig.knowledge = { ...botConfig.knowledge, enabled: false };
     const store = await knowledgeStore('ctx-bot');
     const result = await buildConversationContext(knowledgeInput, knowledgeDeps(botConfig, store));
     expect(result.messages.some((item) => item.content.includes('知识库检索结果'))).toBe(false);
@@ -250,7 +251,8 @@ describe('buildConversationContext', () => {
     };
 
     const off = config();
-    expect(off.skills).toMatchObject({ enabled: false, maxChars: 4_000 });
+    expect(off.skills).toMatchObject({ enabled: true, maxChars: 4_000 }); // default on
+    off.skills = { ...off.skills, enabled: false };
     const offResult = await buildConversationContext(input, deps(off));
     expect(skills.contextBlock).not.toHaveBeenCalled();
     expect(offResult.messages.some((item) => item.content.includes('demo-skill'))).toBe(false);

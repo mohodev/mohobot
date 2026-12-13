@@ -227,8 +227,12 @@ export const BotConfigSchema = z.object({
       proactiveParticipation: z.boolean().default(false),
       /** Odds per observed message when proactiveParticipation is on. */
       proactiveChance: z.number().min(0).max(1).default(0.16),
+      // Default ON: with the sub-switches below off it only budgets
+      // voluntary (proactive) speech, which is itself opt-in, so enabling
+      // it changes nothing until proactiveParticipation is turned on - at
+      // which point the budget/cooldown guardrail is already in place.
       talkGovernor: z.object({
-        enabled: z.boolean().default(false),
+        enabled: z.boolean().default(true),
         hourlyBudget: z.number().int().min(0).max(100).default(6),
         cooldownMs: z.number().int().min(0).max(3_600_000).default(30_000),
         consecutiveLimit: z.number().int().min(0).max(20).default(2),
@@ -307,7 +311,10 @@ export const BotConfigSchema = z.object({
    */
   songs: z
     .object({
-      enabled: z.boolean().default(false),
+      // Default ON: purely local index lookup; an empty (never synced)
+      // library matches nothing and injects nothing. Syncing the library
+      // from VCPedia stays an explicit admin command.
+      enabled: z.boolean().default(true),
       /** Minimum bare song-name length for context-word matching. */
       minNameLength: z.number().int().min(2).max(10).default(3),
     })
@@ -342,14 +349,15 @@ export const BotConfigSchema = z.object({
     .default({}),
   jargonMemory: z.object({ enabled: z.boolean().default(false), recallLimit: z.number().int().min(1).max(50).default(10) }).default({}),
   /**
-   * Knowledge-base retrieval into chat context. Disabled by default, and
-   * enabling alone injects nothing: a base is searched only when an admin
+   * Knowledge-base retrieval into chat context. Enabled by default, but
+   * that alone injects nothing: a base is searched only when an admin
    * bound it to this bot id, or to `characterId` below (character bindings
-   * never match implicitly). See src/knowledge/retrieve.ts.
+   * never match implicitly), so the explicit binding in the dashboard is
+   * the opt-in. See src/knowledge/retrieve.ts.
    */
   knowledge: z
     .object({
-      enabled: z.boolean().default(false),
+      enabled: z.boolean().default(true),
       /** Character/persona id whose `character` bindings apply to this bot. */
       characterId: z.string().min(1).optional(),
       /** Maximum chunks injected per turn, across all bound bases. */
@@ -362,13 +370,15 @@ export const BotConfigSchema = z.object({
     .default({}),
   /**
    * Installed skill packs (`<DATA_DIR>/skills/<name>/SKILL.md`, managed via
-   * /api/v1/skills). Disabled by default: enabling injects a bounded
-   * summary of every *enabled* skill into chat context as untrusted data.
-   * Skill scripts/files are never executed. See src/skills/store.ts.
+   * /api/v1/skills). Enabled by default: it injects a bounded summary of
+   * every *enabled* skill into chat context as untrusted data, so
+   * installing + enabling a skill in the dashboard is the opt-in (no
+   * installed/enabled skill = nothing injected). Skill scripts/files are
+   * never executed. See src/skills/store.ts.
    */
   skills: z
     .object({
-      enabled: z.boolean().default(false),
+      enabled: z.boolean().default(true),
       /** Hard character budget for the injected skills block. */
       maxChars: z.number().int().min(200).max(20_000).default(4_000),
     })
@@ -534,6 +544,19 @@ export const GlobalConfigSchema = z.object({
   memory: MemoryConfigSchema.default({}),
   media: MediaConfigSchema.default({}),
   mcp: McpConfigSchema.default({}),
+  /**
+   * Bundled `extensions/` modules. `demo` gates the proof-of-extensibility
+   * example (extensions/demo-extension.ts: echo-upper provider, webhook
+   * gateway, jsonl storage, keyword memory). Default OFF so a production
+   * boot does not register example capabilities; set true here or
+   * MOHO_DEMO_EXTENSION=1 in the process env to load it. Other
+   * extensions/*.ts modules the operator placed there always load.
+   */
+  extensions: z
+    .object({
+      demo: z.boolean().default(false),
+    })
+    .default({}),
 });
 export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
 

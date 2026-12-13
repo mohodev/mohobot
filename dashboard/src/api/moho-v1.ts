@@ -38,7 +38,7 @@ export interface MohoV1Response {
 }
 
 async function rawCall(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   options: MohoV1CallOptions = {},
 ): Promise<{ ok: boolean; data: Record<string, unknown> }> {
@@ -59,7 +59,7 @@ async function rawCall(
 }
 
 async function call(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   options: MohoV1CallOptions = {},
 ): Promise<MohoV1Response> {
@@ -69,7 +69,7 @@ async function call(
 
 /** 形状适配后返回：adapt 把 v1 data 翻成页面读的旧字段。 */
 async function adapted(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   options: MohoV1CallOptions,
   adapt: (data: Record<string, unknown>) => Record<string, unknown>,
@@ -136,6 +136,13 @@ export const mohoV1 = {
   // http.ts 自动补 nonce 见到已有 header 跳过，不绕过人工确认。
   botRestart: (options: MohoV1CallOptions) =>
     call('POST', `/api/v1/bots/${enc(options.path?.botId ?? '')}/restart`, {
+      ...options,
+      body: options.body ?? {},
+    }),
+  // BotsPage 功能开关卡：PUT bot 配置 patch（confirmation 写，页面走
+  // confirmed() 人工确认；落 data/config/bots/<id>.yaml，热重载生效）
+  botUpdate: (options: MohoV1CallOptions) =>
+    call('PUT', `/api/v1/bots/${enc(options.path?.botId ?? '')}`, {
       ...options,
       body: options.body ?? {},
     }),

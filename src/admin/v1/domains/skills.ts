@@ -6,7 +6,8 @@
  * the plugin-install validator (traversal/symlink/bomb caps), file reads are
  * text-whitelist only, and skill scripts are never executed. Runtime
  * consumption is opt-in prompt injection of enabled skills' SKILL.md
- * summaries, gated by bot config `skills.enabled` (default off) and wrapped
+ * summaries, gated by bot config `skills.enabled` (default on, inert
+ * until a skill is installed + enabled) and wrapped
  * as untrusted data by the chat pipeline; every skill view states this in
  * its `runtime` field so the management plane never pretends otherwise.
  *

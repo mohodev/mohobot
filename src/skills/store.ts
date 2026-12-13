@@ -6,7 +6,8 @@
  * Skills are *data*, never code: nothing in a skill directory is executed,
  * imported, or spawned — scripts shipped in a pack are inert files. The only
  * runtime consumption is opt-in prompt injection of the SKILL.md summary
- * (see `contextBlock` and `config.skills.enabled`, default off), wrapped as
+ * (see `contextBlock` and `config.skills.enabled`, default on but inert
+ * until a skill is installed + enabled), wrapped as
  * untrusted data by the pipeline.
  *
  * Upload safety reuses the plugin-install zip validator verbatim
@@ -167,8 +168,8 @@ export interface SkillView {
 }
 
 const RUNTIME_NOTE =
-  'SKILL.md summary is injected into chat context only when the bot config '
-  + 'skills.enabled is true (default off) and this skill is enabled; '
+  'SKILL.md summary is injected into chat context when the bot config '
+  + 'skills.enabled is true (default on) and this skill is enabled; '
   + 'skill scripts/files are never executed';
 
 function skillView(base: Omit<SkillView, 'runtime' | 'active' | 'source' | 'source_type' | 'source_label' | 'plugin_name' | 'plugin_display_name' | 'plugin_active' | 'has_skill_md'>): SkillView {
