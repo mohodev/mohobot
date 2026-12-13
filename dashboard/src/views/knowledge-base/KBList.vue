@@ -35,6 +35,15 @@
           >
             {{ t('list.initError') }}
           </v-chip>
+          <v-chip
+            v-else
+            size="x-small"
+            variant="tonal"
+            :color="bindingChip(kb).color"
+            :title="bindingChip(kb).title"
+          >
+            {{ bindingChip(kb).label }}
+          </v-chip>
         </template>
 
         <div v-if="!kb.init_error" class="kb-description text-body-2 text-medium-emphasis">
@@ -249,7 +258,8 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { knowledgeApi, providerApi } from '@/api/v1'
+import { botApi, knowledgeApi, providerApi } from '@/api/v1'
+import { kbBindingSummary } from '@/utils/kbBinding.mjs'
 import { useModuleI18n } from '@/i18n/composables'
 import OutlinedActionListItem from '@/components/shared/OutlinedActionListItem.vue'
 import EmojiPicker from '@/components/shared/EmojiPicker.vue'
@@ -263,6 +273,7 @@ const loadError = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 const kbList = ref<any[]>([])
+const bots = ref<any[]>([])
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -296,6 +307,38 @@ const formData = ref({
   rerank_provider_id: null
 })
 
+// 绑定/生效状态 chip：生效 = 某 bot 开关开且已绑定；只绑未开是警告色，
+// 未绑定是灰色——默认关+未绑定必须在列表就看得见，不进详情才发现。
+const bindingChip = (kb: any) => {
+  const summary = kbBindingSummary(kb, bots.value)
+  if (summary.status === 'active') {
+    return {
+      color: 'success',
+      label: t('list.bindingActive', { count: summary.activeBotIds.length }),
+      title: summary.activeBotIds.join(', '),
+    }
+  }
+  if (summary.status === 'bound-disabled') {
+    return {
+      color: 'warning',
+      label: t('list.bindingBoundDisabled', { count: summary.bindingCount }),
+      title: t('list.bindingBoundDisabledHint'),
+    }
+  }
+  return { color: 'grey', label: t('list.bindingUnbound'), title: t('list.bindingUnboundHint') }
+}
+
+const loadBots = async () => {
+  try {
+    const response = await botApi.list()
+    bots.value = response.data?.data?.bots ?? []
+  } catch (error) {
+    // bot 列表失败不挡知识库列表；chip 退化为只看绑定数。
+    console.error('Failed to load bots for KB binding status:', error)
+    bots.value = []
+  }
+}
+
 // 加载知识库列表
 const loadKnowledgeBases = async (refreshStats = false) => {
   loading.value = true
@@ -304,6 +347,7 @@ const loadKnowledgeBases = async (refreshStats = false) => {
     if (refreshStats) {
       page.value = 1
     }
+    void loadBots()
     const response = await knowledgeApi.list({
       page: page.value,
       page_size: pageSize.value,

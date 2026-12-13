@@ -14,7 +14,12 @@
     "initError": "初始化失败",
     "retry": "重试",
     "noDescription": "暂无描述",
-    "switchLegacy": "切换到旧版知识库"
+    "switchLegacy": "切换到旧版知识库",
+    "bindingActive": "生效中 · {count} 个 Bot",
+    "bindingBoundDisabled": "已绑定 {count}，未启用",
+    "bindingBoundDisabledHint": "已绑定但对应 Bot 的知识库开关未打开，聊天检索不会生效。进详情「启用与绑定」打开开关。",
+    "bindingUnbound": "未绑定",
+    "bindingUnboundHint": "默认关闭且未绑定，聊天检索不会使用它。进详情「启用与绑定」打开开关并绑定 Bot。"
   },
   "card": {
     "edit": "编辑",

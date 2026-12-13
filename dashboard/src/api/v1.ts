@@ -1511,6 +1511,29 @@ export const knowledgeApi = {
       }),
     );
   },
+  // 绑定入口：generated client 无 bindings 路径（openapi 已登记、sdk 未
+  // 重生成），直接走 httpClient，confirmation nonce 由 http 拦截器补齐，
+  // 与 botApi.restart 同例。后端模型：target_type bot|character。
+  bindings(kbId: string) {
+    return typed<any>(
+      httpClient.get(`/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/bindings`),
+    );
+  },
+  bind(kbId: string, targetType: 'bot' | 'character', targetId: string) {
+    return typed<any>(
+      httpClient.post(`/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/bindings`, {
+        target_type: targetType,
+        target_id: targetId,
+      }),
+    );
+  },
+  unbind(kbId: string, targetType: 'bot' | 'character', targetId: string) {
+    return typed<any>(
+      httpClient.delete(
+        `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/bindings/${targetType}/${encodeURIComponent(targetId)}`,
+      ),
+    );
+  },
 };
 
 export const skillApi = {

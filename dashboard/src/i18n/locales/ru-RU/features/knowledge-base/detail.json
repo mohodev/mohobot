@@ -13,7 +13,8 @@
         "documents": "Документы",
         "retrieval": "Поиск",
         "sessions": "Сессии",
-        "settings": "Настройки"
+        "settings": "Настройки",
+        "bindings": "Включение и привязки"
     },
     "overview": {
         "title": "Информация",
@@ -27,7 +28,11 @@
         "chunkCount": "Количество фрагментов",
         "embeddingModel": "Embedding модель",
         "rerankModel": "Rerank модель",
-        "notSet": "не выбрано"
+        "notSet": "не выбрано",
+        "bindingStatus": "Статус привязки",
+        "boundCount": "Привязано целей: {count}",
+        "unbound": "Не привязано",
+        "goBindings": "Включить / привязать"
     },
     "documents": {
         "title": "Список документов",
@@ -53,8 +58,8 @@
         "title": "Добавление контента",
         "selectFile": "Файл",
         "dropzone": "Нажмите или перетащите файл сюда",
-        "supportedFormats": "Форматы: .txt, .md, .markdown, .rst, .adoc, .pdf, .docx, .epub, .xls, .xlsx",
-        "maxSize": "Максимум: 128MB",
+        "supportedFormats": "Поддерживается: текст (.txt, .md, .markdown, .rst, .adoc, .csv, .json, .yaml, .xml, .html, …) и .docx, .pptx, .xlsx, .epub, .odt, .ods, .odp. PDF и старые .doc/.xls/.ppt не поддерживаются; сначала конвертируйте.",
+        "maxSize": "Макс. извлечённый текст документа: 512KB",
         "chunkSettings": "Фрагментация",
         "batchSettings": "Пакетная обработка",
         "cleaningSettings": "Очистка данных",
@@ -123,5 +128,36 @@
         "saveSuccess": "Настройки сохранены",
         "saveFailed": "Ошибка сохранения",
         "tips": "Внимание! Изменение этих параметров повлияет на будущую выдачу базы знаний."
+    },
+    "bindings": {
+        "explain": "Базы знаний по умолчанию выключены и не привязаны. Для поиска в чате нужно и то, и другое: (1) включить переключатель знаний у бота ниже и (2) привязать эту базу к боту (или к ID персонажа в его конфиге). Только одно из двух не работает; чип статуса показывает реальное состояние.",
+        "botsTitle": "Переключатели и привязки ботов",
+        "noBots": "Ботов пока нет. Сначала создайте бота на странице платформ.",
+        "enabledSwitch": "Переключатель знаний",
+        "bindSwitch": "Привязать к этому боту",
+        "characterId": "ID персонажа (characterId)",
+        "characterIdPlaceholder": "напр. luotianyi; пусто — очистить",
+        "saveCharacterId": "Сохранить",
+        "boundViaCharacter": "Привязано через персонажа: {id}",
+        "localOverride": ".local переопределение",
+        "unknownHint": "У этого бота нет файла конфига: состояние неизвестно и здесь не меняется. Сначала создайте файл конфига.",
+        "charactersTitle": "Привязки персонажей",
+        "charactersHint": "Привязка персонажа действует только для ботов с тем же characterId (не по имени бота). Укажите ID персонажа у бота выше и привяжите тот же ID здесь.",
+        "noCharacterBindings": "Привязок персонажей пока нет",
+        "bindCharacter": "Привязать персонажа",
+        "loadError": "Не удалось загрузить статус привязок",
+        "actionFailed": "Действие не выполнено",
+        "enabledDone": "Знания включены для {id}",
+        "disabledDone": "Знания выключены для {id}",
+        "boundDone": "Привязано: {id}",
+        "unboundDone": "Отвязано: {id}",
+        "characterSaved": "ID персонажа сохранён для {id}",
+        "status": {
+            "active": "Активно",
+            "bound-disabled": "Привязано, не включено",
+            "enabled-unbound": "Включено, не привязано",
+            "off": "Выключено",
+            "unknown": "Неизвестно"
+        }
     }
 }

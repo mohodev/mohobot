@@ -13,7 +13,8 @@
     "documents": "Documents",
     "retrieval": "Retrieval",
     "sessions": "Sessions",
-    "settings": "Settings"
+    "settings": "Settings",
+    "bindings": "Enable & Bindings"
   },
   "overview": {
     "title": "Basic Information",
@@ -27,7 +28,11 @@
     "chunkCount": "Chunks",
     "embeddingModel": "Embedding Model",
     "rerankModel": "Rerank Model",
-    "notSet": "Not Set"
+    "notSet": "Not Set",
+    "bindingStatus": "Binding status",
+    "boundCount": "Bound to {count} target(s)",
+    "unbound": "Not bound",
+    "goBindings": "Enable / bind"
   },
   "documents": {
     "title": "Documents",
@@ -53,8 +58,8 @@
     "title": "Upload Document",
     "selectFile": "Select File",
     "dropzone": "Drop files here or click to select",
-    "supportedFormats": "Supported formats: .txt, .md, .markdown, .rst, .adoc, .pdf, .docx, .epub, .xls, .xlsx",
-    "maxSize": "Max file size: 128MB",
+    "supportedFormats": "Supported: text (.txt, .md, .markdown, .rst, .adoc, .csv, .json, .yaml, .xml, .html, …) and .docx, .pptx, .xlsx, .epub, .odt, .ods, .odp. PDF and legacy .doc/.xls/.ppt are not supported; convert them first.",
+    "maxSize": "Max extracted text per document: 512KB",
     "chunkSettings": "Chunk Settings",
     "batchSettings": "Batch Settings",
     "cleaningSettings": "Cleaning Settings",
@@ -123,5 +128,36 @@
     "saveSuccess": "Settings saved successfully",
     "saveFailed": "Failed to save settings",
     "tips": "Tip: Modifying retrieval settings will affect subsequent knowledge base queries."
+  },
+  "bindings": {
+    "explain": "Knowledge bases are off and unbound by default. Chat retrieval needs both: (1) turn on a bot’s knowledge switch below, and (2) bind this knowledge base to that bot (or to the character ID configured on that bot). Doing only one has no effect; the status chip shows the real state.",
+    "botsTitle": "Bot switches & bindings",
+    "noBots": "No bots yet. Create one on the platform page first.",
+    "enabledSwitch": "Knowledge switch",
+    "bindSwitch": "Bind to this bot",
+    "characterId": "Character ID (characterId)",
+    "characterIdPlaceholder": "e.g. luotianyi; empty clears it",
+    "saveCharacterId": "Save",
+    "boundViaCharacter": "Bound via character: {id}",
+    "localOverride": ".local override",
+    "unknownHint": "This bot has no config file, so its switch state is unknown and cannot be changed here. Create a config file for it first.",
+    "charactersTitle": "Character bindings",
+    "charactersHint": "A character binding only applies to bots configured with the same characterId (never matched by bot name). Set the character ID on a bot above, then bind the same ID here.",
+    "noCharacterBindings": "No character bindings yet",
+    "bindCharacter": "Bind character",
+    "loadError": "Failed to load binding status",
+    "actionFailed": "Action failed",
+    "enabledDone": "Knowledge switch on for {id}",
+    "disabledDone": "Knowledge switch off for {id}",
+    "boundDone": "Bound {id}",
+    "unboundDone": "Unbound {id}",
+    "characterSaved": "Saved character ID for {id}",
+    "status": {
+      "active": "Active",
+      "bound-disabled": "Bound, not enabled",
+      "enabled-unbound": "Enabled, not bound",
+      "off": "Off",
+      "unknown": "Unknown"
+    }
   }
 }

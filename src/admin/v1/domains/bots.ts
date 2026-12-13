@@ -127,7 +127,24 @@ function botToAstrBot(bot: BotSnapshot): Rec {
       reconnects: typeof gateway.reconnects === 'number' ? gateway.reconnects : 0,
     },
     plugins: Array.isArray(bot.plugins) ? bot.plugins : [],
+    knowledge: null,
+    local_override: false,
     ...(bot.modelHealth === undefined ? {} : { modelHealth: bot.modelHealth }),
+  };
+}
+
+/**
+ * 知识库开关状态（config.knowledge）：默认关，UI 绑定页据此显示/切换。
+ * 只回 enabled + character_id 两个非密字段；无配置文件时回 null 表示
+ * 「状态未知/不可经 API 改」，不假装默认关。
+ */
+function knowledgeShape(record: BotConfigRecord): Rec {
+  const knowledge = rec(record.config?.['knowledge']);
+  return {
+    enabled: knowledge['enabled'] === true,
+    character_id: typeof knowledge['characterId'] === 'string' && knowledge['characterId'] !== ''
+      ? knowledge['characterId']
+      : null,
   };
 }
 
@@ -149,6 +166,8 @@ function configBotShape(record: BotConfigRecord): Rec {
     plugins: [],
     configured: true,
     config_file: `data/config/bots/${record.file}`,
+    knowledge: knowledgeShape(record),
+    local_override: record.localOverride,
   };
 }
 
@@ -176,6 +195,8 @@ async function mergedBots(deps: BotsDeps): Promise<Rec[]> {
           existing['enable'] = record.enabled;
           existing['configured'] = true;
           existing['config_file'] = `data/config/bots/${record.file}`;
+          existing['knowledge'] = knowledgeShape(record);
+          existing['local_override'] = record.localOverride;
         } else {
           byId.set(record.id, configBotShape(record));
         }

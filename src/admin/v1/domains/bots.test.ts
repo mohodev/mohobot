@@ -292,6 +292,40 @@ describe('v1 bots write paths with a real config store', () => {
     expect((await call('DELETE', '/api/v1/bots/{bot_id}', { deps, params: { bot_id: 'main' } })).status).toBe(404);
   });
 
+  it('exposes knowledge switch state and toggles it via config update', async () => {
+    await writeBotFile('main', 'id: main\nname: Main\nenabled: true\nadapter: discord\n');
+    const deps = depsWithRoot([]);
+    // Default off, visible, character unset.
+    let list = await call('GET', '/api/v1/bots', { deps });
+    expect(list.body.data.bots[0].knowledge).toEqual({ enabled: false, character_id: null });
+
+    const on = await call('PUT', '/api/v1/bots/by-id', {
+      deps, body: { bot_id: 'main', config: { knowledge: { enabled: true, characterId: 'luotianyi' } } },
+    });
+    expect(on.status).toBe(200);
+    list = await call('GET', '/api/v1/bots', { deps });
+    expect(list.body.data.bots[0].knowledge).toEqual({ enabled: true, character_id: 'luotianyi' });
+    const yaml = await fs.readFile(path.join(botsDir, 'main.yaml'), 'utf8');
+    expect(yaml).toContain('enabled: true');
+    expect(yaml).toContain('characterId: luotianyi');
+
+    // Empty characterId clears the optional field; enabled flips back off
+    // without dropping the rest of the knowledge block.
+    const off = await call('PUT', '/api/v1/bots/by-id', {
+      deps, body: { bot_id: 'main', config: { knowledge: { enabled: false, characterId: '' } } },
+    });
+    expect(off.status).toBe(200);
+    list = await call('GET', '/api/v1/bots', { deps });
+    expect(list.body.data.bots[0].knowledge).toEqual({ enabled: false, character_id: null });
+    expect(await fs.readFile(path.join(botsDir, 'main.yaml'), 'utf8')).not.toContain('characterId');
+  });
+
+  it('snapshot-only bot reports knowledge as null (unknown, not fake-off)', async () => {
+    const deps = depsWith([snapshot()]);
+    const list = await call('GET', '/api/v1/bots', { deps });
+    expect(list.body.data.bots[0].knowledge).toBeNull();
+  });
+
   it('disable stops the running bot via the facade and persists enabled=false', async () => {
     await writeBotFile('main', 'id: main\nname: Main\nenabled: true\nadapter: discord\n');
     const bots = [snapshot()];

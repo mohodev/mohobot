@@ -47,8 +47,10 @@
  * 响应带 task_id + file_count，任务结果记在本模块内存表里，
  * GET tasks/{task_id} 直接回 completed + success/failed 计数。
  * 进程重启后旧 task_id 回 404，前端会停止轮询并刷新列表，文档本身已落盘。
- * 文档只接受文本：multipart 文件按 UTF-8 解码，非文本扩展名/内容类型
- * 逐文件计入 failed，不整批失败。文本直传支持 multipart fields
+ * 文档接受文本（UTF-8 解码）与 ZIP 容器格式 docx/pptx/xlsx/epub/
+ * odt/ods/odp（src/knowledge/extract.ts 内置 zlib 提取，无新依赖）；
+ * PDF 与旧 .doc/.xls/.ppt 无解析器，逐文件计入 failed 并明示支持列表，
+ * 不整批失败、不把二进制当文本存。文本直传支持 multipart fields
  * {name, text} 或 JSON body {name|doc_name, text|content}（框架若对
  * multipart 路由硬拒 JSON，前者仍可用）。
  *
@@ -97,6 +99,11 @@ import {
   type ResolvedEmbeddingProvider,
 } from '../../../knowledge/embedding.js';
 import { KnowledgeVectorStore } from '../../../knowledge/vector-store.js';
+import {
+  BINARY_EXTENSIONS,
+  extractBinaryDocumentText,
+  SUPPORTED_FORMATS_LABEL,
+} from '../../../knowledge/extract.js';
 import { createNullLogger, type Logger } from '../../../core/logger.js';
 
 /** 兼容旧接线代码的类型别名；这些能力现由 KnowledgeBaseStore 本体实现。 */
@@ -227,7 +234,7 @@ function iso(ms: number): string {
 }
 
 /** AstrBot kb 形状；无处持久化的元数据如实回 null / store 真实分块常量。 */
-function kbData(base: KnowledgeBase, chunkCount?: number): Rec {
+function kbData(base: KnowledgeBase, chunkCount?: number, bindings?: KnowledgeBinding[]): Rec {
   return {
     kb_id: base.id,
     id: base.id,
@@ -243,6 +250,10 @@ function kbData(base: KnowledgeBase, chunkCount?: number): Rec {
     top_k_dense: base.topKDense ?? null,
     top_k_sparse: base.topKSparse ?? null,
     top_m_final: base.topMFinal ?? null,
+    // 绑定状态随 kb 一起回，列表/详情不用逐库再查 bindings 才能显示
+    // 「已绑定/未绑定」；未查绑定的调用方回 null，不假装未绑定。
+    bindings: bindings ? bindings.map(bindingData) : null,
+    binding_count: bindings ? bindings.length : null,
     doc_count: base.documentCount,
     document_count: base.documentCount,
     chunk_count: chunkCount ?? null,
@@ -513,7 +524,7 @@ async function hybridSearch(
 function parserError(body: Rec): Result | undefined {
   const parser = str(body['parser']);
   if (parser && parser !== 'text' && parser !== 'plain') {
-    return err(400, `unsupported parser: ${parser} (text documents only)`);
+    return err(400, `unsupported parser: ${parser} (supported: ${SUPPORTED_FORMATS_LABEL})`);
   }
   return undefined;
 }
@@ -584,7 +595,7 @@ export const routes: V1Route[] = [
       const result = await store.list(offset, limit);
       const items: Rec[] = [];
       for (const base of result.items) {
-        items.push(kbData(base, await chunkCountOf(store, base)));
+        items.push(kbData(base, await chunkCountOf(store, base), await store.bindings(base.id)));
       }
       return ok(pageData(result, items, page));
     }),
@@ -637,7 +648,7 @@ export const routes: V1Route[] = [
     handler: guard(async (ctx, store) => {
       const base = await requireBase(store, str(paramsOf(ctx)['kb_id']));
       if (isResult(base)) return base;
-      return ok(kbData(base, await chunkCountOf(store, base)));
+      return ok(kbData(base, await chunkCountOf(store, base), await store.bindings(base.id)));
     }),
   }),
   defineRoute({
@@ -757,8 +768,14 @@ export const routes: V1Route[] = [
           const name = str(file.filename) || 'untitled.txt';
           if (!Buffer.isBuffer(file.data)) {
             failures.push({ doc_name: name, error: 'file data missing' });
+          } else if (BINARY_EXTENSIONS.has(fileTypeOf(name))) {
+            try {
+              await ingest(name, extractBinaryDocumentText(name, file.data));
+            } catch (error) {
+              failures.push({ doc_name: name, error: error instanceof Error ? error.message : String(error) });
+            }
           } else if (!isTextUpload(file)) {
-            failures.push({ doc_name: name, error: `unsupported document type: ${fileTypeOf(name)} (text documents only)` });
+            failures.push({ doc_name: name, error: `unsupported document type: ${fileTypeOf(name)} (supported: ${SUPPORTED_FORMATS_LABEL})` });
           } else {
             await ingest(name, file.data.toString('utf8'));
           }
