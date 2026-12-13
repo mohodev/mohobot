@@ -1,6 +1,12 @@
 /**
  * PM2 process definition for MohoBot (resident Discord gateway).
  *
+ * Paths are derived, never hardcoded to one machine: APP_ROOT is this
+ * file's own directory (`__dirname`), so `pm2 start ecosystem.config.cjs`
+ * works from any checkout location. Set MOHO_ROOT in the process env at
+ * `pm2 start` time to point at a different tree (relative values resolve
+ * against this file's directory, absolute values win as-is).
+ *
  * Design notes:
  *  - script points straight at tsx's ESM CLI entry (node_modules/tsx/dist/cli.mjs)
  *    and passes src/index.ts as an argument. node runs .mjs natively, so there is
@@ -18,23 +24,28 @@
  *    on the pm2 daemon's cwd (which can differ from this app's cwd after a daemon
  *    restart and would otherwise break bot config loading).
  *  - MOHO_DATA_DIR (process env at `pm2 start` time, e.g.
- *    `MOHO_DATA_DIR=/data pm2 start ecosystem.config.cjs`) moves all mutable
- *    state - including the pm2 log files below - onto that volume
- *    (`<DATA_DIR>/logs/`). Unset keeps the historical in-tree layout
- *    (`<APP_ROOT>/data` state, `<APP_ROOT>/logs` pm2 logs) byte-for-byte.
- *    It must be a process env var: the app resolves DATA_DIR before reading
- *    any .env file, so putting it in data/.env.local has no effect.
+ *    `MOHO_DATA_DIR=/srv/mohobot-data pm2 start ecosystem.config.cjs`) moves all
+ *    mutable state - including the pm2 log files below - onto that volume
+ *    (`<DATA_DIR>/logs/`). Relative values resolve against APP_ROOT, mirroring
+ *    resolveDataDir in src/core/data-dir.ts. Unset (or pointing at the in-tree
+ *    `<APP_ROOT>/data`) keeps the historical layout (`<APP_ROOT>/data` state,
+ *    `<APP_ROOT>/logs` pm2 logs), mirroring resolveLogsDir. It must be a process
+ *    env var: the app resolves DATA_DIR before reading any .env file, so putting
+ *    it in data/.env.local has no effect.
  */
+const path = require('node:path');
+
+const APP_ROOT = path.resolve(__dirname, (process.env.MOHO_ROOT || '').trim() || '.');
 const MOHO_DATA_DIR = (process.env.MOHO_DATA_DIR || '').trim() || undefined;
-const LOG_DIR = MOHO_DATA_DIR
-  ? require('node:path').resolve('/home/workspace/Projects/mohobot', MOHO_DATA_DIR, 'logs')
-  : '/home/workspace/Projects/mohobot/logs';
+const DATA_DIR = MOHO_DATA_DIR ? path.resolve(APP_ROOT, MOHO_DATA_DIR) : path.join(APP_ROOT, 'data');
+const LOG_DIR = DATA_DIR === path.join(APP_ROOT, 'data') ? path.join(APP_ROOT, 'logs') : path.join(DATA_DIR, 'logs');
+
 module.exports = {
   apps: [
     {
       name: 'mohobot',
-      cwd: '/home/workspace/Projects/mohobot',
-      script: 'node_modules/tsx/dist/cli.mjs',
+      cwd: APP_ROOT,
+      script: path.join(APP_ROOT, 'node_modules/tsx/dist/cli.mjs'),
       args: 'src/index.ts',
       interpreter: 'node',
       exec_mode: 'fork',
@@ -57,7 +68,7 @@ module.exports = {
 
       env: {
         MOHO_ADAPTER: 'discord',
-        MOHO_ROOT: '/home/workspace/Projects/mohobot',
+        MOHO_ROOT: APP_ROOT,
         ...(MOHO_DATA_DIR ? { MOHO_DATA_DIR } : {}),
       },
 

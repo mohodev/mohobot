@@ -1,6 +1,7 @@
-# Keep secrets and runtime state out of the image. The tracked seed files
-# under data/ (config, prompts, characters) DO belong in the image; only
-# mutable state and credentials are excluded.
+# Keep secrets and runtime state out of the image. Under data/ this is
+# default-deny (allowlist at the bottom): only the tracked seed
+# templates enter the build context, everything else -- mutable state,
+# credentials, local overlays -- stays out.
 
 # VCS / tooling
 .git
@@ -19,44 +20,81 @@ coverage
 *.tsbuildinfo
 
 # Secrets: never bake credentials into an image layer
+# (data/ secrets are covered by the default-deny allowlist below)
 .env
 .env.*
 !.env.example
-data/.env
-data/.env.*
-!data/.env.example
 .secrets
 .secrets-inbox
-data/config.json
-data/provider.local.yaml
-data/provider.local.yml
-data/config/global.local.yaml
-data/config/bots/*.local.yaml
-data/config/bots/*.local.yml
-config/global.local.yaml
-config/bots/*.local.yaml
-config/bots/*.local.yml
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/id_rsa*
+**/id_ed25519*
+# Local overlays/notes anywhere (data/ ones are also default-denied
+# below; this covers the legacy root config/ tree and plugins/)
+**/*.local.yaml
+**/*.local.yml
+**/*.local.md
+**/.env
+**/.env.*
+!**/.env.example
 
 # Mutable runtime state (belongs in MOHO_DATA_DIR on the /data volume,
-# not in the image; only tracked seed templates under data/ are shipped)
-data/*.db
-data/*.db-shm
-data/*.db-wal
-data/backups
-data/chat.migrated
-data/contexts
-data/emotion
-data/persona-ab
-data/bots
-data/world/*.json
-data/memory/*.json
-data/runtime/*
-!data/runtime/.gitkeep
-data/models/catalog.json
-data/storage/*.json
+# not in the image; data/ state is covered by the allowlist below)
 logs
 *.log
 .mohobot-update.lock
 
 # Local scratch
 *_TODO.md
+
+# Seed allowlist (default-deny): NOTHING under data/ enters the build
+# context except the SEED_FILES templates (src/core/data-dir.ts) that
+# the Dockerfile copies into data-seed/ by explicit name. This is what
+# keeps a deployer's local data/ state -- .env*, *.local.yaml overlays,
+# databases, private notes, keys -- out of every image layer, including
+# the builder stage's `COPY . .`. One level at a time because
+# dockerignore cannot re-include a file under an excluded directory.
+# Mirrors SEED_FILES + the Dockerfile/entrypoint allowlists;
+# src/core/deploy-hardening.test.ts fails if they drift apart.
+data/*
+!data/.env.example
+!data/config.example.json
+!data/provider.example.yaml
+!data/provider.yaml
+!data/admin/
+!data/characters/
+!data/config/
+!data/models/
+!data/prompts/
+data/admin/*
+!data/admin/prompt-source-vc.json
+!data/admin/prompt-source.json
+data/characters/*
+!data/characters/moho.md
+data/config/*
+!data/config/global.local.example.yaml
+!data/config/global.yaml
+!data/config/bots/
+data/models/*
+!data/models/free-endpoint-catalog.json
+data/prompts/*
+!data/prompts/V6 图片识别提示词.txt
+!data/prompts/moho-system.md
+!data/prompts/乐正绫1.0.txt
+!data/prompts/初音未来1.0.txt
+!data/prompts/墨清弦1.0.txt
+!data/prompts/天依1.0.txt
+!data/prompts/天依测试.txt
+!data/prompts/心华1.0.txt
+!data/prompts/摩柯1.0.txt
+!data/prompts/星尘1.0.txt
+!data/prompts/海伊1.0.txt
+!data/prompts/言和1.0.txt
+!data/prompts/诗岸1.0.txt
+!data/prompts/赤羽1.0.txt
+!data/prompts/龙牙1.0.txt
+data/config/bots/*
+!data/config/bots/main.yaml
