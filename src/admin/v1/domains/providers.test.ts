@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -283,19 +283,136 @@ describe('providers domain writes', () => {
     expect(back['provider']).toMatchObject({ model: 'deepseek-chat' });
   });
 
-  it('rejects plaintext keys and unsupported provider types with explicit errors', async () => {
+  it('diverts dashboard plaintext keys to .env.local and only ever returns a mask', async () => {
     const rootDir = await makeRoot(seedConfig());
     const deps = makeDeps(rootDir);
+    const fakeKey = 'fake-provider-key-4321';
+    const created = await call(deps, 'POST', '/api/v1/provider-sources', {
+      body: { config: { id: 'filled', api_base: 'https://example.com/v1', key: [fakeKey] } },
+    });
+    // Response: mask + env name, never plaintext.
+    expect(JSON.stringify(created)).not.toContain(fakeKey);
+    expect(created['secret']).toMatchObject({
+      masked: '••••••••4321',
+      stored_in: '<DATA_DIR>/.env.local',
+      overridden_by_process_env: false,
+    });
+    const envName = (created['secret'] as Row)['env_name'] as string;
+    expect(envName).toMatch(/^MOHO_PROVIDER_FILLED_[0-9A-F]{6}_API_KEY$/);
+    expect(created['source']).toMatchObject({
+      id: 'filled',
+      key: [`\${${envName}}`],
+      key_masked: '••••••••4321',
+      key_source: 'env',
+      key_configured: true,
+    });
+    // config.json holds only the placeholder; .env.local (0600) holds the key.
+    const onDisk = await readConfig(rootDir);
+    expect(JSON.stringify(onDisk)).not.toContain(fakeKey);
+    const envText = await readFile(path.join(rootDir, 'data', '.env.local'), 'utf8');
+    expect(envText).toContain(`${envName}=${fakeKey}`);
+    expect((await stat(path.join(rootDir, 'data', '.env.local'))).mode & 0o777).toBe(0o600);
+    // List view: masked, no plaintext anywhere.
+    const list = await call(deps, 'GET', '/api/v1/provider-sources');
+    expect(JSON.stringify(list)).not.toContain(fakeKey);
+    const filled = (list['provider_sources'] as Row[]).find((e) => e['id'] === 'filled');
+    expect(filled).toMatchObject({ key_masked: '••••••••4321', key_env: envName });
+    // Editing with a new key rotates the same env var.
+    const rotated = await call(deps, 'PUT', '/api/v1/provider-sources/by-id', {
+      body: { source_id: 'filled', config: { id: 'filled', api_base: 'https://example.com/v1', key_plaintext: 'fake-provider-key-8765' } },
+    });
+    expect(rotated['secret']).toMatchObject({ env_name: envName, masked: '••••••••8765' });
+    expect(await readFile(path.join(rootDir, 'data', '.env.local'), 'utf8')).not.toContain(fakeKey);
+    // Clearing removes the env entry and the placeholder.
+    const cleared = await call(deps, 'PUT', '/api/v1/provider-sources/by-id', {
+      body: { source_id: 'filled', config: { id: 'filled', api_base: 'https://example.com/v1', clear_key: true } },
+    });
+    expect(cleared['secret']).toMatchObject({ env_name: envName, masked: null });
+    expect(await readFile(path.join(rootDir, 'data', '.env.local'), 'utf8')).not.toContain(`${envName}=`);
+  });
+
+  it('rolls the env write back when the companion config mutation fails', async () => {
+    const rootDir = await makeRoot(seedConfig());
+    const deps = makeDeps(rootDir);
+    // Duplicate source id -> 409; the plaintext must not be stored.
     await expect(
       call(deps, 'POST', '/api/v1/provider-sources', {
-        body: { config: { id: 'bad', api_base: 'https://example.com/v1', key: ['sk-plaintext'] } },
+        body: { config: { id: 'openai', api_base: 'https://example.com/v1', key: ['fake-provider-key-4321'] } },
       }),
-    ).rejects.toMatchObject({ status: 400, message: expect.stringContaining('env placeholder') });
+    ).rejects.toMatchObject({ status: 409 });
+    const envText = await readFile(path.join(rootDir, 'data', '.env.local'), 'utf8').catch(() => '');
+    expect(envText).not.toContain('fake-provider-key-4321');
+    // Paste errors are 400 and store nothing.
     await expect(
       call(deps, 'POST', '/api/v1/provider-sources', {
-        body: { config: { id: 'claude', type: 'anthropic_chat_completion', api_base: 'https://api.anthropic.com', key: ['${TEST_AI_KEY}'] } },
+        body: { config: { id: 'bad', api_base: 'https://example.com/v1', key: ['two words'] } },
       }),
-    ).rejects.toMatchObject({ status: 422, message: expect.stringContaining('unsupported') });
+    ).rejects.toMatchObject({ status: 400, message: expect.stringContaining('whitespace') });
+  });
+
+  it('fills the existing placeholder env var and warns when it is shared / overridden', async () => {
+    const rootDir = await makeRoot(seedConfig());
+    const deps = makeDeps(rootDir); // env: TEST_AI_KEY already set in process overlay
+    const updated = await call(deps, 'PUT', '/api/v1/provider-sources/by-id', {
+      body: {
+        source_id: 'openai',
+        config: { id: 'openai', api_base: 'https://api.openai.com/v1', key_plaintext: 'fake-provider-key-4321' },
+      },
+    });
+    expect(updated['secret']).toMatchObject({
+      env_name: 'TEST_AI_KEY',
+      masked: '••••••••4321',
+      overridden_by_process_env: true,
+      applies: 'restart-required-process-env-override',
+    });
+    expect(JSON.stringify(updated)).not.toContain('fake-provider-key-4321');
+    expect(JSON.stringify(updated)).not.toContain('env-secret-value');
+  });
+
+  it('adapts compatible vendors/types and refuses native protocols with a way out', async () => {
+    const rootDir = await makeRoot({ mohobot: { keep: true } });
+    const deps = makeDeps(rootDir);
+    // Vendor name + compatible endpoint: adapted, not 422.
+    const vendor = await call(deps, 'POST', '/api/v1/provider-sources', {
+      body: { config: { id: 'ds', provider: 'deepseek', api_base: 'https://api.deepseek.com/v1', key: ['${TEST_AI_KEY}'] } },
+    });
+    expect(vendor['source']).toMatchObject({ provider: 'openai-compatible', adapted_from: 'deepseek' });
+    expect((vendor['adaptation_notes'] as string[]).join(' ')).toContain('deepseek');
+    // Anthropic legacy type: adapted to its OpenAI-compatible endpoint.
+    const claude = await call(deps, 'POST', '/api/v1/provider-sources', {
+      body: { config: { id: 'claude', type: 'anthropic_chat_completion', api_base: 'https://api.anthropic.com', key: ['${TEST_AI_KEY}'] } },
+    });
+    expect(claude['source']).toMatchObject({
+      provider: 'openai-compatible',
+      type: 'openai_chat_completion',
+      api_base: 'https://api.anthropic.com/v1',
+      adapted_from: 'anthropic_chat_completion',
+    });
+    // Gemini native base: 422 naming the compatible endpoint to use.
+    await expect(
+      call(deps, 'POST', '/api/v1/provider-sources', {
+        body: { config: { id: 'gem', type: 'googlegenai_chat_completion', api_base: 'https://generativelanguage.googleapis.com/v1beta', key: ['${TEST_AI_KEY}'] } },
+      }),
+    ).rejects.toMatchObject({ status: 422, message: expect.stringContaining('v1beta/openai/') });
+    // ...but the compatible endpoint is accepted.
+    const gem = await call(deps, 'POST', '/api/v1/provider-sources', {
+      body: { config: { id: 'gem', type: 'googlegenai_chat_completion', api_base: 'https://generativelanguage.googleapis.com/v1beta/openai/', key: ['${TEST_AI_KEY}'] } },
+    });
+    expect(gem['source']).toMatchObject({ provider: 'openai-compatible' });
+    // Native protocol: explicit reason + alternative, supported list included.
+    await expect(
+      call(deps, 'POST', '/api/v1/provider-sources', {
+        body: { config: { id: 'bed', type: 'bedrock_chat_completion', api_base: 'https://bedrock-runtime.example.com', key: ['${TEST_AI_KEY}'] } },
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining('SigV4'),
+    });
+    await expect(
+      call(deps, 'POST', '/api/v1/provider-sources', {
+        body: { config: { id: 'bed', type: 'bedrock_chat_completion', api_base: 'https://bedrock-runtime.example.com', key: ['${TEST_AI_KEY}'] } },
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('openai_chat_completion') });
     await expect(
       call(deps, 'POST', '/api/v1/providers', { body: { config: { id: 'x/y', model: 'y', provider_source_id: 'ghost' } } }),
     ).rejects.toMatchObject({ status: 422, message: expect.stringContaining('does not exist') });

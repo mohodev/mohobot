@@ -43,14 +43,43 @@ export function normalizeBot(raw) {
     },
     plugins: Array.isArray(bot.plugins) ? bot.plugins : [],
     modelHealth: bot.modelHealth,
+    // 后端只回掩码，永不回明文 token。
+    discordToken: normalizeSecretStatus(bot.discord_token),
   };
+}
+
+/** 密钥状态投影（掩码/env 名/来源），后端形状见 secret-env.ts。 */
+export function normalizeSecretStatus(raw) {
+  const row = isRecord(raw) ? raw : {};
+  return {
+    configured: row.configured === true,
+    masked: asString(row.masked),
+    envName: asString(row.env_name),
+    source: asString(row.source),
+    overriddenByProcessEnv: row.overridden_by_process_env === true,
+  };
+}
+
+/** 表单里直接填的明文密钥校验：只查粘贴错误，不查格式细节。 */
+export function normalizePlaintextSecret(value, label) {
+  const text = asString(value);
+  if (!text) return '';
+  if (/\s/.test(text)) {
+    throw new Error(`${label} 不能含空格或换行：只粘贴密钥本身，不要带引号或说明文字。`);
+  }
+  if (ENV_PLACEHOLDER_RE.test(text) || ENV_REF_RE.test(text)) {
+    throw new Error(`${label} 填的是 env 占位（${text}）：请填到 env 占位字段，或在此粘贴明文密钥。`);
+  }
+  return text;
 }
 
 /**
  * 平台写操作（后端 bots 域已 real）：create/update/delete 写
  * data/config/bots/<id>.yaml，enabled 即时停/起并持久化，配置变更靠
- * 热重载（默认开）或重启进程生效，响应 note 明示。token 只从环境变量
- * 读（DISCORD_TOKEN / MOHO_BOT_<ID>_DISCORD_TOKEN），表单永不收明文。
+ * 热重载（默认开）或重启进程生效，响应 note 明示。Discord token 可在
+ * 表单直接填：后端写入 <DATA_DIR>/.env.local（0600）的
+ * MOHO_BOT_<ID>_DISCORD_TOKEN，YAML 不落明文，API 只回掩码；
+ * 表单留空 = 不修改已有 token。
  */
 
 // 与后端 bots-store assertValidBotId 一致：id 即配置文件名。
@@ -84,6 +113,8 @@ export function buildBotCreateConfig(form) {
   };
   const ai = botAiPatch(row);
   if (ai) config.ai = ai;
+  const token = normalizePlaintextSecret(row.discordToken ?? row.discord_token, 'Discord token');
+  if (token) config.discord_token = token;
   return config;
 }
 
@@ -103,6 +134,8 @@ export function buildBotUpdateConfig(form) {
   if (typeof row.enabled === 'boolean') config.enabled = row.enabled;
   const ai = botAiPatch(row);
   if (ai) config.ai = ai;
+  const token = normalizePlaintextSecret(row.discordToken ?? row.discord_token, 'Discord token');
+  if (token) config.discord_token = token;
   if (!Object.keys(config).length) throw new Error('没有可保存的修改。');
   return config;
 }
@@ -118,6 +151,15 @@ export function botWriteNote(data) {
     parts.push(`已剥离密钥字段（不落盘）：${row.stripped_secret_fields.join(', ')}`);
   }
   if (asString(row.secret_env_hint)) parts.push(asString(row.secret_env_hint));
+  const token = isRecord(row.discord_token) ? row.discord_token : null;
+  if (token && asString(token.masked)) {
+    parts.push(
+      `Discord token 已保存到 <DATA_DIR>/.env.local（${asString(token.env_name)}，掩码 ${asString(token.masked)}）` +
+        (token.overridden_by_process_env
+          ? '；但进程环境变量同名覆盖它，需移除该变量并重启进程才生效。'
+          : '，经配置热重载生效（热重载关闭时需重启进程）。'),
+    );
+  }
   return parts.join(' ');
 }
 
@@ -164,6 +206,9 @@ export function normalizeProviderSource(raw) {
         ? source.api_base_configured
         : Boolean(asString(source.api_base)),
     keyEnv,
+    keyMasked: asString(source.key_masked),
+    keySource: asString(source.key_source),
+    adaptedFrom: asString(source.adapted_from),
     keyConfigured:
       typeof source.key_configured === 'boolean' ? source.key_configured : keyList.length > 0,
     enabled: source.enable !== false && source.enabled !== false,
@@ -190,6 +235,8 @@ export function normalizeProvider(raw, sourcesById = {}) {
     source: source || null,
     apiBase: asString(provider.api_base) || source?.apiBase || '',
     keyEnv: asString(provider.key_env) || source?.keyEnv || '',
+    keyMasked: asString(provider.key_masked) || source?.keyMasked || '',
+    keySource: asString(provider.key_source) || source?.keySource || '',
     keyConfigured:
       typeof provider.api_key_configured === 'boolean'
         ? provider.api_key_configured
@@ -214,9 +261,9 @@ export function normalizeProvider(raw, sourcesById = {}) {
 }
 
 /**
- * 密钥只收 env 占位：`${NAME}` 或 `env:NAME`，统一成 `${NAME}`。
+ * env 占位字段：`${NAME}` 或 `env:NAME`，统一成 `${NAME}`。
  * 空 = 不设置/保留原值；脱敏哨兵原样透传（后端表示保留）。
- * 明文一律抛错，绝不发往后端。
+ * 明文 key 走单独的 keyPlaintext 字段（后端分流到 .env.local）。
  */
 export function normalizeEnvPlaceholder(value) {
   const text = asString(value);
@@ -225,7 +272,7 @@ export function normalizeEnvPlaceholder(value) {
   const match = ENV_PLACEHOLDER_RE.exec(text) || ENV_REF_RE.exec(text);
   if (!match) {
     throw new Error(
-      '密钥只接受环境变量占位（如 ${AI_API_KEY} 或 env:AI_API_KEY），不要填明文 key；明文请放进后端环境变量。',
+      'env 占位字段只接受环境变量占位（如 ${AI_API_KEY} 或 env:AI_API_KEY）；明文 key 请填到「API Key（直接填）」字段。',
     );
   }
   return `\${${match[1]}}`;
@@ -256,16 +303,23 @@ export function buildProviderSourceConfig(form) {
     throw new Error('API Base URL 只支持 http/https。');
   }
   const key = normalizeEnvPlaceholder(row.keyEnv ?? row.key ?? '');
-  return {
+  const keyPlaintext = normalizePlaintextSecret(
+    row.keyPlaintext ?? row.key_plaintext,
+    'API Key',
+  );
+  const config = {
     id,
     type: asString(row.type) || 'openai_chat_completion',
     provider_type: asString(row.providerType ?? row.provider_type) || 'chat_completion',
     provider: asString(row.provider) || 'openai-compatible',
     api_base: apiBase.replace(/\/+$/, ''),
     // 空数组 = 不改/未配置；后端对空/哨兵保留原值。
+    // 明文 + 占位同时给时后端把明文写入占位命名的 env 变量。
     key: key ? [key] : [],
     enable: row.enabled !== false,
   };
+  if (keyPlaintext) config.key_plaintext = keyPlaintext;
+  return config;
 }
 
 /** 模型（provider）表单 → POST/PUT /api/v1/providers 的 config。 */

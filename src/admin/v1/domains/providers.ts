@@ -24,10 +24,20 @@
  *   保证 YAML/env 配置的部署在模型商页也能看到真实数据；对其写操作会
  *   materialize 成 config.json 条目（delete 除外，明确 422 说明原因）。
  *
- * 密钥规矩（AGENTS.md）：只接受 `${ENV_NAME}` 占位（或 `env:ENV_NAME` 引用，
- * 落盘统一成 `${ENV_NAME}`），明文 key 一律 400 拒绝，绝不写入配置/日志/响应。
+ * 密钥规矩（AGENTS.md：secrets only from environment）：config.json 里
+ * 只落 `${ENV_NAME}` 占位（或 `env:ENV_NAME` 引用，落盘统一成占位）。
+ * dashboard 直接填的明文 key（key/api_key/key_plaintext 字段）不进
+ * config.json：经 secret-env.ts 写入 `<DATA_DIR>/.env.local`（0600，
+ * 原子写），config 里只留占位；响应只回掩码（key_masked / secret.masked），
+ * 永不回明文。选 env 文件而非加密仓的取舍见 secret-env.ts 头注。
+ * companion config 写失败（409/422 等）时 env 写回滚，不留半保存。
  * 历史文件里已有的明文 key 读时脱敏为哨兵值，回写时哨兵/空表示保留原值；
  * probe/models/embedding 内部解析 env 占位后真调用，密钥不离开本模块。
+ * 非 OpenAI-compatible 处置：已知兼容厂商名（deepseek/siliconflow/
+ * ollama 等）与带兼容端点的 legacy type（anthropic/zhipu/dashscope，
+ * gemini 仅 /openai/ 端点）自动适配为 openai-compatible 并在条目上记
+ * adapted_from；原生协议 type 明确 422 并给出替代路径（改用厂商的
+ * OpenAI-compatible api_base，或注册 plugin provider），不留死胡同。
  * 非 chat 类型处置（runtime_support / runtime_support_detail 明示）：
  * stt 真接 POST /api/v1/chat/transcriptions，tts 真接
  * POST /api/v1/chat/tts（合成音频经 files 域交付），rerank 真接
@@ -56,6 +66,18 @@ import {
   type ConfiguredProvidersStore,
 } from '../../../ai/configured-providers.js';
 import { DecisionProvider, decisionFlavorFor } from '../../../ai/decision.js';
+import {
+  SecretEnvError,
+  clearEnvSecret,
+  isEnvPlaceholder,
+  maskSecret,
+  providerKeyEnvName,
+  publicSecretWrite,
+  rollbackEnvSecret,
+  validateSecretValue,
+  writeEnvSecret,
+  type SecretWriteResult,
+} from './secret-env.js';
 
 /** 响应中代替历史明文密钥的哨兵；回写时表示「保留原值」。 */
 export const REDACTED_KEY = '__MOHO_KEY_REDACTED__';
@@ -318,7 +340,7 @@ function normalizeSecretValue(value: unknown, field: string): string | undefined
   if (placeholder) return `\${${placeholder[1]}}`;
   throw new HttpError(
     400,
-    `${field} must be an env placeholder like \${AI_API_KEY}; plaintext API keys are never written to config (put the secret in <DATA_DIR>/.env or process env)`,
+    `${field} must be an env placeholder like \${AI_API_KEY}; to save a plaintext key from the dashboard put it in the top-level key/api_key field (it is diverted to <DATA_DIR>/.env.local, never written to config.json)`,
   );
 }
 
@@ -421,6 +443,153 @@ function providerTypeOf(entry: JsonRecord): string {
   return 'chat_completion';
 }
 
+/**
+ * Vendor names whose public API is OpenAI-compatible (/chat/completions).
+ * A source created with provider:"deepseek" + that vendor's compatible
+ * api_base is adapted to the registered openai-compatible runtime instead
+ * of a dead-end 422; the original name is kept in `adapted_from`.
+ */
+const COMPATIBLE_VENDOR_PROVIDERS = new Set([
+  'openai', 'deepseek', 'siliconflow', 'moonshot', 'kimi', 'zhipu', 'glm',
+  'dashscope', 'qwen', 'openrouter', 'groq', 'xai', 'mistral', 'together',
+  'fireworks', 'ollama', 'lmstudio', 'lm-studio', 'vllm', 'volcengine',
+  'ark', 'minimax', 'stepfun', 'yi', 'baichuan', 'hunyuan', 'qianfan',
+  'azure-openai-v1', 'gemini-openai', 'anthropic-openai',
+]);
+
+/**
+ * AstrBot legacy types that can ride the OpenAI-compatible runtime when
+ * pointed at the vendor's compatible endpoint. `apiBaseHint` is used to
+ * rewrite a bare native base URL to the compatible one where that is
+ * unambiguous (Anthropic), or to explain the required endpoint.
+ */
+const ADAPTABLE_LEGACY_TYPES: Record<string, { providerType: string; note: string }> = {
+  anthropic_chat_completion: {
+    providerType: 'chat_completion',
+    note: 'Anthropic OpenAI-compatible endpoint (https://api.anthropic.com/v1); native Messages-only features are not available through it',
+  },
+  zhipu_chat_completion: {
+    providerType: 'chat_completion',
+    note: 'Zhipu OpenAI-compatible endpoint (https://open.bigmodel.cn/api/paas/v4)',
+  },
+  dashscope: {
+    providerType: 'chat_completion',
+    note: 'DashScope compatible-mode endpoint (https://dashscope.aliyuncs.com/compatible-mode/v1)',
+  },
+  googlegenai_chat_completion: {
+    providerType: 'chat_completion',
+    note: 'Gemini OpenAI-compatible endpoint (https://generativelanguage.googleapis.com/v1beta/openai/)',
+  },
+};
+
+/** Known native-protocol types: explicit refusal reason + way out. */
+const UNSUPPORTED_TYPE_GUIDANCE: Record<string, string> = {
+  bedrock_chat_completion:
+    'AWS Bedrock native Converse API (SigV4 signing) is not implemented; use an OpenAI-compatible gateway in front of Bedrock, or register a plugin provider',
+  vertex_chat_completion:
+    'Vertex AI native API (Google service-account auth) is not implemented; use the Gemini OpenAI-compatible endpoint with an AI Studio key instead',
+  cohere_chat_completion:
+    'Cohere native Chat API is not implemented; use the Cohere OpenAI-compatible endpoint (https://api.cohere.ai/compatibility/v1) with type openai_chat_completion',
+  azure_chat_completion:
+    'Azure OpenAI classic deployments (api-version + api-key header) are not implemented; use the Azure OpenAI v1 endpoint (https://<resource>.openai.azure.com/openai/v1) with type openai_chat_completion if your resource exposes it, or an OpenAI-compatible gateway',
+  gemini_embedding:
+    'Gemini native embedding API is not implemented; use an OpenAI-compatible embedding endpoint with type openai_embedding',
+  azure_tts:
+    'Azure Speech native TTS is not implemented; use an OpenAI-compatible TTS endpoint with type openai_tts_api',
+  edge_tts:
+    'Edge TTS (unofficial Microsoft endpoint) is not implemented; use an OpenAI-compatible TTS endpoint with type openai_tts_api',
+  fishaudio_tts_api:
+    'Fish Audio native TTS API is not implemented; use an OpenAI-compatible TTS endpoint with type openai_tts_api',
+  minimax_tts_api:
+    'MiniMax native TTS API is not implemented; use an OpenAI-compatible TTS endpoint with type openai_tts_api',
+  volcengine_tts:
+    'Volcengine native TTS API is not implemented; use an OpenAI-compatible TTS endpoint with type openai_tts_api',
+  gsvi_tts_api:
+    'GSV native TTS API is not implemented; use an OpenAI-compatible TTS endpoint with type openai_tts_api',
+  dashscope_tts:
+    'DashScope native TTS API is not implemented; use an OpenAI-compatible TTS endpoint with type openai_tts_api',
+  mimo_tts_api:
+    'MiMo native TTS API is not implemented; use an OpenAI-compatible TTS endpoint with type openai_tts_api',
+  mimo_stt_api:
+    'MiMo native STT API is not implemented; use an OpenAI-compatible transcription endpoint with type openai_whisper_api',
+  sensevoice_stt_selfhost:
+    'SenseVoice self-host protocol is not implemented; serve it behind an OpenAI-compatible transcription endpoint (type openai_whisper_api)',
+  openai_whisper_selfhost:
+    'whisper self-host native protocol is not implemented; serve it behind an OpenAI-compatible transcription endpoint (type openai_whisper_api)',
+};
+
+const SUPPORTED_TYPES_HINT =
+  'supported: openai_chat_completion, openai_embedding, openai_whisper_api, openai_tts_api, openai_rerank, openai_decision, system_one_decision ' +
+  '(plus adapted anthropic_chat_completion / zhipu_chat_completion / dashscope / googlegenai_chat_completion via the vendor OpenAI-compatible endpoint); ' +
+  'any vendor with an OpenAI-compatible /chat/completions endpoint works with provider "openai-compatible" and its api_base';
+
+/**
+ * Adapt a source/provider entry in place where a low-cost OpenAI-
+ * compatible path exists; returns an adaptation note for the response.
+ * Throws 422 with a concrete reason + alternative for native protocols.
+ */
+function adaptEntry(entry: JsonRecord): string | undefined {
+  const notes: string[] = [];
+  const type = asString(entry['type']);
+  const provider = asString(entry['provider']);
+  const apiBase = asString(entry['api_base']) ?? asString(entry['baseUrl']) ?? '';
+  if (type && ADAPTABLE_LEGACY_TYPES[type]) {
+    const adapted = ADAPTABLE_LEGACY_TYPES[type]!;
+    if (type === 'googlegenai_chat_completion' && apiBase && !apiBase.includes('/openai')) {
+      throw new HttpError(
+        422,
+        `unsupported provider type "googlegenai_chat_completion" with api_base "${apiBase}": the Gemini native API is not implemented; ` +
+          'point api_base at the Gemini OpenAI-compatible endpoint https://generativelanguage.googleapis.com/v1beta/openai/ and retry (same key), ' +
+          'or register a plugin provider. ' + SUPPORTED_TYPES_HINT,
+      );
+    }
+    entry['adapted_from'] = type;
+    entry['provider_type'] = adapted.providerType;
+    entry['type'] = 'openai_chat_completion';
+    if (!provider || COMPATIBLE_VENDOR_PROVIDERS.has(provider.toLowerCase()) || provider.toLowerCase() === 'anthropic' || provider.toLowerCase() === 'gemini' || provider.toLowerCase() === 'google') {
+      entry['provider'] = 'openai-compatible';
+    }
+    if (type === 'anthropic_chat_completion' && /^https:\/\/api\.anthropic\.com\/?$/.test(apiBase)) {
+      entry['api_base'] = 'https://api.anthropic.com/v1';
+    }
+    notes.push(`adapted ${type} to openai-compatible: ${adapted.note}`);
+  }
+  const typeNow = asString(entry['type']);
+  if (typeNow && !LEGACY_TYPE_TO_PROVIDER_TYPE[typeNow] && !PROVIDER_TYPE_TO_CAPABILITY[typeNow]) {
+    const guidance = UNSUPPORTED_TYPE_GUIDANCE[typeNow];
+    throw new HttpError(
+      422,
+      `unsupported provider type "${typeNow}": ${guidance ?? 'this native protocol is not implemented; use the vendor OpenAI-compatible endpoint with an openai_* type, or register a plugin provider'}. ` +
+        SUPPORTED_TYPES_HINT,
+    );
+  }
+  const providerNow = asString(entry['provider']);
+  if (providerNow && !COMPATIBLE_VENDOR_PROVIDERS.has(providerNow.toLowerCase())) {
+    registerBuiltinProviders();
+    const known = new Set([...registries.providers.names(), 'openai', 'kilo']);
+    if (!known.has(providerNow.toLowerCase())) {
+      throw new HttpError(
+        422,
+        `unsupported provider "${providerNow}": MohoBot runtime speaks OpenAI-compatible endpoints (registered: ${[...known].join(', ')}). ` +
+          `If "${providerNow}" offers an OpenAI-compatible /chat/completions endpoint, retry with provider "openai-compatible" and that api_base; ` +
+          'otherwise register a plugin provider first. ' + SUPPORTED_TYPES_HINT,
+      );
+    }
+  }
+  if (providerNow && COMPATIBLE_VENDOR_PROVIDERS.has(providerNow.toLowerCase())) {
+    if (!entry['adapted_from']) entry['adapted_from'] = providerNow;
+    entry['provider'] = 'openai-compatible';
+    if (providerNow.toLowerCase() === 'ollama') {
+      const base = asString(entry['api_base']) ?? asString(entry['baseUrl']) ?? '';
+      if (base && !/\/v1\/?$/.test(base)) entry['api_base'] = `${base.replace(/\/+$/, '')}/v1`;
+      notes.push('adapted ollama to openai-compatible (Ollama /v1 endpoint; API key may be left empty for a local server)');
+    } else {
+      notes.push(`adapted provider "${providerNow}" to openai-compatible (vendor OpenAI-compatible endpoint)`);
+    }
+  }
+  return notes.length > 0 ? notes.join('; ') : undefined;
+}
+
 function assertSupportedSourceType(config: JsonRecord): void {
   const provider = asString(config['provider']);
   const type = asString(config['type']);
@@ -430,17 +599,25 @@ function assertSupportedSourceType(config: JsonRecord): void {
   if (provider && !knownProviders.has(provider.toLowerCase())) {
     throw new HttpError(
       422,
-      `unsupported provider "${provider}": MohoBot runtime only speaks OpenAI-compatible endpoints (registered: ${[...knownProviders].join(', ')}); register a plugin provider first or use provider "openai-compatible" with a compatible api_base`,
+      `unsupported provider "${provider}": MohoBot runtime speaks OpenAI-compatible endpoints (registered: ${[...knownProviders].join(', ')}). ` +
+        `If "${provider}" offers an OpenAI-compatible /chat/completions endpoint, retry with provider "openai-compatible" and that api_base; ` +
+        'otherwise register a plugin provider first. ' + SUPPORTED_TYPES_HINT,
     );
   }
   if (type && !LEGACY_TYPE_TO_PROVIDER_TYPE[type] && !PROVIDER_TYPE_TO_CAPABILITY[type]) {
+    const guidance = UNSUPPORTED_TYPE_GUIDANCE[type];
     throw new HttpError(
       422,
-      `unsupported provider type "${type}": only OpenAI-compatible types are supported (openai_chat_completion, openai_embedding, openai_whisper_api, openai_tts_api, openai_rerank, openai_decision, system_one_decision)`,
+      `unsupported provider type "${type}": ${guidance ?? 'this native protocol is not implemented; use the vendor OpenAI-compatible endpoint with an openai_* type, or register a plugin provider'}. ` +
+        SUPPORTED_TYPES_HINT,
     );
   }
   if (providerType && !PROVIDER_TYPE_TO_CAPABILITY[providerType]) {
-    throw new HttpError(422, `unsupported provider_type "${providerType}"`);
+    throw new HttpError(
+      422,
+      `unsupported provider_type "${providerType}": supported provider_type values are ${Object.keys(PROVIDER_TYPE_TO_CAPABILITY).join(', ')}. ` +
+        SUPPORTED_TYPES_HINT,
+    );
   }
 }
 
@@ -463,7 +640,7 @@ function botRows(deps: ResolvedDeps): BotRow[] {
   }
 }
 
-function sourceView(entry: JsonRecord): JsonRecord {
+function sourceView(entry: JsonRecord, env?: Record<string, string | undefined>): JsonRecord {
   const view = redactSecrets(clone(entry)) as JsonRecord;
   const providerType = providerTypeOf(entry);
   const key = entry['key'];
@@ -477,6 +654,21 @@ function sourceView(entry: JsonRecord): JsonRecord {
   view['key_configured'] = Boolean(resolveSecretPresence(key));
   const envName = keyEnvName(key);
   if (envName) view['key_env'] = envName;
+  // Masked key for the dashboard: resolved server-side, plaintext never
+  // leaves. Without an env layer (mutation echo) the mask is omitted and
+  // the write response carries secret.masked instead.
+  if (env) {
+    const resolved = resolveSecret(key, { env } as ResolvedDeps, env);
+    view['key_masked'] = maskSecret(resolved);
+    view['key_source'] = !resolveSecretPresence(key)
+      ? 'unset'
+      : envName
+        ? resolved
+          ? 'env'
+          : 'env-unset'
+        : 'config-plaintext-legacy';
+    if (envName && !resolved) view['key_configured'] = false;
+  }
   view['capability'] = PROVIDER_TYPE_TO_CAPABILITY[providerType] ?? 'chat';
   view['runtime_support'] = RUNTIME_PROVIDER_TYPES.has(providerType) ? 'runtime' : 'stored-only';
   view['runtime_support_detail'] = PROVIDER_RUNTIME_SUPPORT[providerType]?.detail ?? 'unknown provider_type';
@@ -487,7 +679,7 @@ function resolveSecretPresence(value: unknown): boolean {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-function providerView(entry: JsonRecord, store: ProviderStore): JsonRecord {
+function providerView(entry: JsonRecord, store: ProviderStore, env?: Record<string, string | undefined>): JsonRecord {
   const view = redactSecrets(clone(entry)) as JsonRecord;
   const sourceId = asString(entry['provider_source_id']);
   const source = sourceId ? store.sources.find((s) => s['id'] === sourceId) : undefined;
@@ -502,6 +694,22 @@ function providerView(entry: JsonRecord, store: ProviderStore): JsonRecord {
   view['custom_extra_body'] = isRecord(entry['custom_extra_body']) ? view['custom_extra_body'] : {};
   view['max_context_tokens'] = typeof entry['max_context_tokens'] === 'number' ? entry['max_context_tokens'] : 0;
   view['capability'] = PROVIDER_TYPE_TO_CAPABILITY[providerType] ?? 'chat';
+  if (env) {
+    const ownKey = entry['key'] ?? entry['api_key'] ?? entry['apiKey'];
+    const keyValue = resolveSecretPresence(ownKey) ? ownKey : source?.['key'];
+    const envName = keyEnvName(keyValue);
+    if (envName) view['key_env'] = envName;
+    const resolved = resolveSecret(keyValue, { env } as ResolvedDeps, env);
+    view['key_masked'] = maskSecret(resolved);
+    view['api_key_configured'] = Boolean(resolved);
+    view['key_source'] = !resolveSecretPresence(keyValue)
+      ? 'unset'
+      : envName
+        ? resolved
+          ? 'env'
+          : 'env-unset'
+        : 'config-plaintext-legacy';
+  }
   view['is_default'] = defaultProviderId(store) === entry['id'];
   view['runtime_support'] = RUNTIME_PROVIDER_TYPES.has(providerType) ? 'runtime' : 'stored-only';
   view['runtime_support_detail'] = PROVIDER_RUNTIME_SUPPORT[providerType]?.detail ?? 'unknown provider_type';
@@ -550,12 +758,12 @@ function syntheticProviderView(row: BotRow): JsonRecord {
   };
 }
 
-function listProviderViews(deps: ResolvedDeps, store: ProviderStore): JsonRecord[] {
-  if (store.providers.length > 0) return store.providers.map((p) => providerView(p, store));
+function listProviderViews(deps: ResolvedDeps, store: ProviderStore, env?: Record<string, string | undefined>): JsonRecord[] {
+  if (store.providers.length > 0) return store.providers.map((p) => providerView(p, store, env));
   return botRows(deps).map(syntheticProviderView);
 }
-function listSourceViews(deps: ResolvedDeps, store: ProviderStore): JsonRecord[] {
-  if (store.sources.length > 0) return store.sources.map(sourceView);
+function listSourceViews(deps: ResolvedDeps, store: ProviderStore, env?: Record<string, string | undefined>): JsonRecord[] {
+  if (store.sources.length > 0) return store.sources.map((entry) => sourceView(entry, env));
   return botRows(deps).map(syntheticSourceView);
 }
 
@@ -680,8 +888,8 @@ function buildConfigSchema(): JsonRecord {
     api_base: { type: 'string', description: 'API base URL', hint: 'OpenAI-compatible base, e.g. https://api.openai.com/v1', default: aiDefaults.baseUrl },
     key: {
       type: 'list',
-      description: 'API key (env placeholder only)',
-      hint: 'Use ${AI_API_KEY}; plaintext keys are rejected — secrets live in <DATA_DIR>/.env or process env',
+      description: 'API key (plaintext from dashboard, or env placeholder)',
+      hint: 'Paste the key in the dashboard: it is stored in <DATA_DIR>/.env.local (0600) and only a ${ENV_NAME} placeholder lands in config.json; responses show a mask only. ${AI_API_KEY} placeholders keep working for env-managed deployments.',
       default: ['${AI_API_KEY}'],
     },
     enable: { type: 'bool', description: 'Enabled', default: true },
@@ -701,7 +909,7 @@ function buildConfigSchema(): JsonRecord {
   return {
     provider: {
       type: 'object',
-      description: 'Model providers (MohoBot: OpenAI-compatible runtime, secrets via env placeholders)',
+      description: 'Model providers (MohoBot: OpenAI-compatible runtime; dashboard keys stored in <DATA_DIR>/.env.local, config keeps ${ENV_NAME} placeholders, API returns masks only)',
       items,
       config_template: templates,
     },
@@ -871,16 +1079,17 @@ async function publishSnapshot(
 async function mutate(
   ctx: V1Context,
   touched: (store: ProviderStore) => { providerId?: string; sourceId?: string },
-  fn: (store: ProviderStore, deps: ResolvedDeps) => JsonRecord,
+  fn: (store: ProviderStore, deps: ResolvedDeps, env: Record<string, string | undefined>) => JsonRecord,
 ): Promise<JsonRecord> {
   const deps = resolveDeps(ctx.deps);
   return serializeWrite(configFile(deps), async () => {
     const store = await loadStore(deps);
+    const env = await layeredEnv(deps);
     const beforeDefaultId = defaultProviderId(store);
     const beforeDefault = beforeDefaultId
       ? store.providers.find((p) => p['id'] === beforeDefaultId)
       : undefined;
-    const data = fn(store, deps);
+    const data = fn(store, deps, env);
     const afterDefaultId = defaultProviderId(store);
     const afterDefault = afterDefaultId
       ? store.providers.find((p) => p['id'] === afterDefaultId)
@@ -912,6 +1121,12 @@ async function mutate(
         throw error;
       }
     }
+    const adaptationNotes: string[] = [];
+    for (const entry of [...store.providers, ...store.sources]) {
+      const note = entry['_adaptation_note'];
+      if (typeof note === 'string' && note) adaptationNotes.push(note);
+      delete entry['_adaptation_note'];
+    }
     await saveStore(deps, store);
     const publication = await publishSnapshot(deps, store, principalId(ctx));
     const effective = await effectiveInfo(deps, store, {
@@ -925,7 +1140,11 @@ async function mutate(
       { publication_ok: publication['ok'], applied: effective['applied'] },
       'providers domain mutation persisted to config.json',
     );
-    return { ...data, ...result };
+    return {
+      ...data,
+      ...(adaptationNotes.length > 0 ? { adaptation_notes: adaptationNotes } : {}),
+      ...result,
+    };
   });
 }
 
@@ -975,9 +1194,15 @@ function normalizeProviderEntry(config: JsonRecord, store: ProviderStore, fallba
   } else {
     entry['provider_source_id'] = null;
   }
+  const adaptation = adaptEntry(entry);
+  if (adaptation) entry['_adaptation_note'] = adaptation;
   const providerType = providerTypeOf(entry);
   if (!PROVIDER_TYPE_TO_CAPABILITY[providerType]) {
-    throw new HttpError(422, `unsupported provider_type "${providerType}"`);
+    throw new HttpError(
+      422,
+      `unsupported provider_type "${providerType}": supported provider_type values are ${Object.keys(PROVIDER_TYPE_TO_CAPABILITY).join(', ')}. ` +
+        SUPPORTED_TYPES_HINT,
+    );
   }
   entry['provider_type'] = providerType;
   entry['type'] = asString(entry['type']) ?? providerType;
@@ -1003,6 +1228,8 @@ function normalizeSourceEntry(config: JsonRecord, idOverride?: string): JsonReco
   const id = asString(entry['id']) ?? idOverride;
   if (!id) throw new HttpError(400, 'provider source id is required');
   entry['id'] = validateSourceId(id);
+  const adaptation = adaptEntry(entry);
+  if (adaptation) entry['_adaptation_note'] = adaptation;
   assertSupportedSourceType(entry);
   entry['api_base'] = validateApiBase(entry['api_base'] ?? entry['baseUrl']);
   delete entry['baseUrl'];
@@ -1057,7 +1284,18 @@ function endpointForProvider(
   env: Record<string, string | undefined> = deps.env,
 ): ResolvedEndpoint {
   const entry = store.providers.find((p) => p['id'] === providerId);
-  const merged: JsonRecord = { ...(entry ?? {}), ...(override ? (sanitizeSecrets(override, 'provider_config') as JsonRecord) : {}) };
+  // A plaintext key in a probe override is used for this one call only
+  // (dashboard test-before-save); it is never persisted or echoed.
+  let probeKey: string | undefined;
+  let cleanOverride = override;
+  if (override) {
+    const extracted = extractPlaintextKey(clone(override));
+    if (extracted.secret) {
+      probeKey = extracted.secret;
+      cleanOverride = extracted.config;
+    }
+  }
+  const merged: JsonRecord = { ...(entry ?? {}), ...(cleanOverride ? (sanitizeSecrets(cleanOverride, 'provider_config') as JsonRecord) : {}) };
   if (!entry && !override) throw new HttpError(404, `provider not found: ${providerId}`);
   const sourceId = asString(merged['provider_source_id']);
   const source = sourceId ? store.sources.find((s) => s['id'] === sourceId) : undefined;
@@ -1083,7 +1321,7 @@ function endpointForProvider(
     ...(timeoutSeconds && timeoutSeconds > 0 ? { timeoutMs: Math.round(timeoutSeconds * 1000) } : {}),
     ...(maxConcurrencyRaw && maxConcurrencyRaw > 0 ? { maxConcurrency: Math.floor(maxConcurrencyRaw) } : {}),
     customHeaders: parseCustomHeaders(merged['custom_headers'] ?? source?.['custom_headers']),
-    apiKey: resolveSecret(keyValue, deps, env),
+    apiKey: probeKey ?? resolveSecret(keyValue, deps, env),
     keyEnv: keyEnvName(keyValue),
     model: asString(merged['model']) ?? asString(merged['embedding_model']) ?? '',
     providerType: providerTypeOf(merged['provider_type'] || merged['type'] ? merged : (source ?? merged)),
@@ -1128,7 +1366,7 @@ async function fetchWithTimeout(
 function missingKeyDetail(endpoint: ResolvedEndpoint): string | undefined {
   if (endpoint.apiKey) return undefined;
   if (endpoint.keyEnv) return `API key env ${endpoint.keyEnv} is not set in the runtime environment`;
-  return 'API key not configured (set an env placeholder key on the provider source)';
+  return 'API key not configured (fill the key in the dashboard provider source form, or set an env placeholder key)';
 }
 
 /* ---------------------------------------------------------------- handlers */
@@ -1136,11 +1374,12 @@ function missingKeyDetail(endpoint: ResolvedEndpoint): string | undefined {
 async function handleSchema(ctx: V1Context): Promise<JsonRecord> {
   const deps = resolveDeps(ctx.deps);
   const store = await loadStore(deps);
-  const providers = listProviderViews(deps, store);
+  const env = await layeredEnv(deps);
+  const providers = listProviderViews(deps, store, env);
   return {
     config_schema: buildConfigSchema(),
     providers,
-    provider_sources: listSourceViews(deps, store),
+    provider_sources: listSourceViews(deps, store, env),
     model_metadata: modelMetadata(providers),
   };
 }
@@ -1148,7 +1387,7 @@ async function handleSchema(ctx: V1Context): Promise<JsonRecord> {
 async function handleListProviders(ctx: V1Context): Promise<JsonRecord> {
   const deps = resolveDeps(ctx.deps);
   const store = await loadStore(deps);
-  const providers = filterProviders(listProviderViews(deps, store), {
+  const providers = filterProviders(listProviderViews(deps, store, await layeredEnv(deps)), {
     capability: queryValue(ctx, 'capability'),
     enabled: queryValue(ctx, 'enabled'),
     sourceId: queryValue(ctx, 'source_id'),
@@ -1162,12 +1401,13 @@ async function handleGetProvider(ctx: V1Context, providerId: string | undefined)
   const store = await loadStore(deps);
   const entry = store.providers.find((p) => p['id'] === providerId);
   if (entry) {
-    const view = providerView(entry, store);
+    const env = await layeredEnv(deps);
+    const view = providerView(entry, store, env);
     if (queryValue(ctx, 'merged') === 'true') {
       const sourceId = asString(entry['provider_source_id']);
       const source = sourceId ? store.sources.find((s) => s['id'] === sourceId) : undefined;
       if (source) {
-        const sourceRedacted = sourceView(source);
+        const sourceRedacted = sourceView(source, env);
         view['api_base'] = sourceRedacted['api_base'];
         view['key'] = sourceRedacted['key'];
         view['key_configured'] = sourceRedacted['key_configured'];
@@ -1188,7 +1428,7 @@ async function handleGetProvider(ctx: V1Context, providerId: string | undefined)
 async function handleListSources(ctx: V1Context): Promise<JsonRecord> {
   const deps = resolveDeps(ctx.deps);
   const store = await loadStore(deps);
-  return { provider_sources: listSourceViews(deps, store) };
+  return { provider_sources: listSourceViews(deps, store, await layeredEnv(deps)) };
 }
 
 async function handleGetSource(ctx: V1Context, sourceId: string | undefined): Promise<JsonRecord> {
@@ -1196,7 +1436,10 @@ async function handleGetSource(ctx: V1Context, sourceId: string | undefined): Pr
   const deps = resolveDeps(ctx.deps);
   const store = await loadStore(deps);
   const entry = store.sources.find((s) => s['id'] === sourceId);
-  if (entry) return { source: sourceView(entry), provider_source: sourceView(entry) };
+  if (entry) {
+    const env = await layeredEnv(deps);
+    return { source: sourceView(entry, env), provider_source: sourceView(entry, env) };
+  }
   const row = botRows(deps).find((r) => `bot:${r.botId}` === sourceId);
   if (row) return { source: syntheticSourceView(row), provider_source: syntheticSourceView(row) };
   throw new HttpError(404, `provider source not found: ${sourceId}`);
@@ -1243,7 +1486,7 @@ async function handleListBySource(ctx: V1Context, sourceId: string | undefined):
   const known =
     store.sources.some((s) => s['id'] === sourceId) || botRows(deps).some((r) => `bot:${r.botId}` === sourceId);
   if (!known) throw new HttpError(404, `provider source not found: ${sourceId}`);
-  const providers = filterProviders(listProviderViews(deps, store), {
+  const providers = filterProviders(listProviderViews(deps, store, await layeredEnv(deps)), {
     capability: queryValue(ctx, 'capability'),
     sourceId,
   });
@@ -1399,6 +1642,174 @@ async function handleEmbeddingDimension(ctx: V1Context, providerId: string | und
   return { embedding_dimensions: embedding.length, provider_id: id, model: endpoint.model };
 }
 
+
+/* ------------------------------------------------- dashboard plaintext key */
+
+/**
+ * Extract a dashboard-entered plaintext key from a write config.
+ * Accepted shapes: `key`/`api_key`/`apiKey` as a plaintext string or
+ * one-element list (AstrBot form shape), or explicit
+ * `key_plaintext`/`api_key_plaintext`. `clear_key: true` (or
+ * `key_plaintext: null`) clears the stored key. The returned config has
+ * every plaintext removed; a placeholder present alongside is kept so
+ * its env name is reused for storage. Multiple distinct plaintext keys
+ * (rotation lists) are refused with guidance instead of silently
+ * dropping all but one.
+ */
+function extractPlaintextKey(config: JsonRecord): {
+  config: JsonRecord;
+  secret?: string;
+  clear?: boolean;
+  placeholderEnv?: string;
+} {
+  const out: JsonRecord = { ...config };
+  const plaintexts: string[] = [];
+  let placeholderEnv: string | undefined;
+  let clear = out['clear_key'] === true;
+  delete out['clear_key'];
+  for (const field of ['key_plaintext', 'api_key_plaintext']) {
+    if (!(field in out)) continue;
+    const value = out[field];
+    delete out[field];
+    if (value === null) clear = true;
+    else if (typeof value === 'string' && value.trim() !== '') plaintexts.push(value);
+    else if (value !== undefined && value !== '') {
+      throw new HttpError(400, `${field} must be a string, or null to clear the stored key`);
+    }
+  }
+  for (const field of ['key', 'api_key', 'apiKey']) {
+    if (!(field in out)) continue;
+    const raw = out[field];
+    const values = Array.isArray(raw) ? raw : [raw];
+    const kept: unknown[] = [];
+    for (const value of values) {
+      if (typeof value === 'string' && value.trim() !== '' && value.trim() !== REDACTED_KEY && !isEnvPlaceholder(value)) {
+        plaintexts.push(value);
+        continue;
+      }
+      if (typeof value === 'string' && isEnvPlaceholder(value)) {
+        placeholderEnv = keyEnvName(value) ?? placeholderEnv;
+      }
+      kept.push(value);
+    }
+    out[field] = Array.isArray(raw) ? kept : kept[0];
+  }
+  const distinct = [...new Set(plaintexts.map((v) => v.trim()))];
+  if (distinct.length > 1) {
+    throw new HttpError(
+      400,
+      'multiple distinct plaintext API keys in one save are not supported; save one key, or manage a rotation list via env placeholders (${KEY_A}, ${KEY_B}) in <DATA_DIR>/.env.local',
+    );
+  }
+  if (clear && distinct.length > 0) {
+    throw new HttpError(400, 'clear_key and a plaintext key cannot be sent together');
+  }
+  let secret: string | undefined;
+  if (distinct.length === 1) {
+    try {
+      secret = validateSecretValue(distinct[0], 'api key');
+    } catch (error) {
+      if (error instanceof SecretEnvError) throw new HttpError(400, error.message);
+      throw error;
+    }
+  }
+  return { config: out, secret, clear: clear || undefined, placeholderEnv };
+}
+
+/**
+ * Run a provider/source mutation with a dashboard plaintext key:
+ * divert the secret to <DATA_DIR>/.env.local first (0600), leave only
+ * the ${ENV_NAME} placeholder in the config being saved, and roll the
+ * env write back if the companion config mutation fails, so a rejected
+ * save (409 duplicate, 422 default validation, ...) stores nothing.
+ * Env name: an explicit placeholder in the request wins, then the
+ * existing entry's placeholder (editing a ${AI_API_KEY} source fills
+ * AI_API_KEY), else a per-source derived name.
+ */
+async function withDashboardSecret(
+  ctx: V1Context,
+  body: JsonRecord,
+  idHint: string | undefined,
+  run: () => Promise<JsonRecord>,
+): Promise<JsonRecord> {
+  const configRecord = asRecord(body['config']) ?? body;
+  const extracted = extractPlaintextKey(configRecord);
+  if (!extracted.secret && !extracted.clear) return run();
+  const deps = resolveDeps(ctx.deps);
+  const dataDir = deps.dataDir ?? resolveDataDir({ rootDir: deps.rootDir });
+  let envName = extracted.placeholderEnv;
+  let sharedWith = 0;
+  if (idHint || envName) {
+    const store = await loadStore(deps).catch(() => undefined);
+    if (store) {
+      if (!envName && idHint) {
+        const existing =
+          store.sources.find((e) => e['id'] === idHint) ?? store.providers.find((e) => e['id'] === idHint);
+        envName = keyEnvName(existing?.['key'] ?? existing?.['api_key'] ?? existing?.['apiKey']);
+        if (extracted.clear && existing && !envName) {
+          throw new HttpError(
+            400,
+            `entry "${idHint}" has no key of its own to clear (it inherits its provider source key); clear the key on the provider source instead`,
+          );
+        }
+      }
+      if (envName) {
+        sharedWith = [...store.sources, ...store.providers].filter(
+          (e) => e['id'] !== idHint && keyEnvName(e['key'] ?? e['api_key'] ?? e['apiKey']) === envName,
+        ).length;
+      }
+    }
+  }
+  if (!envName) {
+    if (!idHint) {
+      throw new HttpError(400, 'provider/source id is required when saving a plaintext API key (the env var name is derived from it)');
+    }
+    envName = providerKeyEnvName(idHint);
+  }
+  // Rewrite the request config in place: placeholder only from here on.
+  for (const key of Object.keys(configRecord)) delete configRecord[key];
+  Object.assign(configRecord, extracted.config);
+  configRecord['key'] = extracted.clear ? [] : [`\${${envName}}`];
+  delete configRecord['api_key'];
+  delete configRecord['apiKey'];
+  let written: SecretWriteResult;
+  try {
+    written = extracted.clear
+      ? await clearEnvSecret(dataDir, envName, deps.env)
+      : await writeEnvSecret(dataDir, envName, extracted.secret!, deps.env);
+  } catch (error) {
+    if (error instanceof SecretEnvError) throw new HttpError(400, error.message);
+    throw error;
+  }
+  try {
+    const result = await run();
+    return {
+      ...result,
+      secret: {
+        ...publicSecretWrite(written),
+        ...(sharedWith > 0
+          ? { shared_with_entries: sharedWith, shared_warning: `${envName} is also referenced by ${sharedWith} other provider entr${sharedWith === 1 ? 'y' : 'ies'}; they now use the new key too` }
+          : {}),
+        applies: written.overridden_by_process_env
+          ? 'restart-required-process-env-override'
+          : 'hot-reload-or-on-selection (see effective)',
+      },
+    };
+  } catch (error) {
+    await rollbackEnvSecret(dataDir, written).catch(() => { /* original error wins */ });
+    throw error;
+  }
+}
+
+function idHintFromBody(body: JsonRecord, fallback?: string): string | undefined {
+  const config = asRecord(body['config']) ?? body;
+  const id = asString(config['id']) ?? asString(body['id']) ?? fallback;
+  if (id) return id;
+  const sourceId = asString(config['provider_source_id']) ?? asString(body['source_id']);
+  const model = asString(config['model']) ?? asString(config['embedding_model']);
+  return sourceId && model ? `${sourceId}/${model}` : sourceId;
+}
+
 /* ------------------------------------------------------------- write ops */
 
 /** Extract is_default/default selection flag; never persisted on the entry. */
@@ -1418,6 +1829,10 @@ function applyDefaultFlag(store: ProviderStore, entryId: string, flag: boolean |
 
 function createProvider(ctx: V1Context, fallbackSourceId?: string): Promise<JsonRecord> {
   const body = bodyRecord(ctx);
+  return withDashboardSecret(ctx, body, idHintFromBody(body, fallbackSourceId), () => createProviderInner(ctx, body, fallbackSourceId));
+}
+
+function createProviderInner(ctx: V1Context, body: JsonRecord, fallbackSourceId?: string): Promise<JsonRecord> {
   const config = providerConfigFromBody(body);
   const defaultFlag = takeDefaultFlag(body, config);
   const sourceId = fallbackSourceId ?? asString(body['source_id']);
@@ -1425,7 +1840,7 @@ function createProvider(ctx: V1Context, fallbackSourceId?: string): Promise<Json
   return mutate(
     ctx,
     () => ({ providerId: createdId, sourceId }),
-    (store) => {
+    (store, _deps, env) => {
       const entry = normalizeProviderEntry(config, store, sourceId);
       if (store.providers.some((p) => p['id'] === entry['id'])) {
         throw new HttpError(409, `provider already exists: ${String(entry['id'])} (use PUT /api/v1/providers/by-id to update)`);
@@ -1433,7 +1848,7 @@ function createProvider(ctx: V1Context, fallbackSourceId?: string): Promise<Json
       store.providers.push(entry);
       createdId = entry['id'] as string;
       applyDefaultFlag(store, createdId, defaultFlag);
-      return { provider: providerView(entry, store) };
+      return { provider: providerView(entry, store, env) };
     },
   );
 }
@@ -1442,13 +1857,17 @@ function updateProvider(ctx: V1Context, providerId: string | undefined): Promise
   const body = bodyRecord(ctx);
   const id = providerId ?? asString(body['provider_id']) ?? asString(body['id']);
   if (!id) throw new HttpError(400, 'provider_id required');
+  return withDashboardSecret(ctx, body, id, () => updateProviderInner(ctx, body, id));
+}
+
+function updateProviderInner(ctx: V1Context, body: JsonRecord, id: string): Promise<JsonRecord> {
   const config = providerConfigFromBody(body);
   const defaultFlag = takeDefaultFlag(body, config);
   let finalId = id;
   return mutate(
     ctx,
     () => ({ providerId: finalId }),
-    (store, deps) => {
+    (store, deps, env) => {
       const index = store.providers.findIndex((p) => p['id'] === id);
       if (index < 0) {
         const row = botRows(deps).find((r) => r.botId === id);
@@ -1458,7 +1877,7 @@ function updateProvider(ctx: V1Context, providerId: string | undefined): Promise
         store.providers.push(entry);
         finalId = entry['id'] as string;
         applyDefaultFlag(store, finalId, defaultFlag);
-        return { provider: providerView(entry, store), materialized_from: 'bot-config' };
+        return { provider: providerView(entry, store, env), materialized_from: 'bot-config' };
       }
       const previous = store.providers[index]!;
       const restored = restoreRedactedSecrets(config, previous) as JsonRecord;
@@ -1472,7 +1891,7 @@ function updateProvider(ctx: V1Context, providerId: string | undefined): Promise
         store.settings['default_provider_id'] = entry['id'];
       }
       applyDefaultFlag(store, finalId, defaultFlag);
-      return { provider: providerView(entry, store) };
+      return { provider: providerView(entry, store, env) };
     },
   );
 }
@@ -1483,7 +1902,7 @@ function deleteProvider(ctx: V1Context, providerId: string | undefined): Promise
   return mutate(
     ctx,
     () => ({ providerId: id }),
-    (store, deps) => {
+    (store, deps, env) => {
       const index = store.providers.findIndex((p) => p['id'] === id);
       if (index < 0) {
         if (botRows(deps).some((r) => r.botId === id)) {
@@ -1514,7 +1933,7 @@ function setProviderEnabled(ctx: V1Context, providerId: string | undefined): Pro
   return mutate(
     ctx,
     () => ({ providerId: id }),
-    (store, deps) => {
+    (store, deps, env) => {
       const entry = store.providers.find((p) => p['id'] === id);
       if (!entry) {
         const row = botRows(deps).find((r) => r.botId === id);
@@ -1522,14 +1941,14 @@ function setProviderEnabled(ctx: V1Context, providerId: string | undefined): Pro
         const materialized = normalizeProviderEntry({ id, model: row.model, enable: enabled }, store);
         store.providers.push(materialized);
         return {
-          provider: providerView(materialized, store),
+          provider: providerView(materialized, store, env),
           materialized_from: 'bot-config',
           warning:
             'Bot still runs from its bot config until this provider is selected as default_provider_id; the stored enable flag applies from then on.',
         };
       }
       entry['enable'] = enabled;
-      return { provider: providerView(entry, store) };
+      return { provider: providerView(entry, store, env) };
     },
   );
 }
@@ -1549,7 +1968,7 @@ function setDefaultProvider(ctx: V1Context): Promise<JsonRecord> {
   return mutate(
     ctx,
     () => ({ providerId: id }),
-    (store, deps) => {
+    (store, deps, env) => {
       if (!id) {
         delete store.settings['default_provider_id'];
         return { provider: null, default_provider_id: null };
@@ -1559,31 +1978,36 @@ function setDefaultProvider(ctx: V1Context): Promise<JsonRecord> {
         if (botRows(deps).some((r) => r.botId === id)) {
           throw new HttpError(
             422,
-            `provider ${id} is projected from bot config and cannot be selected as default here; create a managed provider (source + model + env-placeholder key) first, then select it`,
+            `provider ${id} is projected from bot config and cannot be selected as default here; create a managed provider (source + model + API key) first, then select it`,
           );
         }
         throw new HttpError(404, `provider not found: ${id}`);
       }
       store.settings['default_provider_id'] = id;
-      return { provider: providerView(entry, store), default_provider_id: id };
+      return { provider: providerView(entry, store, env), default_provider_id: id };
     },
   );
 }
 
 function createSource(ctx: V1Context): Promise<JsonRecord> {
-  const config = sourceConfigFromBody(bodyRecord(ctx));
+  const body = bodyRecord(ctx);
+  return withDashboardSecret(ctx, body, idHintFromBody(body), () => createSourceInner(ctx, body));
+}
+
+function createSourceInner(ctx: V1Context, body: JsonRecord): Promise<JsonRecord> {
+  const config = sourceConfigFromBody(body);
   let createdId: string | undefined;
   return mutate(
     ctx,
     () => ({ sourceId: createdId }),
-    (store) => {
+    (store, _deps, env) => {
       const entry = normalizeSourceEntry(config);
       if (store.sources.some((s) => s['id'] === entry['id'])) {
         throw new HttpError(409, `provider source already exists: ${String(entry['id'])} (use PUT /api/v1/provider-sources/by-id to update)`);
       }
       store.sources.push(entry);
       createdId = entry['id'] as string;
-      return { source: sourceView(entry), provider_source: sourceView(entry) };
+      return { source: sourceView(entry, env), provider_source: sourceView(entry, env) };
     },
   );
 }
@@ -1592,18 +2016,22 @@ function upsertSource(ctx: V1Context, sourceId: string | undefined): Promise<Jso
   const body = bodyRecord(ctx);
   const id = sourceId ?? asString(body['source_id']) ?? asString(body['id']);
   if (!id) throw new HttpError(400, 'source_id required');
+  return withDashboardSecret(ctx, body, id, () => upsertSourceInner(ctx, body, id));
+}
+
+function upsertSourceInner(ctx: V1Context, body: JsonRecord, id: string): Promise<JsonRecord> {
   const config = sourceConfigFromBody(body);
   let finalId = id;
   return mutate(
     ctx,
     () => ({ sourceId: finalId }),
-    (store, deps) => {
+    (store, deps, env) => {
       const index = store.sources.findIndex((s) => s['id'] === id);
       if (index < 0) {
         if (botRows(deps).some((r) => `bot:${r.botId}` === id) && !asString(config['api_base'] ?? config['baseUrl'])) {
           throw new HttpError(
             422,
-            `provider source ${id} is projected from bot config and its api_base/key are not exposed here; provide api_base + env-placeholder key to materialize a managed source`,
+            `provider source ${id} is projected from bot config and its api_base/key are not exposed here; provide api_base + API key (plaintext is diverted to <DATA_DIR>/.env.local) to materialize a managed source`,
           );
         }
         const entry = normalizeSourceEntry(config, id.startsWith('bot:') ? undefined : id);
@@ -1612,7 +2040,7 @@ function upsertSource(ctx: V1Context, sourceId: string | undefined): Promise<Jso
         }
         store.sources.push(entry);
         finalId = entry['id'] as string;
-        return { source: sourceView(entry), provider_source: sourceView(entry), created: true };
+        return { source: sourceView(entry, env), provider_source: sourceView(entry, env), created: true };
       }
       const previous = store.sources[index]!;
       const restored = restoreRedactedSecrets(config, previous) as JsonRecord;
@@ -1627,7 +2055,7 @@ function upsertSource(ctx: V1Context, sourceId: string | undefined): Promise<Jso
           if (provider['provider_source_id'] === id) provider['provider_source_id'] = entry['id'];
         }
       }
-      return { source: sourceView(entry), provider_source: sourceView(entry), created: false };
+      return { source: sourceView(entry, env), provider_source: sourceView(entry, env), created: false };
     },
   );
 }
@@ -1638,7 +2066,7 @@ function deleteSource(ctx: V1Context, sourceId: string | undefined): Promise<Jso
   return mutate(
     ctx,
     () => ({ sourceId: id }),
-    (store, deps) => {
+    (store, deps, env) => {
       const index = store.sources.findIndex((s) => s['id'] === id);
       if (index < 0) {
         if (botRows(deps).some((r) => `bot:${r.botId}` === id)) {

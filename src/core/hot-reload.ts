@@ -113,14 +113,14 @@ export class HotReloader implements Managed {
     const relData = path.relative(this.#dataDir, changed).replaceAll('\\', '/');
     if (relData !== '..' && !relData.startsWith('../')) {
       if (relData.startsWith('config/')) return 'config';
-      if (['config.json', 'provider.yaml', 'provider.local.yaml'].includes(relData)) return 'config';
+      if (['config.json', 'provider.yaml', 'provider.local.yaml', '.env', '.env.local'].includes(relData)) return 'config';
       if (relData.startsWith('characters/')) return 'character';
     }
     const rel = path.relative(this.#rootDir, changed).replaceAll('\\', '/');
     // `config/` is the pre-migration location and `data/...` the in-tree
     // layout, kept so a stale watcher config still classifies correctly.
     if (rel.startsWith('data/config/') || rel.startsWith('config/')) return 'config';
-    if (['data/config.json', 'data/provider.yaml', 'data/provider.local.yaml'].includes(rel)) return 'config';
+    if (['data/config.json', 'data/provider.yaml', 'data/provider.local.yaml', 'data/.env', 'data/.env.local'].includes(rel)) return 'config';
     if (rel.startsWith('plugins/')) return 'plugin';
     if (rel.startsWith('characters/')) return 'character';
     return 'unknown';
@@ -131,7 +131,11 @@ export class HotReloader implements Managed {
     if (kind === 'unknown') return;
     // Only source-ish files matter.
     const ext = path.extname(changed);
-    if (!['.ts', '.js', '.mjs', '.json', '.yaml', '.yml', '.md', '.txt'].includes(ext)) return;
+    const base = path.basename(changed);
+    // .env/.env.local: dashboard secret saves land here; the loader
+    // re-reads the env snapshot on config reload, so they hot-apply.
+    if (base !== '.env' && base !== '.env.local'
+      && !['.ts', '.js', '.mjs', '.json', '.yaml', '.yml', '.md', '.txt'].includes(ext)) return;
     // Compiled runtimes load plugins from dist/, so .ts/.tsx sources cannot be
     // reloaded there; a stray source write must never trigger a plugin reload.
     if (process.env.MOHO_COMPILED === '1' && (ext === '.ts' || ext === '.tsx')) {

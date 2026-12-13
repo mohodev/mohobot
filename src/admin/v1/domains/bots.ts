@@ -15,6 +15,14 @@
  *   注册启动新 bot、停用注销被删/被停 bot、重启配置变更的 bot；
  *   热重载关时重启进程生效。删运行中 bot 先经 supervisor 停掉，
  *   无停机能力时明确 409 拒绝，不先删文件。
+ * - Discord token 可在 dashboard 平台表单直接填（create/update 的
+ *   `discord_token`，或 config.discord.token 明文）：经 secret-env.ts
+ *   写入 `<DATA_DIR>/.env.local`（0600）的
+ *   `MOHO_BOT_<ID>_DISCORD_TOKEN`，YAML 永不落明文，响应/列表只回
+ *   掩码（discord_token.masked）。保存后靠 config 热重载（bot YAML 与
+ *   .env.local 均在 watch 内，loader 重读 env 快照、配置 diff 含 token
+ *   故 bot 重启）生效；热重载关时需重启进程，note 明示。process env
+ *   同名变量会覆盖文件值，响应以 overridden_by_process_env 明示。
  * - 平台注册流在 MohoBot 无对应物，保持 degraded 明确 409。
  *
  * deps 形状：与现有 AdminApiRouterDeps 对齐（`deps.opts.snapshots` /
@@ -31,6 +39,19 @@ import {
   type BotConfigRecord,
   type BotsConfigStore,
 } from './bots-store.js';
+import { resolveDataDir } from '../../../core/data-dir.js';
+import {
+  SecretEnvError,
+  clearEnvSecret,
+  discordTokenEnvName,
+  isEnvPlaceholder,
+  publicSecretWrite,
+  rollbackEnvSecret,
+  secretStatus,
+  validateSecretValue,
+  writeEnvSecret,
+  type SecretWriteResult,
+} from './secret-env.js';
 
 export interface BotsDeps {
   opts?: {
@@ -38,6 +59,7 @@ export interface BotsDeps {
     botControl?: BotControlFacade;
     rootDir?: string;
     dataDir?: string;
+    env?: Record<string, string | undefined>;
     botsStore?: unknown;
     botsConfigDir?: string;
     setBotEnabled?: (botId: string, enabled: boolean) => Promise<boolean>;
@@ -47,6 +69,8 @@ export interface BotsDeps {
   control?: () => BotControlFacade;
   rootDir?: string;
   dataDir?: string;
+  /** Process-env overlay for secret status (tests inject; default process.env). */
+  env?: Record<string, string | undefined>;
   botsStore?: unknown;
   botsConfigStore?: unknown;
   botsConfigDir?: string;
@@ -184,7 +208,13 @@ async function mergedBots(deps: BotsDeps): Promise<Rec[]> {
       // Config dir unreadable: snapshot list stays truthful on its own.
     }
   }
-  return [...byId.values()];
+  const bots = [...byId.values()];
+  await Promise.all(
+    bots.map(async (bot) => {
+      bot['discord_token'] = await discordTokenStatus(deps, String(bot['id']));
+    }),
+  );
+  return bots;
 }
 
 function controlError(error: unknown): Result {
@@ -208,8 +238,117 @@ const HOT_RELOAD_NOTE =
   'config file written; the config hot-reloader (enabled by default, watches data/config) applies it in-process - if hotReload is disabled, restart the process';
 
 function secretEnvHint(botId: string): string {
-  const prefix = `MOHO_BOT_${botId.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_`;
-  return `secrets are never stored in bot YAML; set ${prefix}DISCORD_TOKEN or DISCORD_TOKEN (and AI_API_KEY for the model) in data/.env.local or the process environment`;
+  const name = discordTokenEnvName(botId);
+  return `Discord token is never stored in bot YAML; fill it in the dashboard platform form (saved to <DATA_DIR>/.env.local as ${name}, mode 0600, masked in API responses) or set ${name} / DISCORD_TOKEN in the process environment`;
+}
+
+function dataDirOf(deps: BotsDeps, store?: BotsConfigStore): string | undefined {
+  const explicit = deps.dataDir ?? deps.opts?.dataDir;
+  const rootDir = deps.rootDir ?? deps.opts?.rootDir;
+  if (explicit || rootDir) return resolveDataDir({ dataDir: explicit, rootDir });
+  // Derive from the store location (<dataDir>/config/bots).
+  if (store) return store.botsDir.replace(/[\\/]config[\\/]bots$/, '');
+  return undefined;
+}
+
+function rootDirOf(deps: BotsDeps, dataDir: string): string {
+  return deps.rootDir ?? deps.opts?.rootDir ?? dataDir;
+}
+
+/**
+ * Extract a dashboard-entered Discord token from a create/update body.
+ * Accepted: `discord_token` (top level or inside config), or plaintext
+ * `config.discord.token`. `discord_token: null` / `clear_discord_token:
+ * true` clears the stored token. The body is rewritten without the
+ * plaintext so the YAML store never sees it. Placeholder values in
+ * config.discord.token keep the old strip-and-ignore behaviour.
+ */
+function extractDiscordToken(body: Rec): { token?: string; clear?: boolean } {
+  const config = rec(body.config);
+  let raw: unknown;
+  let clear = body.clear_discord_token === true || config.clear_discord_token === true;
+  delete body.clear_discord_token;
+  if (body.config && typeof body.config === 'object') delete config.clear_discord_token;
+  if ('discord_token' in body) { raw = body.discord_token; delete body.discord_token; }
+  if ('discord_token' in config) {
+    if (raw !== undefined && config.discord_token !== raw) {
+      throw new BotsConfigError(400, 'discord_token given twice with different values');
+    }
+    raw = config.discord_token;
+    delete config.discord_token;
+  }
+  const discord = rec(config.discord);
+  if (typeof discord.token === 'string' && discord.token.trim() !== '' && !isEnvPlaceholder(discord.token)) {
+    if (raw !== undefined && discord.token !== raw) {
+      throw new BotsConfigError(400, 'discord token given in both discord_token and config.discord.token with different values');
+    }
+    raw = discord.token;
+    delete discord.token;
+    if (body.config && typeof body.config === 'object') config.discord = discord;
+  }
+  if (raw === null) clear = true;
+  if (clear && raw !== undefined && raw !== null) {
+    throw new BotsConfigError(400, 'clear_discord_token and a discord_token cannot be sent together');
+  }
+  if (raw === undefined || raw === null || raw === '') return { clear: clear || undefined };
+  try {
+    return { token: validateSecretValue(raw, 'discord_token') };
+  } catch (error) {
+    if (error instanceof SecretEnvError) throw new BotsConfigError(400, error.message);
+    throw error;
+  }
+}
+
+interface TokenWrite {
+  result: SecretWriteResult;
+  dataDir: string;
+}
+
+/** Write/clear the token in .env.local; caller rolls back on failure. */
+async function persistDiscordToken(
+  deps: BotsDeps,
+  store: BotsConfigStore | undefined,
+  botId: string,
+  extracted: { token?: string; clear?: boolean },
+): Promise<TokenWrite | undefined> {
+  if (!extracted.token && !extracted.clear) return undefined;
+  const dataDir = dataDirOf(deps, store);
+  if (!dataDir) {
+    throw new BotsConfigError(409, 'data directory not wired into v1 deps; cannot store the Discord token');
+  }
+  const env = deps.env ?? deps.opts?.env ?? process.env;
+  const name = discordTokenEnvName(botId);
+  const result = extracted.clear
+    ? await clearEnvSecret(dataDir, name, env)
+    : await writeEnvSecret(dataDir, name, extracted.token!, env);
+  return { result, dataDir };
+}
+
+function tokenResponseFields(write: TokenWrite | undefined): Rec {
+  if (!write) return {};
+  return {
+    discord_token: {
+      configured: write.result.masked !== null,
+      ...publicSecretWrite(write.result),
+      applies: write.result.overridden_by_process_env
+        ? 'restart-required-process-env-override'
+        : 'config-hot-reload-or-restart',
+    },
+  };
+}
+
+/** Masked token status for list/get (per-bot env, DISCORD_TOKEN fallback). */
+async function discordTokenStatus(deps: BotsDeps, botId: string): Promise<Rec> {
+  const store = storeOf(deps);
+  const dataDir = dataDirOf(deps, store);
+  const name = discordTokenEnvName(botId);
+  if (!dataDir) return { configured: false, masked: null, env_name: name, source: 'unset' };
+  const opts = { rootDir: rootDirOf(deps, dataDir), dataDir, env: deps.env ?? deps.opts?.env };
+  const own = await secretStatus(opts, name);
+  if (own.configured) return { ...own };
+  const fallback = await secretStatus(opts, 'DISCORD_TOKEN');
+  if (fallback.configured) return { ...fallback, env_name: name, fallback_env_name: 'DISCORD_TOKEN' };
+  return { ...own };
 }
 
 async function listBots(ctx: V1Context): Promise<Result> {
@@ -454,10 +593,17 @@ async function createBot(ctx: V1Context): Promise<Result> {
   if (!store) return err(409, STORE_UNAVAILABLE);
   const requestedId = str(body.id) || str(rec(body.config).id);
   const alreadyRunning = requestedId ? Boolean(findBot(deps, requestedId)) : false;
+  let tokenWrite: TokenWrite | undefined;
   let result;
   try {
+    const extracted = extractDiscordToken(body);
+    if ((extracted.token || extracted.clear) && !requestedId) {
+      return err(400, 'bot id is required when saving a Discord token');
+    }
+    tokenWrite = await persistDiscordToken(deps, store, requestedId, extracted);
     result = await store.create(body);
   } catch (error) {
+    if (tokenWrite) await rollbackEnvSecret(tokenWrite.dataDir, tokenWrite.result).catch(() => {});
     return storeError(error);
   }
   const { record, strippedSecretFields } = result;
@@ -473,6 +619,7 @@ async function createBot(ctx: V1Context): Promise<Result> {
         ? `${HOT_RELOAD_NOTE}; the new bot registers and starts then`
         : 'bot created disabled (enabled=false); enable it via PATCH /api/v1/bots/enabled',
     secret_env_hint: secretEnvHint(record.id),
+    ...tokenResponseFields(tokenWrite),
     ...(record.localOverride
       ? { local_override_present: true, local_override_note: `data/config/bots/${record.stem}.local.yaml deep-merges over the new file at load and may override fields` }
       : {}),
@@ -505,10 +652,14 @@ async function updateBot(ctx: V1Context, botId: string, raw: Rec): Promise<Resul
       : err(404, 'bot not found');
   }
   const beforeEnabled = record.enabled;
+  let tokenWrite: TokenWrite | undefined;
   let result;
   try {
+    const extracted = extractDiscordToken(raw);
+    tokenWrite = await persistDiscordToken(deps, store, botId, extracted);
     result = await store.update(botId, raw);
   } catch (error) {
+    if (tokenWrite) await rollbackEnvSecret(tokenWrite.dataDir, tokenWrite.result).catch(() => {});
     return storeError(error);
   }
   record = result.record;
@@ -545,8 +696,11 @@ async function updateBot(ctx: V1Context, botId: string, raw: Rec): Promise<Resul
     runtime,
     ...(runtimeError ? { runtime_error: runtimeError } : {}),
     applied_via: 'config-file-hot-reload-or-restart',
-    note: HOT_RELOAD_NOTE,
+    note: tokenWrite
+      ? `${HOT_RELOAD_NOTE}; Discord token saved to <DATA_DIR>/.env.local (${tokenWrite.result.env_name}, masked ${tokenWrite.result.masked ?? 'cleared'}) and applies on the same reload (loader re-reads the env snapshot and restarts the changed bot)`
+      : HOT_RELOAD_NOTE,
     secret_env_hint: secretEnvHint(botId),
+    ...tokenResponseFields(tokenWrite),
     ...(record.localOverride
       ? { local_override_present: true, local_override_note: `data/config/bots/${record.stem}.local.yaml deep-merges over this file at load and may override patched fields` }
       : {}),
@@ -641,8 +795,8 @@ const REGISTRATION_GUIDANCE: Rec = {
   steps: [
     'Create an application + bot in the Discord Developer Portal and copy its token',
     'Enable the gateway intents the bot needs and invite it to the server with an OAuth2 URL',
-    'Set DISCORD_TOKEN (or MOHO_BOT_<BOT_ID>_DISCORD_TOKEN) in data/.env.local or the process environment; never send the plaintext token to this API',
-    'Create the bot config via POST /api/v1/bots with { id, type: "discord" } (no token field); it starts on config hot-reload or process restart',
+    'Fill the token in the dashboard platform form, or send it as discord_token to POST /api/v1/bots (stored in <DATA_DIR>/.env.local as MOHO_BOT_<BOT_ID>_DISCORD_TOKEN, mode 0600, only ever returned masked); DISCORD_TOKEN in the process environment also works and wins over the file',
+    'Create the bot config via POST /api/v1/bots with { id, type: "discord", discord_token }; it starts on config hot-reload or process restart',
   ],
   create_endpoint: 'POST /api/v1/bots',
   token_env: ['DISCORD_TOKEN', 'MOHO_BOT_<BOT_ID>_DISCORD_TOKEN'],
@@ -682,8 +836,8 @@ async function registration(ctx: V1Context): Promise<Result> {
   if (secrets.length > 0) {
     return err(
       400,
-      `plaintext secret field(s) refused and not stored: ${secrets.join(', ')}; `
-        + 'set the Discord token via DISCORD_TOKEN in data/.env.local or the process environment instead',
+      `plaintext secret field(s) refused and not stored by the registration endpoint: ${secrets.join(', ')}; `
+        + 'send the Discord token as discord_token to POST /api/v1/bots (or fill it in the dashboard platform form) instead',
       { ...REGISTRATION_GUIDANCE, refused_secret_fields: secrets },
     );
   }
@@ -703,7 +857,7 @@ async function registration(ctx: V1Context): Promise<Result> {
   return err(
     409,
     'discord has no registration flow in MohoBot; create the bot in the Discord Developer Portal, '
-      + 'set DISCORD_TOKEN in the environment, then create the config via POST /api/v1/bots',
+      + 'then create the config via POST /api/v1/bots with discord_token (or fill the token in the dashboard platform form)',
     REGISTRATION_GUIDANCE,
   );
 }
