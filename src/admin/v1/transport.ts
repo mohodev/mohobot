@@ -396,7 +396,12 @@ export async function writeV1Result(
   // explicit text/event-stream content type.
   const explicitSse = (headers['content-type'] ?? '').includes('text/event-stream')
     && (isAsyncIterable(result.body) || isIterable(result.body));
-  if ((route.transport === 'sse' || route.transport === 'ws' || explicitSse) && !isErrorEnvelope && result.status < 400) {
+  // A handler on an sse route may answer plain JSON instead (POST
+  // /api/v1/chat with enable_streaming:false): explicit application/json
+  // content type + non-iterable body opts out of the SSE framing.
+  const explicitJson = (headers['content-type'] ?? '').includes('application/json')
+    && !isAsyncIterable(result.body) && !isIterable(result.body);
+  if (!explicitJson && (route.transport === 'sse' || route.transport === 'ws' || explicitSse) && !isErrorEnvelope && result.status < 400) {
     res.writeHead(result.status, {
       ...headers,
       'content-type': 'text/event-stream; charset=utf-8',

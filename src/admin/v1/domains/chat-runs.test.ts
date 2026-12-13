@@ -962,3 +962,96 @@ describe('createPipelineChatRunner t2i image attachments', () => {
     expect(result.parts).toBeUndefined();
   });
 });
+
+describe('AstrBot OpenApiChatRequest compatibility', () => {
+  const echoRunner = (seen: ChatRunnerInput[]): ChatRunner => async (input) => {
+    seen.push(input);
+    input.emit({ type: 'plain', data: 'echo reply' });
+    return { text: 'echo reply' };
+  };
+
+  it('string message + conversation_id alias streams like parts + session_id', async () => {
+    const sessionId = newSession();
+    const seen: ChatRunnerInput[] = [];
+    const events = await collect(await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: echoRunner(seen) },
+      body: { conversation_id: sessionId, message: 'hello astrbot' },
+    }));
+    expect(types(events)).toContain('complete');
+    expect(seen[0]).toMatchObject({ sessionId, text: 'hello astrbot' });
+    const disagree = await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: echoRunner([]) },
+      body: { session_id: sessionId, conversation_id: 'other', message: 'x' },
+    });
+    expect(disagree.status).toBe(400);
+  });
+
+  it('missing session id creates a session; enable_streaming:false answers JSON', async () => {
+    const seen: ChatRunnerInput[] = [];
+    const res = await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: echoRunner(seen) },
+      body: { message: 'first message', enable_streaming: false, platform_id: 'webchat' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('application/json');
+    expect(res.body.status).toBe('ok');
+    expect(res.body.data).toMatchObject({
+      message: 'echo reply', content: 'echo reply', created_session: true,
+    });
+    expect(res.body.data.session_id).toBeTruthy();
+    expect(res.body.data.conversation_id).toBe(res.body.data.session_id);
+    expect(store.getSession(res.body.data.session_id)?.creator).toBe('alice');
+    expect(seen[0]?.text).toBe('first message');
+    // flags.enable_streaming:false is honoured too.
+    const flagged = await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: echoRunner([]) },
+      body: {
+        session_id: res.body.data.session_id, message: 'again',
+        flags: { enable_streaming: false },
+      },
+    });
+    expect(flagged.body.data.message).toBe('echo reply');
+  });
+
+  it('config_id selects profile default provider; unknown config is 400', async () => {
+    const sessionId = newSession();
+    const seen: ChatRunnerInput[] = [];
+    const configStore = {
+      listProfiles: async () => [{
+        id: 'prof-1', name: 'Prof One',
+        config: { provider_settings: { default_provider_id: 'alt/model' } },
+      }],
+    };
+    const res = await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: echoRunner(seen), configStore },
+      body: { session_id: sessionId, message: 'hi', config_id: 'prof-1', enable_streaming: false },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.config_id).toBe('prof-1');
+    expect(seen[0]?.selectedProvider).toBe('alt/model');
+    const byName = await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: echoRunner(seen), configStore },
+      body: { session_id: sessionId, message: 'hi', config_name: 'Prof One', enable_streaming: false },
+    });
+    expect(byName.status).toBe(200);
+    const unknown = await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: echoRunner([]), configStore },
+      body: { session_id: sessionId, message: 'hi', config_id: 'nope' },
+    });
+    expect(unknown.status).toBe(400);
+  });
+
+  it('username declares sender only for self or admin; platform_id validated', async () => {
+    const sessionId = newSession();
+    const impersonate = await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: echoRunner([]) },
+      body: { session_id: sessionId, message: 'hi', username: 'mallory' },
+    });
+    expect(impersonate.status).toBe(403);
+    const badPlatform = await call('POST', '/api/v1/chat', {
+      deps: { chatStore: store, chatRunner: echoRunner([]) },
+      body: { message: 'hi', platform_id: 'bad platform!' },
+    });
+    expect(badPlatform.status).toBe(400);
+  });
+});

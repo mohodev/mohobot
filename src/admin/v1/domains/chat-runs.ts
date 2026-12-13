@@ -103,6 +103,7 @@ import { FilesStore, fileKind, type FileMetadata } from './files-store.js';
 import {
   fingerprint, recordTraceSafe, tokensFromAgentStats, type TraceDeps,
 } from './trace-store.js';
+import { resolveConfigStore } from './config-store.js';
 
 /** Empty on purpose; see the module header (chat.ts owns registration). */
 export const routes: V1Route[] = [];
@@ -884,13 +885,15 @@ interface StartRunInput {
   /** Persist the user turn before running (false: skip/regenerate/button). */
   saveUser: boolean;
   turnId?: string;
+  /** Effective request body (AstrBot-shape fields already mapped). */
+  bodyOverride?: Rec;
   regenerateMessageId?: number;
 }
 
 function startRun(input: StartRunInput): ChatRun {
   sweepRuns();
   const { ctx, store, session } = input;
-  const body = bodyOf(ctx);
+  const body = input.bodyOverride ?? bodyOf(ctx);
   const run: ChatRun = {
     runId: randomUUID(),
     sessionId: session.session_id,
@@ -1298,10 +1301,83 @@ function sseResult(run: ChatRun, signal?: AbortSignal): Result {
 export async function sendChatMessage(ctx: V1Context): Promise<Result> {
   const store = storeFor(ctx);
   const body = bodyOf(ctx);
-  const session = ownedSession(store, ctx, str(body.session_id));
-  if (!session) return err(404, 'session not found');
-  const parsed = parseParts(body.message);
-  if (!parsed) return err(400, 'message (array of parts) required');
+  // AstrBot OpenApiChatRequest compatibility (4.28): message may be a
+  // plain string; conversation_id aliases session_id; a missing session
+  // id creates a new session; config_id/config_name select a config
+  // profile (its default_provider_id becomes selected_provider);
+  // platform_id names a new session's platform; username is the
+  // caller-declared sender (only admins may declare someone else);
+  // enable_streaming:false (or flags.enable_streaming:false) answers
+  // one JSON envelope instead of SSE. None of these are ignored.
+  const sessionId = str(body.session_id);
+  const conversationId = str(body.conversation_id);
+  if (sessionId && conversationId && sessionId !== conversationId) {
+    return err(400, 'session_id and conversation_id disagree');
+  }
+  const username = str(body.username);
+  const role = (ctx as { principal?: { role?: string } }).principal?.role;
+  if (username && username !== creatorOf(ctx) && role !== 'admin' && role !== 'developer') {
+    return err(403, 'username may only declare the authenticated principal (admin role required to declare another sender)');
+  }
+  const platformId = str(body.platform_id);
+  if (platformId && !/^[A-Za-z0-9_-]{1,64}$/.test(platformId)) {
+    return err(400, 'invalid platform_id');
+  }
+  const effectiveBody: Rec = { ...body };
+  const configId = str(body.config_id);
+  const configName = str(body.config_name);
+  let resolvedConfigId: string | undefined;
+  if (configId || configName) {
+    let profile: { id: string; name: string; config: Rec } | undefined;
+    try {
+      const rawDeps = depsOf(ctx) as unknown as Rec;
+      const injected = rawDeps['configStore'] as { listProfiles?: unknown } | undefined;
+      const profiles = injected && typeof injected.listProfiles === 'function'
+        ? await (injected.listProfiles as () => Promise<Array<{ id: string; name: string; config: Rec }>>).call(injected)
+        : await resolveConfigStore(depsOf(ctx)).listProfiles();
+      profile = profiles.find((p) => (configId && p.id === configId)
+        || (configName && (p.name === configName || p.id === configName)));
+    } catch {
+      profile = undefined;
+    }
+    if (!profile) {
+      // Fall back to the wiring layer's chat-selectable config list for
+      // existence validation (no provider mapping available there).
+      try {
+        const listed = await depsOf(ctx).chatConfigs?.();
+        const items = Array.isArray(listed) ? listed : [];
+        const hit = items.map((item) => item as Rec).find((item) =>
+          (configId && (str(item['id']) === configId || str(item['conf_id']) === configId))
+          || (configName && (str(item['name']) === configName || str(item['id']) === configName)));
+        if (hit) profile = { id: str(hit['id']) || configId, name: str(hit['name']), config: {} };
+      } catch { /* fall through to 400 below */ }
+    }
+    if (!profile) return err(400, `config profile not found: ${configId || configName}`);
+    resolvedConfigId = profile.id;
+    const settings = (profile.config['provider_settings'] ?? {}) as Rec;
+    const defaultProvider = str(settings['default_provider_id']);
+    if (defaultProvider && !str(effectiveBody.selected_provider)) {
+      effectiveBody.selected_provider = defaultProvider;
+    }
+  }
+  let session = ownedSession(store, ctx, sessionId || conversationId);
+  let createdSession = false;
+  if (!session) {
+    if (sessionId || conversationId) return err(404, 'session not found');
+    session = store.createSession({
+      creator: creatorOf(ctx),
+      ...(platformId ? { platformId } : {}),
+    });
+    createdSession = true;
+    if (username) {
+      session = store.updateSessionDisplayName(session.session_id, username) ?? session;
+    }
+  }
+  const rawMessage = typeof body.message === 'string'
+    ? [{ type: 'plain', text: body.message }]
+    : body.message;
+  const parsed = parseParts(rawMessage);
+  if (!parsed) return err(400, 'message (string or array of parts) required');
   if (!parsed.text && !parsed.unsupported && parsed.attachmentRefs.length === 0) {
     return err(400, 'message text required');
   }
@@ -1323,8 +1399,55 @@ export async function sendChatMessage(ctx: V1Context): Promise<Result> {
     attachmentFailure: outcome && 'failure' in outcome ? outcome.failure : undefined,
     saveUser: !skipUserHistory,
     turnId: str(body._turn_id) || undefined,
+    bodyOverride: effectiveBody,
   });
-  return sseResult(run, ctx.signal);
+  const flags = (body.flags && typeof body.flags === 'object' && !Array.isArray(body.flags))
+    ? body.flags as Rec
+    : {};
+  const streaming = body.enable_streaming !== false && flags['enable_streaming'] !== false;
+  if (streaming) return sseResult(run, ctx.signal);
+  // Non-streaming: drain the same run and answer one JSON envelope.
+  let completeText = '';
+  let failure: { code?: string; message?: string } | undefined;
+  for await (const event of subscribeRun(run, 0, ctx.signal)) {
+    if (event.type === 'complete' && typeof event.data === 'string') completeText = event.data;
+    if (event.type === 'error') {
+      failure = (event.data ?? {}) as { code?: string; message?: string };
+    }
+  }
+  const meta = {
+    session_id: session.session_id,
+    conversation_id: session.session_id,
+    run_id: run.runId,
+    created_session: createdSession,
+    ...(resolvedConfigId ? { config_id: resolvedConfigId } : {}),
+    ...(platformId ? { platform_id: platformId } : {}),
+  };
+  if (failure) {
+    return {
+      status: 502,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+      body: {
+        status: 'error',
+        message: failure.message ?? 'chat run failed',
+        data: { ...meta, code: failure.code ?? 'provider_failed' },
+      },
+    };
+  }
+  return {
+    status: 200,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+    body: {
+      status: 'ok',
+      data: {
+        ...meta,
+        message: completeText,
+        content: completeText,
+        text: completeText,
+        parts: [{ type: 'plain', text: completeText }],
+      },
+    },
+  };
 }
 
 /** GET /api/v1/chat/runs/{run_id}/stream (resume) */

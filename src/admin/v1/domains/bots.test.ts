@@ -202,6 +202,18 @@ describe('v1 bots domain', () => {
 
     const invalid = await call('PATCH', '/api/v1/bots/enabled', { deps, body: { bot_id: 'main', enabled: 'yes' } });
     expect(invalid.status).toBe(400);
+
+    // AstrBot BotConfigRequest alias: enable (and id for bot_id).
+    const aliasRestart = vi.fn(async () => true);
+    const alias = await call('PATCH', '/api/v1/bots/enabled', {
+      deps: depsWith([stopped], aliasRestart), body: { id: 'main', enable: true },
+    });
+    expect(alias.status).toBe(200);
+    expect(aliasRestart).toHaveBeenCalledWith('main');
+    const aliasPath = await call('PATCH', '/api/v1/bots/{bot_id}/enabled', {
+      deps: depsWith([snapshot()]), params: { bot_id: 'main' }, body: { enable: false },
+    });
+    expect(aliasPath.status).toBe(409); // same disable-running semantics, not 400
   });
 
   it('enabled uses injected setBotEnabled capability when wired', async () => {

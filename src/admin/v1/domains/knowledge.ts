@@ -829,20 +829,52 @@ export const routes: V1Route[] = [
       const paths = Array.isArray(body['paths'])
         ? body['paths'].filter((p): p is string => typeof p === 'string' && p.trim() !== '')
         : [];
-      if (paths.length === 0) return err(400, 'paths is required');
-      if (paths.length > MAX_IMPORT_FILES) {
-        return err(400, `too many import paths: ${paths.length} (max ${MAX_IMPORT_FILES})`);
+      // AstrBot shape: documents[] of free objects. Each item may carry
+      // inline text (name/doc_name/title + text/content), a path inside
+      // the import root (path/file_path), or be a bare path string.
+      const inlineDocs: Array<{ name: string; text: string }> = [];
+      const docFailures: Rec[] = [];
+      if (Array.isArray(body['documents'])) {
+        for (const item of body['documents']) {
+          if (typeof item === 'string') {
+            if (item.trim()) paths.push(item.trim());
+            continue;
+          }
+          const doc = rec(item);
+          const docPath = str(doc['path']) || str(doc['file_path']);
+          const text = typeof doc['text'] === 'string' ? doc['text']
+            : typeof doc['content'] === 'string' ? doc['content'] : '';
+          if (text) {
+            inlineDocs.push({
+              name: str(doc['name']) || str(doc['doc_name']) || str(doc['title']) || 'untitled.txt',
+              text,
+            });
+          } else if (docPath) {
+            paths.push(docPath);
+          } else {
+            docFailures.push({
+              doc_name: str(doc['name']) || str(doc['doc_name']) || '(unnamed)',
+              error: 'document requires text/content or a path inside the import root',
+            });
+          }
+        }
+      }
+      if (paths.length === 0 && inlineDocs.length === 0 && docFailures.length === 0) {
+        return err(400, 'paths or documents is required');
+      }
+      if (paths.length + inlineDocs.length > MAX_IMPORT_FILES) {
+        return err(400, `too many import documents: ${paths.length + inlineDocs.length} (max ${MAX_IMPORT_FILES})`);
       }
       const root = importRootOf(ctx);
-      if (!root) {
+      if (paths.length > 0 && !root) {
         return err(503, 'knowledge import directory is not configured (deps.dataDir required); use document upload');
       }
       // 先全量做包含校验：任一路径逃逸导入根，整请求 403 且不导入任何文件。
-      const failures: Rec[] = [];
+      const failures: Rec[] = [...docFailures];
       const readable: string[] = [];
       for (const requested of paths) {
         try {
-          await resolveImportPath(root, requested);
+          await resolveImportPath(root!, requested);
           readable.push(requested);
         } catch (error) {
           if (error instanceof KnowledgeImportError && error.status === 403) {
@@ -857,12 +889,23 @@ export const routes: V1Route[] = [
       const documents: Rec[] = [];
       for (const requested of readable) {
         try {
-          const file = await readImportFile(root, requested);
+          const file = await readImportFile(root!, requested);
           const doc = await store.upsertDocument({ baseId: kbId, name: file.name, text: file.text });
           documents.push(docData(doc, file.text));
         } catch (error) {
           failures.push({
             doc_name: requested,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      for (const inline of inlineDocs) {
+        try {
+          const doc = await store.upsertDocument({ baseId: kbId, name: inline.name, text: inline.text });
+          documents.push(docData(doc, inline.text));
+        } catch (error) {
+          failures.push({
+            doc_name: inline.name,
             error: error instanceof Error ? error.message : String(error),
           });
         }
@@ -879,7 +922,7 @@ export const routes: V1Route[] = [
       return ok({
         task_id: task.taskId,
         kb_id: kbId,
-        file_count: paths.length,
+        file_count: paths.length + inlineDocs.length + docFailures.length,
         success_count: documents.length,
         failed_count: failures.length,
         documents,
@@ -901,33 +944,54 @@ export const routes: V1Route[] = [
       const body = bodyOf(ctx);
       const badParser = parserError(body);
       if (badParser) return badParser;
-      const url = str(body['url']);
-      if (!url) return err(400, 'url is required');
-      let file;
-      try {
-        file = await fetchImportUrl(url, urlDepsOf(ctx));
-      } catch (error) {
-        if (error instanceof KnowledgeImportError) return err(error.status, error.message);
-        throw error;
+      // AstrBot shape: url (single) and/or urls[] (batch). Single-url
+      // keeps the old fail-fast error semantics; batch collects
+      // per-url failures and imports what it can.
+      const urls = [
+        ...(str(body['url']) ? [str(body['url'])] : []),
+        ...(Array.isArray(body['urls'])
+          ? body['urls'].filter((u): u is string => typeof u === 'string' && u.trim() !== '').map((u) => u.trim())
+          : []),
+      ];
+      if (urls.length === 0) return err(400, 'url or urls is required');
+      if (urls.length > MAX_IMPORT_FILES) {
+        return err(400, `too many import urls: ${urls.length} (max ${MAX_IMPORT_FILES})`);
       }
-      const doc = await store.upsertDocument({ baseId: kbId, name: file.name, text: file.text });
-      const documents = [docData(doc, file.text)];
-      const embedding = await indexAfterWrite(ctx, store, base);
+      const documents: Rec[] = [];
+      const failures: Rec[] = [];
+      for (const url of urls) {
+        try {
+          const file = await fetchImportUrl(url, urlDepsOf(ctx));
+          const doc = await store.upsertDocument({ baseId: kbId, name: file.name, text: file.text });
+          documents.push(docData(doc, file.text));
+        } catch (error) {
+          if (urls.length === 1 && error instanceof KnowledgeImportError) {
+            return err(error.status, error.message);
+          }
+          failures.push({
+            doc_name: url,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      const embedding = documents.length > 0
+        ? await indexAfterWrite(ctx, store, base)
+        : { mode: 'keyword-only', degraded_reason: 'no documents were ingested' };
       const task = recordTask(kbId, {
-        success_count: 1,
-        failed_count: 0,
+        success_count: documents.length,
+        failed_count: failures.length,
         documents,
-        failures: [],
+        failures,
       });
       return ok({
         task_id: task.taskId,
         kb_id: kbId,
-        file_count: 1,
-        success_count: 1,
-        failed_count: 0,
+        file_count: urls.length,
+        success_count: documents.length,
+        failed_count: failures.length,
         documents,
-        document: documents[0],
-        failures: [],
+        document: documents[0] ?? null,
+        failures,
         embedding,
       });
     }),
@@ -1018,7 +1082,7 @@ export const routes: V1Route[] = [
       const query = str(body['query']);
       if (!query) return err(400, 'query is required');
       const topK = Math.min(200, Math.max(1, Math.floor(num(body['top_k']) ?? base.topMFinal ?? 5)));
-      const threshold = num(body['score_threshold']);
+      const threshold = num(body['score_threshold']) ?? num(body['threshold']);
       const result = await hybridSearch(ctx, store, base, query, topK);
       const names = new Map<string, string>();
       const results: Rec[] = [];

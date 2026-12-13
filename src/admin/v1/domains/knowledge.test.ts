@@ -727,3 +727,72 @@ describe('document import / import-url / chunks', () => {
     expect(again.status).toBe(404);
   });
 });
+
+describe('AstrBot shape compatibility (documents[] / urls[] / threshold)', () => {
+  it('import accepts documents[] inline text + path items, failures per document', async () => {
+    const kb = await createKb();
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-astrbot-'));
+    try {
+      await fs.mkdir(path.join(dataDir, 'knowledge-import'), { recursive: true });
+      await fs.writeFile(path.join(dataDir, 'knowledge-import', 'from-path.md'), 'path delta document');
+      const res = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import', {
+        deps: { knowledge: store, dataDir },
+        params: { kb_id: kb.kb_id },
+        body: {
+          documents: [
+            { doc_name: 'inline.md', text: 'inline epsilon document' },
+            { name: 'content.md', content: 'content zeta document' },
+            { path: 'from-path.md' },
+            'from-path.md',
+            { doc_name: 'empty.md' },
+          ],
+        },
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ file_count: 5, success_count: 4, failed_count: 1 });
+      const hit = await call('POST', '/api/v1/knowledge-bases/{kb_id}/retrieve', {
+        params: { kb_id: kb.kb_id },
+        body: { query: 'epsilon', threshold: 0 },
+      });
+      expect(hit.body.data.results).toHaveLength(1);
+      const filtered = await call('POST', '/api/v1/knowledge-bases/{kb_id}/retrieve', {
+        params: { kb_id: kb.kb_id },
+        body: { query: 'epsilon', threshold: 999 },
+      });
+      expect(filtered.body.data.results).toHaveLength(0);
+      const neither = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import', {
+        deps: { knowledge: store, dataDir },
+        params: { kb_id: kb.kb_id },
+        body: {},
+      });
+      expect(neither.status).toBe(400);
+    } finally {
+      await fs.rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('import-url accepts urls[] batch with per-url failures', async () => {
+    const kb = await createKb();
+    const deps = {
+      knowledge: store,
+      knowledgeImport: {
+        urlDeps: {
+          lookup: async (host: string) => [{ address: host === 'internal.example' ? '10.0.0.9' : '93.184.216.34', family: 4 }],
+          request: async (url: string) => ({
+            status: 200,
+            headers: { 'content-type': 'text/plain' },
+            body: (async function* () { yield Buffer.from(`remote body for ${url}`); })(),
+          }),
+        },
+      },
+    };
+    const res = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import-url', {
+      deps,
+      params: { kb_id: kb.kb_id },
+      body: { urls: ['https://example.com/one.txt', 'https://internal.example/secret.txt', 'https://example.com/two.txt'] },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ file_count: 3, success_count: 2, failed_count: 1 });
+    expect(res.body.data.documents.map((d: any) => d.doc_name).sort()).toEqual(['one.txt', 'two.txt']);
+  });
+});

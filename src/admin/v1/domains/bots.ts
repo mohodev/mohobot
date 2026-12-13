@@ -968,7 +968,7 @@ export const routes: V1Route[] = [
   }),
   defineRoute({
     method: 'PATCH', path: '/api/v1/bots/enabled', action: 'v1.bots.set-enabled', ...writeImpact, status: 'real',
-    handler: (ctx: V1Context) => setEnabled(ctx, str(bodyOf(ctx).bot_id), bodyOf(ctx).enabled),
+    handler: (ctx: V1Context) => setEnabled(ctx, str(bodyOf(ctx).bot_id) || str(bodyOf(ctx).id), bodyOf(ctx).enabled ?? bodyOf(ctx).enable),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/bots/test', action: 'v1.bots.test',
@@ -989,7 +989,7 @@ export const routes: V1Route[] = [
   }),
   defineRoute({
     method: 'PATCH', path: '/api/v1/bots/{bot_id}/enabled', action: 'v1.bots.set-enabled-by-path', ...writeImpact, status: 'real',
-    handler: (ctx: V1Context) => setEnabled(ctx, str(paramsOf(ctx).bot_id), bodyOf(ctx).enabled),
+    handler: (ctx: V1Context) => setEnabled(ctx, str(paramsOf(ctx).bot_id), bodyOf(ctx).enabled ?? bodyOf(ctx).enable),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/bots/{bot_id}/test', action: 'v1.bots.test-by-path',
