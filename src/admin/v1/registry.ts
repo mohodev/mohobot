@@ -39,6 +39,22 @@ import type { V1Facades } from './facades.js';
 export type V1Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export type V1Risk = ActionRisk;
 export type V1Auth = 'public' | 'session';
+/**
+ * Route status semantics (honesty contract, 2026-12-13 re-audit):
+ * - `real`: the route does its job in the default deployment — a
+ *   runtime consumer exists and no opt-in/host wiring beyond the
+ *   standard host is required for the success path.
+ * - `degraded`: the route is registered and answers honestly, but
+ *   does not do the full job by default: an always-empty catalogue
+ *   (no compatible market/index), persisted state with no runtime
+ *   consumer (agent-configs without a subagent executor), or an
+ *   execution path that is opt-in-off by default (in-dashboard
+ *   update/restart). Degraded reads return a shape-correct empty
+ *   state with the reason; degraded writes either refuse explicitly
+ *   (409/501) or declare `degraded:true` / `applied:false` in a 2xx
+ *   payload. Labelling any of these `real` inflates the registry.
+ * - `unsupported`: no implementation at all (explicit 501).
+ */
 export type V1Status = 'real' | 'degraded' | 'unsupported';
 export type V1Transport = 'json' | 'sse' | 'ws' | 'multipart' | 'binary';
 

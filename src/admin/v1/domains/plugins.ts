@@ -75,8 +75,10 @@
  *   deny-list entry written before landing.
  * - There is no MohoBot plugin market/index, and AstrBot market plugins
  *   are Python (incompatible with MohoBot Node plugins), so market and
- *   market/categories return the real empty set with that reason, and
- *   plugin-sources list is a real empty list. Creating/replacing a
+ *   market/categories return the empty set with that reason, and
+ *   plugin-sources list is an empty list. All three reads are
+ *   `degraded`, not `real`: an always-empty catalogue is not a working
+ *   market (2026-12-13 honesty reclassification). Creating/replacing a
  *   registry source stays degraded: no market/index consumer would
  *   ever fetch it, so storing it would be fake state (deleting from
  *   the always-empty list is an honest 404). Binding a source to one
@@ -2224,14 +2226,15 @@ export const routes: V1Route[] = [
     method: 'POST', path: '/api/v1/plugins/install/url', action: 'v1.plugins.install.url', ...writeDangerous, status: 'real',
     handler: (ctx: V1Context) => installRemote(ctx, 'url'),
   }),
-  // Real empty set: no MohoBot market/index exists and AstrBot market
-  // plugins are Python, so the complete compatible catalogue is empty.
+  // Degraded empty set: no MohoBot market/index exists and AstrBot
+  // market plugins are Python, so the compatible catalogue is empty.
+  // Labelled degraded (not real): there is no market to browse.
   defineRoute({
-    method: 'GET', path: '/api/v1/plugins/market', action: 'v1.plugins.market.list', ...read, status: 'real',
+    method: 'GET', path: '/api/v1/plugins/market', action: 'v1.plugins.market.list', ...read, status: 'degraded',
     handler: async () => ok([], MARKET_EMPTY),
   }),
   defineRoute({
-    method: 'GET', path: '/api/v1/plugins/market/categories', action: 'v1.plugins.market.categories', ...read, status: 'real',
+    method: 'GET', path: '/api/v1/plugins/market/categories', action: 'v1.plugins.market.categories', ...read, status: 'degraded',
     handler: async () => ok([], MARKET_EMPTY),
   }),
   defineRoute({
@@ -2319,12 +2322,12 @@ export const routes: V1Route[] = [
     method: 'POST', path: '/api/v1/plugins/{plugin_id}/update', action: 'v1.plugins.update', ...writeDangerous, status: 'real',
     handler: (ctx: V1Context) => updatePlugin(ctx, str(paramsOf(ctx)['plugin_id'])),
   }),
-  // Real empty list (no market/index exists); create/replace stay
-  // degraded because a stored registry source would never be fetched
-  // by anything, and delete is an honest 404 against the empty list.
+  // Degraded empty list (no market/index exists, so no source can be
+  // registered or fetched); create/replace stay degraded for the same
+  // reason, and delete is an honest 404 against the empty list.
   defineRoute({
-    method: 'GET', path: '/api/v1/plugin-sources', action: 'v1.plugin-sources.list', ...read, status: 'real',
-    handler: async () => ok({ sources: [] }, SOURCES_DISABLED),
+    method: 'GET', path: '/api/v1/plugin-sources', action: 'v1.plugin-sources.list', ...read, status: 'degraded',
+    handler: async () => ok({ sources: [], degraded: true }, SOURCES_DISABLED),
   }),
   defineRoute({
     method: 'POST', path: '/api/v1/plugin-sources', action: 'v1.plugin-sources.create', ...writeImpact, status: 'degraded',

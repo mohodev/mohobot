@@ -128,14 +128,34 @@ describe('v1 registry contract', () => {
     ]);
   });
 
-  it('keeps the degraded ratchet: count only shrinks, list is exact', () => {
+  it('keeps the degraded ratchet: exact list, honesty-reclassified count', () => {
     const ratchet = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'src/admin/v1/degraded-ratchet.json'), 'utf8'),
     ) as { expires: string; count: number; routes: string[] };
     expect(ratchet.expires).toBe('2027-01-31');
     // Ratchet history: 322 (framework) -> 243 (integration wire 1)
-    // -> 140 (wire 2) -> 133 (bots write paths real).
-    expect(ratchet.count).toBe(6);
+    // -> 140 (wire 2) -> 133 (bots write paths real) -> 6, then
+    // 6 -> 18 on 2026-12-13 by honesty reclassification of inflated
+    // `real` labels (market x2, plugin-sources list, agent-configs
+    // x6, updates apply x2, system restart; see registry.ts status
+    // semantics). From 18 it may only shrink again.
+    expect(ratchet.count).toBe(18);
+    const byStatus = { real: 0, degraded: 0, unsupported: 0 } as Record<string, number>;
+    for (const route of v1Registry.routes) byStatus[route.status] = (byStatus[route.status] ?? 0) + 1;
+    expect(byStatus).toEqual({ real: 403, degraded: 18, unsupported: 0 });
+    // The reclassified routes must stay degraded until they really
+    // work by default (market/index, subagent executor, opt-in on).
+    for (const key of [
+      'GET /api/v1/plugins/market', 'GET /api/v1/plugins/market/categories',
+      'GET /api/v1/plugin-sources',
+      'GET /api/v1/agent-configs', 'POST /api/v1/agent-configs',
+      'GET /api/v1/agent-configs/{config_id}', 'PUT /api/v1/agent-configs/{config_id}',
+      'DELETE /api/v1/agent-configs/{config_id}', 'GET /api/v1/agent-runtimes',
+      'POST /api/v1/updates/core', 'POST /api/v1/updates/dashboard',
+      'POST /api/v1/system/restart',
+    ]) {
+      expect(ratchet.routes, key).toContain(key);
+    }
     expect(ratchet.count).toBe(ratchet.routes.length);
     const degraded = v1Registry.routes
       .filter((route) => route.status === 'degraded' || route.status === 'unsupported')
@@ -162,6 +182,25 @@ describe('v1 registry contract', () => {
     expect(routePolicy('GET', '/api/v1/files/content')?.action).not.toBe(
       routePolicy('GET', '/api/v1/files/some-id')?.action,
     );
+  });
+
+  it('acceptance guard is strict-majority and reports the real success rate', () => {
+    // The crawler is a script (not importable), so pin its guard
+    // contract at the source level: the old 35% threshold passed at
+    // 49.4% real success while the comment claimed acceptable
+    // rejections stayed a minority. Regressing either the threshold
+    // or the rate reporting must turn this red.
+    const script = fs.readFileSync(
+      path.join(repoRoot, 'scripts/acceptance-check.mjs'), 'utf8',
+    );
+    expect(script).not.toContain('realResults.length * 0.35');
+    expect(script).toContain('realSuccess * 2 <= realResults.length');
+    expect(script).toContain('strict majority >50%');
+    expect(script).toContain('successRatePercent');
+    expect(script).toContain('real success rate');
+    // Inflated-label regression guard + opt-in execution accounting.
+    expect(script).toContain('real-degraded-refusal');
+    expect(script).toContain('degraded-opt-in-executed');
   });
 
   it('generated barrel, degraded registry and OpenAPI v1 section are fresh', () => {

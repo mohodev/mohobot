@@ -51,17 +51,17 @@ const bot = (overrides: Rec = {}): Rec => ({
 });
 
 describe('v1 agent-configs domain', () => {
-  it('registers the 5 agent-config routes + agent-runtimes with degraded-all metadata', () => {
+  it('registers the 5 agent-config routes + agent-runtimes as degraded (no executor)', () => {
     const table = (routes as unknown as Rec[]).map(
       (r) => `${r.method} ${r.path} ${r.permission} ${r.risk} ${r.confirmation} ${r.status}`,
     ).sort();
     expect(table).toEqual([
-      'DELETE /api/v1/agent-configs/{config_id} config.write impact true real',
-      'GET /api/v1/agent-configs config.read read false real',
-      'GET /api/v1/agent-configs/{config_id} config.read read false real',
-      'GET /api/v1/agent-runtimes status.read read false real',
-      'POST /api/v1/agent-configs config.write impact true real',
-      'PUT /api/v1/agent-configs/{config_id} config.write impact true real',
+      'DELETE /api/v1/agent-configs/{config_id} config.write impact true degraded',
+      'GET /api/v1/agent-configs config.read read false degraded',
+      'GET /api/v1/agent-configs/{config_id} config.read read false degraded',
+      'GET /api/v1/agent-runtimes status.read read false degraded',
+      'POST /api/v1/agent-configs config.write impact true degraded',
+      'PUT /api/v1/agent-configs/{config_id} config.write impact true degraded',
     ]);
   });
 
@@ -86,7 +86,8 @@ describe('v1 agent-configs domain', () => {
     expect(created.status).toBe(201);
     const id = created.body.data.config_id as string;
     expect(id).toBeTruthy();
-    expect(created.body.data).toMatchObject({ name: 'helper', runtime: 'astrbot', enabled: true });
+    expect(created.body.data).toMatchObject({ name: 'helper', runtime: 'astrbot', enabled: true, degraded: true, applied: false });
+    expect(created.body.data.degraded_reason).toContain('no subagent executor');
     // Stored in the same SQLite KV as config profiles, own prefix.
     expect([...kv.rows.keys()]).toEqual([`v1-agent-config:${id}`]);
 
@@ -108,14 +109,14 @@ describe('v1 agent-configs domain', () => {
       },
     });
     expect(updated.status).toBe(200);
-    expect(updated.body.data).toMatchObject({ name: 'helper2', enabled: false });
+    expect(updated.body.data).toMatchObject({ name: 'helper2', enabled: false, degraded: true, applied: false });
     expect(updated.body.data.created_at).toBe(created.body.data.created_at);
 
     const deleted = await call('DELETE', '/api/v1/agent-configs/{config_id}', {
       deps, params: { config_id: id },
     });
     expect(deleted.status).toBe(200);
-    expect(deleted.body.data.deleted).toBe(true);
+    expect(deleted.body.data).toMatchObject({ deleted: true, degraded: true, applied: true });
     const after = await call('GET', '/api/v1/agent-configs', { deps });
     expect(after.body.data).toEqual([]);
   });
@@ -133,7 +134,7 @@ describe('v1 agent-configs domain', () => {
       deps, body: { name: 'x', runtime: 'external-thing', config: {} },
     });
     expect(badRuntime.status).toBe(409);
-    expect(badRuntime.body.data.available_runtimes).toEqual(['astrbot']);
+    expect(badRuntime.body.data.available_runtimes).toEqual([]);
     expect(kv.rows.size).toBe(0);
 
     const badConfig = await call('POST', '/api/v1/agent-configs', {
@@ -216,26 +217,17 @@ describe('v1 agent-configs domain', () => {
     expect(still.status).toBe(200);
   });
 
-  it('agent-runtimes reports the native runtime only with a running bot', async () => {
-    const none = await call('GET', '/api/v1/agent-runtimes', { deps: { snapshots: () => [] } });
-    expect(none.body.data).toEqual([]);
-
-    const stopped = await call('GET', '/api/v1/agent-runtimes', {
-      deps: { snapshots: () => [bot({ running: false })] },
-    });
-    expect(stopped.body.data).toEqual([]);
-
-    const running = await call('GET', '/api/v1/agent-runtimes', {
-      deps: { snapshots: () => [bot()] },
-    });
-    expect(running.body.data).toHaveLength(1);
-    expect(running.body.data[0].runtime).toBe('astrbot');
-    expect(running.body.data[0].config).toEqual({
-      persona: { persona_id: '' },
-      model: { provider_id: '' },
-    });
-    expect(running.body.data[0].bots).toEqual([
-      expect.objectContaining({ id: 'main', adapter: 'discord', running: true }),
-    ]);
+  it('agent-runtimes is always empty: no subagent executor, running bot or not', async () => {
+    for (const deps of [
+      { snapshots: () => [] },
+      { snapshots: () => [bot({ running: false })] },
+      // A running bot is the main pipeline, not a subagent runtime;
+      // reporting 'astrbot' available here was the inflated claim.
+      { snapshots: () => [bot()] },
+    ]) {
+      const res = await call('GET', '/api/v1/agent-runtimes', { deps });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual([]);
+    }
   });
 });

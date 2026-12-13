@@ -570,15 +570,16 @@ describe('updates / trace / t2i / bridge surface', () => {
       deps, params: { version: '1.0.0' },
     });
     expect(changelog.status).toBe(404);
-    // 路由 status：读 real；apply opt-in 受控执行 real（默认拒绝见上），
-    // pip 无 Python 消费者保持 degraded；三者均 dangerous + confirmation。
+    // 路由 status：读 real；apply 默认 opt-in 关、默认部署只会 409
+    // 拒绝，故 degraded（opt-in 后受控执行，成功 payload 带
+    // degraded:false 明示）；pip 无 Python 消费者 degraded。
     for (const pathName of [
       '/api/v1/updates/check', '/api/v1/updates/releases',
       '/api/v1/updates/progress/{task_id}', '/api/v1/changelogs', '/api/v1/changelogs/{version}',
     ]) expect(route('GET', pathName).status, pathName).toBe('real');
     for (const pathName of ['/api/v1/updates/core', '/api/v1/updates/dashboard']) {
       const r = route('POST', pathName);
-      expect(r.status, pathName).toBe('real');
+      expect(r.status, pathName).toBe('degraded');
       expect(r.risk, pathName).toBe('dangerous');
       expect(r.confirmation, pathName).toBe(true);
     }

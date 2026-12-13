@@ -6,7 +6,10 @@
  * - Write operations return an explicit error envelope. Fake success is
  *   forbidden: a page must show the failure, not pretend it saved.
  * - Every degraded/unsupported route is listed in
- *   `degraded-ratchet.json`; the count may only shrink.
+ *   `degraded-ratchet.json`; the count may only shrink, except for
+ *   an explicit honesty reclassification (a `real` label that was
+ *   inflated moves to degraded and the ratchet grows by that route;
+ *   2026-12-13: 6 -> 18, see registry.ts status semantics).
  */
 import { v1ErrorBody } from './envelope.js';
 import { defineRoute, type V1HandlerResult, type V1Route } from './registry.js';

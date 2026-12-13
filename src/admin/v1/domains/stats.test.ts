@@ -264,8 +264,9 @@ describe('v1 stats domain', () => {
   });
 
   it('system/restart: dangerous+confirmation, default refusal, opt-in graceful signal', async () => {
+    // degraded, not real: default deployment only refuses (opt-in off).
     expect(route('POST', '/api/v1/system/restart')).toMatchObject({
-      permission: 'runtime.restart', risk: 'dangerous', confirmation: true, status: 'real',
+      permission: 'runtime.restart', risk: 'dangerous', confirmation: true, status: 'degraded',
     });
     // 默认（opt-in 关）：409 拒绝并明示监督者语义，绝不假装成功。
     const signals: string[] = [];
@@ -307,8 +308,9 @@ describe('v1 stats domain', () => {
     });
     expect(res.status).toBe(202);
     expect(res.body.data).toMatchObject({
-      restarting: true, signal: 'SIGTERM', exit_code: 0,
+      degraded: false, restarting: true, signal: 'SIGTERM', exit_code: 0,
       graceful: true, supervisor_required: true,
+      opt_in: { env: 'MOHO_ALLOW_DASHBOARD_RESTART', enabled: true },
     });
     expect(res.body.data.notes.join(' ')).toContain('maritime');
     await new Promise((resolve) => setTimeout(resolve, 20));
