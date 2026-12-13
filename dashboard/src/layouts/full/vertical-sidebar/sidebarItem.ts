@@ -9,6 +9,7 @@ import {
   House,
   Puzzle,
   SlidersHorizontal,
+  ListChecks,
   Sparkles,
   Users,
 } from '@lucide/vue';
@@ -93,6 +94,11 @@ const sidebarItem: menu[] = [
     title: 'core.navigation.knowledgeBase',
     icon: markRaw(BookSearch),
     to: '/knowledge-base',
+  },
+  {
+    title: 'core.navigation.sessionManagement',
+    icon: markRaw(ListChecks),
+    to: '/session-management'
   },
   {
     title: 'core.navigation.cron',

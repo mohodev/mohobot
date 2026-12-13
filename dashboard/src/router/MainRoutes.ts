@@ -115,7 +115,7 @@ const MainRoutes = {
     {
       name: 'SessionManagement',
       path: '/session-management',
-      redirect: '/config?scope=sessions'
+      component: () => import('@/views/SessionManagementPage.vue')
     },
     {
       name: 'Persona',
