@@ -120,7 +120,18 @@ function botToAstrBot(bot: BotSnapshot): Rec {
     enable: Boolean(bot.running),
     sessions: bot.sessions ?? 0,
     gateway: {
+      // `connected` is a real platform connection only; console
+      // fallback reports connected:false plus explicit state/fallback.
       connected: Boolean(gateway.connected),
+      state: typeof gateway.state === 'string'
+        ? gateway.state
+        : gateway.connected ? 'connected' : 'disconnected',
+      configured: typeof gateway.configured === 'boolean' ? gateway.configured : Boolean(gateway.connected),
+      fallback: gateway.fallback === true,
+      ...(typeof gateway.fallbackReason === 'string'
+        ? { fallbackReason: gateway.fallbackReason }
+        : {}),
+      ...(typeof gateway.platform === 'string' ? { platform: gateway.platform } : {}),
       ping: typeof gateway.ping === 'number' ? gateway.ping : undefined,
       username: typeof gateway.username === 'string' ? gateway.username : undefined,
       guilds: typeof gateway.guilds === 'number' ? gateway.guilds : undefined,
@@ -145,7 +156,7 @@ function configBotShape(record: BotConfigRecord): Rec {
     enabled: record.enabled,
     enable: record.enabled,
     sessions: 0,
-    gateway: { connected: false, reconnects: 0 },
+    gateway: { connected: false, state: 'disconnected', configured: true, fallback: false, reconnects: 0 },
     plugins: [],
     configured: true,
     config_file: `data/config/bots/${record.file}`,
@@ -233,6 +244,8 @@ async function botStats(ctx: V1Context): Promise<Result> {
     running: b.running,
     enabled: b.enabled,
     connected: (b.gateway as Rec).connected ?? false,
+    gateway_state: (b.gateway as Rec).state ?? 'disconnected',
+    gateway_fallback: (b.gateway as Rec).fallback === true,
     sessions: b.sessions,
   }));
   return ok({ platforms, total: platforms.length });
@@ -272,17 +285,34 @@ async function testBot(ctx: V1Context, botId: string): Promise<Result> {
   }
   const gateway = bot.gateway ?? ({} as BotSnapshot['gateway']);
   const connected = Boolean(gateway.connected);
+  const state = typeof gateway.state === 'string'
+    ? gateway.state
+    : connected ? 'connected' : 'disconnected';
   return ok({
     bot_id: bot.id,
     success: connected,
     status: connected ? 'ok' : 'error',
     running: Boolean(bot.running),
     connected,
+    state,
+    configured: typeof gateway.configured === 'boolean' ? gateway.configured : connected,
+    fallback: gateway.fallback === true,
+    ...(typeof gateway.fallbackReason === 'string'
+      ? { fallbackReason: gateway.fallbackReason }
+      : {}),
     ping: typeof gateway.ping === 'number' ? gateway.ping : null,
     username: typeof gateway.username === 'string' ? gateway.username : null,
     guilds: typeof gateway.guilds === 'number' ? gateway.guilds : null,
     reconnects: typeof gateway.reconnects === 'number' ? gateway.reconnects : 0,
-    error: connected ? null : 'gateway is not connected',
+    error: connected
+      ? null
+      : state === 'console-fallback'
+        ? `gateway is in console fallback (${gateway.fallbackReason ?? 'platform unavailable'}); no real platform connection`
+        : state === 'console'
+          ? 'gateway is the explicitly configured console adapter; no platform connection'
+          : state === 'unconfigured'
+            ? 'gateway is not configured (missing credential)'
+            : 'gateway is not connected',
     tested_at: new Date().toISOString(),
   });
 }

@@ -52,6 +52,35 @@ describe('platform gateway composition root', () => {
 
     expect(result.platform).toBe('console');
     expect(runtimeRegistries.gateways.names()).toEqual(['console', 'discord']);
+    // Unknown adapter => console fallback, never a fake connection.
+    expect(result.status()).toMatchObject({
+      connected: false, state: 'console-fallback', configured: false,
+      fallback: true, fallbackReason: 'unknown-adapter', platform: 'console',
+    });
+  });
+
+  it('no Discord token => console fallback status, not connected', () => {
+    const result = createGateway(botConfig('discord'), {
+      events: new EventBus(),
+      logger: createNullLogger(),
+      registries: createRegistries(),
+    });
+    expect(result.platform).toBe('console');
+    expect(result.status()).toMatchObject({
+      connected: false, state: 'console-fallback', configured: false,
+      fallback: true, fallbackReason: 'missing-discord-token', ping: -1,
+    });
+  });
+
+  it('explicit console adapter reports console mode, still not connected', () => {
+    const result = createGateway(botConfig('console'), {
+      events: new EventBus(),
+      logger: createNullLogger(),
+      registries: createRegistries(),
+    });
+    expect(result.status()).toMatchObject({
+      connected: false, state: 'console', configured: true, fallback: false,
+    });
   });
 
 });

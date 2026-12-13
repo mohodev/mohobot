@@ -14,7 +14,7 @@
           <v-chip size="small" :color="item.running ? 'success' : 'default'">{{ item.running ? '运行中' : '已停止' }}</v-chip>
         </template>
         <template #item.gateway="{ item }">
-          <span v-if="item.gateway">{{ item.gateway.connected ? `已连接${item.gateway.ping !== undefined && item.gateway.ping >= 0 ? ` (${item.gateway.ping}ms)` : ''}` : '未连接' }}</span>
+          <span v-if="item.gateway">{{ item.gateway.connected ? `已连接${item.gateway.ping !== undefined && item.gateway.ping >= 0 ? ` (${item.gateway.ping}ms)` : ''}` : gatewayStatusLabel(item.gateway) }}</span>
           <span v-else>—</span>
         </template>
         <template #item.actions="{ item }">
@@ -33,8 +33,8 @@
             <tr>
               <td>连接状态</td>
               <td>
-                <v-chip size="small" :color="gateway.connected ? 'success' : 'error'">
-                  {{ gateway.connected ? '已连接' : '未连接' }}
+                <v-chip size="small" :color="gateway.connected ? 'success' : gateway.fallback ? 'warning' : 'error'">
+                  {{ gatewayStatusLabel(gateway) }}
                 </v-chip>
               </td>
             </tr>
@@ -155,7 +155,7 @@
 import { onMounted, ref } from 'vue';
 import { confirmed, mohoApi } from '@/api/moho';
 import { mohoV1 } from '@/api/moho-v1';
-import { pageErrorMessage } from '@/utils/mohoPages.mjs';
+import { gatewayStatusLabel, pageErrorMessage } from '@/utils/mohoPages.mjs';
 import {
   formatEpoch,
   formatLatencyMs,
@@ -167,7 +167,7 @@ import {
 interface BotRow {
   id: string; name?: string; adapter?: string; provider?: string; model?: string;
   running?: boolean; sessions?: number;
-  gateway?: { connected?: boolean; ping?: number; reconnects?: number };
+  gateway?: { connected?: boolean; state?: string; configured?: boolean; fallback?: boolean; fallbackReason?: string; ping?: number; reconnects?: number };
   [key: string]: unknown;
 }
 

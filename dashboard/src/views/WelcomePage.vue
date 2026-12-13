@@ -46,7 +46,7 @@
                   {{ bot.running ? tm('bots.running') : tm('bots.stopped') }}
                 </v-chip>
               </td>
-              <td>{{ bot.gateway?.connected ? tm('bots.connected') + (bot.gateway.ping !== undefined ? ` (${bot.gateway.ping}ms)` : '') : tm('bots.disconnected') }}</td>
+              <td>{{ bot.gateway?.connected ? tm('bots.connected') + (bot.gateway.ping !== undefined && bot.gateway.ping >= 0 ? ` (${bot.gateway.ping}ms)` : '') : bot.gateway?.state === 'console-fallback' || bot.gateway?.fallback ? tm('bots.consoleFallback') : bot.gateway?.state === 'console' ? tm('bots.consoleMode') : bot.gateway?.state === 'unconfigured' ? tm('bots.unconfigured') : tm('bots.disconnected') }}</td>
               <td>{{ bot.sessions ?? '—' }}</td>
             </tr>
           </tbody>
@@ -89,7 +89,7 @@ import { useI18n, useModuleI18n } from '@/i18n/composables';
 
 interface BotSnapshot {
   id: string; name?: string; adapter?: string; running?: boolean; sessions?: number;
-  gateway?: { connected?: boolean; ping?: number; reconnects?: number };
+  gateway?: { connected?: boolean; state?: string; configured?: boolean; fallback?: boolean; fallbackReason?: string; ping?: number; reconnects?: number };
 }
 
 const { tm } = useModuleI18n('features/welcome');

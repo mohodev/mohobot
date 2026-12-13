@@ -110,6 +110,9 @@
     "stopped": "已停止",
     "connected": "已连接",
     "disconnected": "未连接",
+    "consoleFallback": "未连接 · 控制台兜底",
+    "consoleMode": "控制台模式",
+    "unconfigured": "未配置",
     "empty": "暂无机器人。",
     "manage": "管理机器人",
     "health": "服务健康"

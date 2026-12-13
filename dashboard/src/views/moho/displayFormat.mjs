@@ -271,6 +271,11 @@ export function normalizeGateway(raw) {
   const ping = asNumber(gateway.ping);
   return {
     connected: gateway.connected === true,
+    state: asString(gateway.state) || (gateway.connected === true ? 'connected' : 'disconnected'),
+    configured: typeof gateway.configured === 'boolean' ? gateway.configured : gateway.connected === true,
+    fallback: gateway.fallback === true,
+    fallbackReason: asString(gateway.fallbackReason) || undefined,
+    platform: asString(gateway.platform) || undefined,
     ping: ping !== null && ping >= 0 ? ping : null,
     username: asString(gateway.username),
     guilds: asNumber(gateway.guilds),

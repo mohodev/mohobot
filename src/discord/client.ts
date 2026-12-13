@@ -303,8 +303,14 @@ export class DiscordGateway implements Gateway {
   status(): GatewayStatus {
     const client = this.#client;
     const rawPing = client ? client.ws.ping : Number.NaN;
+    const configured = (this.#config.discord.token ?? '').trim().length > 0;
+    const connected = client?.isReady() === true;
     return {
-      connected: client?.isReady() === true,
+      connected,
+      state: !configured ? 'unconfigured' : connected ? 'connected' : 'disconnected',
+      configured,
+      fallback: false,
+      platform: 'discord',
       ping: Number.isFinite(rawPing) ? Math.round(rawPing) : -1,
       username: client?.user?.username,
       guilds: client ? client.guilds.cache.size : 0,

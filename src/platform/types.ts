@@ -20,8 +20,37 @@ export interface DeliveryResult {
   code?: number | string;
 }
 
+/**
+ * Honest gateway state. `connected` is true ONLY for a real platform
+ * connection (e.g. Discord gateway ready); the console fallback used
+ * when no Discord token is configured must never report it.
+ * - `connected`: real platform connection is up.
+ * - `disconnected`: configured adapter, no live connection.
+ * - `unconfigured`: required credential/config missing.
+ * - `console`: console adapter explicitly configured (stdin/stdout).
+ * - `console-fallback`: console adapter substituted because the
+ *   configured platform could not run (missing token / unknown adapter).
+ */
+export type GatewayState =
+  | 'connected'
+  | 'disconnected'
+  | 'unconfigured'
+  | 'console'
+  | 'console-fallback';
+
 export interface GatewayStatus {
+  /** True only for a real platform connection; never for console fallback. */
   connected: boolean;
+  /** Explicit state; built-in adapters always set it. */
+  state?: GatewayState;
+  /** False when the configured platform lacks its credential/config. */
+  configured?: boolean;
+  /** True when this gateway substitutes for the configured platform. */
+  fallback?: boolean;
+  /** Machine-readable fallback cause, e.g. 'missing-discord-token'. */
+  fallbackReason?: string;
+  /** Adapter actually running, e.g. 'discord' | 'console'. */
+  platform?: string;
   /** Gateway heartbeat latency in ms, -1 when unknown. */
   ping: number;
   username?: string;

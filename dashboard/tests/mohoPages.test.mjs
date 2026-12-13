@@ -16,6 +16,7 @@ import {
   buildProviderConfig,
   buildProviderSourceConfig,
   effectiveNote,
+  gatewayStatusLabel,
   normalizeBot,
   normalizeEnvPlaceholder,
   normalizeProvider,
@@ -145,6 +146,28 @@ test('normalizeBot keeps configured/config_file for write-capable rows', () => {
   assert.equal(bot.enabled, false);
   assert.equal(bot.configured, true);
   assert.equal(bot.configFile, 'data/config/bots/main.yaml');
+});
+
+test('gatewayStatusLabel distinguishes fallback/console/unconfigured', () => {
+  assert.equal(gatewayStatusLabel({ connected: true, state: 'connected' }), '已连接');
+  assert.equal(
+    gatewayStatusLabel({ connected: false, state: 'console-fallback', fallback: true, fallbackReason: 'missing-discord-token' }),
+    '未连接 · 控制台兜底（未配置 Discord token）',
+  );
+  assert.equal(gatewayStatusLabel({ connected: false, state: 'console' }), '控制台模式');
+  assert.equal(gatewayStatusLabel({ connected: false, state: 'unconfigured', configured: false }), '未配置');
+  assert.equal(gatewayStatusLabel({ connected: false, state: 'disconnected' }), '未连接');
+  const bot = normalizeBot({
+    id: 'main', running: true,
+    gateway: { connected: false, state: 'console-fallback', configured: false, fallback: true, fallbackReason: 'missing-discord-token', platform: 'console', ping: -1 },
+  });
+  assert.equal(bot.gateway.connected, false);
+  assert.equal(bot.gateway.state, 'console-fallback');
+  assert.equal(bot.gateway.fallback, true);
+  assert.equal(
+    botTestOutcome({ success: false, connected: false, state: 'console-fallback', fallback: true, fallbackReason: 'missing-discord-token', error: 'x' }).label,
+    '未连接 · 控制台兜底（未配置 Discord token）',
+  );
 });
 
 test('bot/provider test outcomes never fake ok', () => {

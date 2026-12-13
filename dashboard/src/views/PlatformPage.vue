@@ -231,7 +231,7 @@
                         <td class="text-medium-emphasis">连接状态</td>
                         <td>
                           {{
-                            selectedGateway?.connected ? "已连接" : "未连接"
+                            gatewayStatusLabel(selectedGateway)
                           }}
                         </td>
                       </tr>
@@ -439,12 +439,18 @@ import {
   botWriteNote,
   buildBotCreateConfig,
   buildBotUpdateConfig,
+  gatewayStatusLabel,
   normalizeBot,
   pageErrorMessage,
 } from "@/utils/mohoPages.mjs";
 
 interface GatewayView {
   connected?: boolean;
+  state?: string;
+  configured?: boolean;
+  fallback?: boolean;
+  fallbackReason?: string;
+  platform?: string;
   ping?: number;
   username?: string;
   guilds?: number;
@@ -696,7 +702,7 @@ function getBotIcon(bot: BotRow | null | undefined) {
 
 function getBotStatusLabel(bot: BotRow) {
   if (!bot.running) return "已停止";
-  return bot.gateway?.connected ? "运行中 · 已连接" : "运行中 · 未连接";
+  return `运行中 · ${gatewayStatusLabel(bot.gateway)}`;
 }
 
 function getBotStatusClass(bot: BotRow) {

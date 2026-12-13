@@ -1,7 +1,13 @@
 import type { BotSnapshot } from '../bot/runtime.js';
 
 export interface GatewayControlView {
+  /** Real platform connection only; console fallback is false. */
   connected: boolean;
+  state: string;
+  configured: boolean;
+  fallback: boolean;
+  fallbackReason?: string;
+  platform?: string;
   ping: number;
   username?: string;
   guilds?: number;
@@ -49,6 +55,19 @@ export class BotControlError extends Error {
 function gatewayView(snapshot: BotSnapshot): GatewayControlView {
   const gateway: GatewayControlView = {
     connected: snapshot.gateway.connected === true,
+    state: typeof snapshot.gateway.state === 'string'
+      ? snapshot.gateway.state
+      : snapshot.gateway.connected === true ? 'connected' : 'disconnected',
+    configured: typeof snapshot.gateway.configured === 'boolean'
+      ? snapshot.gateway.configured
+      : snapshot.gateway.connected === true,
+    fallback: snapshot.gateway.fallback === true,
+    ...(typeof snapshot.gateway.fallbackReason === 'string'
+      ? { fallbackReason: snapshot.gateway.fallbackReason }
+      : {}),
+    ...(typeof snapshot.gateway.platform === 'string'
+      ? { platform: snapshot.gateway.platform }
+      : {}),
     ping: Number.isFinite(snapshot.gateway.ping) ? snapshot.gateway.ping : -1,
     reconnects: Number.isSafeInteger(snapshot.gateway.reconnects) && snapshot.gateway.reconnects >= 0
       ? snapshot.gateway.reconnects

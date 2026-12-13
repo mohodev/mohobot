@@ -92,10 +92,32 @@ export interface MaritimeOptions {
 }
 
 export class MaritimeError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+    /** Machine-readable error code, mirrored in the HTTP error body. */
+    readonly code?: string,
+  ) {
     super(message);
     this.name = "MaritimeError";
   }
+}
+
+/**
+ * No running bot with a real (non-mock) provider: /chat refuses
+ * honestly with the same code/message shape webchat uses
+ * (`provider_unavailable`), instead of serving canned mock replies.
+ */
+export class MaritimeChatUnavailableError extends MaritimeError {
+  constructor(message = "no running bot with an available provider") {
+    super(503, message, "provider_unavailable");
+    this.name = "MaritimeChatUnavailableError";
+  }
+}
+
+/** True for a provider name that means canned/offline replies. */
+export function isMockProviderName(name: string | undefined | null): boolean {
+  return !name || name === "none" || name === "mock" || name.endsWith(":mock");
 }
 
 export const MARITIME_ACK =
@@ -206,8 +228,8 @@ export class MaritimeRateLimiter {
 }
 
 interface ConversationState {
-  ready: string[];
-  waiters: Set<(value: string | undefined) => void>;
+  ready: Array<string | MaritimeError>;
+  waiters: Set<(value: string | MaritimeError | undefined) => void>;
   queue: Promise<void>;
   pending: number;
   lastAt: number;
@@ -285,7 +307,7 @@ export class MaritimeChatService {
   }
 
   async submit(input: MaritimeChatInput): Promise<{ response: string; pending: boolean }> {
-    if (!this.#runner) throw new MaritimeError(503, "maritime chat pipeline unavailable");
+    if (!this.#runner) throw new MaritimeChatUnavailableError("maritime chat pipeline unavailable");
     this.#sweep();
     let state = this.#conversations.get(input.conversationId);
     if (!state) {
@@ -302,31 +324,45 @@ export class MaritimeChatService {
       const startedAt = this.#now();
       try {
         const text = (await runner(input)).trim();
-        this.#trace(input, startedAt, "ok", text);
-        state!.ready.push(text || MARITIME_EMPTY);
+        // Never surface internal prompt scaffolding or canned mock
+        // echo as a chat reply: the untrusted-data guard envelope and
+        // the mock provider's "[mock] you said:" echo are internal
+        // artifacts, not answers. A mock echo means no real provider
+        // answered, so refuse like webchat does.
+        if (/^\[mock\] you said:/.test(text)) {
+          throw new MaritimeChatUnavailableError();
+        }
+        const leaked = text.includes('"type":"untrusted_data"')
+          || text.includes('"type": "untrusted_data"');
+        this.#trace(input, startedAt, leaked ? "error" : "ok", leaked ? "" : text);
+        state!.ready.push(leaked ? MARITIME_FAILURE : text || MARITIME_EMPTY);
       } catch (error) {
         this.#onError(error);
         this.#trace(input, startedAt, "error", "", error);
-        state!.ready.push(MARITIME_FAILURE);
+        // Honest refusals (provider unavailable etc.) propagate as
+        // HTTP errors; only unexpected runner failures degrade to
+        // the canned failure line.
+        state!.ready.push(error instanceof MaritimeError ? error : MARITIME_FAILURE);
       } finally {
         state!.pending -= 1;
         state!.lastAt = this.#now();
         while (state!.ready.length > 0 && state!.waiters.size > 0) {
-          const wake = state!.waiters.values().next().value as (value: string | undefined) => void;
+          const wake = state!.waiters.values().next().value as (value: string | MaritimeError | undefined) => void;
           state!.waiters.delete(wake);
           wake(state!.ready.shift());
         }
       }
     });
     const delivered = await this.#waitReady(state);
+    if (delivered instanceof MaritimeError) throw delivered;
     if (delivered !== undefined) return { response: delivered, pending: false };
     return { response: MARITIME_ACK, pending: true };
   }
 
-  async #waitReady(state: ConversationState): Promise<string | undefined> {
+  async #waitReady(state: ConversationState): Promise<string | MaritimeError | undefined> {
     if (state.ready.length > 0) return state.ready.shift();
-    return await new Promise<string | undefined>((resolve) => {
-      const wake = (value: string | undefined) => {
+    return await new Promise<string | MaritimeError | undefined>((resolve) => {
+      const wake = (value: string | MaritimeError | undefined) => {
         clearTimeout(timer);
         resolve(value);
       };

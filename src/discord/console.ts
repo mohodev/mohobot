@@ -23,6 +23,13 @@ export interface ConsoleGatewayOptions {
   config: ResolvedBotConfig;
   events: EventBus;
   logger: Logger;
+  /**
+   * Set when this console gateway substitutes for the configured
+   * platform (e.g. 'missing-discord-token', 'unknown-adapter') rather
+   * than being the explicitly configured adapter. Status reporting
+   * surfaces it so a fallback never looks like a live connection.
+   */
+  fallbackReason?: string;
 }
 
 export class ConsoleGateway implements Gateway {
@@ -37,6 +44,7 @@ export class ConsoleGateway implements Gateway {
   #rl: Interface | null = null;
   #seq = 0;
   #lastError: string | undefined;
+  #fallbackReason: string | undefined;
 
   constructor(opts: ConsoleGatewayOptions) {
     this.botId = opts.botId;
@@ -44,6 +52,12 @@ export class ConsoleGateway implements Gateway {
     this.#events = opts.events;
     this.#logger = opts.logger.child({ gateway: 'console', botId: opts.botId });
     this.name = `gateway:console:${opts.botId}`;
+    this.#fallbackReason = opts.fallbackReason;
+  }
+
+  /** Mark as a substitute for the configured platform (see options). */
+  markFallback(reason: string): void {
+    this.#fallbackReason = reason;
   }
 
   get #botName(): string {
@@ -145,9 +159,19 @@ export class ConsoleGateway implements Gateway {
   }
 
   status(): GatewayStatus {
+    // stdin/stdout is not a platform connection: `connected` stays
+    // false and `state` says plainly whether console was configured
+    // on purpose or substituted for a platform that cannot run
+    // (missing Discord token / unknown adapter).
+    const fallback = this.#fallbackReason !== undefined;
     return {
-      connected: this.#rl !== null,
-      ping: 0,
+      connected: false,
+      state: fallback ? 'console-fallback' : 'console',
+      configured: !fallback,
+      fallback,
+      ...(fallback ? { fallbackReason: this.#fallbackReason } : {}),
+      platform: 'console',
+      ping: -1,
       username: this.#botName,
       guilds: 0,
       reconnects: 0,
