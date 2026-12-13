@@ -384,6 +384,40 @@ describe('v1 plugin-install domain', () => {
       params: { plugin_id: 'demo-plugin', view_name: 'demo', token, asset_path: '../../demo-plugin/plugin.json' },
     });
     expect([400, 404]).toContain(escape.status);
+
+    // AstrBot 4.28 page-asset contracts: path form + query form, both
+    // session-authenticated (no view token), same containment/CSP.
+    const pathForm = await call(
+      'GET', '/api/v1/plugins/{plugin_id}/pages/{page_name}/assets/{asset_path}',
+      { params: { plugin_id: 'demo-plugin', page_name: 'demo', asset_path: 'style.css' } },
+    );
+    expect(pathForm.status).toBe(200);
+    expect(Buffer.from(pathForm.body).toString()).toContain('color: red');
+    expect(pathForm.headers['content-security-policy']).toContain('sandbox');
+    const queryForm = await call('GET', '/api/v1/plugins/page/assets', {
+      query: new URLSearchParams({ plugin_id: 'demo-plugin', page_name: 'demo', asset_path: 'index.html' }),
+    });
+    expect(queryForm.status).toBe(200);
+    expect(Buffer.from(queryForm.body).toString()).toContain('<h1>demo</h1>');
+    const queryTraversal = await call('GET', '/api/v1/plugins/page/assets', {
+      query: new URLSearchParams({ plugin_id: 'demo-plugin', page_name: 'demo', asset_path: '../plugin.json' }),
+    });
+    expect(queryTraversal.status).toBe(400);
+    const missingParams = await call('GET', '/api/v1/plugins/page/assets', {
+      query: new URLSearchParams({ plugin_id: 'demo-plugin' }),
+    });
+    expect(missingParams.status).toBe(400);
+    const unknownPage = await call(
+      'GET', '/api/v1/plugins/{plugin_id}/pages/{page_name}/assets/{asset_path}',
+      { params: { plugin_id: 'demo-plugin', page_name: 'nope', asset_path: 'index.html' } },
+    );
+    expect(unknownPage.status).toBe(404);
+    // Route policy: session auth + plugin.read, unlike the public token route.
+    expect(route('GET', '/api/v1/plugins/page/assets')).toMatchObject({
+      auth: 'session', permission: 'plugin.read', status: 'real', transport: 'binary',
+    });
+    expect(route('GET', '/api/v1/plugins/{plugin_id}/pages/{page_name}/assets/{asset_path}'))
+      .toMatchObject({ auth: 'session', permission: 'plugin.read', status: 'real' });
   });
 
   it('returns empty views for a plugin without pages and 404 for unknown plugins/views', async () => {

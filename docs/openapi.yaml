@@ -13332,6 +13332,66 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /api/v1/plugins/{plugin_id}/pages/{page_name}/assets/{asset_path}:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.plugins.page.asset
+      operationId: v1.plugins.page.asset
+      x-moho-action: v1.plugins.page.asset
+      x-moho-permission: plugin.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: binary
+      parameters:
+      - name: plugin_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: page_name
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: asset_path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /api/v1/plugins/{plugin_id}/pages/{view_name}:
     get:
       tags:
@@ -14906,6 +14966,50 @@ paths:
       x-moho-status: real
       x-moho-transport: binary
       security: []
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/plugins/page/assets:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.plugins.page.asset-by-id
+      operationId: v1.plugins.page.asset-by-id
+      x-moho-action: v1.plugins.page.asset-by-id
+      x-moho-permission: plugin.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: binary
       responses:
         '200':
           description: Success (AstrBot envelope)

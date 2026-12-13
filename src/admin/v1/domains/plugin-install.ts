@@ -1412,6 +1412,27 @@ async function getViewAsset(ctx: V1Context): Promise<Result> {
   if (!verifyViewToken(deps, token, id, viewName)) {
     return err(403, 'invalid or expired plugin view token');
   }
+  return serveViewAsset(ctx, id, viewName, assetPath);
+}
+
+/**
+ * AstrBot 4.28 page-asset contracts (session-authenticated, no view
+ * token): path form `plugins/{plugin_id}/pages/{page_name}/assets/{asset_path}`
+ * and query form `plugins/page/assets?plugin_id&page_name&asset_path`.
+ * Both serve the same discovered pages/views directory as the token
+ * route, with identical traversal/symlink containment and sandbox CSP.
+ */
+async function getPageAsset(ctx: V1Context, id: string, viewName: string, assetPath: string): Promise<Result> {
+  const invalid = pluginIdError(id);
+  if (invalid) return invalid;
+  if (!viewName) return err(400, 'page_name required');
+  if (!VIEW_NAME_RE.test(viewName)) return err(400, `invalid view name: ${viewName}`);
+  if (!assetPath) return err(400, 'asset_path required');
+  return serveViewAsset(ctx, id, viewName, assetPath);
+}
+
+async function serveViewAsset(ctx: V1Context, id: string, viewName: string, assetPath: string): Promise<Result> {
+  const deps = depsOf(ctx);
   if (assetPath.includes('\\') || assetPath.startsWith('/') || /[\0-\x1f\x7f]/.test(assetPath)) {
     return err(400, 'invalid asset path');
   }
@@ -1827,6 +1848,25 @@ export const routes: V1Route[] = [
   defineRoute({
     method: 'GET', path: '/api/v1/plugins/{plugin_id}/pages/{view_name}', action: 'v1.plugins.page.get', ...read, status: 'real',
     handler: (ctx: V1Context) => getViewEntry(ctx, str(paramsOf(ctx)['plugin_id']), str(paramsOf(ctx)['view_name'])),
+  }),
+  defineRoute({
+    // AstrBot 4.28 query form; session auth + plugin.read (no view token).
+    method: 'GET', path: '/api/v1/plugins/page/assets', action: 'v1.plugins.page.asset-by-id',
+    permission: 'plugin.read', risk: 'read', confirmation: false, auth: 'session',
+    status: 'real', transport: 'binary',
+    handler: (ctx: V1Context) => getPageAsset(
+      ctx, str(queryOf(ctx)['plugin_id']), str(queryOf(ctx)['page_name']), str(queryOf(ctx)['asset_path']),
+    ),
+  }),
+  defineRoute({
+    // AstrBot 4.28 path form; asset_path is catch-all (nested assets).
+    method: 'GET', path: '/api/v1/plugins/{plugin_id}/pages/{page_name}/assets/{asset_path}',
+    action: 'v1.plugins.page.asset',
+    permission: 'plugin.read', risk: 'read', confirmation: false, auth: 'session',
+    status: 'real', transport: 'binary',
+    handler: (ctx: V1Context) => getPageAsset(
+      ctx, str(paramsOf(ctx)['plugin_id']), str(paramsOf(ctx)['page_name']), str(paramsOf(ctx)['asset_path']),
+    ),
   }),
   defineRoute({
     // Public by design: iframe asset loads cannot send the bearer session;
