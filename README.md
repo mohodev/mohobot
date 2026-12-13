@@ -428,3 +428,26 @@ export default plugin;
 6. MCP 工具权限与审计 ✅（config 驱动、默认关闭；权限+审计+stdio/http transport，接入见 [`docs/MCP.md`](docs/MCP.md)）
 
 不要把规格页当成功能实现；每一阶段必须有 API、UI、权限边界和自动化测试闭环。
+
+## 来源与许可（AstrBot 移植说明）
+
+- **dashboard 移植来源**：`dashboard/` 控制台移植自上游项目
+  [AstrBotDevs/AstrBot](https://github.com/AstrBotDevs/AstrBot) 的
+  Dashboard，移植日期 **2026-11-22**；移植时未记录上游
+  版本/tag/commit，**移植基线至今未知**，不要声称与某个具体
+  AstrBot 版本对齐。
+- **参照版本（与移植基线分开）**：2026-12-13 的 API/页面对照以
+  真 AstrBot **4.28.0-beta.1** 实例为参照快照（OpenAPI 308 操作
+  登记面已清零、页面 P0 六项已修复，记录见
+  [`docs/ASTRBOT_PARITY.md`](docs/ASTRBOT_PARITY.md)）；该实例
+  只是对照参照，**不是** dashboard 的移植来源版本。
+- **许可**：AstrBot 整体为 **AGPL-3.0**，`dashboard/` 内源自
+  AstrBot 的代码遵循上游 AGPL-3.0 条款；`dashboard/LICENSE` 是
+  其底层 CodedThemes 模板的 MIT 许可，不替代 AGPL-3.0。
+  完整说明见 [`dashboard/NOTICE`](dashboard/NOTICE)；MohoBot
+  本体为 MIT（根目录 [`LICENSE`](LICENSE)）。
+- **人格 prompt 许可（待确认）**：种子人格 prompt 两份来源
+  （CarefreeSongs712/vc-character-prompt、hvnstd/moho-bot-prompt）
+  均未声明许可，本仓库不声称已获授权；对外分发前需向来源作者
+  确认，详见 `docs/ASTRBOT_PARITY.md` 未验证清单与
+  「预制提示词」节。

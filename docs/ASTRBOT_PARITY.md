@@ -39,6 +39,36 @@ market/agent-configs 等）。形状兼容：bots `enable` 别名、knowledge
 （批量 provider/service）。commands/tools 仍无独立页面入口
 （API real，前端有面无门，剩余项）。
 
+**2026-12-13 页面级对照第二轮**（参照真 AstrBot **4.28.0-beta.1**
+Dashboard 逐页对照，导航/布局/tab/表单面；参照实例仅作页面形态
+参照，移植基线仍未知，见下节）：页面 P0 六项已全部补齐——
+①自定义规则独立页 `/session-management`（规则表、批量改
+LLM/TTS/聊天模型、分组管理，接 sessions/rules/groups API，不再
+重定向配置弹窗）；②数据→统计 tab `/data/statistics`（置首且为
+默认 tab；概览卡、Token 窗口对比、平台/模型/会话排名、平均响应
+与成功率、TPM 按窗口摊算；无按日消息序列与 TTFT 数据源，页面
+诚实标注不编造）；③插件→管理行为 tab `/extension/components`
+（指令表+函数工具表，权限/状态/启停接 commands/tools API，
+commands/tools 有面无门就此清零；插件 tab 顺序对齐
+插件/技能/MCP/管理行为）；④模型提供商五 tab（对话/语音转文字/
+文字转语音/嵌入/重排序过滤双表，decision 归对话 tab）+ 20 家
+厂商预设菜单（只填 id/provider/base_url 模板，不含 key）；
+⑤导航对齐 AstrBot 单列顺序（欢迎→机器人→模型提供商→插件→
+配置文件→知识库→人格设定→数据与日志→更多功能折叠组
+[自定义规则/未来任务/子代理编排]→MohoBot 独有组后置，独有
+功能不删；文案欢迎/设置/Chat）；⑥欢迎页快速引导置顶（模型/
+机器人完成态读真实 API，电脑访问权限只给入口不假装完成）、
+指标降次区、资源区补齐（GitHub/文档/Issues）、首次提示弹窗接
+`GET /api/v1/stats/first-notice`（仅未读提示文件存在时弹，
+纯文本渲染）。第一轮（API 8 缺失清零、子代理入口、trace tab、
+UMO tab）记录见上一段。剩余页面偏离均为 P1/P2 或有意偏离：
+机器人页右栏自有卡与会话绑定位置、提供商双表 vs 主从布局、
+配置文件分区顺序与代码编辑/测试抽屉、人格多 tab 与文件夹面、
+数据多「会话」tab、未来任务 `/tasks?tab=cron` 入口、设置分区
+集合（无独立网络分区、多访问控制）、Chat 工作台超前面、图标
+风格（Lucide 线性 vs AstrBot 手绘填充）；详见下文「有意偏离」
+与导航节。
+
 目标：MohoBot 控制台与 AstrBot **外观、交互、导航、路由、API 形状**尽量无差别；
 后端只支持 Discord 平台（不做 QQ/OneBot/WebChat 平台适配）。
 受控拒绝/degraded 现 20 条（棘轮，构成见文末与
@@ -98,19 +128,22 @@ chat/schedules 契约、DATA_DIR/SEED_DIR，见 DEPLOY.md）；confirmation 链�
 
 ## 导航与品牌
 
-- 侧边栏三组：system（welcome、platforms、providers、extension、
-  config、data）、extension（persona、knowledge-base、cron→/tasks、
-  subagent→`/subagents`）、MohoBot（mohoHub `/moho`、mohoBots
-  `/bots`、models `/models`）。
+- 侧边栏对齐 AstrBot 4.28 单列顺序（第二轮）：主列无分组标题
+  （welcome、platforms、providers、extension、config、
+  knowledge-base、persona、data），其后「更多功能」折叠组
+  （session-management、cron→/tasks?tab=cron、subagent→
+  `/subagents`，插件页也落此组），MohoBot 独有组后置
+  （mohoHub `/moho`、mohoBots `/bots`、models `/models`）；
+  设置固定底部，Chat 在顶栏/侧栏入口。
 - MohoBot 专属页并入 AstrBot 入口：世界/设备/好感度/记忆/黑话在
   `/persona/{world,device,affinity,memory,jargon}`（旧 `/world` 等路径重定向）；
   会话在 `/data/sessions`（含 UMO 会话 tab：统一会话列表 + 批量
   provider/service），日志在 `/data/logs`，trace 在 `/data/trace`，
   用户在 `/settings#access`（`/users` 重定向），调试 `/debug`→`/chat`，
   健康 `/health`→`/welcome`。`/tasks` 由 cron 入口指向。
-- 仍有面无门：commands/tools 无独立页面入口（API real：
-  `GET/PATCH /api/v1/commands*`、`/api/v1/tools*`），extension 页
-  components tab 已移除；补入口或维持现状待产品决策。
+- commands/tools 已有页面入口（第二轮）：插件→管理行为 tab
+  `/extension/components`（指令/函数工具表 + 权限/启停），
+  有面无门清零。
 - 版本接口：`GET /api/v1/stats/version` 与 `/stats/versions` 为 real
   （返回 MohoBot 自身版本）。
 
@@ -315,9 +348,9 @@ C 类补面清零；前端残余旧调用只剩 SessionsPage `opsChatLogRead` 1 
   参照实例为 4.28.0-beta.1（2026-12-13 openapi 快照，sha256 见上文）。
   补录基线需移植者对照 AstrBot 仓库 tag 找源码一致的版本；
   在此之前新增 parity 结论一律标注对照的是参照实例还是生成 client 本身。
-- **页面逐页对照待第二轮**：本批以 API 差集 + 已知有面无门为准；
-  真 AstrBot Dashboard 页面逐页对照（audit-pages-diff）产出后，
-  页面级 P0 缺口另批修复。
+- **页面逐页对照第二轮已完成**（2026-12-13，参照 4.28.0-beta.1
+  Dashboard）：页面 P0 六项修复记录见文首；剩余 P1/P2 偏离
+  （主从布局、分区顺序、图标风格等）为已知差异，未排期。
 - **人格 prompt 许可（待确认，未声明）**：种子人格有两份来源记录，
   两边都未声明许可——`data/prompts/` 14 个模板来自
   CarefreeSongs712/vc-character-prompt（commit `b932b68`，记录
