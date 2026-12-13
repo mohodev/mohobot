@@ -11,7 +11,6 @@
 | `BaseFolderCard` | 文件夹卡片组件，用于网格布局展示 |
 | `BaseFolderBreadcrumb` | 面包屑导航组件 |
 | `BaseCreateFolderDialog` | 创建文件夹对话框 |
-| `BaseMoveToFolderDialog` | 移动项目到文件夹对话框 |
 | `BaseMoveTargetNode` | 移动对话框中的目标文件夹节点（内部使用） |
 
 ## Composable
@@ -139,17 +138,6 @@ const {
       @create="handleCreateFolder"
     />
     
-    <!-- 移动对话框 -->
-    <BaseMoveToFolderDialog
-      v-model="showMoveDialog"
-      :folder-tree="folderTree"
-      :tree-loading="treeLoading"
-      :current-folder-id="movingFolder?.folder_id"
-      :item-current-folder-id="movingFolder?.parent_id"
-      :is-moving-folder="true"
-      :labels="moveDialogLabels"
-      @move="handleMove"
-    />
   </div>
 </template>
 
@@ -160,7 +148,6 @@ import {
   BaseFolderCard,
   BaseFolderBreadcrumb,
   BaseCreateFolderDialog,
-  BaseMoveToFolderDialog,
   useFolderManager,
 } from '@/components/folder';
 

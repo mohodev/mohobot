@@ -12,7 +12,6 @@
  *   BaseFolderCard,
  *   BaseFolderBreadcrumb,
  *   BaseCreateFolderDialog,
- *   BaseMoveToFolderDialog,
  *   useFolderManager
  * } from '@/components/folder';
  * 
@@ -42,5 +41,4 @@ export { default as BaseFolderTreeNode } from './BaseFolderTreeNode.vue';
 export { default as BaseFolderCard } from './BaseFolderCard.vue';
 export { default as BaseFolderBreadcrumb } from './BaseFolderBreadcrumb.vue';
 export { default as BaseCreateFolderDialog } from './BaseCreateFolderDialog.vue';
-export { default as BaseMoveToFolderDialog } from './BaseMoveToFolderDialog.vue';
 export { default as BaseMoveTargetNode } from './BaseMoveTargetNode.vue';
