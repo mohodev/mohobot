@@ -14,16 +14,23 @@
  * 进程环境解析。uuid 未注册 / bot 停用 / secret 未配置一律明确拒绝，
  * 绝不裸开未鉴权写入口（这两条是 auth:'public'，鉴权完全靠签名）。
  *
- * 签名方案（入站，发送方必须实现；无原始 body 可用——v1 transport 只给
- * 解析后的 JSON——故签规范化 JSON 而非原始字节，不冒充 Meta/QQ 的原始
- * body 签名）：
- * - 头 `x-moho-webhook-timestamp`: Unix 秒；与服务器时间差 > 300s 拒绝
- *   （防重放窗口）。
- * - 头 `x-moho-webhook-signature`: `sha256=<hex>`，HMAC-SHA256(secret,
- *   `<timestamp>.<canonical-json(body)>`)，canonical-json 为键排序的
- *   紧凑 JSON（见 canonicalJson / signWebhookPayload 导出）。
- * - 头 `x-moho-webhook-id`（可选）: 事件去重键；缺失时用签名本身作键，
- *   同一签名重放仍被去重表拦截。校验用 timingSafeEqual。
+ * 签名方案（入站，两种格式任一通过即可，详见 docs/WEBHOOKS.md）：
+ * 1. 标准格式（GitHub 式）：头 `x-hub-signature-256: sha256=<hex>`，
+ *    hex = HMAC-SHA256(secret, 原始请求 body 字节)。v1 transport 把原始
+ *    字节透传为 ctx.rawBody，故真 GitHub 投递可直接验；无原始字节时
+ *    （进程内调用）退化为对 canonical-json 字节验。GitHub 自身不带
+ *    时间戳头，防重放靠去重：`x-github-delivery`（或下述 id 头）作
+ *    事件键，缺失时用签名本身作键，同一投递重放被去重表拦截。
+ * 2. Moho 格式（既有发送方兼容）：头 `x-moho-webhook-timestamp`
+ *    （Unix 秒）+ `x-moho-webhook-signature: sha256=<hex>`，hex =
+ *    HMAC-SHA256(secret, `<timestamp>.<canonical-json(body)>`)，
+ *    canonical-json 为键排序的紧凑 JSON（见 canonicalJson /
+ *    signWebhookPayload 导出）。
+ * - 时间戳头只要出现就必验：与服务器时间差 > 300s 一律拒绝（两种
+ *   格式都一样，防重放窗口）；Moho 格式无时间戳头不通过，标准格式
+ *   可无（GitHub 即如此），但带了过期时间戳照样拒绝。
+ * - 头 `x-moho-webhook-id`（可选）/ `x-github-delivery`: 事件去重键。
+ * 校验一律 timingSafeEqual（先哈希再常时比较，长度不泄漏）。
  *
  * 事件处置：签名通过后事件先落 SQLite 事件日志（webhooks-store，只存
  * 元数据+payload 哈希，不存原文），再把消息形状的事件送进该 bot 的正式
@@ -36,8 +43,10 @@
  * GET verify：仅当注册表里有 verifyTokenEnv 且 hub.verify_token 匹配
  * （常时比较）时才回显 hub.challenge；未知 uuid / 无 token 配置绝不回显。
  *
- * 出站订阅：AstrBot /api/v1 表面没有订阅管理路由（362 路由 pin），本包
- * 不新增路由，故无出站投递子系统——不是 degraded 路由，是不存在的表面。
+ * 出站：AstrBot /api/v1 表面没有订阅管理路由，本仓也没有出站投递
+ * 子系统（不是 degraded 路由，是不存在的表面）。将来接投递、或外部
+ * 发送方要同时兼容两种接收方时，用 buildWebhookDeliveryHeaders 导出：
+ * 一次产出标准头 + Moho 头 + 应原样发送的 body 字节。
  *
  * Envelope：handler 自带 AstrBot envelope，框架不二次包裹。
  */
@@ -127,6 +136,53 @@ export function signWebhookPayload(secret: string, timestampSeconds: number, bod
   return createHmac('sha256', secret)
     .update(`${timestampSeconds}.${canonicalJson(body)}`, 'utf8')
     .digest('hex');
+}
+
+/**
+ * Standard (GitHub-style) signature header value for a delivery:
+ * `sha256=<hex HMAC-SHA256(secret, raw body bytes)>`. The bytes signed
+ * here must be the exact bytes sent on the wire.
+ */
+export function signHubSignature(secret: string, rawBody: Buffer | string): string {
+  const bytes = typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody;
+  return `sha256=${createHmac('sha256', secret).update(bytes).digest('hex')}`;
+}
+
+export interface WebhookDelivery {
+  /** Exact body bytes to send (canonical JSON); sign/verify against these. */
+  body: string;
+  /** Both signature schemes at once, so either receiver style verifies. */
+  headers: Record<string, string>;
+}
+
+/**
+ * Build an outbound webhook delivery carrying BOTH signature formats:
+ * the standard `x-hub-signature-256` (GitHub-style, over the raw body
+ * bytes) and the Moho `x-moho-webhook-timestamp` +
+ * `x-moho-webhook-signature` pair (over `<timestamp>.<canonical-json>`),
+ * plus `x-moho-webhook-id` when an event id is given. Send `body`
+ * verbatim — re-serializing it would break the standard signature.
+ * MohoBot has no outbound delivery subsystem yet; this is the signing
+ * surface any future sender (or an external sender targeting MohoBot)
+ * should use instead of inventing a third scheme.
+ */
+export function buildWebhookDeliveryHeaders(
+  secret: string,
+  body: unknown,
+  opts: { timestampSeconds?: number; eventId?: string } = {},
+): WebhookDelivery {
+  const timestamp = opts.timestampSeconds ?? Math.floor(Date.now() / 1000);
+  const wireBody = canonicalJson(body);
+  return {
+    body: wireBody,
+    headers: {
+      'content-type': 'application/json',
+      'x-hub-signature-256': signHubSignature(secret, wireBody),
+      'x-moho-webhook-timestamp': String(timestamp),
+      'x-moho-webhook-signature': `sha256=${signWebhookPayload(secret, timestamp, body)}`,
+      ...(opts.eventId ? { 'x-moho-webhook-id': opts.eventId } : {}),
+    },
+  };
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
@@ -310,34 +366,72 @@ async function receivePlatformWebhook(ctx: V1Context): Promise<Result> {
     return err(400, 'webhook payload must be a JSON object', { code: 'invalid_payload', webhook_uuid: uuid, accepted: false });
   }
   const canonical = canonicalJson(body);
-  const payloadBytes = Buffer.byteLength(canonical, 'utf8');
+  const rawBody = Buffer.isBuffer((ctx as { rawBody?: unknown }).rawBody)
+    ? ((ctx as { rawBody?: Buffer }).rawBody as Buffer)
+    : undefined;
+  const payloadBytes = Math.max(Buffer.byteLength(canonical, 'utf8'), rawBody?.length ?? 0);
   if (payloadBytes > WEBHOOK_MAX_PAYLOAD_BYTES) {
     return err(413, `webhook payload exceeds ${WEBHOOK_MAX_PAYLOAD_BYTES} bytes`, {
       code: 'payload_too_large', webhook_uuid: uuid, accepted: false,
     });
   }
+  // Replay window: a timestamp header, when present, is always enforced
+  // (both schemes). The Moho scheme requires it; the standard GitHub
+  // scheme has none, so there dedupe (delivery id / signature) is the
+  // replay guard instead.
   const timestampRaw = headerOf(ctx, 'x-moho-webhook-timestamp');
   const timestamp = Number(timestampRaw);
-  if (!timestampRaw || !Number.isInteger(timestamp) || timestamp <= 0) {
-    return err(401, 'x-moho-webhook-timestamp header (unix seconds) is required', {
+  const hasTimestamp = timestampRaw.length > 0;
+  if (hasTimestamp && (!Number.isInteger(timestamp) || timestamp <= 0)) {
+    return err(401, 'x-moho-webhook-timestamp header must be unix seconds', {
       code: 'missing_timestamp', webhook_uuid: uuid, accepted: false,
     });
   }
-  if (Math.abs(Math.floor(now / 1000) - timestamp) > WEBHOOK_TIMESTAMP_WINDOW_SECONDS) {
+  if (hasTimestamp && Math.abs(Math.floor(now / 1000) - timestamp) > WEBHOOK_TIMESTAMP_WINDOW_SECONDS) {
     return err(401, 'webhook timestamp outside the replay window', {
       code: 'stale_timestamp', webhook_uuid: uuid, accepted: false,
     });
   }
-  const presented = headerOf(ctx, 'x-moho-webhook-signature').replace(/^sha256=/i, '').toLowerCase();
-  const expected = signWebhookPayload(secret, timestamp, body);
-  if (!/^[0-9a-f]{64}$/.test(presented) || !constantTimeEqual(presented, expected)) {
+
+  // Scheme 1 (standard, GitHub-style): x-hub-signature-256 over the raw
+  // body bytes; canonical-json bytes when no raw body reached us.
+  const hubPresented = headerOf(ctx, 'x-hub-signature-256');
+  const hubMatch = /^sha256=([0-9a-fA-F]{64})$/.exec(hubPresented);
+  const hubExpected = signHubSignature(secret, rawBody ?? canonical).slice('sha256='.length);
+  const hubOk = hubMatch !== null && constantTimeEqual(hubMatch[1]!.toLowerCase(), hubExpected);
+
+  // Scheme 2 (Moho, existing senders): timestamp + signature over
+  // `<timestamp>.<canonical-json>`.
+  const mohoPresented = headerOf(ctx, 'x-moho-webhook-signature').replace(/^sha256=/i, '').toLowerCase();
+  const mohoExpected = hasTimestamp ? signWebhookPayload(secret, timestamp, body) : '';
+  const mohoOk = hasTimestamp
+    && /^[0-9a-f]{64}$/.test(mohoPresented)
+    && constantTimeEqual(mohoPresented, mohoExpected);
+
+  if (!hubOk && !mohoOk) {
+    if (!hubPresented && !mohoPresented) {
+      return err(401, 'webhook signature header is required (x-hub-signature-256 or x-moho-webhook-signature)', {
+        code: 'missing_signature', webhook_uuid: uuid, accepted: false,
+      });
+    }
+    if (mohoPresented && !hasTimestamp && !hubPresented) {
+      return err(401, 'x-moho-webhook-timestamp header (unix seconds) is required', {
+        code: 'missing_timestamp', webhook_uuid: uuid, accepted: false,
+      });
+    }
     return err(401, 'webhook signature verification failed', {
       code: 'signature_mismatch', webhook_uuid: uuid, accepted: false,
     });
   }
+  const verifiedSignature = hubOk ? hubExpected : mohoExpected;
 
   const event = extractEvent(body as Rec);
-  const eventKey = (headerOf(ctx, 'x-moho-webhook-id') || str((body as Rec)['id']) || str((body as Rec)['event_id']) || expected)
+  if (!str((body as Rec)['type']) && !str((body as Rec)['event']) && !str((body as Rec)['event_type'])) {
+    const githubEvent = headerOf(ctx, 'x-github-event');
+    if (githubEvent) event.eventType = githubEvent.slice(0, 100);
+  }
+  const eventKey = (headerOf(ctx, 'x-moho-webhook-id') || headerOf(ctx, 'x-github-delivery')
+    || str((body as Rec)['id']) || str((body as Rec)['event_id']) || verifiedSignature)
     .slice(0, 200);
   const store = storeOf(deps);
   if (!store) {

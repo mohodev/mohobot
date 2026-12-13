@@ -53,6 +53,13 @@ export interface V1MultipartBody {
 
 export interface V1ParsedBody {
   body: unknown;
+  /**
+   * Exact request-body bytes for JSON requests (undefined otherwise).
+   * Signature-verifying handlers (platform webhooks, GitHub-style
+   * `X-Hub-Signature-256` over the raw body) need the unparsed bytes;
+   * re-serializing `body` would not reproduce them.
+   */
+  rawBody?: Buffer;
   /** Payload bound into the confirmation nonce for this request. */
   confirmationPayload: unknown;
   contentType: string;
@@ -147,6 +154,7 @@ export async function parseV1Body(req: IncomingMessage, method: string): Promise
     const isObject = Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed);
     return {
       body: parsed,
+      rawBody: raw,
       confirmationPayload: isObject ? parsed : digestPayload('json', contentType, raw),
       contentType,
       size: raw.length,

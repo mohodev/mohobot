@@ -892,6 +892,7 @@ export class AdminServer {
         params,
         query: url.searchParams,
         body: parsed.body,
+        rawBody: parsed.rawBody,
         principal: authenticated?.principal,
         auth: authenticated,
         headers: req.headers,
