@@ -14,7 +14,12 @@
     "initError": "Initialization Failed",
     "retry": "Retry",
     "noDescription": "No description",
-    "switchLegacy": "Switch to legacy knowledge base"
+    "switchLegacy": "Switch to legacy knowledge base",
+    "bindingActive": "Active · {count} bot(s)",
+    "bindingBoundDisabled": "Bound ×{count}, not enabled",
+    "bindingBoundDisabledHint": "Bound, but the bot knowledge switch is off, so chat retrieval will not use it. Open Enable & Bindings in the detail page.",
+    "bindingUnbound": "Not bound",
+    "bindingUnboundHint": "Off and unbound by default; chat retrieval will not use it. Open Enable & Bindings in the detail page."
   },
   "card": {
     "edit": "Edit",

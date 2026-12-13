@@ -257,6 +257,65 @@ describe('documents', () => {
     expect(again.status).toBe(404);
   });
 
+  it('uploads docx via built-in extraction; pdf fails with the supported list', async () => {
+    const kb = await createKb();
+    // Stored-entry ZIP fixture (docx = zip of word/document.xml).
+    const zipOf = (parts: Record<string, string>): Buffer => {
+      const locals: Buffer[] = []; const centrals: Buffer[] = []; let offset = 0;
+      for (const [name, content] of Object.entries(parts)) {
+        const nameBuf = Buffer.from(name); const raw = Buffer.from(content);
+        const local = Buffer.alloc(30);
+        local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+        local.writeUInt32LE(raw.length, 18); local.writeUInt32LE(raw.length, 22);
+        local.writeUInt16LE(nameBuf.length, 26);
+        locals.push(local, nameBuf, raw);
+        const central = Buffer.alloc(46);
+        central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+        central.writeUInt32LE(raw.length, 20); central.writeUInt32LE(raw.length, 24);
+        central.writeUInt16LE(nameBuf.length, 28); central.writeUInt32LE(offset, 42);
+        centrals.push(central, nameBuf);
+        offset += 30 + nameBuf.length + raw.length;
+      }
+      const centralSize = centrals.reduce((n, b) => n + b.length, 0);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(Object.keys(parts).length, 8);
+      eocd.writeUInt16LE(Object.keys(parts).length, 10);
+      eocd.writeUInt32LE(centralSize, 12); eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...locals, ...centrals, eocd]);
+    };
+    const docx = zipOf({
+      'word/document.xml': '<w:document><w:body><w:p><w:r><w:t>docx 部署手册 alpha</w:t></w:r></w:p></w:body></w:document>',
+    });
+    const upload = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents', {
+      params: { kb_id: kb.kb_id },
+      ...multipart([
+        { filename: '手册.docx', data: docx, contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+        { filename: 'scan.pdf', data: Buffer.from('%PDF-1.4'), contentType: 'application/pdf' },
+      ]),
+    });
+    expect(upload.body.data).toMatchObject({ success_count: 1, failed_count: 1 });
+    expect(upload.body.data.documents[0]).toMatchObject({ doc_name: '手册.docx', file_type: 'docx' });
+    expect(upload.body.data.failures[0].error).toContain('unsupported document type: pdf');
+    expect(upload.body.data.failures[0].error).toContain('docx');
+    const search = await call('GET', '/api/v1/knowledge-bases/{kb_id}/search', {
+      params: { kb_id: kb.kb_id }, query: { q: 'alpha' },
+    });
+    expect(search.body.data.total).toBeGreaterThan(0);
+  });
+
+  it('list/get carry binding status so the UI need not probe per base', async () => {
+    const kb = await createKb();
+    const before = await call('GET', '/api/v1/knowledge-bases');
+    expect(before.body.data.items[0]).toMatchObject({ binding_count: 0, bindings: [] });
+    await call('POST', '/api/v1/knowledge-bases/{kb_id}/bindings', {
+      params: { kb_id: kb.kb_id }, body: { target_type: 'bot', target_id: 'main' },
+    });
+    const got = await call('GET', '/api/v1/knowledge-bases/{kb_id}', { params: { kb_id: kb.kb_id } });
+    expect(got.body.data.binding_count).toBe(1);
+    expect(got.body.data.bindings[0]).toMatchObject({ target_type: 'bot', target_id: 'main' });
+  });
+
   it('accepts text upload via JSON body and multipart fields, upserts by name', async () => {
     const kb = await createKb();
     const first = await call('POST', '/api/v1/knowledge-bases/{kb_id}/documents', {

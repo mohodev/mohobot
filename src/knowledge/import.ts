@@ -36,13 +36,18 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 
+import { BINARY_EXTENSIONS, extractBinaryDocumentText, SUPPORTED_FORMATS_LABEL } from './extract.js';
+
 /** Mirrors KnowledgeBaseStore's MAX_DOC; imported docs obey the upload cap. */
 export const MAX_IMPORT_BYTES = 512 * 1024;
 export const MAX_IMPORT_FILES = 50;
 export const IMPORT_URL_TIMEOUT_MS = 15_000;
 export const IMPORT_URL_MAX_REDIRECTS = 5;
 
-/** Text extensions accepted by every ingest path (upload/import/import-url). */
+/** Text extensions accepted by every ingest path (upload/import/import-url).
+ * ZIP-container formats (docx/pptx/xlsx/epub/odt/ods/odp, see extract.ts)
+ * are additionally accepted by upload and server-path import; URL import
+ * stays text-only. PDF / legacy OLE formats are never accepted. */
 export const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'markdown', 'rst', 'adoc', 'text', 'log', 'csv', 'tsv',
   'json', 'yaml', 'yml', 'toml', 'ini', 'xml', 'html', 'htm',
@@ -118,8 +123,9 @@ export async function resolveImportPath(rootDir: string, requested: string): Pro
 export async function readImportFile(rootDir: string, requested: string): Promise<ImportedFile> {
   const real = await resolveImportPath(rootDir, requested);
   const name = path.basename(real);
-  if (!TEXT_EXTENSIONS.has(extensionOf(name))) {
-    throw new KnowledgeImportError(400, `unsupported document type: ${extensionOf(name) || '(none)'} (text documents only)`);
+  const ext = extensionOf(name);
+  if (!TEXT_EXTENSIONS.has(ext) && !BINARY_EXTENSIONS.has(ext)) {
+    throw new KnowledgeImportError(400, `unsupported document type: ${ext || '(none)'} (supported: ${SUPPORTED_FORMATS_LABEL})`);
   }
   let handle: fs.FileHandle;
   try {
@@ -140,6 +146,13 @@ export async function readImportFile(rootDir: string, requested: string): Promis
     const buffer = await handle.readFile();
     if (buffer.byteLength > MAX_IMPORT_BYTES) {
       throw new KnowledgeImportError(400, `document too large: ${name} exceeds ${MAX_IMPORT_BYTES} bytes`);
+    }
+    if (BINARY_EXTENSIONS.has(ext)) {
+      try {
+        return { name, text: extractBinaryDocumentText(name, buffer), byteLength: buffer.byteLength };
+      } catch (error) {
+        throw new KnowledgeImportError(400, error instanceof Error ? error.message : String(error));
+      }
     }
     return { name, text: decodeText(buffer, undefined, name), byteLength: buffer.byteLength };
   } finally {

@@ -13,7 +13,8 @@
     "documents": "ドキュメント管理",
     "retrieval": "ナレッジベース検索",
     "sessions": "使用中のセッション",
-    "settings": "設定"
+    "settings": "設定",
+    "bindings": "有効化と紐付け"
   },
   "overview": {
     "title": "基本情報",
@@ -27,7 +28,11 @@
     "chunkCount": "チャンク数",
     "embeddingModel": "埋め込みモデル",
     "rerankModel": "リランキングモデル",
-    "notSet": "未設定"
+    "notSet": "未設定",
+    "bindingStatus": "紐付け状態",
+    "boundCount": "{count} 件に紐付け済み",
+    "unbound": "未紐付け",
+    "goBindings": "有効化 / 紐付け"
   },
   "documents": {
     "title": "ドキュメント一覧",
@@ -53,8 +58,8 @@
     "title": "ドキュメントをアップロード",
     "selectFile": "ファイルを選択",
     "dropzone": "ここにファイルをドラッグ＆ドロップするか、クリックして選択",
-    "supportedFormats": "対応形式：.txt, .md, .markdown, .rst, .adoc, .pdf, .docx, .epub, .xls, .xlsx",
-    "maxSize": "最大ファイルサイズ：128 MB",
+    "supportedFormats": "対応形式: テキスト（.txt, .md, .markdown, .rst, .adoc, .csv, .json, .yaml, .xml, .html など）と .docx, .pptx, .xlsx, .epub, .odt, .ods, .odp。PDF と旧形式 .doc/.xls/.ppt は未対応です。先に変換してください。",
+    "maxSize": "1 ドキュメントの抽出テキスト上限: 512KB",
     "chunkSettings": "チャンク設定",
     "batchSettings": "バッチ処理設定",
     "cleaningSettings": "クリーニング設定",
@@ -123,5 +128,36 @@
     "saveSuccess": "設定を保存しました",
     "saveFailed": "設定の保存に失敗しました",
     "tips": "ヒント：検索設定を変更すると、以降のナレッジベース検索結果に影響します。"
+  },
+  "bindings": {
+    "explain": "ナレッジベースはデフォルトでオフかつ未紐付けです。チャット検索には両方が必要です：①下で Bot のナレッジスイッチをオンにする、②このナレッジベースをその Bot（または Bot に設定したキャラクター ID）に紐付ける。片方だけでは効きません。状態チップが実際の状態を表示します。",
+    "botsTitle": "Bot スイッチと紐付け",
+    "noBots": "Bot がまだありません。先にプラットフォームページで作成してください。",
+    "enabledSwitch": "ナレッジスイッチ",
+    "bindSwitch": "この Bot に紐付ける",
+    "characterId": "キャラクター ID (characterId)",
+    "characterIdPlaceholder": "例: luotianyi。空でクリア",
+    "saveCharacterId": "保存",
+    "boundViaCharacter": "キャラクター経由で紐付け済み: {id}",
+    "localOverride": ".local 上書きあり",
+    "unknownHint": "この Bot には設定ファイルがないため状態不明で、ここでは変更できません。先に設定ファイルを作成してください。",
+    "charactersTitle": "キャラクター紐付け",
+    "charactersHint": "キャラクター紐付けは同じ characterId を設定した Bot にだけ効きます（Bot 名では一致しません）。上で Bot にキャラクター ID を設定し、同じ ID をここで紐付けてください。",
+    "noCharacterBindings": "キャラクター紐付けはまだありません",
+    "bindCharacter": "キャラクターを紐付け",
+    "loadError": "紐付け状態の読み込みに失敗",
+    "actionFailed": "操作に失敗しました",
+    "enabledDone": "{id} のナレッジスイッチをオンにしました",
+    "disabledDone": "{id} のナレッジスイッチをオフにしました",
+    "boundDone": "{id} を紐付けました",
+    "unboundDone": "{id} の紐付けを解除しました",
+    "characterSaved": "{id} のキャラクター ID を保存しました",
+    "status": {
+      "active": "有効",
+      "bound-disabled": "紐付け済み、未有効",
+      "enabled-unbound": "有効、未紐付け",
+      "off": "オフ",
+      "unknown": "状態不明"
+    }
   }
 }

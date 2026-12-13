@@ -369,10 +369,27 @@ export class BotsConfigStore {
       }
       const stripped: string[] = [];
       const cleanPatch = stripSecrets(patch, '', stripped) as Rec;
+      // knowledge.characterId 是可选字段：空字符串 = 清除（schema 不收
+      // 空串，deepMerge 也删不掉键）。merged 与落盘 patch 同步处理。
+      const clearCharacterId = isRecord(cleanPatch['knowledge'])
+        && (cleanPatch['knowledge'] as Rec)['characterId'] === '';
+      if (clearCharacterId) delete (cleanPatch['knowledge'] as Rec)['characterId'];
       const merged = stripSecrets(deepMerge(clone(record.config), clone(cleanPatch)), '', stripped) as Rec;
+      if (clearCharacterId && isRecord(merged['knowledge'])) {
+        delete (merged['knowledge'] as Rec)['characterId'];
+      }
       merged['id'] = botId;
       validateConfig(merged);
       await this.#rewriteWithPatch(record, cleanPatch, stripped);
+      if (clearCharacterId) {
+        // #rewriteWithPatch 只 set 不 delete；再删掉 characterId 键本身。
+        const text = await fs.readFile(path.join(this.botsDir, record.file), 'utf8');
+        const doc = parseDocument(text);
+        if (doc.errors.length === 0 && isMap(doc.contents) && doc.hasIn(['knowledge', 'characterId'])) {
+          doc.deleteIn(['knowledge', 'characterId']);
+          await this.#writeAtomic(record.file, doc.toString(), false);
+        }
+      }
       const fresh = await this.#readRecord(record.file);
       return { record: fresh, strippedSecretFields: [...new Set(stripped)] };
     });

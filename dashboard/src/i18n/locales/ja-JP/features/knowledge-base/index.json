@@ -14,7 +14,12 @@
     "initError": "初期化に失敗しました",
     "retry": "再試行",
     "noDescription": "説明なし",
-    "switchLegacy": "旧版のナレッジベースに切り替える"
+    "switchLegacy": "旧版のナレッジベースに切り替える",
+    "bindingActive": "有効 · Bot {count} 件",
+    "bindingBoundDisabled": "{count} 件紐付け済み、未有効",
+    "bindingBoundDisabledHint": "紐付け済みですが Bot のナレッジスイッチがオフのため、チャット検索では使われません。詳細の「有効化と紐付け」を開いてください。",
+    "bindingUnbound": "未紐付け",
+    "bindingUnboundHint": "デフォルトでオフかつ未紐付けのため、チャット検索では使われません。詳細の「有効化と紐付け」を開いてください。"
   },
   "card": {
     "edit": "編集",

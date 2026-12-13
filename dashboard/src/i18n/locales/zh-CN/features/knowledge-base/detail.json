@@ -13,7 +13,8 @@
     "documents": "文档管理",
     "retrieval": "知识库检索",
     "sessions": "使用会话",
-    "settings": "设置"
+    "settings": "设置",
+    "bindings": "启用与绑定"
   },
   "overview": {
     "title": "基本信息",
@@ -27,7 +28,11 @@
     "chunkCount": "分块数量",
     "embeddingModel": "嵌入模型",
     "rerankModel": "重排序模型",
-    "notSet": "未设置"
+    "notSet": "未设置",
+    "bindingStatus": "绑定状态",
+    "boundCount": "已绑定 {count} 个目标",
+    "unbound": "未绑定",
+    "goBindings": "去启用/绑定"
   },
   "documents": {
     "title": "文档列表",
@@ -53,8 +58,8 @@
     "title": "上传文档",
     "selectFile": "选择文件",
     "dropzone": "拖放文件到这里或点击选择",
-    "supportedFormats": "支持的格式: .txt, .md, .markdown, .rst, .adoc, .pdf, .docx, .epub, .xls, .xlsx",
-    "maxSize": "最大文件大小: 128MB",
+    "supportedFormats": "支持的格式: .txt, .md, .markdown, .rst, .adoc, .csv, .json, .yaml, .xml, .html 等文本，以及 .docx, .pptx, .xlsx, .epub, .odt, .ods, .odp。不支持 PDF 与旧版 .doc/.xls/.ppt，请先转成上述格式。",
+    "maxSize": "单文档提取后文本上限: 512KB",
     "chunkSettings": "分块设置",
     "batchSettings": "批处理设置",
     "cleaningSettings": "清洗设置",
@@ -123,5 +128,36 @@
     "saveSuccess": "设置保存成功",
     "saveFailed": "设置保存失败",
     "tips": "提示: 修改检索设置后,将影响后续的知识库查询效果。"
+  },
+  "bindings": {
+    "explain": "知识库默认关闭且默认未绑定。聊天检索生效需要两件事同时满足：① 在下面打开某个 Bot 的知识库开关；② 把本知识库绑定到该 Bot（或绑定到该 Bot 配置的角色 ID）。只做一件不会生效，状态 chip 会如实显示。",
+    "botsTitle": "Bot 开关与绑定",
+    "noBots": "暂无 Bot，先在平台页创建 Bot。",
+    "enabledSwitch": "知识库开关",
+    "bindSwitch": "绑定到此 Bot",
+    "characterId": "角色 ID (characterId)",
+    "characterIdPlaceholder": "如 luotianyi，可留空清除",
+    "saveCharacterId": "保存",
+    "boundViaCharacter": "已通过角色绑定生效：{id}",
+    "localOverride": "有 .local 覆盖",
+    "unknownHint": "此 Bot 无配置文件，开关状态未知且不能在此切换；请为其创建配置文件后重试。",
+    "charactersTitle": "角色绑定",
+    "charactersHint": "角色绑定只对配置了相同 characterId 的 Bot 生效（不会按 Bot 名字自动匹配）。先在上方给 Bot 填角色 ID，再在这里绑定同一个 ID。",
+    "noCharacterBindings": "暂无角色绑定",
+    "bindCharacter": "绑定角色",
+    "loadError": "加载绑定状态失败",
+    "actionFailed": "操作失败",
+    "enabledDone": "已打开 {id} 的知识库开关",
+    "disabledDone": "已关闭 {id} 的知识库开关",
+    "boundDone": "已绑定 {id}",
+    "unboundDone": "已解绑 {id}",
+    "characterSaved": "已保存 {id} 的角色 ID",
+    "status": {
+      "active": "生效中",
+      "bound-disabled": "已绑定，未启用",
+      "enabled-unbound": "已启用，未绑定",
+      "off": "未启用",
+      "unknown": "状态未知"
+    }
   }
 }

@@ -30,6 +30,11 @@
           <v-icon start>mdi-magnify</v-icon>
           {{ t('tabs.retrieval') }}
         </v-tab>
+        <v-tab value="bindings">
+          <v-icon start>mdi-link-variant</v-icon>
+          {{ t('tabs.bindings') }}
+          <v-chip class="ml-2" size="small" variant="tonal">{{ kb.binding_count ?? 0 }}</v-chip>
+        </v-tab>
         <v-tab value="settings">
           <v-icon start>mdi-cog</v-icon>
           {{ t('tabs.settings') }}
@@ -84,6 +89,26 @@
                       </template>
                       <v-list-item-title>{{ t('overview.updatedAt') }}</v-list-item-title>
                       <v-list-item-subtitle>{{ formatDate(kb.updated_at) }}</v-list-item-subtitle>
+                    </v-list-item>
+
+                    <v-list-item>
+                      <template #prepend>
+                        <v-icon>mdi-link-variant</v-icon>
+                      </template>
+                      <v-list-item-title>{{ t('overview.bindingStatus') }}</v-list-item-title>
+                      <v-list-item-subtitle>
+                        <v-chip
+                          size="x-small"
+                          variant="tonal"
+                          :color="(kb.binding_count ?? 0) > 0 ? 'warning' : 'grey'"
+                          class="mr-2"
+                        >
+                          {{ (kb.binding_count ?? 0) > 0
+                            ? t('overview.boundCount', { count: kb.binding_count })
+                            : t('overview.unbound') }}
+                        </v-chip>
+                        <a href="#" @click.prevent="activeTab = 'bindings'">{{ t('overview.goBindings') }}</a>
+                      </v-list-item-subtitle>
                     </v-list-item>
                   </v-list>
                 </v-card-text>
@@ -149,6 +174,11 @@
           <RetrievalTab :kb-id="kbId" :kb-name="kb.kb_name"/>
         </v-window-item>
 
+        <!-- 启用开关与绑定 -->
+        <v-window-item value="bindings">
+          <BindingsTab :kb-id="kbId" @refresh="loadKB" />
+        </v-window-item>
+
         <!-- 设置 -->
         <v-window-item value="settings">
           <SettingsTab :kb="kb" @updated="loadKB" />
@@ -171,6 +201,7 @@ import { useI18n, useModuleI18n } from '@/i18n/composables'
 import DocumentsTab from './components/DocumentsTab.vue'
 import RetrievalTab from './components/RetrievalTab.vue'
 import SettingsTab from './components/SettingsTab.vue'
+import BindingsTab from './components/BindingsTab.vue'
 
 const { tm: t } = useModuleI18n('features/knowledge-base/detail')
 const { locale } = useI18n()
