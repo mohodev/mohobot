@@ -335,6 +335,10 @@
   },
   "skills": {
     "searchPlaceholder": "スキルを検索…",
+    "pageSubtitle": "インストール済みスキルの有効状態とスクリプト実行許可。",
+    "scriptsEnabled": "スキルスクリプトの実行を許可",
+    "scriptsEnabledHint": "オンにするとこのスキルのスクリプトが実行できます。信頼できるスキルにのみ有効化してください。",
+    "scriptsUnsupported": "バックエンドがまだ scripts_enabled を提供していません。スクリプト実行対応がマージされると自動で使えます。",
     "noSearchResult": "一致するスキルが見つかりません",
     "modeLocal": "ローカルスキル",
     "modeNeo": "Neo スキル",

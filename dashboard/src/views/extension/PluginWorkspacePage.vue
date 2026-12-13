@@ -19,6 +19,12 @@ const tabs = computed(() => [
     icon: "mdi-server-network",
     routeName: "ExtensionMcp",
   },
+  {
+    value: "skills",
+    label: t("core.navigation.extensionTabs.skills"),
+    icon: "mdi-puzzle-outline",
+    routeName: "ExtensionSkills",
+  },
 ]);
 
 const activeTab = computed(() =>

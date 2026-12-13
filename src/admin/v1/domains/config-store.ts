@@ -157,15 +157,30 @@ export function defaultProfileConfig(): ConfigRecord {
     },
     plugin_set: [],
     disabled_plugins: [],
+    // ext_group t2i 项（见 configProfileMetadata）：开关与阈值保存在
+    // 配置档案中；模板本身由 /api/v1/t2i/templates 管理，不进档案。
+    t2i: false,
+    t2i_word_threshold: 100,
   };
 }
 
-type MetadataItem = { type: string; description: string; hint: string; options?: string[] };
+type MetadataItem = {
+  type: string; description: string; hint: string; options?: string[];
+  /** ConfigItemRenderer special renderer, e.g. 't2i_template'. */
+  _special?: string;
+};
 type MetadataSection = { type: 'object'; description: string; hint: string; items: Record<string, MetadataItem> };
 type MetadataGroup = { name: string; metadata: Record<string, MetadataSection> };
 
-function item(type: string, description: string, hint = '', options?: string[]): MetadataItem {
-  return options ? { type, description, hint, options } : { type, description, hint };
+function item(
+  type: string, description: string, hint = '', options?: string[],
+  extra?: Pick<MetadataItem, '_special'>,
+): MetadataItem {
+  return {
+    type, description, hint,
+    ...(options ? { options } : {}),
+    ...(extra ?? {}),
+  };
 }
 function section(description: string, items: Record<string, MetadataItem>, hint = ''): MetadataSection {
   return { type: 'object', description, hint, items };
@@ -176,6 +191,10 @@ function section(description: string, items: Record<string, MetadataItem>, hint 
  * `{ <group>: { name, metadata: { <section>: { type:'object', items } } } }`.
  * Only fields MohoBot actually honours are listed; unknown profile keys are
  * still stored verbatim (forward compatibility with AstrBot profiles).
+ * Exception, labelled in its hint: ext_group `t2i` / `t2i_word_threshold`
+ * are stored in the profile only — MohoBot does not yet convert replies
+ * to images automatically. The `t2i_template` item is real: it renders
+ * the template editor backed by /api/v1/t2i/templates.
  */
 export function configProfileMetadata(): Record<string, MetadataGroup> {
   return {
@@ -222,7 +241,26 @@ export function configProfileMetadata(): Record<string, MetadataGroup> {
     ext_group: {
       name: 'ext_group.name',
       metadata: {
-        ext: section('Extensions', {}),
+        t2i: section('ext_group.t2i.description', {
+          t2i: item(
+            'bool',
+            'ext_group.t2i.t2i.description',
+            'ext_group.t2i.t2i.hint',
+          ),
+          t2i_word_threshold: item(
+            'int',
+            'ext_group.t2i.t2i_word_threshold.description',
+          ),
+          // Value is not stored in the profile: the editor manages
+          // templates/active template through /api/v1/t2i/templates.
+          t2i_template: item(
+            'string',
+            'ext_group.t2i.t2i_template.description',
+            'ext_group.t2i.t2i_template.hint',
+            undefined,
+            { _special: 't2i_template' },
+          ),
+        }),
       },
     },
   };

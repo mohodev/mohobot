@@ -42,6 +42,7 @@ const MainRoutes = {
             const legacyTab = String(to.hash || '').replace(/^#/, '');
             const routeNames: Record<string, string> = {
               mcp: 'ExtensionMcp',
+              skills: 'ExtensionSkills',
             };
             return {
               name: routeNames[legacyTab] || EXTENSION_ROUTE_NAME,
@@ -61,6 +62,12 @@ const MainRoutes = {
           path: 'mcp',
           component: () => import('@/views/extension/McpServersPage.vue'),
           meta: { extensionTab: 'mcp' }
+        },
+        {
+          name: 'ExtensionSkills',
+          path: 'skills',
+          component: () => import('@/views/extension/SkillsPage.vue'),
+          meta: { extensionTab: 'skills' }
         },
         {
           name: EXTENSION_DETAILS_ROUTE_NAME,
