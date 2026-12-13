@@ -229,6 +229,9 @@ describe('backups', () => {
     expect(created.status).toBe(200);
     const filename = created.body.data.filename as string;
     expect(filename).toMatch(/\.zip$/);
+    // mohobot_version 是主字段；astrbot_version 仅兼容别名，同值。
+    expect(created.body.data.mohobot_version).toBeTruthy();
+    expect(created.body.data.astrbot_version).toBe(created.body.data.mohobot_version);
 
     const progress = await call('GET', '/api/v1/backups/tasks/{task_id}', {
       deps, params: { task_id: created.body.data.task_id },
@@ -242,6 +245,9 @@ describe('backups', () => {
     expect(Buffer.isBuffer(downloaded.body)).toBe(true);
     expect(downloaded.body.includes(Buffer.from('should-not-backup'))).toBe(false);
     expect(downloaded.body.includes(Buffer.from('global.yaml'))).toBe(true);
+    // manifest 主字段 mohobot_version 与兼容别名 astrbot_version 同值写入。
+    expect(downloaded.body.includes(Buffer.from('"mohobot_version"'))).toBe(true);
+    expect(downloaded.body.includes(Buffer.from('"astrbot_version"'))).toBe(true);
 
     const checked = await call('POST', '/api/v1/backups/{filename}/check', {
       deps, params: { filename },
@@ -268,6 +274,9 @@ describe('backups', () => {
 
     const listed = await call('GET', '/api/v1/backups', { deps });
     expect(listed.body.data.items.map((i: Rec) => i.filename)).toContain(filename);
+    const listedItem = listed.body.data.items.find((i: Rec) => i.filename === filename);
+    expect(listedItem.mohobot_version).toBeTruthy();
+    expect(listedItem.astrbot_version).toBe(listedItem.mohobot_version);
 
     const renamed = await call('PATCH', '/api/v1/backups/{filename}', {
       deps, params: { filename }, body: { new_name: 'my-backup' },

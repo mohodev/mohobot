@@ -69,7 +69,7 @@
     "title": "AI",
     "enable": "AI を有効化",
     "more": "その他の操作",
-    "localSettingsTitle": "AstrBot 組み込み AI",
+    "localSettingsTitle": "MohoBot 組み込み AI",
     "settingsSuffix": "設定",
     "tabs": {
       "model": "モデル",

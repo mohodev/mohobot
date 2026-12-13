@@ -8,10 +8,10 @@
           "subagents": {
             "enabled": {
               "description": "Enable Subagents",
-              "hint": "Allow AstrBot to create generic or specialized subagents when appropriate to complete tasks."
+              "hint": "Allow MohoBot to create generic or specialized subagents when appropriate to complete tasks."
             },
             "config_ids": {
-              "hint": "Configure specialized subagents with their own personas, toolsets, and other settings. Even without configuring any, AstrBot dynamically creates generic subagents when needed to complete tasks.",
+              "hint": "Configure specialized subagents with their own personas, toolsets, and other settings. Even without configuring any, MohoBot dynamically creates generic subagents when needed to complete tasks.",
               "description": "Specialized Agent Configurations"
             },
             "max_concurrent_agents": {
@@ -117,7 +117,7 @@
     },
     "knowledgebase": {
       "description": "Knowledge Base",
-      "hint": "AstrBot's \"external brain\".",
+      "hint": "MohoBot's \"external brain\".",
       "kb_names": {
         "description": "Knowledge Base List",
         "hint": "Supports multiple selections"
@@ -137,7 +137,7 @@
     },
     "websearch": {
       "description": "Web Search",
-      "hint": "Enables AstrBot to access the internet and stay up to date.",
+      "hint": "Enables MohoBot to access the internet and stay up to date.",
       "provider_settings": {
         "web_search": {
           "description": "Enable Web Search"
@@ -226,7 +226,7 @@
     },
     "agent_computer_use": {
       "description": "Agent Computer Use",
-      "hint": "Allows the AstrBot to access and use your computer or an sandbox environment to perform more complex tasks. See: [Agent Sandbox Environment](https://docs.astrbot.app/en/use/astrbot-agent-sandbox.html).",
+      "hint": "Allows MohoBot to access and use your computer or a sandbox environment to perform more complex tasks. See: [Agent Sandbox Environment](https://docs.astrbot.app/en/use/astrbot-agent-sandbox.html). (link: upstream AstrBot documentation)",
       "provider_settings": {
         "computer_use_runtime": {
           "description": "Computer Use Runtime",
@@ -238,7 +238,7 @@
         },
         "computer_use_require_admin": {
           "description": "Require Admin Permission for Sandbox",
-          "hint": "When enabled, AstrBot admin permission is required to use remote sandbox capabilities. Add admins under Config -> Access Control -> Administrators -> Administrator IDs. Send /sid to the bot to get the ID."
+          "hint": "When enabled, MohoBot admin permission is required to use remote sandbox capabilities. Add admins under Config -> Access Control -> Administrators -> Administrator IDs. Send /sid to the bot to get the ID."
         },
         "sandbox": {
           "booter": {
@@ -270,7 +270,7 @@
           },
           "cua_idle_timeout": {
             "description": "CUA Idle Timeout",
-            "hint": "Idle timeout for CUA sandbox sessions in seconds. When greater than 0, AstrBot proactively shuts down an idle CUA sandbox after that amount of inactivity; 0 disables it."
+            "hint": "Idle timeout for CUA sandbox sessions in seconds. When greater than 0, MohoBot proactively shuts down an idle CUA sandbox after that amount of inactivity; 0 disables it."
           },
           "cua_telemetry_enabled": {
             "description": "CUA Telemetry",
@@ -315,10 +315,10 @@
           "none": "No file access allowed",
           "workspace": "Restricted workspace, temporary directories, and skill files.",
           "workspaceUnsupported": "Restricted workspace file access is unavailable on this platform.",
-          "host": "All files in the environment where AstrBot runs."
+          "host": "All files in the environment where MohoBot runs."
         },
         "scopeDetails": {
-          "account": "1. Access is limited to files permitted by the account running AstrBot.",
+          "account": "1. Access is limited to files permitted by the account running MohoBot.",
           "docker": "2. If deployed through Docker, only files inside the container and mounted files are accessible, not all files on the Docker host."
         },
         "roles": {
@@ -340,11 +340,11 @@
           "arch": "Architecture",
           "sandbox": "Local isolation",
           "windowsUnavailable": "{backend} · Not ready",
-          "windowsSetupHint": "Save the configuration and restart AstrBot. If prompted for administrator approval, allow it to initialize the sandbox.",
+          "windowsSetupHint": "Save the configuration and restart MohoBot. If prompted for administrator approval, allow it to initialize the sandbox.",
           "errorDetails": "View diagnostic details",
-          "unavailableHint": "Sandbox startup failed, affecting restricted Shell/Python execution and workspace file search. Use the error below to check system security policies (such as Linux AppArmor and user namespace restrictions) or container restrictions, then restart AstrBot to check again.",
+          "unavailableHint": "Sandbox startup failed, affecting restricted Shell/Python execution and workspace file search. Use the error below to check system security policies (such as Linux AppArmor and user namespace restrictions) or container restrictions, then restart MohoBot to check again.",
           "dialog": {
-            "intro": "Using Seatbelt on macOS or bubblewrap (bwrap) on Linux, AstrBot provides security isolation for Agent execution, restricting file access scope and network permissions for different users of AstrBot Agent to improve security.",
+            "intro": "Using Seatbelt on macOS or bubblewrap (bwrap) on Linux, MohoBot provides security isolation for Agent execution, restricting file access scope and network permissions for different users of MohoBot Agent to improve security.",
             "startupError": "View startup error",
             "documentation": "View detailed setup documentation"
           },
@@ -375,18 +375,18 @@
     },
     "proactive_capability": {
       "description": "Proactive Agent",
-      "hint": "AstrBot will wake up, run your tasks, and deliver the results to you. See [Proactive Agent](https://docs.astrbot.app/en/use/proactive-agent.html)",
+      "hint": "MohoBot will wake up, run your tasks, and deliver the results to you. See [Proactive Agent](https://docs.astrbot.app/en/use/proactive-agent.html) (link: upstream AstrBot documentation)",
       "provider_settings": {
         "proactive_capability": {
           "add_cron_tools": {
             "description": "Enable",
-            "hint": "When enabled, related tools will be passed to the Agent to implement proactive Agent capabilities. You can tell AstrBot what to do at a future time, and it will be triggered on schedule to execute the task, and report the result back to you."
+            "hint": "When enabled, related tools will be passed to the Agent to implement proactive Agent capabilities. You can tell MohoBot what to do at a future time, and it will be triggered on schedule to execute the task, and report the result back to you."
           }
         }
       }
     },
     "truncate_and_compress": {
-      "hint": "[Context Management](https://docs.astrbot.app/en/use/context-compress.html)",
+      "hint": "[Context Management](https://docs.astrbot.app/en/use/context-compress.html) (link: upstream AstrBot documentation)",
       "description": "Context Management Strategy",
       "agent": { "config": { "compression": {
         "max_turns": {
@@ -624,11 +624,11 @@
       },
       "discord_allow_bot_messages": {
         "description": "Allow Bot Messages",
-        "hint": "When enabled, AstrBot will receive messages from other Discord bots. Useful for bot-to-bot communication scenarios (e.g., message forwarding). Disabled by default."
+        "hint": "When enabled, MohoBot will receive messages from other Discord bots. Useful for bot-to-bot communication scenarios (e.g., message forwarding). Disabled by default."
       },
       "discord_command_register": {
         "description": "Register Discord slash commands",
-        "hint": "When enabled, AstrBot will automatically register plugin commands as Discord slash commands"
+        "hint": "When enabled, MohoBot will automatically register plugin commands as Discord slash commands"
       },
       "discord_proxy": {
         "description": "Discord Proxy URL",
@@ -774,11 +774,11 @@
       },
       "telegram_command_auto_refresh": {
         "description": "Command Auto Refresh",
-        "hint": "When enabled, AstrBot automatically refreshes Telegram commands at runtime. (Setting this alone has no effect)"
+        "hint": "When enabled, MohoBot automatically refreshes Telegram commands at runtime. (Setting this alone has no effect)"
       },
       "telegram_command_register": {
         "description": "Command Registration",
-        "hint": "When enabled, AstrBot automatically registers Telegram commands."
+        "hint": "When enabled, MohoBot automatically registers Telegram commands."
       },
       "telegram_command_register_interval": {
         "description": "Command Auto Refresh Interval",
@@ -809,7 +809,7 @@
       },
       "unified_webhook_mode": {
         "description": "Unified Webhook Mode",
-        "hint": "When enabled, use AstrBot unified webhook entry without opening a separate port. Callback URL is /api/v1/webhooks/platforms/{webhook_uuid}."
+        "hint": "When enabled, use MohoBot unified webhook entry without opening a separate port. Callback URL is /api/v1/webhooks/platforms/{webhook_uuid}."
       },
       "use_markdown": {
         "description": "Use Markdown for Proactive Messages",
@@ -861,7 +861,7 @@
       },
       "wpp_active_message_poll": {
         "description": "Enable Proactive Message Polling",
-        "hint": "Only enable if WeChat messages are not syncing to AstrBot on time. Disabled by default."
+        "hint": "Only enable if WeChat messages are not syncing to MohoBot on time. Disabled by default."
       },
       "wpp_active_message_poll_interval": {
         "description": "Proactive Message Poll Interval",
@@ -869,7 +869,7 @@
       },
       "ws_reverse_host": {
         "description": "Reverse WebSocket Host",
-        "hint": "AstrBot acts as the server."
+        "hint": "MohoBot acts as the server."
       },
       "ws_reverse_port": {
         "description": "Reverse WebSocket Port"
@@ -997,7 +997,7 @@
       },
       "disable_builtin_commands": {
         "description": "Disable Built-in Commands",
-        "hint": "Disable all built-in AstrBot commands such as help, sid, new, etc."
+        "hint": "Disable all built-in MohoBot commands such as help, sid, new, etc."
       }
     },
     "rate_limit": {
@@ -1263,7 +1263,7 @@
       },
       "t2i_endpoint": {
         "description": "Text-to-Image Service API Endpoint",
-        "hint": "Uses AstrBot API service when empty"
+        "hint": "Uses the built-in rendering service when empty"
       },
       "t2i_template": {
         "description": "Text-to-Image Custom Template",
@@ -1289,7 +1289,7 @@
       },
       "log_file_path": {
         "description": "Log File Path",
-        "hint": "Relative paths are resolved under the data directory, e.g. logs/astrbot.log; absolute paths are supported."
+        "hint": "Relative paths are resolved under the data directory, e.g. logs/mohobot.log; absolute paths are supported."
       },
       "log_file_max_mb": {
         "description": "Log File Max Size (MB)",
@@ -1325,11 +1325,11 @@
       },
       "callback_api_base": {
         "description": "Externally Accessible Callback API Address",
-        "hint": "External services may access AstrBot's backend through callback links generated by AstrBot (such as file download links). Since AstrBot cannot automatically determine the externally accessible host address in the deployment environment, this configuration item is needed to explicitly specify how external services should access AstrBot's address. Examples: [http://localhost:6185](http://localhost:6185), [https://example.com](https://example.com), etc."
+        "hint": "External services may access MohoBot's backend through callback links generated by MohoBot (such as file download links). Since MohoBot cannot automatically determine the externally accessible host address in the deployment environment, this configuration item is needed to explicitly specify how external services should access MohoBot's address. Examples: [http://localhost:6185](http://localhost:6185), [https://example.com](https://example.com), etc."
       },
       "disable_metrics": {
         "description": "Disable Anonymous Usage Statistics",
-        "hint": "When disabled, AstrBot will not upload anonymous usage statistics."
+        "hint": "When disabled, MohoBot will not upload anonymous usage statistics."
       },
       "dashboard": {
         "trust_proxy_headers": {
@@ -1524,7 +1524,7 @@
 
       "custom_headers": {
         "description": "Custom request headers",
-        "hint": "Key/value pairs added here are sent by AstrBot as custom HTTP headers to the provider. Values must be strings."
+        "hint": "Key/value pairs added here are sent by MohoBot as custom HTTP headers to the provider. Values must be strings."
       },
       "ollama_disable_thinking": {
         "description": "Disable thinking mode",
@@ -1944,7 +1944,7 @@
       },
       "whisper_device": {
         "description": "Inference device",
-        "hint": "Whisper inference device. Apple Silicon can use mps; other environments should use cpu. If mps is selected but unavailable, AstrBot will fall back to cpu."
+        "hint": "Whisper inference device. Apple Silicon can use mps; other environments should use cpu. If mps is selected but unavailable, MohoBot will fall back to cpu."
       },
       "id": {
         "description": "ID"
@@ -2057,7 +2057,7 @@
       },
       "auto_save_history": {
         "description": "Conversation history managed by Coze",
-        "hint": "When enabled, Coze manages conversation history. AstrBot's locally saved context will not take effect (read-only), and operations on AstrBot context will not apply. If disabled, AstrBot manages the context."
+        "hint": "When enabled, Coze manages conversation history. MohoBot's locally saved context will not take effect (read-only), and operations on MohoBot context will not apply. If disabled, MohoBot manages the context."
       }
     }
   },

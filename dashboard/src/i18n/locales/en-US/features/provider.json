@@ -30,7 +30,7 @@
     "decisionHints": {
       "apiBase": "System One endpoint. /systemone is appended to base URLs; end the URL with / to use it as-is.",
       "model": "System One model ID, such as jev-latest, jev-preview, or the provider's model name.",
-      "customHeaders": "HTTP headers added by AstrBot to decision requests."
+      "customHeaders": "HTTP headers added by MohoBot to decision requests."
     },
     "openaiDecisionHints": {
       "apiBase": "OpenAI API base URL, https://api.openai.com/v1 by default. /decisions is appended unless the URL already ends with it.",
@@ -115,8 +115,8 @@
       "ssycloud": "SSYCloud",
       "title": "New model provider",
       "sponsors": "Sponsors",
-      "sponsorInfoTitle": "AstrBot sponsors",
-      "sponsorInfoBody": "AstrBot is a free, open-source project supported by sponsorships. We may receive a small amount of revenue when you access model resources through our sponsors. You are welcome to support us by using these services.",
+      "sponsorInfoTitle": "AstrBot sponsors (upstream)",
+      "sponsorInfoBody": "These providers come from the sponsor directory of AstrBot, the upstream project behind MohoBot's dashboard. AstrBot may receive a small amount of revenue when you access model resources through them; MohoBot has no sponsorship relationship with these providers.",
       "providers": "Providers",
       "search": "Search",
       "clearSearch": "Clear search",

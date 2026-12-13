@@ -1337,7 +1337,13 @@ interface BackupManifest {
   format: string;
   version: number;
   created_at: string;
-  astrbot_version: string;
+  /** 主字段：创建备份时的 MohoBot 版本。旧备份可能只有 astrbot_version。 */
+  mohobot_version?: string;
+  /**
+   * 兼容别名（AstrBot 前端形状）：值与 mohobot_version 相同，
+   * 是 MohoBot 版本，不是 AstrBot 上游版本。新代码读 mohobot_version。
+   */
+  astrbot_version?: string;
   source: string;
   files: Array<{ path: string; size: number; sha256: string }>;
 }
@@ -1549,11 +1555,14 @@ function createBackupFile(
     (sum, file) => sum + file.size + 76 + 2 * (file.rel.length + 5), 22 + 512,
   ) + files.length * 200;
   assertDiskSpace(deps, estimated, 'backup');
+  const backupVersion = miscVersion(rootDirOf(deps));
   const manifest: BackupManifest = {
     format: 'mohobot-backup',
     version: 1,
     created_at: new Date().toISOString(),
-    astrbot_version: miscVersion(rootDirOf(deps)),
+    mohobot_version: backupVersion,
+    // 兼容别名：与 mohobot_version 同值（MohoBot 版本），供旧读取方使用。
+    astrbot_version: backupVersion,
     source,
     files: [],
   };
@@ -1601,9 +1610,13 @@ async function createBackup(ctx: V1Context): Promise<Result> {
     }
   }
   const created = createBackupFile(deps, include, exclude, 'export');
+  const backupVersion = miscVersion(rootDirOf(deps));
   const result = {
     filename: created.filename, size: created.size, file_count: created.fileCount,
-    type: 'export', source: 'export', astrbot_version: miscVersion(rootDirOf(deps)),
+    type: 'export', source: 'export',
+    mohobot_version: backupVersion,
+    // 兼容别名（AstrBot 前端形状），值是 MohoBot 版本。
+    astrbot_version: backupVersion,
   };
   const taskId = recordBackupTask(result);
   return ok({ task_id: taskId, status: 'completed', ...result });
@@ -1618,12 +1631,14 @@ function backupItem(deps: MiscDeps, filename: string): Rec | undefined {
   let source = 'uploaded';
   const manifest = readManifestFromFile(abs, stat.size);
   if (manifest) {
-    version = manifest.astrbot_version || version;
+    version = manifest.mohobot_version || manifest.astrbot_version || version;
     source = ['export', 'pre-restore', 'auto', 'uploaded'].includes(manifest.source)
       ? manifest.source : 'export';
   }
   return {
     filename, size: stat.size, created_at: stat.mtime.toISOString(),
+    mohobot_version: version,
+    // 兼容别名（AstrBot 前端形状），值是创建备份时的 MohoBot 版本。
     astrbot_version: version, type: source, source, auto: source === 'auto',
   };
 }
@@ -2502,8 +2517,9 @@ function checkBackupData(deps: MiscDeps, data: Buffer): BackupCheck {
   const extra = entries.filter((e) => e.name !== MANIFEST_NAME && !manifestNames.has(e.name));
   if (extra.length) warnings.push(`${extra.length} zip entries are not in the manifest and will be ignored on import`);
   const current = miscVersion(rootDirOf(deps));
-  if (manifest.astrbot_version !== current) {
-    warnings.push(`backup version ${manifest.astrbot_version} differs from current ${current}`);
+  const manifestVersion = manifest.mohobot_version || manifest.astrbot_version;
+  if (manifestVersion !== current) {
+    warnings.push(`backup MohoBot version ${manifestVersion} differs from current ${current}`);
   }
   return { valid: true, can_import: true, warnings, manifest, entries, data };
 }
@@ -2544,10 +2560,10 @@ function checkView(deps: MiscDeps, filename: string, check: BackupCheck): Rec {
     can_import: check.can_import,
     error: check.error ?? null,
     warnings: check.warnings,
-    backup_version: manifest?.astrbot_version ?? 'unknown',
+    backup_version: manifest?.mohobot_version ?? manifest?.astrbot_version ?? 'unknown',
     current_version: miscVersion(rootDirOf(deps)),
     version_status: !manifest ? 'unknown'
-      : manifest.astrbot_version === miscVersion(rootDirOf(deps)) ? 'same' : 'different',
+      : (manifest.mohobot_version ?? manifest.astrbot_version) === miscVersion(rootDirOf(deps)) ? 'same' : 'different',
     backup_time: manifest?.created_at ?? null,
     backup_summary: {
       tables: [],

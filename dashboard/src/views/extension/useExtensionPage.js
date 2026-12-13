@@ -2058,7 +2058,7 @@ export const useExtensionPage = (initialTab = "installed") => {
         return {
           checked: true,
           supported: false,
-          message: `AstrBot ${currentVersion} does not satisfy plugin astrbot_version: ${normalizedSpec}`,
+          message: `MohoBot ${currentVersion} does not satisfy the plugin's declared astrbot_version range: ${normalizedSpec}`,
         };
       }
     }
@@ -2068,8 +2068,8 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const annotateMarketVersionSupport = async () => {
     const currentVersion =
-      commonStore.astrbotVersion ||
-      (await commonStore.fetchAstrBotVersion().catch(() => ""));
+      commonStore.version ||
+      (await commonStore.fetchVersion().catch(() => ""));
     pluginMarketData.value.forEach((plugin) => {
       const result = checkAstrBotVersionSupport(
         plugin?.astrbot_version,
@@ -2337,8 +2337,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
 
     const currentVersion =
-      commonStore.astrbotVersion ||
-      (await commonStore.fetchAstrBotVersion().catch(() => ""));
+      commonStore.version ||
+      (await commonStore.fetchVersion().catch(() => ""));
     const result = checkAstrBotVersionSupport(
       plugin.astrbot_version,
       currentVersion,

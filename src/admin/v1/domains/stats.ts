@@ -1150,8 +1150,12 @@ export const routes: V1Route[] = [
       const rootDir = rootDirOf(depsOf(ctx));
       const version = mohobotVersion(rootDir);
       // 只报本地真实版本，不联网核查上游（联网功能优雅降级）。
+      // mohobot_* 是主字段；astrbot_* 仅为 AstrBot 前端兼容形状保留的
+      // 别名，值始终是 MohoBot 版本，不是 AstrBot 上游版本。
       return ok({
         webui_version: dashboardVersion(rootDir),
+        mohobot_version: version,
+        mohobot_code_version: version,
         astrbot_version: version,
         astrbot_code_version: version,
       });
