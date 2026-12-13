@@ -5,6 +5,7 @@ import axios, {
 } from 'axios';
 
 import { AUTH_CHALLENGE_PATHS } from '../utils/authFlow.mjs';
+import { sha256HexWithFallback } from '../utils/sha256.mjs';
 
 const AUTH_HEADER = 'Authorization';
 const LOCALE_HEADER = 'Accept-Language';
@@ -182,17 +183,11 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
 async function serializedFromBytes(
   bytes: Uint8Array,
   contentType: string,
-): Promise<SerializedUpload | null> {
-  // 无 crypto.subtle（非安全上下文）时算不出摘要：返回 null，
-  // 调用方保持原样发出，不阻断上传（confirmation 路由仍会 409）。
-  if (!globalThis.crypto?.subtle) return null;
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    bytes as unknown as BufferSource,
-  );
-  const sha256 = [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
+): Promise<SerializedUpload> {
+  // 非安全上下文（http 局域网 IP）无 crypto.subtle 时走纯 JS
+  // SHA-256 fallback（utils/sha256.mjs），digest 形状与 subtle
+  // 完全一致，confirmation nonce 照常预拿，不再裸发撞 409。
+  const sha256 = await sha256HexWithFallback(bytes);
   // 服务端先把 Content-Type 整体 toLowerCase 再算摘要，这里同步。
   const normalizedContentType = contentType.toLowerCase();
   return {

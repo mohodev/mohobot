@@ -424,4 +424,60 @@ test('v1 write requests auto-issue confirmation nonces', async (t) => {
       )
     }
   )
+
+  await t.test(
+    'upload digest falls back to pure JS without crypto.subtle',
+    async () => {
+      // 非安全上下文（http 局域网 IP）：crypto 还在、
+      // getRandomValues 可用，但 subtle 缺失。摘要必须由纯 JS
+      // SHA-256 算出且与服务端校验一致，否则 confirmation
+      // 路由 409。
+      calls.length = 0
+      const realCrypto = globalThis.crypto
+      Object.defineProperty(globalThis, 'crypto', {
+        configurable: true,
+        writable: true,
+        value: {
+          getRandomValues: (array) => realCrypto.getRandomValues(array)
+        }
+      })
+      try {
+        assert.equal(globalThis.crypto.subtle, undefined)
+        const formData = new FormData()
+        formData.append(
+          'file',
+          new File(['insecure-context-bytes'], 'note.md', {
+            type: 'text/markdown'
+          })
+        )
+        const res = await httpClient.post(
+          '/api/v1/knowledge-bases/kb1/documents',
+          formData
+        )
+        assert.equal(res.status, 200)
+        assert.deepEqual(
+          calls.map((c) => `${c.method} ${c.path}`),
+          [
+            'POST /api/confirmations',
+            'POST /api/v1/knowledge-bases/kb1/documents'
+          ]
+        )
+        const issued = calls[0].body
+        assert.equal(issued.body.__v1Transport, 'multipart')
+        const sentBytes = asBytes(calls[1].config.data)
+        assert.ok(calls[1].nonce)
+        assert.equal(sentBytes.byteLength, issued.body.size)
+        assert.equal(
+          createHash('sha256').update(sentBytes).digest('hex'),
+          issued.body.sha256
+        )
+      } finally {
+        Object.defineProperty(globalThis, 'crypto', {
+          configurable: true,
+          writable: true,
+          value: realCrypto
+        })
+      }
+    }
+  )
 })
