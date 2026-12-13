@@ -170,6 +170,12 @@ export default {
       }
       const allSections = Object.entries(this.metadata)
         .map(([key, value]) => ({ key, value }))
+        // Sections with no fields at all (e.g. a legacy empty ext_group)
+        // must not render as a nav tab opening onto a blank pane.
+        // plugin_group renders its own selector, so it stays.
+        .filter((section) => section.key === 'plugin_group'
+          || Object.values(section.value?.metadata || {})
+            .some((meta) => Object.keys(meta?.items || {}).length > 0))
         .sort((left, right) => {
           const leftIndex = SECTION_ORDER.indexOf(left.key);
           const rightIndex = SECTION_ORDER.indexOf(right.key);

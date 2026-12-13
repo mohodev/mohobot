@@ -55,19 +55,19 @@
       },
       "network": {
         "title": "代理与依赖源",
-        "subtitle": "运行时代理、Python 依赖安装参数和 PyPI 源。"
+        "subtitle": "以下字段仅保存，未生效：出站请求不走此代理，依赖也不用 pip 安装。"
       },
       "webuiSecurity": {
         "title": "WebUI 安全",
-        "subtitle": "HTTPS、代理头、登录限速与 TOTP。"
+        "subtitle": "以下字段仅保存，未生效：HTTPS 请用反向代理，TOTP 在账户设置里启用。"
       },
       "logs": {
         "title": "日志",
-        "subtitle": "控制台日志、文件日志和 Trace 文件日志。"
+        "subtitle": "日志级别与 Trace 真实生效；文件日志字段仅保存，未生效。"
       },
       "tempStorage": {
         "title": "缓存",
-        "subtitle": "临时目录自动清理阈值。"
+        "subtitle": "上限仅保存，未生效；临时文件在下方手动清理。"
       }
     },
     "timePreview": {
@@ -76,7 +76,8 @@
     "messages": {
       "loadFailed": "加载系统配置失败",
       "saveSuccess": "系统配置已保存",
-      "saveFailed": "保存系统配置失败"
+      "saveFailed": "保存系统配置失败",
+      "saveStoredOnly": "已保存（仅保存，未生效：这些字段没有运行时消费者，重启也不会生效）"
     }
   },
   "network": {

@@ -49,7 +49,6 @@
     "title": "AI",
     "enable": "启用 AI",
     "more": "更多操作",
-    "changeRunner": "切换 Agent Runtime",
     "localSettingsTitle": "AstrBot 内置 AI",
     "settingsSuffix": "设置",
     "tabs": {
@@ -66,51 +65,27 @@
       "media": "图像与语音",
       "mediaHint": "配置图片理解、语音识别和语音合成。",
       "behavior": "消息处理",
-      "behaviorHint": "这些设置适用于当前配置文件中的所有执行方式。"
+      "behaviorHint": "这些设置适用于当前配置文件中的所有执行方式。",
+      "storedOnly": "模型字段（仅保存）",
+      "storedOnlyHint": "以下字段仅保存，未生效：不会改变会话实际使用的模型、重试或流式行为。"
     },
     "common": {
       "title": "通用设置",
-      "subtitle": "这些设置不随执行方式切换。"
+      "subtitle": "适用于当前配置文件；标注「仅保存，未生效」的字段不会改变实际行为。"
     },
     "disabled": {
       "title": "AI 已停用",
       "subtitle": "启用后才会处理需要模型参与的消息。"
     },
-    "runnerDialog": {
-      "title": "更换执行方式",
-      "subtitle": "只有在接入外部 AI 应用时才需要更改。大多数用户使用内置 AI 即可。",
-      "warningPrefix": "切换后会使用新执行方式的默认配置，当前执行方式的配置",
-      "warningEmphasis": "不会保留",
-      "warningSuffix": "。",
-      "confirm": "使用此方式"
-    },
     "runners": {
       "astrbot": {
         "title": "内置 AI",
-        "summary": "配置 AstrBot 的 AI 能力，包括模型、人格、知识库和工具。",
-        "description": "使用 AstrBot 内置 AI，支持模型、人格、知识库和工具能力。"
-      },
-      "dify": {
-        "title": "Dify",
-        "summary": "当前由 Dify 应用处理 AI 对话。",
-        "description": "连接 Dify 应用并配置它的访问参数。"
-      },
-      "coze": {
-        "title": "Coze",
-        "summary": "当前由 Coze Bot 处理 AI 对话。",
-        "description": "连接 Coze Bot 并配置它的访问参数。"
-      },
-      "dashscope": {
-        "title": "阿里云百炼",
-        "summary": "当前由阿里云百炼应用处理 AI 对话。",
-        "description": "连接阿里云百炼应用并配置它的访问参数。"
-      },
-      "deerflow": {
-        "title": "DeerFlow",
-        "summary": "当前由 DeerFlow 处理 AI 对话。",
-        "description": "连接 DeerFlow 服务并配置它的运行参数。"
+        "summary": "配置内置 AI 的启用状态与会话策略；模型在 Provider 设置中选择。",
+        "description": "使用 MohoBot 内置 AI 回答。没有可切换的外部 Agent Runtime。"
       }
-    }
+    },
+    "unsupportedRunner": "此配置文件保存了不受支持的 Agent Runtime「{runtime}」，它从未生效，实际一直由内置 AI 回答。保存前请先切回内置 AI。",
+    "resetRunner": "切回内置 AI"
   },
   "general": {
     "botName": "机器人名称",

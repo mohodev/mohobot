@@ -55,19 +55,19 @@
       },
       "network": {
         "title": "プロキシと依存パッケージの取得元",
-        "subtitle": "実行時プロキシ、Python 依存パッケージのインストール設定、PyPI ミラー。"
+        "subtitle": "保存のみ、未適用：送信リクエストはこのプロキシを使わず、依存関係も pip で入れません。"
       },
       "webuiSecurity": {
         "title": "WebUI セキュリティ",
-        "subtitle": "HTTPS、信頼済みプロキシヘッダー、ログイン回数制限、TOTP。"
+        "subtitle": "保存のみ、未適用：HTTPS はリバースプロキシを使い、TOTP はアカウント設定で有効化してください。"
       },
       "logs": {
         "title": "ログ",
-        "subtitle": "コンソールログ、ファイルログ、Trace ファイルログ。"
+        "subtitle": "ログレベルと Trace は実際に有効です。ファイルログ項目は保存のみ、未適用です。"
       },
       "tempStorage": {
         "title": "キャッシュ",
-        "subtitle": "一時ディレクトリを自動消去するしきい値。"
+        "subtitle": "上限は保存のみ、未適用です。一時ファイルは下で手動で掃除してください。"
       }
     },
     "timePreview": {
@@ -76,7 +76,8 @@
     "messages": {
       "loadFailed": "システム設定の読み込みに失敗しました",
       "saveSuccess": "システム設定を保存しました",
-      "saveFailed": "システム設定の保存に失敗しました"
+      "saveFailed": "システム設定の保存に失敗しました",
+      "saveStoredOnly": "保存しました（保存のみ、未適用：再起動しても有効になりません）"
     }
   },
   "network": {

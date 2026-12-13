@@ -163,6 +163,10 @@ describe('personas CRUD', () => {
     expect(created.tools).toEqual(['search']);
     expect(created.skills).toBeNull();
     expect(created.custom_error_message).toBe('oops');
+    // No runtime consumer reads these four; the projection must say so.
+    expect(created.stored_only_fields).toEqual([
+      'begin_dialogs', 'tools', 'skills', 'custom_error_message',
+    ]);
     expect(created.folder_id).toBeNull();
     expect(created.revision).toHaveLength(64);
 

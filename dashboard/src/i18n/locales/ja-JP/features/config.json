@@ -69,7 +69,6 @@
     "title": "AI",
     "enable": "AI を有効化",
     "more": "その他の操作",
-    "changeRunner": "実行方式を変更",
     "localSettingsTitle": "AstrBot 組み込み AI",
     "settingsSuffix": "設定",
     "tabs": {
@@ -86,51 +85,27 @@
       "media": "画像と音声",
       "mediaHint": "画像認識、音声認識、音声合成を設定します。",
       "behavior": "メッセージ処理",
-      "behaviorHint": "これらの設定は、現在の設定ファイル内のすべての実行方式に適用されます。"
+      "behaviorHint": "これらの設定は、現在の設定ファイル内のすべての実行方式に適用されます。",
+      "storedOnly": "モデル項目（保存のみ）",
+      "storedOnlyHint": "保存のみで未適用：セッションで実際に使うモデル・再試行・ストリーミングは変わりません。"
     },
     "common": {
       "title": "共通設定",
-      "subtitle": "これらの設定は実行方式を切り替えても変更されません。"
+      "subtitle": "このプロファイルに適用されます。「保存のみ、未適用」の項目は実際の動作を変えません。"
     },
     "disabled": {
       "title": "AI は無効です",
       "subtitle": "モデルを必要とするメッセージを処理するには、AI を有効にしてください。"
     },
-    "runnerDialog": {
-      "title": "実行方式を変更",
-      "subtitle": "外部 AI アプリケーションに接続する場合にのみ変更してください。ほとんどのユーザーには組み込み AI が適しています。",
-      "warningPrefix": "切り替えると、新しい実行方式のデフォルト設定が使用されます。現在の実行方式の設定は",
-      "warningEmphasis": "引き継がれません",
-      "warningSuffix": "。",
-      "confirm": "この方式を使用"
-    },
     "runners": {
       "astrbot": {
         "title": "組み込み AI",
-        "summary": "モデル、ペルソナ、ナレッジベース、ツールなど、AstrBot の AI 機能を設定します。",
-        "description": "モデル、ペルソナ、ナレッジベース、ツールに対応した AstrBot 組み込み AI を使用します。"
-      },
-      "dify": {
-        "title": "Dify",
-        "summary": "現在、AI 会話は Dify アプリケーションによって処理されています。",
-        "description": "Dify アプリケーションに接続し、アクセス設定を行います。"
-      },
-      "coze": {
-        "title": "Coze",
-        "summary": "現在、AI 会話は Coze Bot によって処理されています。",
-        "description": "Coze Bot に接続し、アクセス設定を行います。"
-      },
-      "dashscope": {
-        "title": "Alibaba Cloud Model Studio",
-        "summary": "現在、AI 会話は Alibaba Cloud Model Studio アプリケーションによって処理されています。",
-        "description": "Alibaba Cloud Model Studio アプリケーションに接続し、アクセス設定を行います。"
-      },
-      "deerflow": {
-        "title": "DeerFlow",
-        "summary": "現在、AI 会話は DeerFlow によって処理されています。",
-        "description": "DeerFlow サービスに接続し、実行設定を行います。"
+        "summary": "内蔵 AI の有効化とセッションポリシーを設定します。モデルは Provider 設定で選びます。",
+        "description": "MohoBot 内蔵 AI が回答します。切り替え可能な外部 Agent Runtime はありません。"
       }
-    }
+    },
+    "unsupportedRunner": "このプロファイルには未対応の Agent Runtime「{runtime}」が保存されています。実際には有効化されておらず、内蔵 AI が回答しています。保存前に内蔵 AI に戻してください。",
+    "resetRunner": "内蔵 AI に戻す"
   },
   "configSelection": {
     "selectConfig": "設定ファイルを選択",
