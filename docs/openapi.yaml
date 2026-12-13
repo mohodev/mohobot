@@ -18829,6 +18829,137 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /api/v1/subagents/available-tools:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.subagents.available-tools
+      operationId: v1.subagents.available-tools
+      x-moho-action: v1.subagents.available-tools
+      x-moho-permission: config.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: real
+      x-moho-transport: json
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/subagents/config:
+    get:
+      tags:
+      - AstrBotV1
+      summary: v1.subagents.get-config
+      operationId: v1.subagents.get-config
+      x-moho-action: v1.subagents.get-config
+      x-moho-permission: config.read
+      x-moho-risk: read
+      x-moho-confirmation: false
+      x-moho-auth: session
+      x-moho-status: degraded
+      x-moho-transport: json
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+    put:
+      tags:
+      - AstrBotV1
+      summary: v1.subagents.update-config
+      operationId: v1.subagents.update-config
+      x-moho-action: v1.subagents.update-config
+      x-moho-permission: config.write
+      x-moho-risk: impact
+      x-moho-confirmation: true
+      x-moho-auth: session
+      x-moho-status: degraded
+      x-moho-transport: json
+      responses:
+        '200':
+          description: Success (AstrBot envelope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Forbidden (no policy or no permission)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Conflict (confirmation required or degraded write)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /api/v1/system-config:
     get:
       tags:

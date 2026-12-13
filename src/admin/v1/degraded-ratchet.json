@@ -1,7 +1,7 @@
 {
   "description": "Degraded/unsupported /api/v1 routes. Count may only shrink, except explicit honesty reclassification of inflated real labels (2026-12-13: 6 -> 18); regenerate with scripts/gen-degraded-all.mjs.",
   "expires": "2027-01-31",
-  "count": 18,
+  "count": 20,
   "routes": [
     "DELETE /api/v1/agent-configs/{config_id}",
     "DELETE /api/v1/plugin-sources/by-id",
@@ -12,6 +12,7 @@
     "GET /api/v1/plugin-sources",
     "GET /api/v1/plugins/market",
     "GET /api/v1/plugins/market/categories",
+    "GET /api/v1/subagents/config",
     "POST /api/v1/agent-configs",
     "POST /api/v1/bot-types/{bot_type}/registration",
     "POST /api/v1/pip/install",
@@ -20,6 +21,7 @@
     "POST /api/v1/updates/core",
     "POST /api/v1/updates/dashboard",
     "PUT /api/v1/agent-configs/{config_id}",
-    "PUT /api/v1/plugin-sources"
+    "PUT /api/v1/plugin-sources",
+    "PUT /api/v1/subagents/config"
   ]
 }

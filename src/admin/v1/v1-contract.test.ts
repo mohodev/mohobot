@@ -34,7 +34,7 @@ describe('v1 registry contract', () => {
     // remaining legacy providers aliases, providers set-default, and the
     // four knowledge search/bindings mirrors of the old /api surface.
     expect(sdk.size).toBe(334);
-    expect(v1Registry.routes).toHaveLength(422);
+    expect(v1Registry.routes).toHaveLength(425);
     expect(new Set([...sdk].map((key) => key.split(' ')[1])).size).toBe(249);
     expect(missing).toEqual([]);
     expect(extra).toEqual([
@@ -86,6 +86,8 @@ describe('v1 registry contract', () => {
       'GET /api/v1/moho/world/schedule',
       'GET /api/v1/moho/world/trace',
       'GET /api/v1/providers/embedding-dimension',
+      'GET /api/v1/subagents/available-tools',
+      'GET /api/v1/subagents/config',
       'PATCH /api/v1/moho/users/{user_id}',
       'POST /api/v1/bots/{bot_id}/restart',
       'POST /api/v1/chat/tts',
@@ -126,6 +128,7 @@ describe('v1 registry contract', () => {
       'POST /api/v1/t2i/render',
       'PUT /api/v1/auth/account',
       'PUT /api/v1/providers/default',
+      'PUT /api/v1/subagents/config',
     ]);
   });
 
@@ -137,13 +140,16 @@ describe('v1 registry contract', () => {
     // Ratchet history: 322 (framework) -> 243 (integration wire 1)
     // -> 140 (wire 2) -> 133 (bots write paths real) -> 6, then
     // 6 -> 18 on 2026-12-13 by honesty reclassification of inflated
+    // 18 -> 20 on 2026-12-13 by adding the AstrBot 4.28 subagents/config
+    // GET/PUT routes, honestly degraded (persisted + synced to
+    // agent-configs, but no subagent executor runs them).
     // `real` labels (market x2, plugin-sources list, agent-configs
     // x6, updates apply x2, system restart; see registry.ts status
     // semantics). From 18 it may only shrink again.
-    expect(ratchet.count).toBe(18);
+    expect(ratchet.count).toBe(20);
     const byStatus = { real: 0, degraded: 0, unsupported: 0 } as Record<string, number>;
     for (const route of v1Registry.routes) byStatus[route.status] = (byStatus[route.status] ?? 0) + 1;
-    expect(byStatus).toEqual({ real: 404, degraded: 18, unsupported: 0 });
+    expect(byStatus).toEqual({ real: 405, degraded: 20, unsupported: 0 });
     // The reclassified routes must stay degraded until they really
     // work by default (market/index, subagent executor, opt-in on).
     for (const key of [

@@ -3375,6 +3375,16 @@ function toolItems(ctx: V1Context, policy: ToolCommandPolicy): ToolItem[] {
   }
   return items;
 }
+/**
+ * Real tool catalogue shared with the subagents domain
+ * (`GET /api/v1/subagents/available-tools`): operator + builtin + MCP
+ * tools with the commands/tools policy applied, exactly as
+ * `GET /api/v1/tools` reports them.
+ */
+export async function listAvailableTools(ctx: V1Context): Promise<ToolItem[]> {
+  return toolItems(ctx, await loadToolCommandPolicy(ctx));
+}
+
 async function listTools(ctx: V1Context): Promise<Result> {
   const policy = await loadToolCommandPolicy(ctx);
   let items = toolItems(ctx, policy);
