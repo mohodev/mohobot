@@ -28,7 +28,7 @@
     },
     "agent": {
       "description": "Agent Configuration",
-      "hint": "Choose an Agent Runtime. Switching runtimes resets its configuration to the new defaults.",
+      "hint": "",
       "provider_settings": {
         "enable": {
           "description": "Enable",
@@ -47,63 +47,6 @@
           ]
         }
       }
-    },
-    "dify_runner": {
-      "description": "Dify Configuration",
-      "agent": { "config": {
-        "dify_api_type": { "description": "Application Type" },
-        "dify_api_key": { "description": "API Key" },
-        "dify_api_base": { "description": "API Base URL" },
-        "dify_workflow_output_key": { "description": "Workflow Output Variable" },
-        "dify_query_input_key": { "description": "Prompt Input Variable" },
-        "variables": { "description": "Variables" },
-        "timeout": { "description": "Timeout (seconds)" },
-        "proxy": { "description": "Proxy URL" }
-      } }
-    },
-    "coze_runner": {
-      "description": "Coze Configuration",
-      "agent": { "config": {
-        "coze_api_key": { "description": "API Key" },
-        "bot_id": { "description": "Bot ID" },
-        "coze_api_base": { "description": "API Base URL" },
-        "auto_save_history": { "description": "Let Coze Manage Conversation History" },
-        "timeout": { "description": "Timeout (seconds)" },
-        "proxy": { "description": "Proxy URL" }
-      } }
-    },
-    "dashscope_runner": {
-      "description": "Alibaba Cloud Bailian Application Configuration",
-      "agent": { "config": {
-        "dashscope_app_type": { "description": "Application Type" },
-        "dashscope_api_key": { "description": "API Key" },
-        "dashscope_app_id": { "description": "Application ID" },
-        "rag_options": {
-          "pipeline_ids": { "description": "Knowledge Base Pipeline IDs" },
-          "file_ids": { "description": "File IDs" },
-          "output_reference": { "description": "Include References" }
-        },
-        "variables": { "description": "Variables" },
-        "timeout": { "description": "Timeout (seconds)" },
-        "proxy": { "description": "Proxy URL" }
-      } }
-    },
-    "deerflow_runner": {
-      "description": "DeerFlow Configuration",
-      "agent": { "config": {
-        "deerflow_api_base": { "description": "API Base URL" },
-        "deerflow_api_key": { "description": "API Key" },
-        "deerflow_auth_header": { "description": "Authorization Header" },
-        "deerflow_assistant_id": { "description": "Assistant ID" },
-        "deerflow_model_name": { "description": "Model Name Override" },
-        "deerflow_thinking_enabled": { "description": "Enable Thinking Mode" },
-        "deerflow_plan_mode": { "description": "Enable Plan Mode" },
-        "deerflow_subagent_enabled": { "description": "Enable Subagents" },
-        "deerflow_max_concurrent_subagents": { "description": "Maximum Concurrent Subagents" },
-        "deerflow_recursion_limit": { "description": "Recursion Limit" },
-        "timeout": { "description": "Timeout (seconds)" },
-        "proxy": { "description": "Proxy URL" }
-      } }
     },
     "ai": {
       "description": "Model",

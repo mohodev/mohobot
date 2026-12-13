@@ -24,13 +24,13 @@
     "personaId": "ペルソナ ID",
     "systemPrompt": "システムプロンプト",
     "customErrorMessage": "カスタムエラー応答メッセージ（省略可）",
-    "customErrorMessageHelp": "このペルソナの LLM リクエストが失敗した場合（接続失敗など）、このエラー応答を優先して送信します。空欄の場合はデフォルトのエラーメッセージを送信します。",
+    "customErrorMessageHelp": "（保存のみ、未適用）現在、エラー時にこのカスタム返信は送信されません。",
     "presetDialogs": "プリセット会話",
-    "presetDialogsHelp": "ボットが役割設定をより深く理解できるように、プリセット会話を追加します。",
+    "presetDialogsHelp": "（保存のみ、未適用）プリセット会話は現在、実際の会話に注入されません。",
     "userMessage": "ユーザーメッセージ",
     "assistantMessage": "AI の応答",
     "capabilities": "ペルソナの能力",
-    "capabilitiesHelp": "ソースごとに、このペルソナで利用できるツールとスキルを選択します。歯車ボタンをクリックすると、個別の能力を選択できます。",
+    "capabilitiesHelp": "（保存のみ、未適用）この人格で使うツールとスキルを選びますが、現在は実際に制限されません。",
     "tools": "ツール / MCP ツールの選択",
     "toolsHelp": "このペルソナで利用できる外部ツールを選択します。外部ツールを使用すると、AI は検索、計算、情報取得などを通じて外部環境とやり取りできます。",
     "toolsSelection": "ツール選択の操作",
@@ -59,7 +59,8 @@
     "noSkillsSelected": "スキルが選択されていません",
     "skillsRuntimeNoneWarning": "Computer Use の実行環境が「none」に設定されています。実行環境が無効なため、エージェントがスキルを正しく実行できない可能性があります。",
     "createInFolder": "「{folder}」に作成します",
-    "rootFolder": "すべてのペルソナ"
+    "rootFolder": "すべてのペルソナ",
+    "storedOnlyNotice": "プリセット会話、ツール/スキル選択、カスタムエラー返信は現在保存のみで未適用です。会話に注入されず、人格ごとにツールやスキルを制限せず、エラー時にも送信されません。実際に有効なのはシステムプロンプトだけです。"
   },
   "dialog": {
     "create": {

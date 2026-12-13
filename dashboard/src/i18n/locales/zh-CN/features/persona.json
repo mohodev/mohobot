@@ -24,13 +24,13 @@
     "personaId": "人格 ID",
     "systemPrompt": "系统提示词",
     "customErrorMessage": "自定义报错回复信息（可选）",
-    "customErrorMessageHelp": "当该人格的 LLM 请求失败（例如连接失败）时，优先发送这条报错回复；留空则发送默认报错信息。",
+    "customErrorMessageHelp": "（仅保存，未生效）当前报错时不会发送这条自定义回复。",
     "presetDialogs": "预设对话",
-    "presetDialogsHelp": "添加一些预设的对话来帮助机器人更好地理解角色设定。",
+    "presetDialogsHelp": "（仅保存，未生效）预设对话当前不会注入实际对话。",
     "userMessage": "用户消息",
     "assistantMessage": "AI 回答",
     "capabilities": "人格能力",
-    "capabilitiesHelp": "按来源选择这个人格可使用的工具与技能；点击齿轮可进一步选择其中的具体能力。",
+    "capabilitiesHelp": "（仅保存，未生效）按来源选择这个人格可使用的工具与技能；当前不会按人格限制实际可用的工具或技能。",
     "tools": "工具 / MCP 工具选择",
     "toolsHelp": "为这个人格选择可用的外部工具。外部工具给了 AI 接触外部环境的能力，如搜索、计算、获取信息等。",
     "toolsSelection": "工具选择操作",
@@ -59,7 +59,8 @@
     "noSkillsSelected": "未选择任何技能",
     "skillsRuntimeNoneWarning": "Computer Use 运行环境为无，技能可能无法正确被 Agent 运行，因为没有启用运行环境。",
     "createInFolder": "将在「{folder}」中创建",
-    "rootFolder": "全部人格"
+    "rootFolder": "全部人格",
+    "storedOnlyNotice": "预设对话、工具/技能选择与自定义报错回复目前仅保存，未生效：不会注入对话、不会按人格限制工具或技能，报错时也不会发送自定义回复。只有系统提示词真实生效。"
   },
   "dialog": {
     "create": {

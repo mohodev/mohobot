@@ -27,6 +27,16 @@
           {{ tm("form.createInFolder", { folder: folderDisplayName }) }}
         </v-alert>
 
+        <v-alert
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="mb-4"
+          icon="mdi-information-outline"
+        >
+          {{ tm("form.storedOnlyNotice") }}
+        </v-alert>
+
         <v-form v-model="formValid">
           <v-row class="persona-form-layout">
             <v-col cols="12" md="6" class="persona-basic-col">

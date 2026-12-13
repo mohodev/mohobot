@@ -226,6 +226,10 @@
             }}</pre>
           </div>
 
+          <p class="text-body-2 text-warning mb-4">
+            {{ tm("form.storedOnlyNotice") }}
+          </p>
+
           <div v-if="viewingPersona.custom_error_message" class="mb-4">
             <h4 class="text-h6 mb-2">{{ tm("form.customErrorMessage") }}</h4>
             <pre class="system-prompt-content">{{

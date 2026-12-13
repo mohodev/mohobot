@@ -6,6 +6,9 @@
  *   旧 `/api/characters` API 的形状与行为不变；
  * - 文件夹树、persona 的 `folder_id` / `sort_order`，以及 AstrBot 专有字段
  *   （begin_dialogs / tools / skills / custom_error_message）持久化在共享
+ *   （后四者目前没有运行时消费者：不注入预设对话、不按人格限制工具/技能、
+ *   报错回复也不读 custom_error_message；投影里以 `stored_only_fields`
+ *   明示，UI 同步标注「仅保存，未生效」，不假装生效）
  *   SQLite KV（经 Storage 接口，生产为 SqliteStorage）的 `persona-meta:v1`
  *   一条记录里，不新增任何 JSON 文件持久化；
  * - 迁移路径：旧数据没有 meta 记录时，persona 视为位于根目录（即默认文件夹，
@@ -35,6 +38,11 @@ export interface PersonasDeps {
 }
 
 const META_KEY = 'persona-meta:v1';
+
+/** Persona fields persisted for AstrBot compatibility with no runtime consumer. */
+export const PERSONA_STORED_ONLY_FIELDS = [
+  'begin_dialogs', 'tools', 'skills', 'custom_error_message',
+] as const;
 const DEFAULT_PERSONA_ID = 'default';
 
 interface PersonaFolderRecord {
@@ -287,6 +295,7 @@ function projectPersona(record: CharacterRecord, entry: PersonaMetaEntry) {
     skills: entry.skills,
     folder_id: entry.folder_id,
     sort_order: entry.sort_order,
+    stored_only_fields: [...PERSONA_STORED_ONLY_FIELDS],
     created_at: entry.created_at ?? record.updatedAt,
     updated_at: record.updatedAt,
     // MohoBot 兼容字段（旧 v1 形状曾返回这些）

@@ -8,7 +8,9 @@ import {
   configHandlers,
   configRouteDescriptors,
   mergeSystemConfig,
+  profileStoredOnlyFields,
   resolveConfigStore,
+  SYSTEM_STORED_ONLY_FIELDS,
   type ConfigHandlerContext,
   type ConfigKv,
 } from './config-store.js';
@@ -165,6 +167,63 @@ describe('config-profiles handlers', () => {
     const got = dataOf(await configHandlers.getProfile(ctx(fresh, { config_id: 'default' })));
     expect(got.config.provider_settings.default_provider_id).toBe('chosen');
   });
+
+  it('rejects unsupported agent runtimes instead of storing a fake success', async () => {
+    const store = new ConfigDomainStore(new FakeKv());
+    for (const runtime of ['dify', 'coze', 'dashscope', 'deerflow']) {
+      await expect(configHandlers.createProfile(ctx(store, {}, {
+        name: runtime, config: { agent: { runtime, config: {} } },
+      }))).rejects.toMatchObject({ status: 409 });
+      await expect(configHandlers.updateProfile(ctx(store, { config_id: 'default' }, {
+        agent: { runtime },
+      }))).rejects.toMatchObject({ status: 409 });
+    }
+    // The built-in runtime (and no agent section at all) still save.
+    const okSaved = dataOf(await configHandlers.updateProfile(ctx(store, { config_id: 'default' }, {
+      agent: { runtime: 'astrbot' },
+    })));
+    expect(okSaved.config.agent.runtime).toBe('astrbot');
+    expect(okSaved.stored_only_fields).not.toContain('agent.runtime');
+  });
+
+  it('flags legacy stored unsupported runtime and consumer-less fields on read', async () => {
+    const kv = new FakeKv();
+    await kv.save('v1-config:profile:legacy', {
+      id: 'legacy', name: 'legacy', createdAt: 1, updatedAt: 1,
+      config: {
+        agent: { runtime: 'dify', config: { dify_api_key: 'x' } },
+        provider_settings: { enable: true, default_provider_id: 'p1', request_max_retries: 3 },
+        persona: { persona_id: 'alice' },
+      },
+    });
+    const store = new ConfigDomainStore(kv);
+    const got = dataOf(await configHandlers.getProfile(ctx(store, { config_id: 'legacy' })));
+    expect(got.supported_agent_runtimes).toEqual(['astrbot']);
+    expect(got.stored_only_fields).toContain('agent.runtime');
+    expect(got.stored_only_fields).toContain('agent.config');
+    expect(got.stored_only_fields).toContain('provider_settings.default_provider_id');
+    expect(got.stored_only_fields).toContain('provider_settings.request_max_retries');
+    expect(got.stored_only_fields).toContain('persona');
+    expect(got.stored_only_fields).not.toContain('provider_settings.enable');
+  });
+
+  it('profile metadata labels stored-only fields and has no empty ext group', async () => {
+    const store = new ConfigDomainStore(new FakeKv());
+    const schema = dataOf(await configHandlers.profileSchema(ctx(store)));
+    expect(schema.metadata.ext_group).toBeUndefined();
+    const aiItems = schema.metadata.ai_group.metadata.ai.items;
+    for (const key of [
+      'provider_settings.default_provider_id',
+      'provider_settings.request_max_retries',
+      'provider_settings.streaming_response',
+    ]) {
+      expect(aiItems[key].hint, key).toContain('仅保存，未生效');
+    }
+    expect(schema.stored_only_fields).toEqual(expect.arrayContaining([
+      'provider_settings.default_provider_id', 'provider', 'provider_sources',
+    ]));
+    expect(profileStoredOnlyFields({ plugin_set: [] })).toEqual([]);
+  });
 });
 
 describe('system-config handlers', () => {
@@ -249,6 +308,42 @@ describe('system-config handlers', () => {
     expect(runtime.runtime.applied_via).toBe('sqlite-overlay-only');
     expect(runtime.runtime.stored_only_fields).toContain('dashboard.*');
     expect(runtime.runtime.restart_required).toBe(true);
+  });
+
+  it('system metadata labels every stored-only field; applied fields are not labelled', async () => {
+    const store = new ConfigDomainStore(new FakeKv(), { readGlobalConfig: multiProviderGlobal });
+    const got = dataOf(await configHandlers.getSystem(ctx(store)));
+    const items = got.metadata.system_group.metadata.system.items;
+    for (const field of SYSTEM_STORED_ONLY_FIELDS) {
+      expect(items[field], field).toBeDefined();
+      expect(items[field].hint, field).toContain('仅保存，未生效');
+    }
+    for (const field of ['log_level', 'trace_enable', 'trace_retention_days']) {
+      expect(items[field].hint ?? '', field).not.toContain('仅保存，未生效');
+    }
+    expect(got.stored_only_fields).toEqual([...SYSTEM_STORED_ONLY_FIELDS]);
+  });
+
+  it('stored-only-only system save does not claim a restart will apply it', async () => {
+    const store = new ConfigDomainStore(new FakeKv(), { readGlobalConfig: multiProviderGlobal });
+    const saved = dataOf(await configHandlers.updateSystem(ctx(store, {}, {
+      timezone: 'Asia/Shanghai',
+      http_proxy: 'http://127.0.0.1:7890',
+      dashboard: { ssl: { enable: true } },
+    })));
+    expect(saved.restart_required).toBe(false);
+    expect(saved.applied.restartRequired).toBe(false);
+    expect(saved.stored_only_fields).toEqual(expect.arrayContaining([
+      'timezone', 'http_proxy', 'dashboard.ssl.enable',
+    ]));
+    // A real consumer field changing does require restart/hot-reload.
+    const applied = dataOf(await configHandlers.updateSystem(ctx(store, {}, { log_level: 'debug' })));
+    expect(applied.restart_required).toBe(true);
+    expect(applied.stored_only_fields).toEqual([]);
+    // Autosave of the identical full config changes nothing.
+    const noop = dataOf(await configHandlers.updateSystem(ctx(store, {}, applied.config)));
+    expect(noop.restart_required).toBe(false);
+    expect(noop.stored_only_fields).toEqual([]);
   });
 
   it('publishes through the existing publication adapter without secrets or proxy credentials', async () => {

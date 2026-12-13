@@ -55,19 +55,19 @@
       },
       "network": {
         "title": "Proxy & Dependency Sources",
-        "subtitle": "Runtime proxy, Python dependency install options, and PyPI source."
+        "subtitle": "Stored only, not applied: outbound requests do not use this proxy and dependencies are not installed with pip."
       },
       "webuiSecurity": {
         "title": "WebUI Security",
-        "subtitle": "HTTPS, trusted proxy headers, login rate limits, and TOTP."
+        "subtitle": "Stored only, not applied: use a reverse proxy for HTTPS; enable TOTP in account settings."
       },
       "logs": {
         "title": "Logs",
-        "subtitle": "Console logs, file logs, and Trace file logging."
+        "subtitle": "Log level and tracing really apply; log-file fields are stored only, not applied."
       },
       "tempStorage": {
         "title": "Cache",
-        "subtitle": "Automatic cleanup threshold for the temporary directory."
+        "subtitle": "The cap is stored only, not applied; clean temp files manually below."
       }
     },
     "timePreview": {
@@ -76,7 +76,8 @@
     "messages": {
       "loadFailed": "Failed to load system config",
       "saveSuccess": "System config saved",
-      "saveFailed": "Failed to save system config"
+      "saveFailed": "Failed to save system config",
+      "saveStoredOnly": "Saved (stored only, not applied: these fields have no runtime consumer and a restart will not apply them)"
     }
   },
   "network": {

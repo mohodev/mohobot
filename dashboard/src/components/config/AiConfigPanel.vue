@@ -3,7 +3,7 @@
     <header class="ai-config-panel__header">
       <div class="ai-config-panel__heading">
         <h2 class="ai-config-panel__title">{{ tm('aiSettings.title') }}</h2>
-        <p class="ai-config-panel__subtitle">{{ currentRunner.summary }}</p>
+        <p class="ai-config-panel__subtitle">{{ tm('aiSettings.runners.astrbot.summary') }}</p>
       </div>
 
       <div class="ai-config-panel__actions">
@@ -19,24 +19,6 @@
           />
         </label>
 
-        <StyledMenu location="bottom end" :offset="8">
-          <template #activator="{ props: menuProps }">
-            <v-btn
-              v-bind="menuProps"
-              icon="mdi-dots-horizontal"
-              size="small"
-              variant="text"
-              :aria-label="tm('aiSettings.more')"
-              :title="tm('aiSettings.more')"
-            />
-          </template>
-          <v-list-item
-            class="styled-menu-item"
-            prepend-icon="mdi-swap-horizontal"
-            :title="tm('aiSettings.changeRunner')"
-            @click="openRunnerDialog"
-          />
-        </StyledMenu>
       </div>
     </header>
 
@@ -45,22 +27,37 @@
         <div class="ai-config-panel__section-heading">
           <div>
             <h3 class="ai-config-panel__section-title">
-              <span>{{ runnerSettingsTitle }}</span>
-              <AstrBotLogo
-                v-if="runnerType === 'astrbot'"
-                class="ai-config-panel__brand-logo"
-              />
+              <span>{{ tm('aiSettings.localSettingsTitle') }}</span>
+              <AstrBotLogo class="ai-config-panel__brand-logo" />
             </h3>
             <p class="ai-config-panel__section-subtitle">
-              {{ currentRunner.description }}
+              {{ tm('aiSettings.runners.astrbot.description') }}
             </p>
           </div>
         </div>
 
-        <template v-if="runnerType === 'astrbot'">
-          <div class="ai-config-tabs" role="tablist" :aria-label="runnerSettingsTitle">
+        <v-alert
+          v-if="unsupportedRunner"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="mb-4"
+        >
+          <div>{{ tm('aiSettings.unsupportedRunner', { runtime: unsupportedRunner }) }}</div>
+          <v-btn size="small" variant="tonal" class="mt-2" @click="resetUnsupportedRunner">
+            {{ tm('aiSettings.resetRunner') }}
+          </v-btn>
+        </v-alert>
+
+        <template>
+          <div
+            v-if="visibleLocalTabs.length > 1"
+            class="ai-config-tabs"
+            role="tablist"
+            :aria-label="tm('aiSettings.localSettingsTitle')"
+          >
             <button
-              v-for="item in localTabs"
+              v-for="item in visibleLocalTabs"
               :key="item.value"
               type="button"
               class="ai-config-tabs__item"
@@ -85,15 +82,6 @@
           </div>
         </template>
 
-        <div v-else class="config-product-groups">
-          <AstrBotConfigV4
-            v-if="thirdPartyRunnerGroup"
-            :metadata="{ [thirdPartyRunnerGroup.key]: thirdPartyRunnerGroup.metadata }"
-            :iterable="configData"
-            :metadata-key="thirdPartyRunnerGroup.key"
-            :search-keyword="searchKeyword"
-          />
-        </div>
       </section>
 
       <section v-if="commonGroups.length" class="ai-config-panel__section ai-config-panel__section--common">
@@ -127,71 +115,6 @@
       </div>
     </div>
 
-    <v-dialog v-model="runnerDialog" max-width="560">
-      <v-card class="runner-dialog-card">
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6">
-          {{ tm('aiSettings.runnerDialog.title') }}
-        </v-card-title>
-        <v-card-text class="px-6 pt-3 pb-2">
-          <p class="runner-dialog-description">
-            {{ tm('aiSettings.runnerDialog.subtitle') }}
-          </p>
-
-          <div class="runner-option-list" role="radiogroup">
-            <button
-              v-for="runner in runnerOptions"
-              :key="runner.value"
-              type="button"
-              class="runner-option"
-              :class="{ 'runner-option--active': pendingRunnerType === runner.value }"
-              role="radio"
-              :aria-checked="pendingRunnerType === runner.value"
-              @click="pendingRunnerType = runner.value"
-            >
-              <div class="runner-option__copy">
-                <div class="runner-option__title">{{ runner.title }}</div>
-                <div class="runner-option__description">{{ runner.description }}</div>
-              </div>
-              <v-icon v-if="pendingRunnerType === runner.value" color="primary" size="20">
-                mdi-check-circle
-              </v-icon>
-              <v-icon v-else size="20" class="runner-option__empty-icon">
-                mdi-circle-outline
-              </v-icon>
-            </button>
-          </div>
-
-          <v-checkbox
-            v-model="runnerChangeAcknowledged"
-            class="runner-dialog-acknowledgement"
-            color="primary"
-            density="compact"
-            hide-details
-            :disabled="pendingRunnerType === runnerType"
-          >
-            <template #label>
-              <span class="runner-dialog-acknowledgement__label">
-                {{ tm('aiSettings.runnerDialog.warningPrefix') }}<strong>{{ tm('aiSettings.runnerDialog.warningEmphasis') }}</strong>{{ tm('aiSettings.runnerDialog.warningSuffix') }}
-              </span>
-            </template>
-          </v-checkbox>
-        </v-card-text>
-        <v-card-actions class="pa-4 pt-2">
-          <v-spacer />
-          <v-btn variant="text" @click="runnerDialog = false">
-            {{ tm('buttons.cancel') }}
-          </v-btn>
-          <v-btn
-            color="primary"
-            variant="tonal"
-            :disabled="pendingRunnerType === runnerType || !runnerChangeAcknowledged"
-            @click="confirmRunnerChange"
-          >
-            {{ tm('aiSettings.runnerDialog.confirm') }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
   </section>
 </template>
 
@@ -199,7 +122,6 @@
 import { computed, ref, watch } from 'vue';
 import AstrBotLogo from '@/components/chat/ChatUILogo.vue';
 import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';
-import StyledMenu from '@/components/shared/StyledMenu.vue';
 import { useModuleI18n } from '@/i18n/composables';
 
 const props = defineProps({
@@ -221,9 +143,6 @@ const props = defineProps({
 
 const { tm } = useModuleI18n('features/config');
 
-const runnerDialog = ref(false);
-const pendingRunnerType = ref('astrbot');
-const runnerChangeAcknowledged = ref(false);
 const activeLocalTab = ref('model');
 
 const aiEnabled = computed({
@@ -238,38 +157,18 @@ const aiEnabled = computed({
   }
 });
 
-const runnerType = computed(() => props.configData?.agent?.runtime || 'astrbot');
-const runnerTypeMetadata = computed(() => (
-  props.metadata?.agent?.items?.['agent.runtime'] || {}
-));
-
-const runnerOptions = computed(() => {
-  const availableTypes = runnerTypeMetadata.value.options || [
-    'astrbot',
-    'dify',
-    'coze',
-    'dashscope',
-    'deerflow'
-  ];
-  return availableTypes.map((value) => ({
-    value,
-    title: tm(`aiSettings.runners.${value}.title`),
-    description: tm(`aiSettings.runners.${value}.description`),
-    summary: tm(`aiSettings.runners.${value}.summary`)
-  }));
+// MohoBot only has the built-in runtime; there is no runner selector.
+// A legacy profile may still carry an unsupported agent.runtime (saved
+// before the backend started rejecting it): surface that honestly
+// instead of pretending that runtime is answering.
+const unsupportedRunner = computed(() => {
+  const runtime = props.configData?.agent?.runtime;
+  return typeof runtime === 'string' && runtime && runtime !== 'astrbot' ? runtime : null;
 });
 
-const currentRunner = computed(() => (
-  runnerOptions.value.find((runner) => runner.value === runnerType.value)
-  || runnerOptions.value[0]
-  || { value: 'astrbot', title: 'AI', description: '', summary: '' }
-));
-
-const runnerSettingsTitle = computed(() => (
-  runnerType.value === 'astrbot'
-    ? tm('aiSettings.localSettingsTitle')
-    : `${currentRunner.value.title} ${tm('aiSettings.settingsSuffix')}`
-));
+function resetUnsupportedRunner() {
+  props.configData.agent = { runtime: 'astrbot' };
+}
 
 const localTabs = computed(() => [
   { value: 'model', label: tm('aiSettings.tabs.model') },
@@ -339,15 +238,17 @@ const localTabGroups = computed(() => {
   };
 });
 
-const activeLocalGroups = computed(() => (
-  localTabGroups.value[activeLocalTab.value] || localTabGroups.value.model
+// Tabs with no metadata-backed fields (persona/capabilities/advanced
+// today) are not rendered at all instead of opening onto an empty pane.
+const visibleLocalTabs = computed(() => (
+  localTabs.value.filter((item) => (localTabGroups.value[item.value] || []).length > 0)
 ));
 
-const thirdPartyRunnerGroup = computed(() => {
-  const key = `${runnerType.value}_runner`;
-  return props.metadata?.[key]
-    ? { key, metadata: props.metadata[key] }
-    : null;
+const activeLocalGroups = computed(() => {
+  const active = localTabGroups.value[activeLocalTab.value];
+  if (active?.length) return active;
+  const firstVisible = visibleLocalTabs.value[0];
+  return firstVisible ? localTabGroups.value[firstVisible.value] : [];
 });
 
 const commonGroups = computed(() => [
@@ -355,8 +256,8 @@ const commonGroups = computed(() => [
     'ai',
     (itemKey) => !itemKey.startsWith('agent.config.'),
     {
-      description: tm('aiSettings.groups.media'),
-      hint: tm('aiSettings.groups.mediaHint')
+      description: tm('aiSettings.groups.storedOnly'),
+      hint: tm('aiSettings.groups.storedOnlyHint')
     }
   ),
   filterMetadataGroup(
@@ -369,33 +270,11 @@ const commonGroups = computed(() => [
   )
 ].filter(Boolean));
 
-watch(runnerType, () => {
-  activeLocalTab.value = 'model';
-});
-
-watch(pendingRunnerType, () => {
-  runnerChangeAcknowledged.value = false;
-});
-
-function openRunnerDialog() {
-  pendingRunnerType.value = runnerType.value;
-  runnerChangeAcknowledged.value = false;
-  runnerDialog.value = true;
-}
-
-function confirmRunnerChange() {
-  const nextRunnerType = pendingRunnerType.value;
-  if (nextRunnerType !== runnerType.value) {
-    const defaults = runnerTypeMetadata.value.runtime_defaults?.[nextRunnerType] || {};
-    if (!props.configData.agent) {
-      props.configData.agent = {};
-    }
-    props.configData.agent.runtime = nextRunnerType;
-    props.configData.agent.config = JSON.parse(JSON.stringify(defaults));
+watch(visibleLocalTabs, (tabs) => {
+  if (tabs.length && !tabs.some((item) => item.value === activeLocalTab.value)) {
+    activeLocalTab.value = tabs[0].value;
   }
-  runnerChangeAcknowledged.value = false;
-  runnerDialog.value = false;
-}
+});
 </script>
 
 <style scoped>
@@ -539,84 +418,6 @@ function confirmRunnerChange() {
   margin-top: 3px;
   font-size: 0.78rem;
   line-height: 1.45;
-}
-
-.runner-dialog-card {
-  border-radius: var(--astrbot-radius-dialog) !important;
-}
-
-.runner-dialog-description {
-  margin: 0 0 16px;
-  color: rgba(var(--v-theme-on-surface), 0.64);
-  font-size: 0.84rem;
-  line-height: 1.5;
-}
-
-.runner-option-list {
-  overflow: hidden;
-  border: 1px solid rgba(17, 24, 39, 0.13);
-  border-radius: var(--astrbot-radius-card);
-}
-
-.runner-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-  min-height: 64px;
-  padding: 11px 14px;
-  border: 0;
-  border-bottom: 1px solid rgba(17, 24, 39, 0.09);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-}
-
-.runner-option:last-child {
-  border-bottom: 0;
-}
-
-.runner-option:hover,
-.runner-option--active {
-  background: rgba(var(--v-theme-primary), 0.055);
-}
-
-.runner-option__copy {
-  min-width: 0;
-}
-
-.runner-option__title {
-  color: rgb(var(--v-theme-on-surface));
-  font-size: 0.86rem;
-  font-weight: 700;
-}
-
-.runner-option__description {
-  margin-top: 3px;
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 0.76rem;
-  line-height: 1.4;
-}
-
-.runner-option__empty-icon {
-  color: rgba(var(--v-theme-on-surface), 0.28);
-}
-
-.runner-dialog-acknowledgement {
-  margin-top: 14px;
-}
-
-.runner-dialog-acknowledgement__label {
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 0.76rem;
-  line-height: 1.45;
-}
-
-.runner-dialog-acknowledgement__label strong {
-  font-weight: 700;
 }
 
 @media (max-width: 600px) {

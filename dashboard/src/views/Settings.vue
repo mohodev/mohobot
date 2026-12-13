@@ -720,8 +720,6 @@ const systemConfigGroups = computed(() => {
             'log_file_path',
             'log_file_max_mb',
             'trace_enable',
-            'trace_db_path',
-            'trace_db_max_mb',
             'trace_retention_days'
         ]),
         createGroup('tempStorage', [
@@ -731,7 +729,7 @@ const systemConfigGroups = computed(() => {
 });
 
 const generalSystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
-    group.key === 'runtime' || group.key === 'logs' || group.key === 'tempStorage'
+    group.key === 'runtime' || group.key === 'network' || group.key === 'logs' || group.key === 'tempStorage'
 )));
 const securitySystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
     group.key === 'webuiSecurity'
@@ -852,8 +850,17 @@ const saveSystemConfig = async (configOverride = null, headers = {}) => {
         } catch {
             // Keep the preview hidden until the backend time can be confirmed.
         }
-        systemConfigRestartRequired.value = true;
-        showToast(res.data.message || tm('systemConfig.messages.saveSuccess'), 'success');
+        // Only claim a restart applies changes when the backend says a
+        // field with a runtime consumer actually changed; stored-only
+        // fields (timezone/proxy/SSL/...) never take effect on restart.
+        systemConfigRestartRequired.value = res.data.data?.restart_required === true;
+        const storedOnlyChanged = res.data.data?.stored_only_fields || [];
+        showToast(
+            storedOnlyChanged.length > 0 && !systemConfigRestartRequired.value
+                ? tm('systemConfig.messages.saveStoredOnly')
+                : (res.data.message || tm('systemConfig.messages.saveSuccess')),
+            'success'
+        );
         return { success: true };
     } catch (error) {
         showToast(error?.response?.data?.message || tm('systemConfig.messages.saveFailed'), 'error');
