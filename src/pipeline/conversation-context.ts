@@ -36,7 +36,8 @@ export interface ConversationContextDeps {
   /**
    * Installed skill packs. Only consulted when `config.skills.enabled`
    * (default off); the enabled skills' SKILL.md summaries are injected as
-   * untrusted data. Skill scripts are never executed.
+   * untrusted data. Runnable scripts are listed only when
+   * `config.skills.scripts.enabled` and the per-skill gate are both on.
    */
   skills?: Pick<SkillsStore, 'contextBlock'>;
   plugins?: Pick<PluginManager, 'runBeforeAI'>;
@@ -210,7 +211,9 @@ export async function buildConversationContext(
   let skillsBlock: string | undefined;
   if (cfg.skills.enabled && deps.skills) {
     try {
-      skillsBlock = await deps.skills.contextBlock(cfg.skills.maxChars);
+      skillsBlock = await deps.skills.contextBlock(cfg.skills.maxChars, {
+        scriptsEnabled: cfg.skills.scripts.enabled,
+      });
     } catch (error) {
       log.warn({ err: error instanceof Error ? error.message : String(error) }, 'skills context build failed; continuing without it');
     }

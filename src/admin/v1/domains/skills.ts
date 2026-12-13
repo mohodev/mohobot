@@ -4,9 +4,13 @@
  * Storage and safety live in `src/skills/store.ts`: packs land in
  * `<DATA_DIR>/skills/<name>/` (SKILL.md + bundled files), zip uploads reuse
  * the plugin-install validator (traversal/symlink/bomb caps), file reads are
- * text-whitelist only, and skill scripts are never executed. Runtime
- * consumption is opt-in prompt injection of enabled skills' SKILL.md
- * summaries, gated by bot config `skills.enabled` (default off) and wrapped
+ * text-whitelist only. Bundled scripts execute only through the chat
+ * pipeline's run_skill_script tool when bot config `skills.enabled` +
+ * `skills.scripts.enabled` (both default off) and the per-skill
+ * `scripts_enabled` flag set here via PATCH (default off) are all on —
+ * see src/skills/executor.ts. Runtime consumption is opt-in prompt
+ * injection of enabled skills' SKILL.md summaries, gated by bot config
+ * `skills.enabled` (default off) and wrapped
  * as untrusted data by the chat pipeline; every skill view states this in
  * its `runtime` field so the management plane never pretends otherwise.
  *
@@ -190,11 +194,18 @@ async function uploadSkillsBatch(ctx: V1Context): Promise<Result> {
 
 /* ------------------------------------------------------- update / delete */
 
-function patchOf(body: Rec): { enabled?: boolean; display_name?: string; description?: string } {
-  const patch: { enabled?: boolean; display_name?: string; description?: string } = {};
+function patchOf(body: Rec): {
+  enabled?: boolean; scripts_enabled?: boolean; display_name?: string; description?: string;
+} {
+  const patch: {
+    enabled?: boolean; scripts_enabled?: boolean; display_name?: string; description?: string;
+  } = {};
   const enabled = boolField(body['enabled']) ?? boolField(body['active']);
   if (enabled !== undefined) patch.enabled = enabled;
   else if ('enabled' in body || 'active' in body) throw new SkillError(400, 'enabled must be a boolean');
+  const scriptsEnabled = boolField(body['scripts_enabled']);
+  if (scriptsEnabled !== undefined) patch.scripts_enabled = scriptsEnabled;
+  else if ('scripts_enabled' in body) throw new SkillError(400, 'scripts_enabled must be a boolean');
   if ('display_name' in body) {
     if (typeof body['display_name'] !== 'string') throw new SkillError(400, 'display_name must be a string');
     patch.display_name = body['display_name'].trim();
@@ -204,7 +215,7 @@ function patchOf(body: Rec): { enabled?: boolean; display_name?: string; descrip
     patch.description = body['description'].trim();
   }
   if (Object.keys(patch).length === 0) {
-    throw new SkillError(400, 'nothing to update: pass enabled, display_name and/or description');
+    throw new SkillError(400, 'nothing to update: pass enabled, scripts_enabled, display_name and/or description');
   }
   return patch;
 }

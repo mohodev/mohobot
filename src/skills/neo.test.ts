@@ -143,13 +143,13 @@ describe('neo candidate lifecycle', () => {
       files: { '../escape.md': 'x' },
     })).rejects.toMatchObject({ status: 400 });
 
-    // Script files warn but do not reject; they are never executed.
+    // Script files warn but do not reject; evaluation never executes them.
     const scripted = await neo.submitAndEvaluate({
       skill_md: md('scripty', 'has scripts', 'body text long enough'),
       files: { 'scripts/run.py': 'print("hi")\n' },
     });
     expect(scripted.evaluation.valid).toBe(true);
-    expect(scripted.evaluation.warnings.join(' ')).toContain('never executes');
+    expect(scripted.evaluation.warnings.join(' ')).toContain('not executed during evaluation/install');
 
     await expect(neo.submitAndEvaluate({})).rejects.toMatchObject({ status: 400 });
     await expect(neo.promote('cand_missing')).rejects.toMatchObject({ status: 404 });
