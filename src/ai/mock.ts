@@ -102,7 +102,17 @@ export class MockProvider implements AIProvider {
         break;
       }
     }
-    const trimmed = lastUser.length > ECHO_LIMIT ? `${lastUser.slice(0, ECHO_LIMIT)}...` : lastUser;
+    // The pipeline wraps user turns in an untrusted-data guard
+    // envelope; echo only the inner text, never the internal
+    // boundary/JSON scaffolding.
+    let echoText = lastUser;
+    try {
+      const parsed = JSON.parse(lastUser) as { type?: unknown; text?: unknown };
+      if (parsed && parsed.type === 'untrusted_data' && typeof parsed.text === 'string') {
+        echoText = parsed.text;
+      }
+    } catch { /* plain text turn */ }
+    const trimmed = echoText.length > ECHO_LIMIT ? `${echoText.slice(0, ECHO_LIMIT)}...` : echoText;
     return `[mock] you said: ${trimmed}`;
   }
 

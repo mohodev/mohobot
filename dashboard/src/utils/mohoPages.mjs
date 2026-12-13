@@ -36,6 +36,11 @@ export function normalizeBot(raw) {
     sessions: typeof bot.sessions === 'number' ? bot.sessions : 0,
     gateway: {
       connected: Boolean(gateway.connected),
+      state: asString(gateway.state) || (gateway.connected ? 'connected' : 'disconnected'),
+      configured: typeof gateway.configured === 'boolean' ? gateway.configured : Boolean(gateway.connected),
+      fallback: gateway.fallback === true,
+      fallbackReason: asString(gateway.fallbackReason) || undefined,
+      platform: asString(gateway.platform) || undefined,
       ping: typeof gateway.ping === 'number' ? gateway.ping : undefined,
       username: typeof gateway.username === 'string' ? gateway.username : undefined,
       guilds: typeof gateway.guilds === 'number' ? gateway.guilds : undefined,
@@ -129,12 +134,29 @@ export function botTogglePlan(bot, nextEnabled) {
   return { kind: nextEnabled ? 'enable' : 'disable' };
 }
 
+/**
+ * 网关状态文案：connected 只代表真平台连接；控制台兜底/控制台模式/
+ * 未配置必须明示，不能显示成「已连接」或笼统「未连接」。
+ */
+export function gatewayStatusLabel(gateway) {
+  const row = isRecord(gateway) ? gateway : {};
+  if (row.connected === true || row.state === 'connected') return '已连接';
+  if (row.state === 'console-fallback' || row.fallback === true) {
+    return row.fallbackReason === 'missing-discord-token'
+      ? '未连接 · 控制台兜底（未配置 Discord token）'
+      : '未连接 · 控制台兜底';
+  }
+  if (row.state === 'console') return '控制台模式';
+  if (row.state === 'unconfigured' || row.configured === false) return '未配置';
+  return '未连接';
+}
+
 export function botTestOutcome(data) {
   const row = isRecord(data) ? data : {};
   const ok = row.success === true || row.status === 'ok' || row.connected === true;
   return {
     ok,
-    label: ok ? '连接正常' : '未连接',
+    label: ok ? '连接正常' : gatewayStatusLabel(row),
     detail:
       typeof row.error === 'string' && row.error
         ? row.error

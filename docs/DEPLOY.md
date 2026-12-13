@@ -242,8 +242,8 @@ Dockerfile + 环境变量 + §3.1 端点，不靠该文件。注意 `.maritime/`
 | 端点 | 鉴权 | 行为 |
 |---|---|---|
 | `GET /health` | 免鉴权 | 极简 `200 {status:"ok"}`，无副作用（不写审计、不触发唤醒、不读状态），只证明进程 HTTP 在应答 |
-| `GET /readyz` | token/loopback | 带鉴权 readiness：bot 运行/gateway/provider 摘要 + maritime 配置状态；无运行中 bot 时 503 |
-| `POST /chat` | token/loopback + 限流 | 见下 |
+| `GET /readyz` | token/loopback | 带鉴权分级 readiness：`ready`（200）需运行中 bot 同时有真 gateway 连接与真 provider；能聊但 gateway 为控制台兜底/未连接为 `degraded`（503），mock provider/未运行为 `not_ready`（503）；含 `chat_ready`/`gateway_ready` 与 per-bot `gateway_state`/`gateway_fallback` 明示 |
+| `POST /chat` | token/loopback + 限流 | 见下；无运行中真 provider 时诚实拒绝 `503 {code:"provider_unavailable"}`（与 webchat 一致），不回罐头/mock 回复、不回显内部注入防护内容 |
 | `GET /schedules` | token/loopback | future tasks（pending，含 `next_run_at`）+ 进程内 interval 任务（`next_run_at:null`）的唤醒清单；不暴露 payload |
 
 **鉴权**：`MOHO_MARITIME_CHAT_TOKEN`（env secret）配置后，`/chat`、

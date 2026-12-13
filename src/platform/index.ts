@@ -73,9 +73,16 @@ export function createGateway(cfg: ResolvedBotConfig, deps: GatewayDeps): Gatewa
 
   if (requested === DISCORD_GATEWAY && (cfg.discord?.token ?? '').trim().length === 0) {
     deps.logger.warn({ botId: cfg.id }, 'no discord token configured - falling back to the console gateway');
-    return registries.gateways.require(CONSOLE_GATEWAY)(cfg, deps);
+    const gateway = gatewayRegistry.require(CONSOLE_GATEWAY)(cfg, deps);
+    if (gateway instanceof ConsoleGateway) gateway.markFallback('missing-discord-token');
+    return gateway;
   }
 
   const factory = gatewayRegistry.resolve(requested, CONSOLE_GATEWAY, deps.logger);
-  return factory(cfg, deps);
+  const gateway = factory(cfg, deps);
+  if (requested !== CONSOLE_GATEWAY && gateway.platform === CONSOLE_GATEWAY
+    && gateway instanceof ConsoleGateway) {
+    gateway.markFallback('unknown-adapter');
+  }
+  return gateway;
 }

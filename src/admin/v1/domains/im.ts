@@ -76,6 +76,10 @@ async function listImBots(ctx: V1Context): Promise<Result> {
         type: bot.adapter,
         running: true,
         connected: gateway['connected'] === true,
+        gateway_state: typeof gateway['state'] === 'string'
+          ? gateway['state']
+          : gateway['connected'] === true ? 'connected' : 'disconnected',
+        gateway_fallback: gateway['fallback'] === true,
         sessions: bot.sessions,
       };
     });

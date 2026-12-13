@@ -68,7 +68,7 @@ import { FilesStore } from './v1/domains/files-store.js';
 import { resolveDataDir, resolveWebuiDir } from '../core/data-dir.js';
 import type { ChatRunner } from './v1/domains/chat-runs.js';
 import {
-  MaritimeChatService, MaritimeError, MaritimeRateLimiter, authorizeMaritime,
+  MaritimeChatService, MaritimeError, MaritimeRateLimiter, authorizeMaritime, isMockProviderName,
   maritimeChatTimeoutFromEnv, maritimeRateLimitFromEnv, maritimeTokenFromEnv,
   parseMaritimeChatBody, projectSchedules, schedulerModeFromEnv,
   type MaritimeOptions,
@@ -554,14 +554,42 @@ export class AdminServer {
         return json(res, auth.status, { error: auth.error });
       }
       if (pathname === '/readyz') {
-        const bots = this.#opts.snapshots().map((bot) => ({
-          id: bot.id, running: bot.running, provider: bot.provider, model: bot.model,
-          gateway_connected: bot.gateway.connected,
-        }));
-        const ready = bots.some((bot) => bot.running);
-        await this.#auditSafely(undefined, method, pathname, ready ? 200 : 503, 'allowed', 'maritime readiness');
-        return json(res, ready ? 200 : 503, {
-          status: ready ? 'ready' : 'not_ready',
+        // Graded readiness, never inflated: `ready` requires a running
+        // bot with BOTH a real gateway connection and a real (non-mock)
+        // provider. A running bot that can chat but whose gateway is a
+        // console fallback / disconnected is `degraded`; anything else
+        // (stopped, mock provider, no bot) is `not_ready`. Only `ready`
+        // answers 200.
+        const bots = this.#opts.snapshots().map((bot) => {
+          const gatewayConnected = bot.gateway.connected === true;
+          const providerAvailable = !isMockProviderName(bot.provider);
+          return {
+            id: bot.id, running: bot.running, provider: bot.provider, model: bot.model,
+            provider_available: providerAvailable,
+            gateway_connected: gatewayConnected,
+            gateway_state: bot.gateway.state
+              ?? (gatewayConnected ? 'connected' : 'disconnected'),
+            gateway_configured: bot.gateway.configured ?? gatewayConnected,
+            gateway_fallback: bot.gateway.fallback ?? false,
+            ...(bot.gateway.fallbackReason
+              ? { gateway_fallback_reason: bot.gateway.fallbackReason }
+              : {}),
+            ready: Boolean(bot.running) && gatewayConnected && providerAvailable,
+            chat_ready: Boolean(bot.running) && providerAvailable,
+          };
+        });
+        const status = bots.some((bot) => bot.ready)
+          ? 'ready'
+          : bots.some((bot) => bot.chat_ready)
+            ? 'degraded'
+            : 'not_ready';
+        const httpStatus = status === 'ready' ? 200 : 503;
+        await this.#auditSafely(undefined, method, pathname, httpStatus, 'allowed', 'maritime readiness');
+        return json(res, httpStatus, {
+          status,
+          ready: status === 'ready',
+          chat_ready: bots.some((bot) => bot.chat_ready),
+          gateway_ready: bots.some((bot) => bot.running && bot.gateway_connected),
           bots,
           maritime: {
             chat_configured: this.#maritimeChat.configured,
@@ -597,7 +625,10 @@ export class AdminServer {
     } catch (error) {
       if (error instanceof MaritimeError) {
         await this.#audit(undefined, method, pathname, error.status, 'denied', 'maritime request rejected').catch(() => {});
-        return json(res, error.status, { error: error.message });
+        return json(res, error.status, {
+          error: error.message,
+          ...(error.code ? { code: error.code } : {}),
+        });
       }
       const mapped = this.#mapError(error);
       this.#opts.logger.warn({ method, path: pathname, error: mapped.message }, 'maritime contract request failed');

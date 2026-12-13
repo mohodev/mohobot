@@ -143,6 +143,31 @@ describe('v1 bots domain', () => {
     expect((await call('POST', '/api/v1/bots/test', { deps, body: { bot_id: 'nope' } })).status).toBe(404);
   });
 
+  it('console fallback gateway is explicit, never connected', async () => {
+    const deps = depsWith([snapshot({
+      provider: 'mock',
+      gateway: {
+        connected: false, state: 'console-fallback', configured: false,
+        fallback: true, fallbackReason: 'missing-discord-token',
+        platform: 'console', ping: -1, reconnects: 0,
+      },
+    })]);
+    const all = await call('GET', '/api/v1/bots', { deps });
+    expect(all.body.data.bots[0].gateway).toMatchObject({
+      connected: false, state: 'console-fallback', configured: false,
+      fallback: true, fallbackReason: 'missing-discord-token', platform: 'console',
+    });
+    const stats = await call('GET', '/api/v1/bots/stats', { deps });
+    expect(stats.body.data.platforms[0]).toMatchObject({
+      connected: false, gateway_state: 'console-fallback', gateway_fallback: true,
+    });
+    const tested = await call('POST', '/api/v1/bots/test', { deps, body: { bot_id: 'main' } });
+    expect(tested.body.data).toMatchObject({
+      success: false, connected: false, state: 'console-fallback', fallback: true,
+    });
+    expect(tested.body.data.error).toContain('console fallback');
+  });
+
   it('restart goes through the bot-control facade', async () => {
     const restart = vi.fn(async () => true);
     const deps = depsWith([snapshot()], restart);

@@ -110,6 +110,9 @@
     "stopped": "Stopped",
     "connected": "Connected",
     "disconnected": "Disconnected",
+    "consoleFallback": "Disconnected · console fallback",
+    "consoleMode": "Console mode",
+    "unconfigured": "Not configured",
     "empty": "No bots yet.",
     "manage": "Manage bots",
     "health": "Service health"

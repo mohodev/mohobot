@@ -22,7 +22,8 @@ import { HealthCoordinator, type HealthSnapshot } from '../ai/health-coordinator
 import { createGateway } from '../platform/index.js';
 import type { Gateway, GatewayStatus } from '../platform/types.js';
 import { SessionManager } from '../session/manager.js';
-import { createProviderSummarizer } from '../session/summarizer.js';
+import { createProviderSummarizer, isOfflineProvider } from '../session/summarizer.js';
+import { MaritimeChatUnavailableError } from '../admin/maritime.js';
 import { ProfileReflectionWorker } from '../memory/profile-reflection.js';
 import { PluginManager } from '../plugins/manager.js';
 import { sharedViewActions } from '../plugins/view-actions.js';
@@ -865,7 +866,16 @@ export class BotRuntime implements Managed {
       this.#deps.events.on('interaction:create', ({ botId, name, isBotManager, reply }) => {
         if (botId !== cfg.id || name !== 'status' || !cfg.admin.enabled || isBotManager !== true) return;
         const snapshot = this.snapshot();
-        void reply(`状态：${snapshot.running ? '运行中' : '已停止'}\n网关：${snapshot.gateway.connected ? '已连接' : '未连接'}\n模型：${snapshot.provider} / ${snapshot.model}\n会话：${snapshot.sessions}｜已回复：${snapshot.pipeline.replied}｜AI 失败：${snapshot.pipeline.aiFailures}`);
+        const gatewayLabel = snapshot.gateway.connected
+          ? '已连接'
+          : snapshot.gateway.state === 'console-fallback'
+            ? `未连接（控制台兜底${snapshot.gateway.fallbackReason ? `：${snapshot.gateway.fallbackReason}` : ''}）`
+            : snapshot.gateway.state === 'console'
+              ? '控制台模式'
+              : snapshot.gateway.state === 'unconfigured'
+                ? '未配置'
+                : '未连接';
+        void reply(`状态：${snapshot.running ? '运行中' : '已停止'}\n网关：${gatewayLabel}\n模型：${snapshot.provider} / ${snapshot.model}\n会话：${snapshot.sessions}｜已回复：${snapshot.pipeline.replied}｜AI 失败：${snapshot.pipeline.aiFailures}`);
       }),
     );
 
@@ -1106,7 +1116,13 @@ export class BotRuntime implements Managed {
    * turns on one conversation would share a collector.
    */
   async maritimeChat(input: { message: string; source: string; conversationId: string }): Promise<string> {
-    if (!this.#pipeline) throw new Error('pipeline unavailable');
+    // Same honesty rule as webchat: without a real provider the turn
+    // is refused (provider_unavailable), never answered with canned
+    // mock replies that echo internal prompt scaffolding.
+    if (!this.#running || !this.#pipeline || !this.#provider
+      || isOfflineProvider(this.#provider)) {
+      throw new MaritimeChatUnavailableError();
+    }
     const channelId = `maritime:${input.conversationId}`;
     const parts: string[] = [];
     this.#maritimeCollectors.set(channelId, parts);
@@ -1166,7 +1182,10 @@ export class BotRuntime implements Managed {
       adapter: this.#config.adapter,
       model: this.#provider?.model ?? this.#config.ai.model,
       provider: this.#provider?.name ?? 'none',
-      gateway: this.#gateway?.status() ?? { connected: false, ping: -1, reconnects: 0 },
+      gateway: this.#gateway?.status() ?? {
+        connected: false, state: 'disconnected', configured: false,
+        fallback: false, ping: -1, reconnects: 0,
+      },
       sessions: this.#sessions?.size() ?? 0,
       plugins: (this.#plugins?.list() ?? []).map((p) => ({
         id: p.id,

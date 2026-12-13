@@ -147,7 +147,11 @@ test('normalizeModelCatalog reads catalog envelope, not top-level models', () =>
 test('normalizeGateway treats ping -1 as unknown', () => {
   assert.deepEqual(
     normalizeGateway({ gateway: { connected: true, ping: 42, username: 'moho', guilds: 3, reconnects: 1 } }),
-    { connected: true, ping: 42, username: 'moho', guilds: 3, reconnects: 1 },
+    {
+      connected: true, state: 'connected', configured: true, fallback: false,
+      fallbackReason: undefined, platform: undefined,
+      ping: 42, username: 'moho', guilds: 3, reconnects: 1,
+    },
   );
   assert.equal(normalizeGateway({ connected: false, ping: -1, reconnects: 0 }).ping, null);
 });

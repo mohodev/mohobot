@@ -52,7 +52,7 @@ const { tm } = useModuleI18n('features/welcome');
 
 interface BotSnapshot {
   id: string; name?: string; adapter?: string; running?: boolean; sessions?: number;
-  gateway?: { connected?: boolean; ping?: number; reconnects?: number };
+  gateway?: { connected?: boolean; state?: string; configured?: boolean; fallback?: boolean; fallbackReason?: string; ping?: number; reconnects?: number };
 }
 
 const bots = ref<BotSnapshot[]>([]);

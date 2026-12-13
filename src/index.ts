@@ -56,7 +56,10 @@ import{TaskControlFacade}from'./admin/task-control.js';
 import{GuildPlanner,type GuildPlanAdapter}from'./admin/guild-plan.js';
 import { FutureTaskRunner } from './tasks/future-task-runner.js';
 import { CronRescheduler } from './tasks/cron-schedule.js';
-import { maritimeTokenFromEnv, schedulerModeFromEnv } from './admin/maritime.js';
+import {
+  MaritimeChatUnavailableError, isMockProviderName,
+  maritimeTokenFromEnv, schedulerModeFromEnv,
+} from './admin/maritime.js';
 import { registerSecret, scrub } from './core/logger.js';
 import { FutureTaskStore } from './tasks/future-task.js';
 import type { ToolCommandPolicy } from './pipeline/tool-command-policy.js';
@@ -401,8 +404,12 @@ export class Runtime {
         maritime: {
           schedulerMode: schedulerModeFromEnv(),
           chat: async (input) => {
-            const bot = [...this.#bots.values()].find((candidate) => candidate.running) ?? [...this.#bots.values()][0];
-            if (!bot) throw new Error('no bot available for maritime chat');
+            // Only a running bot with a real (non-mock) provider may
+            // answer; otherwise refuse honestly (provider_unavailable,
+            // same as webchat) instead of canned mock replies.
+            const bot = [...this.#bots.values()].find((candidate) =>
+              candidate.running && !isMockProviderName(candidate.snapshot().provider));
+            if (!bot) throw new MaritimeChatUnavailableError();
             return await bot.maritimeChat(input);
           },
           onWake: () => {
