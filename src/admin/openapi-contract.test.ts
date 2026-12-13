@@ -100,8 +100,8 @@ describe('OpenAPI contract', () => {
     for (const pre of PRE_AUTH) {
       expect(specOps).toContainEqual(pre);
     }
-    // No extra operations: 432 policy ops + 5 pre-auth = 437.
-    expect(specOps).toHaveLength(437);
+    // No extra operations: 433 policy ops + 5 pre-auth = 438.
+    expect(specOps).toHaveLength(438);
     // /api/openapi.json itself is intentionally not an operation (docs/OPENAPI.md §3).
     expect(specOps.some((op) => op.path === '/api/openapi.json')).toBe(false);
   });
