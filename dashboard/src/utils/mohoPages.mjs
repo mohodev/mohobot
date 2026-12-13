@@ -28,8 +28,11 @@ export function normalizeBot(raw) {
     provider: typeof bot.provider === 'string' ? bot.provider : null,
     model: typeof bot.model === 'string' ? bot.model : null,
     running,
-    // 后端 enabled 与 running 同义（停用单个 bot 无后端能力，见 bots 域）。
+    // enabled 是配置真值（停用后仍可见、可重新启用），running 是运行时状态；
+    // 旧投影无 enabled 时退回 running。
     enabled: typeof bot.enabled === 'boolean' ? bot.enabled : running,
+    configured: bot.configured === true,
+    configFile: asString(bot.config_file),
     sessions: typeof bot.sessions === 'number' ? bot.sessions : 0,
     gateway: {
       connected: Boolean(gateway.connected),
@@ -44,29 +47,86 @@ export function normalizeBot(raw) {
 }
 
 /**
- * 后端不支持的平台写操作说明。页面据此给明确提示，
- * 不发注定 409 的请求、更不假装成功。
+ * 平台写操作（后端 bots 域已 real）：create/update/delete 写
+ * data/config/bots/<id>.yaml，enabled 即时停/起并持久化，配置变更靠
+ * 热重载（默认开）或重启进程生效，响应 note 明示。token 只从环境变量
+ * 读（DISCORD_TOKEN / MOHO_BOT_<ID>_DISCORD_TOKEN），表单永不收明文。
  */
-export function botUnsupportedMessage(action) {
-  const messages = {
-    create:
-      'MohoBot 后端不支持在页面新建平台：平台由配置文件定义（data/config/bots），新增后重启进程生效。',
-    update:
-      'MohoBot 后端不支持在页面编辑平台配置：请改配置文件（data/config/bots）后重启进程；本页可启停、重启与测试连接。',
-    delete:
-      'MohoBot 后端不支持在页面删除平台：请从配置文件（data/config/bots）移除后重启进程。',
-    disable:
-      '停用单个运行中的平台暂无后端能力（bot-control 只有 restart）：请在配置中禁用并重启进程。启用已停止的平台可直接在本页操作。',
-  };
-  return messages[action] || '该操作暂无后端支持。';
+
+// 与后端 bots-store assertValidBotId 一致：id 即配置文件名。
+const BOT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+function botAiPatch(form) {
+  const ai = {};
+  const provider = asString(form.provider);
+  const model = asString(form.model);
+  if (provider) ai.provider = provider;
+  if (model) ai.model = model;
+  return Object.keys(ai).length ? ai : undefined;
 }
 
-/** 启停开关的目标语义：running 时关闭会走后端 409 路径，页面先提示。 */
+/** 新增平台表单 → POST /api/v1/bots 的 config（botApi.create 再包一层）。
+ * @returns {Record<string, unknown>} */
+export function buildBotCreateConfig(form) {
+  const row = isRecord(form) ? form : {};
+  const id = asString(row.id);
+  if (!id) throw new Error('请填写平台 ID。');
+  if (!BOT_ID_RE.test(id) || id.includes('..') || id.toLowerCase().endsWith('.local')) {
+    throw new Error(
+      '平台 ID 只能用字母/数字开头，含 . _ -，最长 64 字符（它会成为配置文件名）。',
+    );
+  }
+  const config = {
+    id,
+    name: asString(row.name) || id,
+    type: 'discord',
+    enabled: row.enabled !== false,
+  };
+  const ai = botAiPatch(row);
+  if (ai) config.ai = ai;
+  return config;
+}
+
+/**
+ * 编辑平台表单 → PUT /api/v1/bots/by-id 的 config patch。
+ * provider/model 留空 = 不修改（不发空值覆盖已有配置）；id 不可改，不发。
+ * @returns {Record<string, unknown>}
+ */
+export function buildBotUpdateConfig(form) {
+  const row = isRecord(form) ? form : {};
+  const config = {};
+  if (row.name !== undefined) {
+    const name = asString(row.name);
+    if (!name) throw new Error('平台名称不能为空。');
+    config.name = name;
+  }
+  if (typeof row.enabled === 'boolean') config.enabled = row.enabled;
+  const ai = botAiPatch(row);
+  if (ai) config.ai = ai;
+  if (!Object.keys(config).length) throw new Error('没有可保存的修改。');
+  return config;
+}
+
+/** 写响应里的生效说明原样拼接展示（note / 密钥提示 / 运行时错误等）。 */
+export function botWriteNote(data) {
+  const row = isRecord(data) ? data : {};
+  const parts = [];
+  if (asString(row.note)) parts.push(asString(row.note));
+  if (asString(row.local_override_note)) parts.push(asString(row.local_override_note));
+  if (asString(row.runtime_error)) parts.push(`运行时错误：${asString(row.runtime_error)}`);
+  if (Array.isArray(row.stripped_secret_fields) && row.stripped_secret_fields.length) {
+    parts.push(`已剥离密钥字段（不落盘）：${row.stripped_secret_fields.join(', ')}`);
+  }
+  if (asString(row.secret_env_hint)) parts.push(asString(row.secret_env_hint));
+  return parts.join(' ');
+}
+
+/** 启停开关：以配置 enabled 为真值，启用/停用都走 PATCH /api/v1/bots/enabled。 */
 export function botTogglePlan(bot, nextEnabled) {
   if (!bot || !bot.id) return { kind: 'noop' };
-  if (nextEnabled === bot.running) return { kind: 'noop' };
-  if (nextEnabled) return { kind: 'enable' };
-  return { kind: 'unsupported-disable', message: botUnsupportedMessage('disable') };
+  const current = typeof bot.enabled === 'boolean' ? bot.enabled : Boolean(bot.running);
+  if (Boolean(nextEnabled) === current) return { kind: 'noop' };
+  return { kind: nextEnabled ? 'enable' : 'disable' };
 }
 
 export function botTestOutcome(data) {

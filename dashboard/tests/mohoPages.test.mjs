@@ -10,7 +10,9 @@ import {
 import {
   botTestOutcome,
   botTogglePlan,
-  botUnsupportedMessage,
+  botWriteNote,
+  buildBotCreateConfig,
+  buildBotUpdateConfig,
   buildProviderConfig,
   buildProviderSourceConfig,
   effectiveNote,
@@ -55,14 +57,92 @@ test('normalizeBot maps v1 bot shape with gateway defaults', () => {
   assert.deepEqual(bot.plugins, []);
 });
 
-test('bot toggle: enable stopped is real, disable running is explicit unsupported', () => {
-  assert.deepEqual(botTogglePlan({ id: 'a', running: false }, true), { kind: 'enable' });
-  const plan = botTogglePlan({ id: 'a', running: true }, false);
-  assert.equal(plan.kind, 'unsupported-disable');
-  assert.match(plan.message, /停用单个/);
-  assert.deepEqual(botTogglePlan({ id: 'a', running: true }, true), { kind: 'noop' });
-  assert.match(botUnsupportedMessage('create'), /配置文件/);
-  assert.match(botUnsupportedMessage('delete'), /配置文件/);
+test('bot toggle: enable and disable both go to PATCH enabled, noop when unchanged', () => {
+  assert.deepEqual(
+    botTogglePlan({ id: 'a', enabled: false, running: false }, true),
+    { kind: 'enable' },
+  );
+  assert.deepEqual(
+    botTogglePlan({ id: 'a', enabled: true, running: true }, false),
+    { kind: 'disable' },
+  );
+  // enabled 是配置真值：已启用但未加载（待热重载）时关开关是停用，不是 noop。
+  assert.deepEqual(
+    botTogglePlan({ id: 'a', enabled: true, running: false }, false),
+    { kind: 'disable' },
+  );
+  assert.deepEqual(botTogglePlan({ id: 'a', enabled: true, running: true }, true), {
+    kind: 'noop',
+  });
+  assert.deepEqual(botTogglePlan(null, true), { kind: 'noop' });
+});
+
+test('buildBotCreateConfig: discord config, ai only when filled, id validated like backend', () => {
+  assert.deepEqual(
+    buildBotCreateConfig({
+      id: 'main-2',
+      name: '主号',
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      enabled: false,
+    }),
+    {
+      id: 'main-2',
+      name: '主号',
+      type: 'discord',
+      enabled: false,
+      ai: { provider: 'deepseek', model: 'deepseek-chat' },
+    },
+  );
+  // 名称留空退回 id；provider/model 留空不发 ai（用默认配置）。
+  assert.deepEqual(buildBotCreateConfig({ id: 'x', name: ' ', provider: '', model: '' }), {
+    id: 'x',
+    name: 'x',
+    type: 'discord',
+    enabled: true,
+  });
+  assert.throws(() => buildBotCreateConfig({ id: '' }), /平台 ID/);
+  assert.throws(() => buildBotCreateConfig({ id: '../evil' }), /平台 ID/);
+  assert.throws(() => buildBotCreateConfig({ id: 'a..b' }), /平台 ID/);
+  assert.throws(() => buildBotCreateConfig({ id: 'x.local' }), /平台 ID/);
+  assert.throws(() => buildBotCreateConfig({ id: '-lead' }), /平台 ID/);
+});
+
+test('buildBotUpdateConfig: patch omits blanks and id, empty patch rejected', () => {
+  assert.deepEqual(
+    buildBotUpdateConfig({ id: 'main', name: '新名', provider: '', model: 'm2', enabled: true }),
+    { name: '新名', enabled: true, ai: { model: 'm2' } },
+  );
+  assert.throws(() => buildBotUpdateConfig({ name: '  ' }), /名称不能为空/);
+  assert.throws(() => buildBotUpdateConfig({ provider: '', model: '' }), /没有可保存/);
+});
+
+test('botWriteNote surfaces backend note/hints verbatim, empty when absent', () => {
+  const note = botWriteNote({
+    note: 'config file written; hot-reload applies it',
+    secret_env_hint: 'set DISCORD_TOKEN in the environment',
+    runtime_error: 'set_enabled_failed',
+    stripped_secret_fields: ['discord.token'],
+  });
+  assert.match(note, /hot-reload applies it/);
+  assert.match(note, /DISCORD_TOKEN/);
+  assert.match(note, /set_enabled_failed/);
+  assert.match(note, /discord\.token/);
+  assert.equal(botWriteNote({}), '');
+  assert.equal(botWriteNote(null), '');
+});
+
+test('normalizeBot keeps configured/config_file for write-capable rows', () => {
+  const bot = normalizeBot({
+    id: 'main',
+    enabled: false,
+    running: false,
+    configured: true,
+    config_file: 'data/config/bots/main.yaml',
+  });
+  assert.equal(bot.enabled, false);
+  assert.equal(bot.configured, true);
+  assert.equal(bot.configFile, 'data/config/bots/main.yaml');
 });
 
 test('bot/provider test outcomes never fake ok', () => {

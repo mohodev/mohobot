@@ -12,7 +12,7 @@
                     size="small"
                     variant="text"
                     rounded="xl"
-                    @click="showUnsupported('create')"
+                    @click="openCreate"
                   >
                     新增平台
                   </v-btn>
@@ -118,7 +118,8 @@
                 >
                 <p>暂无已配置的平台</p>
                 <p class="text-caption">
-                  平台在配置文件中定义（data/config/bots），新增后重启进程。
+                  点「新增平台」创建（写入 data/config/bots）；Discord token
+                  只从环境变量读取，不在本页填写。
                 </p>
               </div>
             </div>
@@ -149,12 +150,12 @@
                   {{ selectedBot.running ? "运行中" : "已停止" }}
                 </v-chip>
                 <v-switch
-                  :model-value="selectedBot.running"
+                  :model-value="selectedBot.enabled"
                   :loading="toggling"
                   color="success"
                   density="compact"
                   hide-details
-                  :label="selectedBot.running ? '运行中' : '已停止'"
+                  :label="selectedBot.enabled ? '已启用' : '已停用'"
                   @update:model-value="toggleEnabled(selectedBot, $event)"
                 />
                 <v-btn
@@ -174,10 +175,16 @@
                 >
                   重启
                 </v-btn>
-                <v-btn size="small" variant="text" @click="showUnsupported('update')">
+                <v-btn size="small" variant="text" @click="openEdit(selectedBot)">
                   编辑
                 </v-btn>
-                <v-btn size="small" variant="text" color="error" @click="showUnsupported('delete')">
+                <v-btn
+                  size="small"
+                  variant="text"
+                  color="error"
+                  :loading="deleting"
+                  @click="deleteBot(selectedBot)"
+                >
                   删除
                 </v-btn>
               </div>
@@ -262,6 +269,10 @@
                         <td class="text-medium-emphasis">会话数</td>
                         <td>{{ selectedBot.sessions }}</td>
                       </tr>
+                      <tr v-if="selectedBot.configFile">
+                        <td class="text-medium-emphasis">配置文件</td>
+                        <td>{{ selectedBot.configFile }}</td>
+                      </tr>
                     </tbody>
                   </v-table>
                 </v-card-text>
@@ -297,23 +308,109 @@
               </v-card>
 
               <v-alert type="info" variant="tonal">
-                本页可启用已停止的平台、重启与测试连接（/api/v1/bots）。
-                新增 / 编辑 / 删除与停用运行中的平台暂无后端能力，由配置文件
-                （data/config/bots）管理，改后重启进程。插件重载与服务器清单见
+                新增 / 编辑 / 删除 / 启停走 /api/v1/bots，写入配置文件
+                （data/config/bots），经配置热重载（默认开）生效，热重载关闭时需重启进程；
+                每次写入的生效方式以后端返回说明为准。Discord token 只从环境变量
+                （DISCORD_TOKEN / MOHO_BOT_&lt;ID&gt;_DISCORD_TOKEN）读取，不在本页填写。
+                插件重载与服务器清单见
                 <router-link to="/bots">机器人页</router-link>。
               </v-alert>
             </div>
 
             <div v-else class="platform-empty-state">
+              <v-alert
+                v-if="notice"
+                type="info"
+                variant="tonal"
+                class="mb-4"
+                closable
+                @click:close="notice = ''"
+              >
+                {{ notice }}
+              </v-alert>
+              <v-alert
+                v-if="error"
+                type="error"
+                variant="tonal"
+                class="mb-4"
+                closable
+                @click:close="error = ''"
+              >
+                {{ error }}
+              </v-alert>
               <v-icon size="48" color="grey-lighten-1"
                 >mdi-cursor-default-click</v-icon
               >
-              <p>选择一个平台查看网关状态</p>
+              <p>选择一个平台查看网关状态，或点「新增平台」创建</p>
             </div>
           </main>
         </div>
       </div>
     </v-container>
+
+    <v-dialog v-model="formDialog" max-width="560">
+      <v-card>
+        <v-card-title>
+          {{ formMode === "create" ? "新增平台" : `编辑平台 ${form.id}` }}
+        </v-card-title>
+        <v-card-text>
+          <v-alert
+            v-if="formError"
+            type="error"
+            variant="tonal"
+            class="mb-4"
+            closable
+            @click:close="formError = ''"
+          >
+            {{ formError }}
+          </v-alert>
+          <v-text-field
+            v-if="formMode === 'create'"
+            v-model="form.id"
+            label="平台 ID"
+            hint="字母/数字开头，含 . _ -，最长 64 字符；会成为配置文件名 data/config/bots/<ID>.yaml，创建后不可改"
+            persistent-hint
+            class="mb-3"
+          />
+          <v-text-field v-model="form.name" label="名称" class="mb-3" />
+          <v-text-field
+            v-model="form.provider"
+            label="模型供应商（ai.provider，可选）"
+            :hint="formMode === 'edit' ? '留空 = 不修改' : '留空 = 用默认配置'"
+            persistent-hint
+            class="mb-3"
+          />
+          <v-text-field
+            v-model="form.model"
+            label="模型（ai.model，可选）"
+            :hint="formMode === 'edit' ? '留空 = 不修改' : '留空 = 用默认配置'"
+            persistent-hint
+            class="mb-3"
+          />
+          <v-switch
+            v-model="form.enabled"
+            color="success"
+            density="compact"
+            hide-details
+            :label="form.enabled ? '启用' : '停用'"
+          />
+          <v-alert type="info" variant="tonal" class="mt-3">
+            仅支持 Discord。token 不在此填写：请把 DISCORD_TOKEN（或
+            MOHO_BOT_&lt;ID&gt;_DISCORD_TOKEN）放进后端环境变量 /
+            data/.env.local。保存写入配置文件，经热重载或重启进程生效。
+          </v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="saving" @click="formDialog = false">
+            取消
+          </v-btn>
+          <v-btn color="primary" variant="tonal" :loading="saving" @click="saveForm">
+            保存
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <v-snackbar
       v-model="snackbar.show"
@@ -328,10 +425,10 @@
 </template>
 
 <script setup lang="ts">
-// 平台页（AstrBot 平台页的最小改造）：原 AddNewPlatform / PlatformEditor
-// 死组件（约 3.4k 行）依赖 AstrBot 配置表单与 create/update/delete 接口，
-// 而 MohoBot bots 域对这三者明确 409（配置文件驱动），复活只会假装可编辑；
-// 故保留现有列表+详情布局，接 v1 真接口：list / get / enabled / test / restart。
+// 平台页（AstrBot 平台页的最小改造）：保留列表+详情布局，接 v1 真接口
+// list / get / create / update / delete / enabled / test / restart。
+// 写操作落 data/config/bots/<id>.yaml，靠热重载或重启生效，后端 note
+// 原样展示、报错原样呈现，不假成功；token 只从环境变量读，表单不收。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { botApi } from "@/api/v1";
 import { getPlatformIcon } from "@/utils/platformUtils";
@@ -339,7 +436,9 @@ import { askForConfirmation, useConfirmDialog } from "@/utils/confirmDialog";
 import {
   botTestOutcome,
   botTogglePlan,
-  botUnsupportedMessage,
+  botWriteNote,
+  buildBotCreateConfig,
+  buildBotUpdateConfig,
   normalizeBot,
   pageErrorMessage,
 } from "@/utils/mohoPages.mjs";
@@ -361,6 +460,8 @@ interface BotRow {
   model: string | null;
   running: boolean;
   enabled: boolean;
+  configured: boolean;
+  configFile: string;
   sessions: number;
   gateway: GatewayView;
   plugins: { id: string; state: string; errors: number }[];
@@ -372,6 +473,12 @@ const loading = ref(false);
 const restarting = ref(false);
 const toggling = ref(false);
 const testing = ref(false);
+const saving = ref(false);
+const deleting = ref(false);
+const formDialog = ref(false);
+const formMode = ref<"create" | "edit">("create");
+const formError = ref("");
+const form = ref({ id: "", name: "", provider: "", model: "", enabled: true });
 const error = ref("");
 const notice = ref("");
 const testResult = ref<{ ok: boolean; label: string; detail: string } | null>(null);
@@ -459,25 +566,93 @@ async function loadDetail() {
   }
 }
 
-function showUnsupported(action: "create" | "update" | "delete") {
-  notice.value = botUnsupportedMessage(action);
+function openCreate() {
+  formMode.value = "create";
+  form.value = { id: "", name: "", provider: "", model: "", enabled: true };
+  formError.value = "";
+  formDialog.value = true;
+}
+
+function openEdit(bot: BotRow) {
+  formMode.value = "edit";
+  form.value = {
+    id: bot.id,
+    name: bot.name || bot.id,
+    provider: bot.provider || "",
+    model: bot.model || "",
+    enabled: bot.enabled,
+  };
+  formError.value = "";
+  formDialog.value = true;
+}
+
+async function saveForm() {
+  saving.value = true;
+  formError.value = "";
+  try {
+    const isCreate = formMode.value === "create";
+    let config;
+    config = isCreate
+      ? buildBotCreateConfig(form.value)
+      : buildBotUpdateConfig(form.value);
+    const res = isCreate
+      ? await botApi.create(config)
+      : await botApi.update(form.value.id, config);
+    const savedBot = res.data?.data?.bot as { id?: string } | undefined;
+    const savedId = savedBot?.id || form.value.id;
+    formDialog.value = false;
+    notice.value = botWriteNote(res.data?.data);
+    showToast(isCreate ? `平台 ${savedId} 已创建。` : `平台 ${savedId} 已保存。`, "success");
+    await load(true);
+    if (bots.value.some((bot) => bot.id === savedId)) {
+      selectedBotId.value = savedId;
+    }
+  } catch (e) {
+    // 校验错误与后端报错原样留在对话框里，不关窗、不假成功。
+    formError.value = pageErrorMessage(e, "保存平台失败");
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function deleteBot(bot: BotRow) {
+  const confirmed = await askForConfirmation(
+    `删除平台 ${bot.name || bot.id}？将停掉运行中的实例并移除配置文件` +
+      `${bot.configFile ? `（${bot.configFile}）` : ""}，环境变量里的 token 不会被删除。`,
+    confirmDialog,
+  );
+  if (!confirmed) return;
+  deleting.value = true;
+  error.value = "";
+  try {
+    const res = await botApi.delete(bot.id);
+    notice.value = botWriteNote(res.data?.data);
+    showToast(`平台 ${bot.name || bot.id} 已删除。`, "success");
+    selectedBotId.value = null;
+    await load(true);
+  } catch (e) {
+    error.value = pageErrorMessage(e, "删除平台失败");
+  } finally {
+    deleting.value = false;
+  }
 }
 
 async function toggleEnabled(bot: BotRow, next: boolean | null) {
   const plan = botTogglePlan(bot, Boolean(next));
   if (plan.kind === "noop") return;
-  if (plan.kind === "unsupported-disable") {
-    notice.value = plan.message;
-    return;
-  }
   toggling.value = true;
   error.value = "";
   try {
-    await botApi.setEnabled(bot.id, { enabled: true });
-    showToast(`平台 ${bot.name} 已启用。`, "success");
+    const res = await botApi.setEnabled(bot.id, { enabled: Boolean(next) });
+    notice.value = botWriteNote(res.data?.data);
+    showToast(
+      `平台 ${bot.name} 已${next ? "启用" : "停用"}。`,
+      "success",
+    );
     await load(true);
   } catch (e) {
-    error.value = pageErrorMessage(e, "启用平台失败");
+    error.value = pageErrorMessage(e, next ? "启用平台失败" : "停用平台失败");
+    await load(true);
   } finally {
     toggling.value = false;
   }
