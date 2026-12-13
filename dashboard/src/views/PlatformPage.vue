@@ -118,8 +118,8 @@
                 >
                 <p>暂无已配置的平台</p>
                 <p class="text-caption">
-                  点「新增平台」创建（写入 data/config/bots）；Discord token
-                  只从环境变量读取，不在本页填写。
+                  点「新增平台」创建（写入 data/config/bots），并可在表单里
+                  直接填 Discord token（保存到后端 .env.local，只显示掩码）。
                 </p>
               </div>
             </div>
@@ -281,6 +281,21 @@
                         <td class="text-medium-emphasis">配置文件</td>
                         <td>{{ selectedBot.configFile }}</td>
                       </tr>
+                      <tr>
+                        <td class="text-medium-emphasis">Discord token</td>
+                        <td>
+                          <template v-if="selectedBot.discordToken?.configured">
+                            {{ selectedBot.discordToken.masked }}
+                            <span class="text-medium-emphasis">
+                              （{{ selectedBot.discordToken.envName }} ·
+                              {{ selectedBot.discordToken.source === "process-env" ? "进程环境" : ".env.local" }}）
+                            </span>
+                          </template>
+                          <span v-else class="text-medium-emphasis">
+                            未配置：点「编辑」填入 token
+                          </span>
+                        </td>
+                      </tr>
                     </tbody>
                   </v-table>
                 </v-card-text>
@@ -318,8 +333,10 @@
               <v-alert type="info" variant="tonal">
                 新增 / 编辑 / 删除 / 启停走 /api/v1/bots，写入配置文件
                 （data/config/bots），经配置热重载（默认开）生效，热重载关闭时需重启进程；
-                每次写入的生效方式以后端返回说明为准。Discord token 只从环境变量
-                （DISCORD_TOKEN / MOHO_BOT_&lt;ID&gt;_DISCORD_TOKEN）读取，不在本页填写。
+                每次写入的生效方式以后端返回说明为准。Discord token 可在编辑表单直接填：
+                保存到后端 &lt;DATA_DIR&gt;/.env.local（0600）的
+                MOHO_BOT_&lt;ID&gt;_DISCORD_TOKEN，YAML 不落明文，页面只显示掩码；
+                进程环境同名变量（或 DISCORD_TOKEN）优先于文件。
                 插件重载与服务器清单见
                 <router-link to="/bots">机器人页</router-link>。
               </v-alert>
@@ -395,6 +412,20 @@
             persistent-hint
             class="mb-3"
           />
+          <v-text-field
+            v-model="form.discordToken"
+            label="Discord token（直接填）"
+            type="password"
+            autocomplete="off"
+            :placeholder="
+              formMode === 'edit' && selectedBot?.discordToken?.configured
+                ? `已保存 ${selectedBot.discordToken.masked}，留空保留`
+                : '粘贴 Discord Bot token'
+            "
+            hint="保存到后端 <DATA_DIR>/.env.local（0600），不写入 YAML，页面只显示掩码；留空 = 不修改"
+            persistent-hint
+            class="mb-3"
+          />
           <v-switch
             v-model="form.enabled"
             color="success"
@@ -403,9 +434,9 @@
             :label="form.enabled ? '启用' : '停用'"
           />
           <v-alert type="info" variant="tonal" class="mt-3">
-            仅支持 Discord。token 不在此填写：请把 DISCORD_TOKEN（或
-            MOHO_BOT_&lt;ID&gt;_DISCORD_TOKEN）放进后端环境变量 /
-            data/.env.local。保存写入配置文件，经热重载或重启进程生效。
+            仅支持 Discord。token 保存到后端 .env.local 的
+            MOHO_BOT_&lt;ID&gt;_DISCORD_TOKEN，经配置热重载生效（热重载关闭时需重启进程）；
+            若进程环境已设同名变量或 DISCORD_TOKEN，它会覆盖文件值，保存结果会明示。
           </v-alert>
         </v-card-text>
         <v-card-actions>
@@ -436,7 +467,8 @@
 // 平台页（AstrBot 平台页的最小改造）：保留列表+详情布局，接 v1 真接口
 // list / get / create / update / delete / enabled / test / restart。
 // 写操作落 data/config/bots/<id>.yaml，靠热重载或重启生效，后端 note
-// 原样展示、报错原样呈现，不假成功；token 只从环境变量读，表单不收。
+// 原样展示、报错原样呈现，不假成功；Discord token 表单直接填，后端
+// 分流到 <DATA_DIR>/.env.local（0600），列表/详情只回掩码。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { botApi } from "@/api/v1";
 import { getPlatformIcon } from "@/utils/platformUtils";
@@ -483,6 +515,13 @@ interface BotRow {
   gateway: GatewayView;
   plugins: { id: string; state: string; errors: number }[];
   modelHealth?: unknown;
+  discordToken?: {
+    configured: boolean;
+    masked: string;
+    envName: string;
+    source: string;
+    overriddenByProcessEnv: boolean;
+  };
 }
 
 const confirmDialog = useConfirmDialog();
@@ -495,7 +534,14 @@ const deleting = ref(false);
 const formDialog = ref(false);
 const formMode = ref<"create" | "edit">("create");
 const formError = ref("");
-const form = ref({ id: "", name: "", provider: "", model: "", enabled: true });
+const form = ref({
+  id: "",
+  name: "",
+  provider: "",
+  model: "",
+  enabled: true,
+  discordToken: "",
+});
 const error = ref("");
 const notice = ref("");
 const testResult = ref<{ ok: boolean; label: string; detail: string } | null>(null);
@@ -585,7 +631,14 @@ async function loadDetail() {
 
 function openCreate() {
   formMode.value = "create";
-  form.value = { id: "", name: "", provider: "", model: "", enabled: true };
+  form.value = {
+    id: "",
+    name: "",
+    provider: "",
+    model: "",
+    enabled: true,
+    discordToken: "",
+  };
   formError.value = "";
   formDialog.value = true;
 }
@@ -598,6 +651,8 @@ function openEdit(bot: BotRow) {
     provider: bot.provider || "",
     model: bot.model || "",
     enabled: bot.enabled,
+    // 明文永不回填；留空 = 保留已保存 token。
+    discordToken: "",
   };
   formError.value = "";
   formDialog.value = true;
@@ -618,6 +673,7 @@ async function saveForm() {
     const savedBot = res.data?.data?.bot as { id?: string } | undefined;
     const savedId = savedBot?.id || form.value.id;
     formDialog.value = false;
+    form.value.discordToken = "";
     notice.value = botWriteNote(res.data?.data);
     showToast(isCreate ? `平台 ${savedId} 已创建。` : `平台 ${savedId} 已保存。`, "success");
     await load(true);

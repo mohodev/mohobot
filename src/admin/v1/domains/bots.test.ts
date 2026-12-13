@@ -288,7 +288,7 @@ describe('v1 bots write paths with a real config store', () => {
       reloadPlugin: async () => true,
       ...(opts.setEnabled ? { setEnabled: opts.setEnabled } : {}),
     });
-    return { opts: { snapshots: () => bots, botControl }, rootDir: root };
+    return { opts: { snapshots: () => bots, botControl }, rootDir: root, env: {} };
   }
 
   async function writeBotFile(id: string, text: string): Promise<void> {
@@ -316,11 +316,96 @@ describe('v1 bots write paths with a real config store', () => {
     ]);
 
     expect((await call('POST', '/api/v1/bots', { deps, body: { id: 'side', type: 'discord' } })).status).toBe(409);
+    // Non-token plaintext secrets in YAML config are still refused.
     const leaky = await call('POST', '/api/v1/bots', {
-      deps, body: { id: 'leaky', type: 'discord', config: { discord: { token: 'plaintext' } } },
+      deps, body: { id: 'leaky', type: 'discord', config: { ai: { apiKey: 'fake-ai-key-1234' } } },
     });
     expect(leaky.status).toBe(400);
     expect(leaky.body.message).toContain('secrets');
+    expect(JSON.stringify(leaky.body)).not.toContain('fake-ai-key-1234');
+  });
+
+  it('dashboard discord_token lands in .env.local (0600), YAML stays clean, API masks', async () => {
+    const deps = depsWithRoot([]);
+    const fakeToken = 'fake-discord-token-9876';
+    const created = await call('POST', '/api/v1/bots', {
+      deps,
+      body: { id: 'side', type: 'discord', config: { name: 'Side', discord_token: fakeToken } },
+    });
+    expect(created.status).toBe(201);
+    expect(JSON.stringify(created.body)).not.toContain(fakeToken);
+    expect(created.body.data.discord_token).toMatchObject({
+      configured: true,
+      masked: '••••••••9876',
+      env_name: 'MOHO_BOT_SIDE_DISCORD_TOKEN',
+      stored_in: '<DATA_DIR>/.env.local',
+      overridden_by_process_env: false,
+      applies: 'config-hot-reload-or-restart',
+    });
+    const yaml = await fs.readFile(path.join(botsDir, 'side.yaml'), 'utf8');
+    expect(yaml).not.toContain(fakeToken);
+    expect(yaml).not.toContain('discord_token');
+    const envFile = path.join(root, 'data', '.env.local');
+    expect(await fs.readFile(envFile, 'utf8')).toContain(`MOHO_BOT_SIDE_DISCORD_TOKEN=${fakeToken}`);
+    expect((await fs.stat(envFile)).mode & 0o777).toBe(0o600);
+    // List/get expose only the mask.
+    const list = await call('GET', '/api/v1/bots', { deps });
+    expect(JSON.stringify(list.body)).not.toContain(fakeToken);
+    expect(list.body.data.bots[0].discord_token).toMatchObject({
+      configured: true, masked: '••••••••9876', source: 'env-file',
+    });
+    // Token-only update rotates it; config.discord.token shape also works.
+    const updated = await call('PUT', '/api/v1/bots/by-id', {
+      deps,
+      body: { bot_id: 'side', config: { discord: { token: 'fake-discord-token-5432' } } },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.discord_token).toMatchObject({ masked: '••••••••5432' });
+    expect(updated.body.data.note).toContain('hot-reload');
+    expect(await fs.readFile(envFile, 'utf8')).not.toContain(fakeToken);
+    expect(await fs.readFile(path.join(botsDir, 'side.yaml'), 'utf8')).not.toContain('fake-discord-token');
+    // Paste error: 400, previous token untouched.
+    const bad = await call('PUT', '/api/v1/bots/by-id', {
+      deps, body: { bot_id: 'side', config: { discord_token: 'two words' } },
+    });
+    expect(bad.status).toBe(400);
+    expect(await fs.readFile(envFile, 'utf8')).toContain('fake-discord-token-5432');
+    // Clear removes the env entry.
+    const cleared = await call('PUT', '/api/v1/bots/by-id', {
+      deps, body: { bot_id: 'side', config: { discord_token: null } },
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data.discord_token).toMatchObject({ configured: false, masked: null });
+    expect(await fs.readFile(envFile, 'utf8')).not.toContain('MOHO_BOT_SIDE_DISCORD_TOKEN=');
+  });
+
+  it('token write rolls back when bot creation fails; process env override is reported', async () => {
+    await writeBotFile('side', 'id: side\nname: Side\nenabled: true\nadapter: discord\n');
+    const deps = depsWithRoot([]);
+    const dup = await call('POST', '/api/v1/bots', {
+      deps, body: { id: 'side', type: 'discord', config: { discord_token: 'fake-discord-token-9876' } },
+    });
+    expect(dup.status).toBe(409);
+    const envText = await fs.readFile(path.join(root, 'data', '.env.local'), 'utf8').catch(() => '');
+    expect(envText).not.toContain('fake-discord-token-9876');
+
+    const overridden = depsWithRoot([]);
+    overridden.env = { MOHO_BOT_SIDE_DISCORD_TOKEN: 'process-token-1111' };
+    const res = await call('PUT', '/api/v1/bots/by-id', {
+      deps: overridden, body: { bot_id: 'side', config: { discord_token: 'fake-discord-token-9876' } },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.discord_token).toMatchObject({
+      masked: '••••••••9876',
+      overridden_by_process_env: true,
+      applies: 'restart-required-process-env-override',
+    });
+    expect(JSON.stringify(res.body)).not.toContain('process-token-1111');
+    // Effective status still shows the process-env mask.
+    const list = await call('GET', '/api/v1/bots', { deps: overridden });
+    expect(list.body.data.bots[0].discord_token).toMatchObject({
+      masked: '••••••••1111', source: 'process-env',
+    });
   });
 
   it('update merges into the config file and delete removes it', async () => {

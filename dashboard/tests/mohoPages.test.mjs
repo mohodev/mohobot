@@ -109,6 +109,15 @@ test('buildBotCreateConfig: discord config, ai only when filled, id validated li
   assert.throws(() => buildBotCreateConfig({ id: 'a..b' }), /平台 ID/);
   assert.throws(() => buildBotCreateConfig({ id: 'x.local' }), /平台 ID/);
   assert.throws(() => buildBotCreateConfig({ id: '-lead' }), /平台 ID/);
+  // Discord token 直接填：进 discord_token，后端分流到 .env.local。
+  assert.equal(
+    buildBotCreateConfig({ id: 'x', discordToken: 'fake-discord-token-9876' }).discord_token,
+    'fake-discord-token-9876',
+  );
+  assert.throws(
+    () => buildBotCreateConfig({ id: 'x', discordToken: 'two words' }),
+    /不能含空格/,
+  );
 });
 
 test('buildBotUpdateConfig: patch omits blanks and id, empty patch rejected', () => {
@@ -118,6 +127,10 @@ test('buildBotUpdateConfig: patch omits blanks and id, empty patch rejected', ()
   );
   assert.throws(() => buildBotUpdateConfig({ name: '  ' }), /名称不能为空/);
   assert.throws(() => buildBotUpdateConfig({ provider: '', model: '' }), /没有可保存/);
+  // 只改 token 也是合法保存；留空不发（保留原 token）。
+  assert.deepEqual(buildBotUpdateConfig({ discordToken: 'fake-discord-token-9876' }), {
+    discord_token: 'fake-discord-token-9876',
+  });
 });
 
 test('botWriteNote surfaces backend note/hints verbatim, empty when absent', () => {
@@ -133,6 +146,16 @@ test('botWriteNote surfaces backend note/hints verbatim, empty when absent', () 
   assert.match(note, /discord\.token/);
   assert.equal(botWriteNote({}), '');
   assert.equal(botWriteNote(null), '');
+  const tokenNote = botWriteNote({
+    discord_token: {
+      masked: '••••••••9876',
+      env_name: 'MOHO_BOT_MAIN_DISCORD_TOKEN',
+      overridden_by_process_env: false,
+    },
+  });
+  assert.match(tokenNote, /••••••••9876/);
+  assert.match(tokenNote, /热重载/);
+  assert.doesNotMatch(tokenNote, /fake-discord-token/);
 });
 
 test('normalizeBot keeps configured/config_file for write-capable rows', () => {
@@ -146,6 +169,17 @@ test('normalizeBot keeps configured/config_file for write-capable rows', () => {
   assert.equal(bot.enabled, false);
   assert.equal(bot.configured, true);
   assert.equal(bot.configFile, 'data/config/bots/main.yaml');
+  const withToken = normalizeBot({
+    id: 'main',
+    discord_token: {
+      configured: true,
+      masked: '••••••••9876',
+      env_name: 'MOHO_BOT_MAIN_DISCORD_TOKEN',
+      source: 'env-file',
+    },
+  });
+  assert.equal(withToken.discordToken.masked, '••••••••9876');
+  assert.equal(withToken.discordToken.configured, true);
 });
 
 test('gatewayStatusLabel distinguishes fallback/console/unconfigured', () => {
@@ -210,6 +244,18 @@ test('buildProviderSourceConfig validates and normalizes', () => {
     () => buildProviderSourceConfig({ id: 'x', apiBase: 'https://e.com', keyEnv: 'sk-1' }),
     /环境变量占位/,
   );
+  // 明文 key 直接填：进 key_plaintext，后端分流到 .env.local 只留占位。
+  const filled = buildProviderSourceConfig({
+    id: 'x',
+    apiBase: 'https://e.com/v1',
+    keyPlaintext: 'fake-provider-key-4321',
+  });
+  assert.equal(filled.key_plaintext, 'fake-provider-key-4321');
+  assert.deepEqual(filled.key, []);
+  assert.throws(
+    () => buildProviderSourceConfig({ id: 'x', apiBase: 'https://e.com', keyPlaintext: '${AI_API_KEY}' }),
+    /env 占位字段/,
+  );
   assert.throws(() => buildProviderSourceConfig({ apiBase: 'https://e.com' }), /模型商 ID/);
   assert.throws(
     () => buildProviderSourceConfig({ id: 'x', apiBase: 'ftp://e.com' }),
@@ -239,6 +285,16 @@ test('normalizeProvider merges source fields and marks bot-config undeletable', 
     enable: true,
   });
   assert.equal(source.keyEnv, 'AI_API_KEY');
+  const masked = normalizeProviderSource({
+    id: 'filled',
+    api_base: 'https://e.com/v1',
+    key: ['${MOHO_PROVIDER_FILLED_ABC123_API_KEY}'],
+    key_masked: '••••••••4321',
+    key_source: 'env',
+    key_configured: true,
+  });
+  assert.equal(masked.keyMasked, '••••••••4321');
+  assert.equal(masked.keySource, 'env');
   const provider = normalizeProvider(
     {
       id: 'openai/gpt-4o-mini',

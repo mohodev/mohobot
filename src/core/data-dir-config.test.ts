@@ -170,6 +170,7 @@ describe('HotReloader DATA_DIR', () => {
     expect(watcher.classify('/data/config/global.yaml')).toBe('config');
     expect(watcher.classify('/data/config/bots/main.yaml')).toBe('config');
     expect(watcher.classify('/data/config.json')).toBe('config');
+    expect(watcher.classify('/data/.env.local')).toBe('config');
     expect(watcher.classify('/data/provider.local.yaml')).toBe('config');
     expect(watcher.classify('/data/characters/moho.md')).toBe('character');
     expect(watcher.classify('/data/mohobot.db')).toBe('unknown');

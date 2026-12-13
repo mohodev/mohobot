@@ -453,6 +453,7 @@ export const HotReloadConfigSchema = z.object({
     'data/provider.yaml',
     'data/provider.local.yaml',
     'data/config.json',
+    'data/.env.local',
     'plugins',
   ]),
   debounceMs: z.number().int().positive().default(300),

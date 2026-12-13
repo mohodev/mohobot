@@ -23,6 +23,7 @@ hotReload:
     - data/provider.yaml
     - data/provider.local.yaml
     - data/config.json
+    - data/.env.local
     - plugins
   debounceMs: 300
 

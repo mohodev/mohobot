@@ -11,13 +11,14 @@ MohoBot 当前已经具备：Discord/Console 网关、OpenAI-compatible 多供�
 ```bash
 npm install
 npm run setup -- --non-interactive
-# 编辑 data/.env.local：DISCORD_TOKEN 和所选 Provider 的 API Key
+# Discord token 与 Provider API Key 可启动后在 dashboard 平台页/模型商页直接填
+# （保存到 data/.env.local，0600，只显示掩码）；也可手动编辑该文件
 npm start
 ```
 
 首次启动向导会创建 `data/.env.local`、随机管理员 Token、运行目录和 SQLite；已有 `.env.local` 不会被覆盖，根目录遗留的 `.env*` 与 `config/` 会被自动迁移到 `data/`。管理服务默认在 `127.0.0.1:3210`。控制台是移植自 AstrBot 的 Vue 3 + Vuetify 前端（`dashboard/`，来源与许可见 `dashboard/NOTICE`），构建产物 `webui/` 由后端在 `/` 静态托管，`/dashboard/` 为别名；与后端共用 Admin API（旧 `/api/*` + AstrBot 形状的 `/api/v1/*`）、登录会话和服务端 RBAC。parity 现状见 [`docs/ASTRBOT_PARITY.md`](docs/ASTRBOT_PARITY.md)。
 
-**也可以完全跳过 CLI**：`npm start` 后在浏览器打开管理 WebUI。未初始化的部署会直接进入「首次部署」向导——创建第一个管理员账号（developer 角色）即自动完成 setup（生成部署主密钥写入 `data/.env.local`、初始化 SQLite），主密钥仅在向导完成页显示一次，请妥善保存。已有部署不受影响；`GET /api/setup/status` 可随时查询初始化状态。
+**也可以完全跳过 CLI**：`npm start` 后在浏览器打开管理 WebUI。未初始化的部署会直接进入「首次部署」向导——创建第一个管理员账号（developer 角色）即自动完成 setup（生成部署主密钥写入 `data/.env.local`、初始化 SQLite），主密钥仅在向导完成页显示一次，请妥善保存。已有部署不受影响；`GET /api/setup/status` 可随时查询初始化状态。初始化后在 dashboard「平台」页填 Discord token、「模型商」页填 API Key 即可（后端写入 `<DATA_DIR>/.env.local` 权限 0600，config 只留 `${ENV_NAME}` 占位，API 只回掩码，热重载生效）；进程环境变量同名时优先于文件。模型商支持 OpenAI-compatible 端点（含 DeepSeek/SiliconFlow/Ollama 等兼容厂商自动适配，Anthropic/Gemini 用其 OpenAI 兼容端点）；Bedrock/Vertex/Azure 经典部署等原生协议不支持，保存时会明确拒绝并给出替代路径。
 
 没有凭据也能离线跑通完整自然语言管线：
 
@@ -54,7 +55,8 @@ MohoBot 是本地常驻的 Node.js 应用（Discord 网关需要长连接），
 ```bash
 npm install
 npm run setup -- --non-interactive   # 首次：生成 data/.env.local 等
-# 编辑 data/.env.local：DISCORD_TOKEN 和所选 Provider 的 API Key
+# Discord token 与 Provider API Key 可启动后在 dashboard 平台页/模型商页直接填
+# （保存到 data/.env.local，0600，只显示掩码）；也可手动编辑该文件
 npm run build                        # 后端 dist/ + 前端 webui/
 npm start                            # node app.js，加载 dist/ 编译产物
 ```

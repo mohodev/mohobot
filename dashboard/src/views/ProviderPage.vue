@@ -29,8 +29,13 @@
     <v-alert type="info" variant="tonal" class="mb-4">
       模型商与模型经 /api/v1/providers* 真实落盘（data/config.json，热重载生效；
       非默认模型点「设为默认」后才影响运行时，默认行有「默认」徽标与高亮）。
-      <strong>密钥只接受环境变量占位</strong>（如 <code>${AI_API_KEY}</code> 或
-      <code>env:AI_API_KEY</code>），明文 key 会被拒绝；请把明文放进后端环境变量。
+      <strong>API Key 可直接在表单里填</strong>：后端写入
+      <code>&lt;DATA_DIR&gt;/.env.local</code>（权限 0600），config.json 只留
+      <code>${ENV_NAME}</code> 占位，页面与 API 只显示掩码；也可继续用
+      env 占位（如 <code>${AI_API_KEY}</code>）由进程环境注入（进程环境同名变量优先，保存时会明示）。
+      支持范围：OpenAI-compatible 端点（OpenAI/DeepSeek/SiliconFlow/Moonshot/智谱/DashScope
+      兼容模式/OpenRouter/Groq/Ollama 等，厂商名会自动适配）；Anthropic/Gemini 需用其
+      OpenAI 兼容端点；Bedrock/Vertex/Azure 经典部署等原生协议不支持，保存时会明确拒绝并给出替代路径。
       标为 bot-config 的条目是从机器人配置投影的：可编辑物化为可管理条目，但不可在此删除。
     </v-alert>
 
@@ -55,8 +60,9 @@
         :items-per-page="20"
       >
         <template #item.key="{ item }">
-          <v-chip v-if="item.keyEnv" size="small" color="success">{{ '${' + item.keyEnv + '}' }}</v-chip>
-          <v-chip v-else-if="item.keyConfigured" size="small" color="success">已配置（env）</v-chip>
+          <v-chip v-if="item.keyMasked" size="small" color="success" :title="item.keyEnv ? '${' + item.keyEnv + '}' : ''">{{ item.keyMasked }}</v-chip>
+          <v-chip v-else-if="item.keyEnv" size="small" color="success">{{ '${' + item.keyEnv + '}' }}</v-chip>
+          <v-chip v-else-if="item.keyConfigured" size="small" color="success">已配置</v-chip>
           <v-chip v-else size="small" color="warning">未配置</v-chip>
         </template>
         <template #item.managedBy="{ item }">
@@ -98,8 +104,9 @@
           </v-chip>
         </template>
         <template #item.key="{ item }">
-          <v-chip v-if="item.keyEnv" size="small" color="success">{{ '${' + item.keyEnv + '}' }}</v-chip>
-          <v-chip v-else-if="item.keyConfigured" size="small" color="success">已配置（env）</v-chip>
+          <v-chip v-if="item.keyMasked" size="small" color="success" :title="item.keyEnv ? '${' + item.keyEnv + '}' : ''">{{ item.keyMasked }}</v-chip>
+          <v-chip v-else-if="item.keyEnv" size="small" color="success">{{ '${' + item.keyEnv + '}' }}</v-chip>
+          <v-chip v-else-if="item.keyConfigured" size="small" color="success">已配置</v-chip>
           <v-chip v-else size="small" color="warning">未配置</v-chip>
         </template>
         <template #item.enabled="{ item }">
@@ -159,7 +166,7 @@
           <v-text-field
             v-model="sourceForm.provider"
             label="运行时 Provider"
-            hint="MohoBot 注册的 provider 名，如 openai-compatible"
+            hint="openai-compatible，或兼容厂商名（deepseek/siliconflow/ollama 等会自动适配）"
             persistent-hint
             variant="outlined"
             density="compact"
@@ -182,10 +189,22 @@
             class="mb-3"
           />
           <v-text-field
+            v-model="sourceForm.keyPlaintext"
+            label="API Key（直接填）"
+            type="password"
+            autocomplete="off"
+            :placeholder="sourceForm.keyMasked ? `已保存 ${sourceForm.keyMasked}，留空保留` : '粘贴 API Key'"
+            hint="保存到后端 <DATA_DIR>/.env.local（0600），config 只留占位，页面只显示掩码；留空 = 保留原值"
+            persistent-hint
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-text-field
             v-model="sourceForm.keyEnv"
-            label="密钥（env 占位）"
+            label="或密钥 env 占位（高级）"
             placeholder="${AI_API_KEY}"
-            hint="只填环境变量占位，不要填明文 key；留空表示保留原值/未配置"
+            hint="与明文同时填时，明文写入该占位命名的 env 变量；只填占位则由后端环境注入"
             persistent-hint
             variant="outlined"
             density="compact"
@@ -287,6 +306,7 @@ interface SourceRow {
   type: string;
   apiBase: string;
   keyEnv: string;
+  keyMasked: string;
   keyConfigured: boolean;
   enabled: boolean;
   managedBy: string;
@@ -300,6 +320,7 @@ interface ProviderRow {
   sourceId: string;
   apiBase: string;
   keyEnv: string;
+  keyMasked: string;
   keyConfigured: boolean;
   enabled: boolean;
   isDefault: boolean;
@@ -332,6 +353,8 @@ const sourceForm = reactive({
   providerType: 'chat_completion',
   apiBase: '',
   keyEnv: '',
+  keyPlaintext: '',
+  keyMasked: '',
   enabled: true,
 });
 const providerForm = reactive({
@@ -358,7 +381,7 @@ const sourceHeaders = [
   { title: 'ID', key: 'id' },
   { title: 'Provider', key: 'provider' },
   { title: 'API Base', key: 'apiBase' },
-  { title: '密钥（env）', key: 'key', sortable: false },
+  { title: '密钥（掩码）', key: 'key', sortable: false },
   { title: '来源', key: 'managedBy', sortable: false },
   { title: '启用', key: 'enabled', sortable: false },
   { title: '操作', key: 'actions', sortable: false },
@@ -368,7 +391,7 @@ const providerHeaders = [
   { title: '模型', key: 'model' },
   { title: '模型商', key: 'sourceId' },
   { title: '能力', key: 'capability' },
-  { title: '密钥（env）', key: 'key', sortable: false },
+  { title: '密钥（掩码）', key: 'key', sortable: false },
   { title: '启用', key: 'enabled', sortable: false },
   { title: '测试', key: 'test', sortable: false },
   { title: '操作', key: 'actions', sortable: false },
@@ -449,8 +472,10 @@ function openSourceDialog(item?: SourceRow) {
     provider: item?.provider ?? 'openai-compatible',
     providerType: item?.providerType ?? 'chat_completion',
     apiBase: item?.apiBase ?? '',
-    // 已知 env 名回填占位；只知已配置（历史脱敏）时留空 = 保留原值。
+    // 已知 env 名回填占位；明文永不回填，留空 = 保留原值。
     keyEnv: item?.keyEnv ? `\${${item.keyEnv}}` : '',
+    keyPlaintext: '',
+    keyMasked: item?.keyMasked ?? '',
     enabled: item?.enabled ?? true,
   });
   sourceDialog.value = true;
@@ -471,7 +496,20 @@ async function saveSource() {
       ? await providerApi.upsertSource(sourceForm.editingId, config)
       : await providerApi.createSource(config);
     sourceDialog.value = false;
-    reportWrite(sourceForm.editingId ? '模型商已保存' : '模型商已创建', res.data?.data);
+    const secret = res.data?.data?.secret as
+      | { masked?: string; env_name?: string; overridden_by_process_env?: boolean }
+      | undefined;
+    reportWrite(
+      (sourceForm.editingId ? '模型商已保存' : '模型商已创建') +
+        (secret?.masked
+          ? `；API Key 已保存到 <DATA_DIR>/.env.local（${secret.env_name}，掩码 ${secret.masked}）` +
+            (secret.overridden_by_process_env
+              ? '，但进程环境变量同名覆盖它，需移除该变量并重启才生效'
+              : '')
+          : ''),
+      res.data?.data,
+    );
+    sourceForm.keyPlaintext = '';
     await load();
   } catch (e) {
     dialogError.value = pageErrorMessage(e, '保存模型商失败');
@@ -484,7 +522,7 @@ async function toggleSource(item: SourceRow, next: boolean | null) {
   if (Boolean(next) === item.enabled) return;
   if (!item.apiBase) {
     notice.value =
-      '该模型商是 bot-config 投影且未暴露 API Base：请点“编辑”补齐 API Base 与 env 密钥占位，物化后再启停。';
+      '该模型商是 bot-config 投影且未暴露 API Base：请点“编辑”补齐 API Base 与 API Key，物化后再启停。';
     return;
   }
   busyId.value = `source:${item.id}`;
