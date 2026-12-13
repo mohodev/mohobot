@@ -61,6 +61,16 @@ describe('v1 stats domain', () => {
     expect(version.body.data.version).toBe('9.9.9-test');
     expect(version.body.data.dashboard_version).toBe('8.8.8-test');
     expect(version.body.data.runtime).toMatchObject({ name: 'mohobot', version: '9.9.9-test' });
+    // Settings renders update/restart opt-in state from version, no click needed.
+    expect(version.body.data.dashboard_restart).toMatchObject({
+      env: 'MOHO_ALLOW_DASHBOARD_RESTART', enabled: false,
+    });
+    expect(version.body.data.dashboard_restart.how_to_enable)
+      .toContain('MOHO_ALLOW_DASHBOARD_RESTART=1');
+    expect(version.body.data.dashboard_restart.behavior).toContain('supervisor must relaunch');
+    expect(version.body.data.dashboard_update).toMatchObject({
+      env: 'MOHO_ALLOW_DASHBOARD_UPDATE', enabled: false,
+    });
 
     const versions = await call('GET', '/api/v1/stats/versions', { deps: deps() });
     expect(versions.body.data).toMatchObject({
@@ -282,6 +292,8 @@ describe('v1 stats domain', () => {
     expect(refused.body.status).toBe('error');
     expect(refused.body.data.opt_in).toMatchObject({
       env: 'MOHO_ALLOW_DASHBOARD_RESTART', enabled: false,
+      how_to_enable: expect.stringContaining('MOHO_ALLOW_DASHBOARD_RESTART=1'),
+      behavior: expect.stringContaining('SIGTERM'),
     });
     expect(refused.body.data.notes.join(' ')).toContain('on-failure');
     expect(signals).toEqual([]);

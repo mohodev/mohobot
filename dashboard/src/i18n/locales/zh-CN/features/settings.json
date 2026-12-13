@@ -135,13 +135,19 @@
     "title": "系统",
     "restart": {
       "title": "重启",
-      "subtitle": "重启 AstrBot",
-      "confirm": "确定要重启 AstrBot 吗？重启期间 WebUI 会短暂不可用。",
-      "button": "重启"
+      "subtitle": "重启 MohoBot 运行时（默认关闭，需宿主 opt-in）",
+      "confirm": "确定要重启 MohoBot 吗？进程会优雅退出（退出码 0），需要监督者（pm2/systemd/docker）把它拉起；没有监督者时进程会停下。重启期间 WebUI 会短暂不可用。",
+      "button": "重启",
+      "statusEnabled": "已开启：宿主已设置 {env}=1",
+      "statusDisabled": "未开启（安全默认）：点击不会重启",
+      "howToEnable": "开启方式：在宿主环境变量或 <DATA_DIR>/.env.local 中设置 {env}=1，然后重启运行时；面板内无法开启。",
+      "behavior": "开启后行为：优雅 SIGTERM 关停（gateway/admin/任务/存储顺序关闭，退出码 0），由监督者拉起；systemd/docker 的 on-failure 策略不会拉起退出码 0 的进程，无监督者时进程将停下。",
+      "desktopAvailable": "桌面版可通过桌面桥接重启后端（不受此 opt-in 限制）。",
+      "failed": "重启请求失败"
     },
     "backup": {
       "title": "数据备份与恢复",
-      "subtitle": "导出或导入 AstrBot 的所有数据，方便迁移到新服务器",
+      "subtitle": "导出/导入 MohoBot 数据备份；也可部分导入 AstrBot 备份包（人格、模型配置、技能等，逐项报告映射与丢弃）",
       "button": "备份管理"
     },
     "cleanup": {
@@ -191,6 +197,29 @@
     "diagnostics": {
       "title": "诊断",
       "subtitle": "导出诊断包，帮助排查 AstrBot 运行问题。"
+    },
+    "update": {
+      "title": "更新",
+      "subtitle": "检查并应用 MohoBot 更新（应用更新默认关闭，需宿主 opt-in）",
+      "check": "检查更新",
+      "apply": "应用更新",
+      "checking": "正在检查…",
+      "applying": "更新进行中…",
+      "statusEnabled": "已开启：宿主已设置 {env}=1",
+      "statusDisabled": "未开启（安全默认）：只能检查，不能在面板内应用更新",
+      "howToEnable": "开启方式：在宿主环境变量或 <DATA_DIR>/.env.local 中设置 {env}=1，然后重启运行时；面板内无法开启。也可以直接在宿主机运行 npm run update。",
+      "behavior": "开启后行为：以分离子进程运行宿主护栏更新流程（先做已验证的 SQLite 备份、ff-only 合并、npm ci/setup/preflight/typecheck/test/build），进度与日志落盘、无百分比进度；更新后不会自动重启，重启是单独的显式步骤。",
+      "confirm": "确定要应用更新吗？将运行宿主护栏更新流程（备份、ff-only 合并、安装与构建），期间服务继续运行旧代码；完成后需要单独重启才会生效。",
+      "currentVersion": "当前版本 {version}",
+      "latestVersion": "远程最新 {version}",
+      "hasUpdate": "有可用更新",
+      "upToDate": "已是最新",
+      "stateUnknown": "无法确认是否有更新（{state}）",
+      "checkFailed": "检查更新失败",
+      "started": "更新已启动（任务 {task}），正在等待完成…",
+      "completed": "更新完成。当前进程仍在运行旧代码，请单独重启后生效。",
+      "failed": "更新失败，请查看宿主日志（{log}）",
+      "applyFailed": "启动更新失败"
     }
   },
   "backup": {
@@ -204,8 +233,8 @@
     },
     "export": {
       "title": "创建备份",
-      "description": "将所有数据导出为 ZIP 备份文件，包括数据库、知识库、配置、附件和技能。",
-      "includes": "备份包含：主数据库、知识库（元数据+向量索引+文档）、配置文件、附件文件、技能",
+      "description": "将 MohoBot 数据导出为 ZIP 备份文件（带 manifest 与 SHA-256 校验）。",
+      "includes": "备份包含：data 目录白名单内容（config、prompts、characters、memory、world 等配置文件）。不包含：SQLite 数据库、密钥文件（.env、*.key 等）、缓存与日志。",
       "button": "开始导出",
       "processing": "正在导出...",
       "wait": "请稍候，正在打包数据...",
@@ -251,6 +280,14 @@
         "minorDiffMessage": "小版本差异通常是兼容的，但可能存在少量数据结构变化。\n导入将会清空并覆盖现有的所有数据！\n\n是否确认继续导入？",
         "majorDiffTitle": "⛔ 无法导入",
         "majorDiffMessage": "主版本号不同，跨主版本导入可能导致数据损坏。\n请使用相同主版本的 AstrBot 进行导入。"
+      },
+      "astrbot": {
+        "title": "AstrBot 备份包（部分导入）",
+        "message": "这是 AstrBot 的备份包。MohoBot 只导入可映射的部分并合并进现有数据（不会清空现有数据），其余内容明确丢弃，见下方清单。导入前会自动生成一份当前数据的恢复前备份。",
+        "mapped": "将导入",
+        "dropped": "将丢弃（不导入）",
+        "restartDisabled": "面板内重启未开启（需宿主设置 {env}=1）；请在宿主机上重启运行时使导入生效。",
+        "importedSummary": "已导入 {count} 项"
       }
     },
     "list": {

@@ -35,11 +35,15 @@
                                 size="small"
                                 variant="tonal"
                                 class="system-config-restart-bar__button"
+                                :disabled="restartButtonDisabled"
                                 @click="restartAstrBot"
                             >
                                 <v-icon class="mr-1" size="17">mdi-restart</v-icon>
                                 {{ tm('system.restart.button') }}
                             </v-btn>
+                            <span v-if="restartButtonDisabled" class="system-config-restart-bar__hint">
+                                {{ tm('system.restart.howToEnable', { env: optIns.restart?.env || 'MOHO_ALLOW_DASHBOARD_RESTART' }) }}
+                            </span>
                         </div>
                     </div>
                 </v-slide-y-reverse-transition>
@@ -206,11 +210,61 @@
                                 <div class="settings-item__label">
                                     <div class="settings-item__title">{{ tm('system.restart.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('system.restart.subtitle') }}</div>
+                                    <div v-if="optIns.restart" class="settings-item__subtitle">
+                                        <v-chip size="x-small" :color="optIns.restart.enabled ? 'success' : 'warning'" variant="tonal" class="mr-1">
+                                            {{ optIns.restart.enabled
+                                                ? tm('system.restart.statusEnabled', { env: optIns.restart.env })
+                                                : tm('system.restart.statusDisabled') }}
+                                        </v-chip>
+                                    </div>
+                                    <div v-if="desktopRestartCapable" class="settings-item__subtitle">
+                                        {{ tm('system.restart.desktopAvailable') }}
+                                    </div>
+                                    <template v-else-if="optIns.restart && !optIns.restart.enabled">
+                                        <div class="settings-item__subtitle">{{ tm('system.restart.howToEnable', { env: optIns.restart.env }) }}</div>
+                                        <div class="settings-item__subtitle">{{ tm('system.restart.behavior') }}</div>
+                                    </template>
                                 </div>
                                 <div class="settings-item__control">
-                                    <v-btn color="error" variant="tonal" @click="restartAstrBot">
+                                    <v-btn color="error" variant="tonal" :disabled="restartButtonDisabled" @click="restartAstrBot">
                                         <v-icon class="mr-2">mdi-restart</v-icon>
                                         {{ tm('system.restart.button') }}
+                                    </v-btn>
+                                </div>
+                            </div>
+
+                            <div class="settings-item">
+                                <div class="settings-item__label">
+                                    <div class="settings-item__title">{{ tm('system.update.title') }}</div>
+                                    <div class="settings-item__subtitle">{{ tm('system.update.subtitle') }}</div>
+                                    <div v-if="optIns.update" class="settings-item__subtitle">
+                                        <v-chip size="x-small" :color="optIns.update.enabled ? 'success' : 'warning'" variant="tonal" class="mr-1">
+                                            {{ optIns.update.enabled
+                                                ? tm('system.update.statusEnabled', { env: optIns.update.env })
+                                                : tm('system.update.statusDisabled') }}
+                                        </v-chip>
+                                    </div>
+                                    <template v-if="optIns.update && !optIns.update.enabled">
+                                        <div class="settings-item__subtitle">{{ tm('system.update.howToEnable', { env: optIns.update.env }) }}</div>
+                                        <div class="settings-item__subtitle">{{ tm('system.update.behavior') }}</div>
+                                    </template>
+                                    <div v-if="updateCheckResult" class="settings-item__subtitle">
+                                        {{ tm('system.update.currentVersion', { version: updateCheckResult.current_version || '?' }) }}
+                                        <template v-if="updateCheckResult.latest_version">
+                                            · {{ tm('system.update.latestVersion', { version: updateCheckResult.latest_version }) }}
+                                        </template>
+                                        · {{ updateCheckSummary }}
+                                    </div>
+                                    <div v-if="updateStatusMessage" class="settings-item__subtitle">{{ updateStatusMessage }}</div>
+                                </div>
+                                <div class="settings-item__control">
+                                    <v-btn color="primary" variant="tonal" class="mr-2" :loading="updateChecking" @click="checkForUpdate">
+                                        <v-icon class="mr-2">mdi-update</v-icon>
+                                        {{ tm('system.update.check') }}
+                                    </v-btn>
+                                    <v-btn color="error" variant="tonal" :disabled="updateButtonDisabled" :loading="updateApplying" @click="applyUpdate">
+                                        <v-icon class="mr-2">mdi-download</v-icon>
+                                        {{ updateApplying ? tm('system.update.applying') : tm('system.update.apply') }}
                                     </v-btn>
                                 </div>
                             </div>
@@ -469,13 +523,15 @@
 <script setup>
 import MohoUsersPage from '@/views/moho/UsersPage.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { apiKeyApi, systemConfigApi } from '@/api/v1';
+import { apiKeyApi, statsApi, systemConfigApi, updatesApi } from '@/api/v1';
 import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';
 import WaitingForRestart from '@/components/shared/WaitingForRestart.vue';
 import BackupDialog from '@/components/shared/BackupDialog.vue';
 import StorageCleanupPanel from '@/components/shared/StorageCleanupPanel.vue';
 import LogExportButton from '@/components/shared/LogExportButton.vue';
 import { restartAstrBot as restartAstrBotRuntime } from '@/utils/restartAstrBot';
+import { getDesktopRuntimeInfo } from '@/utils/desktopRuntime';
+import { normalizeOptIn, optInButtonDisabled, optInsFromVersion } from '@/utils/optInStatus.mjs';
 import { copyToClipboard } from '@/utils/clipboard';
 import { useI18n, useModuleI18n } from '@/i18n/composables';
 import { useTheme } from 'vuetify';
@@ -991,7 +1047,95 @@ const deleteApiKey = async (keyId) => {
     }
 };
 
+// Update/restart opt-in status (safe default off): rendered from the
+// backend version payload so buttons disable with an explanation
+// instead of bouncing off a 409 after the click.
+const optIns = ref({ restart: null, update: null });
+const updateApplying = ref(false);
+const desktopRestartCapable = ref(false);
+const restartButtonDisabled = computed(() =>
+    optInButtonDisabled(optIns.value.restart, desktopRestartCapable.value));
+const updateButtonDisabled = computed(() =>
+    optInButtonDisabled(optIns.value.update) || updateApplying.value);
+const updateChecking = ref(false);
+const updateCheckResult = ref(null);
+const updateStatusMessage = ref('');
+const updateCheckSummary = computed(() => {
+    const result = updateCheckResult.value;
+    if (!result) return '';
+    if (result.has_update === true) return tm('system.update.hasUpdate');
+    if (result.has_update === false) return tm('system.update.upToDate');
+    return tm('system.update.stateUnknown', { state: result.state || 'unknown' });
+});
+
+const loadOptIns = async () => {
+    try {
+        const [versionRes, desktop] = await Promise.all([
+            statsApi.version(),
+            getDesktopRuntimeInfo(),
+        ]);
+        optIns.value = optInsFromVersion(versionRes?.data?.data);
+        desktopRestartCapable.value = Boolean(
+            desktop.hasDesktopRestartCapability && desktop.isDesktopRuntime);
+    } catch (error) {
+        // Status unknown: buttons stay enabled and the backend refusal
+        // (with how-to-enable) is surfaced on click instead.
+        console.error(error);
+    }
+};
+
+const checkForUpdate = async () => {
+    updateChecking.value = true;
+    try {
+        const response = await updatesApi.check();
+        const data = response?.data?.data;
+        updateCheckResult.value = data || null;
+        const optIn = normalizeOptIn(data?.dashboard_update, 'MOHO_ALLOW_DASHBOARD_UPDATE');
+        if (optIn) optIns.value = { ...optIns.value, update: optIn };
+    } catch (error) {
+        showToast(error?.response?.data?.message || tm('system.update.checkFailed'), 'error');
+    } finally {
+        updateChecking.value = false;
+    }
+};
+
+const applyUpdate = async () => {
+    const confirmed = await askForConfirmation(tm('system.update.confirm'), confirmDialog);
+    if (!confirmed) return;
+    updateApplying.value = true;
+    updateStatusMessage.value = '';
+    try {
+        const response = await updatesApi.applyCore();
+        const taskId = response?.data?.data?.task_id;
+        updateStatusMessage.value = tm('system.update.started', { task: taskId || 'current' });
+        // Poll progress until the guarded flow settles; no percentage
+        // exists, so only the terminal state is reported.
+        for (let attempt = 0; attempt < 720; attempt += 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, 5000));
+            const progress = await updatesApi.progress(taskId || 'current');
+            const data = progress?.data?.data;
+            if (data?.status === 'completed') {
+                updateStatusMessage.value = tm('system.update.completed');
+                showToast(tm('system.update.completed'), 'success');
+                return;
+            }
+            if (data?.status === 'failed') {
+                updateStatusMessage.value = tm('system.update.failed', { log: data.log_file || '' });
+                showToast(updateStatusMessage.value, 'error');
+                return;
+            }
+        }
+    } catch (error) {
+        const message = error?.response?.data?.message || tm('system.update.applyFailed');
+        updateStatusMessage.value = message;
+        showToast(message, 'error');
+    } finally {
+        updateApplying.value = false;
+    }
+};
+
 const restartAstrBot = async () => {
+    if (restartButtonDisabled.value) return;
     const confirmed = await askForConfirmation(tm('system.restart.confirm'), confirmDialog);
     if (!confirmed) return;
 
@@ -999,6 +1143,7 @@ const restartAstrBot = async () => {
         await restartAstrBotRuntime(wfr.value);
     } catch (error) {
         console.error(error);
+        showToast(error?.response?.data?.message || tm('system.restart.failed'), 'error');
     }
 };
 
@@ -1017,7 +1162,7 @@ const resetThemeColors = () => {
 };
 
 onMounted(async () => {
-    await Promise.all([loadApiKeys(), loadSystemConfig()]);
+    await Promise.all([loadApiKeys(), loadSystemConfig(), loadOptIns()]);
     serverClockTimer.value = window.setInterval(() => {
         serverClockTickMs.value = performance.now();
     }, 1000);

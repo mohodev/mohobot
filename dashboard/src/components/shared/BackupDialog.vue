@@ -177,6 +177,24 @@
                                 </v-card-text>
                             </v-card>
 
+                            <!-- AstrBot 部分导入清单 -->
+                            <v-card variant="outlined" class="mb-4" v-if="isAstrbotBackup && importPlan">
+                                <v-card-text>
+                                    <div class="text-subtitle-2 mb-1">{{ t('features.settings.backup.import.astrbot.mapped') }}</div>
+                                    <div class="d-flex flex-wrap ga-2 mb-3">
+                                        <v-chip v-for="item in importPlan.mapped" :key="item.kind" size="small" color="success" variant="tonal" :ripple="false" class="non-interactive-chip">
+                                            {{ item.kind }} × {{ item.count }}
+                                        </v-chip>
+                                        <span v-if="!importPlan.mapped?.length">—</span>
+                                    </div>
+                                    <div class="text-subtitle-2 mb-1">{{ t('features.settings.backup.import.astrbot.dropped') }}</div>
+                                    <div v-for="item in importPlan.dropped" :key="item.kind" class="text-body-2 text-grey-darken-1">
+                                        {{ item.kind }} × {{ item.count }}<template v-if="item.reason"> — {{ item.reason }}</template>
+                                    </div>
+                                    <div v-if="!importPlan.dropped?.length" class="text-body-2">—</div>
+                                </v-card-text>
+                            </v-card>
+
                             <!-- 警告信息 -->
                             <v-alert v-if="checkResult?.warnings?.length" type="warning" variant="tonal" class="mb-4">
                                 <div v-for="(warning, idx) in checkResult.warnings" :key="idx">{{ warning }}</div>
@@ -218,8 +236,18 @@
                             <h3 class="mb-4">{{ t('features.settings.backup.import.completed') }}</h3>
                             <v-alert type="info" variant="tonal" class="mb-4">
                                 {{ t('features.settings.backup.import.restartRequired') }}
+                                <div v-if="importResult?.format === 'astrbot'" class="mt-2 text-left">
+                                    {{ t('features.settings.backup.import.astrbot.importedSummary', { count: importResult.restored_files ?? 0 }) }}
+                                    <div v-for="(count, kind) in (importResult.imported || {})" :key="kind">
+                                        <template v-if="count">{{ kind }} × {{ count }}</template>
+                                    </div>
+                                    <div v-for="note in (importResult.notes || [])" :key="note" class="text-caption">{{ note }}</div>
+                                </div>
+                                <div v-if="restartButtonDisabled" class="mt-2">
+                                    {{ t('features.settings.backup.import.astrbot.restartDisabled', { env: restartOptIn?.env || 'MOHO_ALLOW_DASHBOARD_RESTART' }) }}
+                                </div>
                             </v-alert>
-                            <v-btn color="primary" variant="tonal" @click="restartAstrBot" class="mr-2">
+                            <v-btn color="primary" variant="tonal" :disabled="restartButtonDisabled" @click="restartAstrBot" class="mr-2">
                                 <v-icon class="mr-2">mdi-restart</v-icon>
                                 {{ t('features.settings.backup.import.restartNow') }}
                             </v-btn>
@@ -379,12 +407,14 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { backupApi } from '@/api/v1'
+import { backupApi, statsApi } from '@/api/v1'
 import { useChunkedUpload } from '@/composables/useChunkedUpload'
 import { useI18n } from '@/i18n/composables'
 import { askForConfirmation, useConfirmDialog } from '@/utils/confirmDialog'
 import { restartAstrBot as restartAstrBotRuntime } from '@/utils/restartAstrBot'
 import WaitingForRestart from './WaitingForRestart.vue'
+import { getDesktopRuntimeInfo } from '@/utils/desktopRuntime'
+import { optInButtonDisabled, optInsFromVersion } from '@/utils/optInStatus.mjs'
 
 const { t } = useI18n()
 
@@ -409,6 +439,13 @@ const importProgress = ref({ current: 0, total: 100, message: '' })
 const importError = ref('')
 const uploadedFilename = ref('')  // 已上传的文件名
 const checkResult = ref(null)     // 预检查结果
+const importResult = ref(null)    // 导入结果报告（含 AstrBot 映射/丢弃）
+const restartOptIn = ref(null)
+const desktopRestartCapable = ref(false)
+const restartButtonDisabled = computed(() =>
+    optInButtonDisabled(restartOptIn.value, desktopRestartCapable.value))
+const isAstrbotBackup = computed(() => checkResult.value?.format === 'astrbot')
+const importPlan = computed(() => checkResult.value?.backup_summary?.import_plan || null)
 
 // 分片上传状态（调度由 useChunkedUpload 管理）
 const uploader = useChunkedUpload(backupApi)
@@ -445,6 +482,7 @@ const isProcessing = computed(() => {
 
 // 版本检查相关的计算属性
 const versionAlertType = computed(() => {
+    if (isAstrbotBackup.value) return 'warning'
     const status = checkResult.value?.version_status
     if (status === 'major_diff') return 'error'
     if (status === 'minor_diff') return 'warning'
@@ -452,6 +490,7 @@ const versionAlertType = computed(() => {
 })
 
 const versionAlertIcon = computed(() => {
+    if (isAstrbotBackup.value) return 'mdi-package-variant'
     const status = checkResult.value?.version_status
     if (status === 'major_diff') return 'mdi-close-circle'
     if (status === 'minor_diff') return 'mdi-alert'
@@ -459,6 +498,7 @@ const versionAlertIcon = computed(() => {
 })
 
 const versionAlertTitle = computed(() => {
+    if (isAstrbotBackup.value) return t('features.settings.backup.import.astrbot.title')
     const status = checkResult.value?.version_status
     if (status === 'major_diff') return t('features.settings.backup.import.version.majorDiffTitle')
     if (status === 'minor_diff') return t('features.settings.backup.import.version.minorDiffTitle')
@@ -466,6 +506,7 @@ const versionAlertTitle = computed(() => {
 })
 
 const versionAlertMessage = computed(() => {
+    if (isAstrbotBackup.value) return t('features.settings.backup.import.astrbot.message')
     const status = checkResult.value?.version_status
     if (status === 'major_diff') return t('features.settings.backup.import.version.majorDiffMessage')
     if (status === 'minor_diff') return t('features.settings.backup.import.version.minorDiffMessage')
@@ -473,9 +514,24 @@ const versionAlertMessage = computed(() => {
 })
 
 // 监听对话框打开
+const loadRestartOptIn = async () => {
+    try {
+        const [versionRes, desktop] = await Promise.all([
+            statsApi.version(),
+            getDesktopRuntimeInfo(),
+        ])
+        restartOptIn.value = optInsFromVersion(versionRes?.data?.data).restart
+        desktopRestartCapable.value = Boolean(
+            desktop.hasDesktopRestartCapability && desktop.isDesktopRuntime)
+    } catch (error) {
+        console.error(error)
+    }
+}
+
 watch(isOpen, (newVal) => {
     if (newVal) {
         loadBackupList()
+        loadRestartOptIn()
     } else {
         resetAll()
     }
@@ -673,6 +729,7 @@ const pollImportProgress = async () => {
                 }
                 setTimeout(pollImportProgress, 1000)
             } else if (data.status === 'completed') {
+                importResult.value = data.result || null
                 importStatus.value = 'completed'
             } else if (data.status === 'failed') {
                 importStatus.value = 'failed'
@@ -699,6 +756,7 @@ const resetImport = async () => {
     importError.value = ''
     uploadedFilename.value = ''
     checkResult.value = null
+    importResult.value = null
     uploadMessageOverride.value = ''
 }
 
@@ -856,10 +914,12 @@ const formatISODate = (isoString) => {
 
 // 重启 AstrBot
 const restartAstrBot = async () => {
+    if (restartButtonDisabled.value) return
     try {
         await restartAstrBotRuntime(wfr.value)
     } catch (error) {
         console.error(error)
+        alert(error?.response?.data?.message || error?.message || 'Restart failed')
     }
 }
 

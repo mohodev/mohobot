@@ -38,6 +38,7 @@ import { runtimeMetrics } from '../../../core/runtime-metrics.js';
 import { resolveDataDir } from '../../../core/data-dir.js';
 import { isPublicIp, type ImportUrlDeps, type ImportUrlResponse, type ResolvedAddress } from '../../../knowledge/import.js';
 import { resolveTraceStore, type TraceStore } from './trace-store.js';
+import { dashboardUpdateOptIn, optInStatus } from './updates.js';
 import type { BotSnapshot } from '../../../bot/runtime.js';
 
 /** Probe seams: same shape as knowledge-import, plus batch limits. */
@@ -1054,6 +1055,17 @@ const readStatus = { permission: 'status.read', risk: 'read', confirmation: fals
 
 export const RESTART_OPT_IN_ENV = 'MOHO_ALLOW_DASHBOARD_RESTART';
 
+export const RESTART_OPT_IN_BEHAVIOR =
+  'graceful SIGTERM shutdown (gateway/admin/tasks/storage close in order, exit 0); '
+  + 'a supervisor must relaunch the process (pm2 autorestart does; systemd/docker on-failure will not, '
+  + 'because the exit code is 0; with no supervisor the process stays down)';
+
+export function dashboardRestartOptIn(
+  env: Record<string, string | undefined> = process.env,
+) {
+  return optInStatus(env, RESTART_OPT_IN_ENV, RESTART_OPT_IN_BEHAVIOR);
+}
+
 const RESTART_NOTES = [
   'graceful: SIGTERM runs the normal shutdown path (gateway/admin/tasks/storage close, '
     + 'bounded by shutdownTimeoutMs) and the process exits 0',
@@ -1077,14 +1089,14 @@ function systemRestart(ctx: V1Context): Result {
         + 'in-dashboard restart is disabled (opt-in off)',
       {
         degraded: true,
-        opt_in: { env: RESTART_OPT_IN_ENV, enabled: false },
+        opt_in: dashboardRestartOptIn(env),
         notes: [...RESTART_NOTES],
       });
   }
   if (bodyOf(ctx)['confirmed'] !== true) {
     return err(400, 'confirmed=true is required to restart the runtime', {
       degraded: false,
-      opt_in: { env: RESTART_OPT_IN_ENV, enabled: true },
+      opt_in: dashboardRestartOptIn(env),
       notes: [...RESTART_NOTES],
     });
   }
@@ -1102,7 +1114,7 @@ function systemRestart(ctx: V1Context): Result {
     graceful: true,
     delay_ms: delayMs,
     supervisor_required: true,
-    opt_in: { env: RESTART_OPT_IN_ENV, enabled: true },
+    opt_in: dashboardRestartOptIn(env),
     notes: [...RESTART_NOTES],
   }, 202);
 }
@@ -1117,9 +1129,12 @@ export const routes: V1Route[] = [
     handler: async (ctx: V1Context) => {
       const rootDir = rootDirOf(depsOf(ctx));
       const version = mohobotVersion(rootDir);
+      const restartEnv = depsOf(ctx).opts?.restart?.env ?? depsOf(ctx).restart?.env ?? process.env;
       return ok({
         version,
         dashboard_version: dashboardVersion(rootDir),
+        dashboard_restart: dashboardRestartOptIn(restartEnv),
+        dashboard_update: dashboardUpdateOptIn(),
         change_pwd_hint: false,
         md5_pwd_hint: false,
         password_upgrade_required: false,

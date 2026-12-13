@@ -81,6 +81,12 @@ describe('updates check', () => {
     });
     expect(res.body.data.git).toMatchObject({ head: HEAD, branch: 'master', upstream: 'origin/master', ahead: 0, behind: 0, dirty: false });
     expect(res.body.data.remote).toEqual({ name: 'origin', branch: 'master', head: HEAD });
+    // UI renders opt-in state from check: default off + how to enable.
+    expect(res.body.data.dashboard_update).toMatchObject({
+      env: 'MOHO_ALLOW_DASHBOARD_UPDATE', enabled: false,
+    });
+    expect(res.body.data.dashboard_update.how_to_enable).toContain('MOHO_ALLOW_DASHBOARD_UPDATE=1');
+    expect(res.body.data.dashboard_update.behavior).toContain('no automatic restart');
   });
 
   it('update_available when behind fetched upstream', async () => {
@@ -341,7 +347,11 @@ describe('updates apply (opt-in controlled, all mocked)', () => {
     expect(res.status).toBe(409);
     expect(res.body.data).toMatchObject({
       degraded: true, kind: 'core',
-      opt_in: { env: 'MOHO_ALLOW_DASHBOARD_UPDATE', enabled: false },
+      opt_in: {
+        env: 'MOHO_ALLOW_DASHBOARD_UPDATE', enabled: false,
+        how_to_enable: expect.stringContaining('MOHO_ALLOW_DASHBOARD_UPDATE=1'),
+        behavior: expect.stringContaining('guarded host update flow'),
+      },
     });
     expect(spawner.specs).toHaveLength(0);
     // 非 1/true/yes 的值一律视为关。
