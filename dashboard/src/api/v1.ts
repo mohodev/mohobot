@@ -551,6 +551,15 @@ export const providerApi = {
       }),
     );
   },
+  // 设默认：generated client 无 PUT /api/v1/providers/default（MohoBot
+  // 新增端点，AstrBot OpenAPI 无此路径），直接走 httpClient，
+  // confirmation nonce 由 http 拦截器自动补齐（同 bot restart）。
+  // providerId=null 清除默认（回退 bot/env 配置）。
+  setDefault(providerId: string | null) {
+    return typed<OpenConfig>(
+      httpClient.put('/api/v1/providers/default', { provider_id: providerId }),
+    );
+  },
   delete(providerId: string) {
     return typed<OpenConfig>(
       openApiV1.deleteProviderById({ query: { provider_id: providerId } }),

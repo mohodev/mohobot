@@ -19,6 +19,8 @@ import {
   normalizeProvider,
   normalizeProviderSource,
   pageErrorMessage,
+  providerDefaultOutcome,
+  providerDefaultPlan,
   providerTestOutcome,
   REDACTED_KEY,
 } from '../src/utils/mohoPages.mjs';
@@ -169,4 +171,62 @@ test('effectiveNote and pageErrorMessage surface backend truth', () => {
   );
   assert.equal(pageErrorMessage(new Error('boom'), '失败'), 'boom');
   assert.equal(pageErrorMessage(null, '失败'), '失败');
+});
+
+test('providerDefaultPlan only sets enabled managed chat providers', () => {
+  const chat = {
+    id: 'openai/gpt-4o-mini',
+    providerType: 'chat_completion',
+    enabled: true,
+    isDefault: false,
+    managedBy: 'config',
+  };
+  assert.deepEqual(providerDefaultPlan(chat), { kind: 'set' });
+  assert.equal(providerDefaultPlan({ ...chat, isDefault: true }).kind, 'noop');
+  const projected = providerDefaultPlan({ ...chat, managedBy: 'bot-config' });
+  assert.equal(projected.kind, 'blocked');
+  assert.match(projected.message, /机器人配置投影/);
+  const embedding = providerDefaultPlan({ ...chat, providerType: 'embedding' });
+  assert.equal(embedding.kind, 'blocked');
+  assert.match(embedding.message, /chat_completion/);
+  const disabled = providerDefaultPlan({ ...chat, enabled: false });
+  assert.equal(disabled.kind, 'blocked');
+  assert.match(disabled.message, /先启用/);
+  assert.equal(providerDefaultPlan({}).kind, 'blocked');
+  assert.equal(providerDefaultPlan(null).kind, 'blocked');
+});
+
+test('providerDefaultOutcome never claims applied without backend proof', () => {
+  const applied = providerDefaultOutcome({
+    default_provider_id: 'openai/gpt-4o-mini',
+    effective: {
+      saved: true,
+      applied: true,
+      restart_required: false,
+      detail: 'Verified: runtime bot config now uses model "gpt-4o-mini"',
+      default_provider_id: 'openai/gpt-4o-mini',
+    },
+  });
+  assert.equal(applied.applied, true);
+  assert.equal(applied.restartRequired, false);
+  assert.equal(applied.defaultProviderId, 'openai/gpt-4o-mini');
+  assert.match(applied.note, /Verified/);
+
+  const pending = providerDefaultOutcome({
+    default_provider_id: 'openai/gpt-4o-mini',
+    effective: {
+      saved: true,
+      applied: false,
+      restart_required: true,
+      detail: 'Saved and published, but the runtime bot config did not switch',
+    },
+  });
+  assert.equal(pending.saved, true);
+  assert.equal(pending.applied, false);
+  assert.equal(pending.restartRequired, true);
+  assert.match(pending.note, /did not switch/);
+
+  const bare = providerDefaultOutcome({});
+  assert.equal(bare.applied, false);
+  assert.match(bare.note, /尚未确认切换/);
 });

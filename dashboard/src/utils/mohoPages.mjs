@@ -251,6 +251,68 @@ export function providerTestOutcome(data) {
   };
 }
 
+/**
+ * 「设为默认」的前置判定（与后端 providers 域口径一致）：
+ * 默认模型只能是已启用的 chat_completion 可管理条目，后端在落盘前
+ * 还会校验 source/api_base/密钥 env，失败 422 不落盘、原默认继续运行。
+ * 页面据此先给明确提示，不发注定被拒或落盘却不生效的请求：
+ * - bot-config 投影条目后端 422（须先创建可管理模型）；
+ * - 非 chat 类型后端 422（默认会投影进每个 bot 的对话配置）；
+ * - 已停用条目后端虽落盘但运行时回退 bot/env 配置，徽标会误导。
+ */
+export function providerDefaultPlan(row) {
+  const provider = isRecord(row) ? row : {};
+  const id = asString(provider.id);
+  if (!id) return { kind: 'blocked', message: '该模型缺少 ID，无法设为默认。' };
+  if (provider.isDefault === true) return { kind: 'noop', message: `${id} 已是默认模型。` };
+  if (provider.managedBy === 'bot-config') {
+    return {
+      kind: 'blocked',
+      message:
+        '该模型是从机器人配置投影的，不能直接设为默认；请先在本页创建可管理模型（模型商 + 模型 + env 密钥占位），再选为默认。',
+    };
+  }
+  const providerType = asString(provider.providerType) || 'chat_completion';
+  if (providerType !== 'chat_completion') {
+    return {
+      kind: 'blocked',
+      message: `只有 chat_completion（对话）模型能设为默认，${id} 是 ${providerType}，由其专用路径使用。`,
+    };
+  }
+  if (provider.enabled === false) {
+    return {
+      kind: 'blocked',
+      message: `${id} 已停用：请先启用再设为默认（停用状态设默认不会让运行时切换）。`,
+    };
+  }
+  return { kind: 'set' };
+}
+
+/**
+ * PUT /api/v1/providers/default 响应的诚实解读：后端 effective 里
+ * applied 才是「运行时已实测切到新默认」，saved 只代表落盘。
+ * detail 是后端原文（已验证/未切换/需重启），原样透传不改写。
+ */
+export function providerDefaultOutcome(data) {
+  const row = isRecord(data) ? data : {};
+  const effective = isRecord(row.effective) ? row.effective : {};
+  const applied = effective.applied === true;
+  const restartRequired = effective.restart_required === true;
+  const detail = asString(effective.detail);
+  return {
+    saved: effective.saved !== false,
+    applied,
+    restartRequired,
+    defaultProviderId:
+      asString(row.default_provider_id) || asString(effective.default_provider_id),
+    note:
+      detail ||
+      (applied
+        ? '运行时已切换到新默认模型。'
+        : '已落盘，但运行时尚未确认切换到新默认模型。'),
+  };
+}
+
 /** 写响应里的 effective 说明（hot-reload / on-selection 等），有则展示。 */
 export function effectiveNote(data) {
   const row = isRecord(data) ? data : {};
