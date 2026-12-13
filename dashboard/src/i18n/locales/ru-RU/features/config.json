@@ -121,7 +121,7 @@
   },
   "configManagement": {
     "title": "Управление конфигурациями",
-    "description": "AstrBot поддерживает несколько конфигураций для разных ботов. Если конфигурация не указана, используется конфигурация по умолчанию.",
+    "description": "MohoBot поддерживает несколько конфигураций для разных ботов. Если конфигурация не указана, используется конфигурация по умолчанию.",
     "newConfig": "Новая конфигурация",
     "copyConfig": "Копировать конфигурацию",
     "editConfig": "Изменить конфигурацию",
@@ -258,7 +258,7 @@
     "save": "Save changes",
     "emptyTitle": "A different setup for one session",
     "emptyHint": "Choose a chat to adjust its model, persona or plugins. Other settings follow its configuration profile.",
-    "aliasHint": "This alias is shared across AstrBot. Save changes in the editor to apply it.",
+    "aliasHint": "This alias is shared across MohoBot. Save changes in the editor to apply it.",
     "done": "Done",
     "groupHint": "Groups organize sessions for filtering and batch updates. Membership does not create configuration inheritance.",
     "members": "{count} sessions",

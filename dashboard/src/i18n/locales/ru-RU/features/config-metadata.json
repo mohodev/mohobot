@@ -8,10 +8,10 @@
       "subagents": {
         "enabled": {
           "description": "Enable Subagents",
-          "hint": "Allow AstrBot to create generic or specialized subagents when appropriate to complete tasks."
+          "hint": "Allow MohoBot to create generic or specialized subagents when appropriate to complete tasks."
         },
         "config_ids": {
-          "hint": "Configure specialized subagents with their own personas, toolsets, and other settings. Even without configuring any, AstrBot dynamically creates generic subagents when needed to complete tasks.",
+          "hint": "Configure specialized subagents with their own personas, toolsets, and other settings. Even without configuring any, MohoBot dynamically creates generic subagents when needed to complete tasks.",
               "description": "Specialized Agent Configurations"
         },
         "max_concurrent_agents": {
@@ -127,7 +127,7 @@
         },
         "knowledgebase": {
             "description": "База знаний",
-            "hint": "«Внешний мозг» AstrBot.",
+            "hint": "«Внешний мозг» MohoBot.",
             "kb_names": {
                 "description": "Список баз знаний",
                 "hint": "Поддерживается выбор нескольких баз"
@@ -147,7 +147,7 @@
         },
         "websearch": {
             "description": "Поиск в сети",
-            "hint": "Даёт AstrBot доступ к интернету и актуальным новостям.",
+            "hint": "Даёт MohoBot доступ к интернету и актуальным новостям.",
             "provider_settings": {
                 "web_search": {
                     "description": "Включить поиск в сети"
@@ -236,7 +236,7 @@
         },
         "agent_computer_use": {
             "description": "Использование компьютера (Agent Computer Use)",
-            "hint": "Позволяет AstrBot получать доступ к вашему компьютеру или песочнице для выполнения сложных задач. Подробнее: [Среда песочницы Agent](https://docs.astrbot.app/en/use/astrbot-agent-sandbox.html).",
+            "hint": "Позволяет MohoBot получать доступ к вашему компьютеру или песочнице для выполнения сложных задач. Подробнее: [Среда песочницы Agent](https://docs.astrbot.app/en/use/astrbot-agent-sandbox.html).",
             "provider_settings": {
                 "computer_use_runtime": {
                     "description": "Среда выполнения (Runtime)",
@@ -252,7 +252,7 @@
                 },
                 "computer_use_require_admin": {
                     "description": "Требовать права администратора для песочницы",
-                    "hint": "Если включено, для использования удалённой песочницы требуются права администратора AstrBot. Добавьте администратора в разделе «Конфигурация -> Управление доступом -> Администраторы -> ID администраторов». Отправьте боту /sid, чтобы получить ID."
+                    "hint": "Если включено, для использования удалённой песочницы требуются права администратора MohoBot. Добавьте администратора в разделе «Конфигурация -> Управление доступом -> Администраторы -> ID администраторов». Отправьте боту /sid, чтобы получить ID."
                 },
                 "sandbox": {
                     "booter": {
@@ -284,7 +284,7 @@
                     },
                     "cua_idle_timeout": {
                         "description": "Таймаут простоя CUA",
-                        "hint": "Таймаут простоя сессии песочницы CUA в секундах. Если значение больше 0, AstrBot автоматически завершит неактивную песочницу CUA после указанного времени бездействия; 0 отключает автоочистку."
+                        "hint": "Таймаут простоя сессии песочницы CUA в секундах. Если значение больше 0, MohoBot автоматически завершит неактивную песочницу CUA после указанного времени бездействия; 0 отключает автоочистку."
                     },
                     "cua_telemetry_enabled": {
                         "description": "Телеметрия CUA",
@@ -329,10 +329,10 @@
                     "none": "Доступ к любым файлам запрещён",
                     "workspace": "Ограниченная рабочая область, временные каталоги и файлы навыков.",
                     "workspaceUnsupported": "Ограниченный доступ к файлам рабочей области недоступен на этой платформе.",
-                    "host": "Все файлы среды, в которой работает AstrBot."
+                    "host": "Все файлы среды, в которой работает MohoBot."
                 },
                 "scopeDetails": {
-                    "account": "1. Доступ ограничен правами учётной записи, запускающей AstrBot.",
+                    "account": "1. Доступ ограничен правами учётной записи, запускающей MohoBot.",
                     "docker": "2. При развёртывании через Docker доступны только файлы внутри контейнера и подключённые файлы, а не все файлы хоста Docker."
                 },
                 "roles": {
@@ -354,11 +354,11 @@
                     "arch": "Архитектура",
                     "sandbox": "Локальная изоляция",
                     "windowsUnavailable": "{backend} · Не готово",
-                    "windowsSetupHint": "Сохраните настройки и перезапустите AstrBot. Если появится запрос прав администратора, разрешите инициализацию песочницы.",
+                    "windowsSetupHint": "Сохраните настройки и перезапустите MohoBot. Если появится запрос прав администратора, разрешите инициализацию песочницы.",
                     "errorDetails": "Показать сведения диагностики",
-                    "unavailableHint": "Не удалось запустить песочницу. Это влияет на выполнение Shell/Python с ограничениями и поиск файлов в рабочей области. По ошибке ниже проверьте политики безопасности системы (например, AppArmor и ограничения пользовательских пространств имён в Linux) или ограничения контейнера. После исправления перезапустите AstrBot для повторной проверки.",
+                    "unavailableHint": "Не удалось запустить песочницу. Это влияет на выполнение Shell/Python с ограничениями и поиск файлов в рабочей области. По ошибке ниже проверьте политики безопасности системы (например, AppArmor и ограничения пользовательских пространств имён в Linux) или ограничения контейнера. После исправления перезапустите MohoBot для повторной проверки.",
                     "dialog": {
-                        "intro": "С помощью Seatbelt в macOS или bubblewrap (bwrap) в Linux AstrBot обеспечивает защитную изоляцию выполнения AstrBot Agent, ограничивая область доступа к файлам и сетевые разрешения для разных пользователей AstrBot Agent и повышая безопасность.",
+                        "intro": "С помощью Seatbelt в macOS или bubblewrap (bwrap) в Linux MohoBot обеспечивает защитную изоляцию выполнения MohoBot Agent, ограничивая область доступа к файлам и сетевые разрешения для разных пользователей MohoBot Agent и повышая безопасность.",
                         "startupError": "Посмотреть ошибку запуска",
                         "documentation": "Открыть подробную документацию по настройке"
                     },
@@ -389,7 +389,7 @@
         },
         "proactive_capability": {
             "description": "Проактивный агент",
-            "hint": "AstrBot будет просыпаться, выполнять ваши задачи и сообщать о результатах. См. [Проактивный агент](https://docs.astrbot.app/en/use/proactive-agent.html)",
+            "hint": "MohoBot будет просыпаться, выполнять ваши задачи и сообщать о результатах. См. [Проактивный агент](https://docs.astrbot.app/en/use/proactive-agent.html)",
             "provider_settings": {
                 "proactive_capability": {
                     "add_cron_tools": {
@@ -651,7 +651,7 @@
             },
             "discord_allow_bot_messages": {
                 "description": "Разрешить сообщения от ботов",
-                "hint": "Если включено, AstrBot будет получать сообщения от других Discord-ботов. Полезно для взаимодействия между ботами (например, пересылка сообщений). По умолчанию отключено."
+                "hint": "Если включено, MohoBot будет получать сообщения от других Discord-ботов. Полезно для взаимодействия между ботами (например, пересылка сообщений). По умолчанию отключено."
             },
             "discord_command_register": {
                 "description": "Регистрировать слэш-команды Discord",
@@ -801,11 +801,11 @@
             },
             "telegram_command_auto_refresh": {
                 "description": "Автообновление команд",
-                "hint": "Если включено, AstrBot автоматически обновляет команды Telegram во время выполнения. (Одна эта настройка не имеет эффекта)"
+                "hint": "Если включено, MohoBot автоматически обновляет команды Telegram во время выполнения. (Одна эта настройка не имеет эффекта)"
             },
             "telegram_command_register": {
                 "description": "Регистрация команд",
-                "hint": "Если включено, AstrBot автоматически регистрирует команды Telegram."
+                "hint": "Если включено, MohoBot автоматически регистрирует команды Telegram."
             },
             "telegram_command_register_interval": {
                 "description": "Интервал автообновления команд",
@@ -836,7 +836,7 @@
             },
             "unified_webhook_mode": {
                 "description": "Единый режим Webhook",
-                "hint": "Использовать общий вход вебхуков AstrBot без открытия новых портов. URL: /api/v1/webhooks/platforms/{uuid}."
+                "hint": "Использовать общий вход вебхуков MohoBot без открытия новых портов. URL: /api/v1/webhooks/platforms/{uuid}."
             },
             "use_markdown": {
                 "description": "Отправлять проактивные сообщения в формате Markdown",
@@ -896,7 +896,7 @@
             },
             "ws_reverse_host": {
                 "description": "Хост реверсивного WebSocket",
-                "hint": "AstrBot выступает в роли сервера."
+                "hint": "MohoBot выступает в роли сервера."
             },
             "ws_reverse_port": {
                 "description": "Порт реверсивного WebSocket"
@@ -1290,7 +1290,7 @@
             },
             "t2i_endpoint": {
                 "description": "Эндпоинт API сервиса текст-в-изображение",
-                "hint": "Использовать API AstrBot, если пусто"
+                "hint": "Использовать API MohoBot, если пусто"
             },
             "t2i_template": {
                 "description": "Пользовательский шаблон текст-в-изображение",
@@ -1356,7 +1356,7 @@
             },
             "disable_metrics": {
                 "description": "Отключить анонимную статистику",
-                "hint": "После отключения AstrBot не будет отправлять анонимные данные об использовании."
+                "hint": "После отключения MohoBot не будет отправлять анонимные данные об использовании."
             },
             "dashboard": {
                 "trust_proxy_headers": {
@@ -1550,7 +1550,7 @@
             },
             "custom_headers": {
                 "description": "Заголовки запроса",
-                "hint": "Пары ключ/значение добавляются AstrBot как пользовательские HTTP-заголовки к запросам провайдера. Значения должны быть строками."
+                "hint": "Пары ключ/значение добавляются MohoBot как пользовательские HTTP-заголовки к запросам провайдера. Значения должны быть строками."
             },
             "ollama_disable_thinking": {
                 "description": "Отключить режим размышления",
@@ -1970,7 +1970,7 @@
             },
             "whisper_device": {
                 "description": "Устройство инференса",
-                "hint": "Устройство для инференса Whisper. На Apple Silicon можно выбрать mps; в остальных средах рекомендуется cpu. Если выбран mps, но он недоступен, AstrBot автоматически переключится на cpu."
+                "hint": "Устройство для инференса Whisper. На Apple Silicon можно выбрать mps; в остальных средах рекомендуется cpu. Если выбран mps, но он недоступен, MohoBot автоматически переключится на cpu."
             },
             "id": {
                 "description": "ID провайдера"
@@ -2083,7 +2083,7 @@
             },
             "auto_save_history": {
                 "description": "История диалогов управляется Coze",
-                "hint": "Если включено, Coze управляет историей. Локальный контекст AstrBot будет работать в режиме чтения."
+                "hint": "Если включено, Coze управляет историей. Локальный контекст MohoBot будет работать в режиме чтения."
             }
         }
     },

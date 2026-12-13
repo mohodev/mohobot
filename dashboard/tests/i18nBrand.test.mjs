@@ -24,6 +24,10 @@ const ALLOWED = new Set([
   'features/provider.json/providerSources/selector/sponsorInfoTitle',
   'features/provider.json/providerSources/selector/sponsorInfoBody',
   'features/about.json/stats/license',
+  // AstrBot 备份包部分导入（兼容语境）
+  'features/settings.json/system/backup/subtitle',
+  'features/settings.json/backup/import/astrbot/title',
+  'features/settings.json/backup/import/astrbot/message',
   // config-metadata 中指向 docs.astrbot.app 的上游文档链接注释
   'features/config-metadata.json/ai_group/agent_computer_use/hint',
   'features/config-metadata.json/ai_group/proactive_capability/hint',
