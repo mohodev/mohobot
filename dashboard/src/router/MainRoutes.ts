@@ -198,7 +198,7 @@ const MainRoutes = {
     {
       name: 'CronJobs',
       path: '/cron',
-      redirect: '/tasks'
+      redirect: { path: '/tasks', query: { tab: 'cron' } }
     },
     { path: '/world', redirect: { name: 'PersonaWorld' } },
     { path: '/device', redirect: { name: 'PersonaDevice' } },

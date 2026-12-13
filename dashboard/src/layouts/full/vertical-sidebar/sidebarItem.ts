@@ -96,7 +96,7 @@ const sidebarItem: menu[] = [
   {
     title: 'core.navigation.cron',
     icon: markRaw(Clock3),
-    to: '/tasks'
+    to: '/tasks?tab=cron'
   },
 
 ];
