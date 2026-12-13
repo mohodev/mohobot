@@ -47,6 +47,51 @@ function yamlScalar(value) {
   return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) ? value : JSON.stringify(value);
 }
 
+/**
+ * Known query parameters per path (documented subset — the registry
+ * metadata does not carry query shapes, so this table records the
+ * parameters handlers actually read for the paths where they matter
+ * most; absence here does not mean a handler rejects other queries).
+ * [name, type, required]
+ */
+const QUERY_PARAMS = {
+  '/api/v1/sessions': [
+    ['page', 'integer', false], ['page_size', 'integer', false],
+    ['search', 'string', false], ['message_type', 'string', false],
+    ['platform', 'string', false],
+  ],
+  '/api/v1/plugins/page/assets': [
+    ['plugin_id', 'string', true], ['page_name', 'string', true],
+    ['asset_path', 'string', true],
+  ],
+  '/api/v1/plugins/page': [['plugin_id', 'string', true], ['page_name', 'string', false]],
+  '/api/v1/plugins/pages': [['plugin_id', 'string', true]],
+  '/api/v1/plugins/view': [['plugin_id', 'string', true], ['page_name', 'string', true]],
+  '/api/v1/bots': [['enabled', 'boolean', false], ['type', 'string', false]],
+  '/api/v1/bots/by-id': [['bot_id', 'string', true]],
+  '/api/v1/personas/by-id': [['persona_id', 'string', true]],
+  '/api/v1/plugins/by-id': [['plugin_id', 'string', true]],
+  '/api/v1/plugin-sources/by-id': [['source_id', 'string', true]],
+  '/api/v1/providers/by-id': [['provider_id', 'string', true]],
+  '/api/v1/provider-sources/by-id': [['source_id', 'string', true]],
+  '/api/v1/commands': [['search', 'string', false], ['enabled', 'boolean', false]],
+  '/api/v1/tools': [['search', 'string', false], ['enabled', 'boolean', false]],
+  '/api/v1/knowledge-bases/{kb_id}/search': [
+    ['q', 'string', false], ['query', 'string', false],
+    ['page', 'integer', false], ['page_size', 'integer', false],
+  ],
+  '/api/v1/knowledge-bases/{kb_id}/documents': [
+    ['page', 'integer', false], ['page_size', 'integer', false], ['search', 'string', false],
+  ],
+  '/api/v1/knowledge-bases/{kb_id}/chunks': [
+    ['document_id', 'string', false], ['page', 'integer', false],
+    ['page_size', 'integer', false], ['search', 'string', false],
+  ],
+  '/api/v1/chat/sessions': [['page', 'integer', false], ['page_size', 'integer', false]],
+  '/api/v1/logs': [['level', 'string', false], ['limit', 'integer', false]],
+  '/api/v1/trace/history': [['limit', 'integer', false]],
+};
+
 function operationLines(route) {
   const lines = [
     `    ${route.method.toLowerCase()}:`,
@@ -54,6 +99,15 @@ function operationLines(route) {
     '      - AstrBotV1',
     `      summary: ${yamlScalar(route.action)}`,
     `      operationId: ${yamlScalar(route.action)}`,
+    '      description: >-',
+    '        AstrBot v1 envelope: success is {status: "ok", data, message?},',
+    '        failure is {status: "error", message, data}. Create operations',
+    '        may answer 201 with the same envelope (intentional deviation',
+    '        from AstrBot, see docs/ASTRBOT_PARITY.md).'
+      + (route.status === 'degraded'
+        ? ' This route is registered degraded: writes either refuse or'
+          + ' answer with degraded/applied flags instead of faking success.'
+        : ''),
     `      x-moho-action: ${yamlScalar(route.action)}`,
     `      x-moho-permission: ${yamlScalar(route.permission)}`,
     `      x-moho-risk: ${yamlScalar(route.risk)}`,
@@ -64,7 +118,8 @@ function operationLines(route) {
   ];
   if (route.auth === 'public') lines.push('      security: []');
   const params = [...route.path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
-  if (params.length > 0) {
+  const queryParams = QUERY_PARAMS[route.path] ?? [];
+  if (params.length > 0 || queryParams.length > 0 || route.confirmation) {
     lines.push('      parameters:');
     for (const param of params) {
       lines.push(
@@ -75,23 +130,109 @@ function operationLines(route) {
         '          type: string',
       );
     }
+    for (const [name, type, required] of queryParams) {
+      lines.push(
+        `      - name: ${yamlScalar(name)}`,
+        '        in: query',
+        `        required: ${required ? 'true' : 'false'}`,
+        '        schema:',
+        `          type: ${type}`,
+      );
+    }
+    if (route.confirmation) {
+      lines.push(
+        '      - name: x-admin-confirmation',
+        '        in: header',
+        '        required: false',
+        '        description: >-',
+        '          Confirmation nonce for impact/dangerous writes (intentional',
+        '          MohoBot deviation): first call without it answers 409 with',
+        '          a nonce in data.confirmation; retry with the nonce here.',
+        '        schema:',
+        '          type: string',
+      );
+    }
+  }
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(route.method) && route.transport !== 'ws') {
+    lines.push('      requestBody:');
+    lines.push(`        required: ${route.method === 'DELETE' ? 'false' : 'true'}`);
+    lines.push('        content:');
+    if (route.transport === 'multipart') {
+      lines.push(
+        '          multipart/form-data:',
+        '            schema:',
+        '              type: object',
+        '              properties:',
+        '                file:',
+        '                  type: string',
+        '                  format: binary',
+        '              additionalProperties: true',
+      );
+    } else {
+      lines.push(
+        '          application/json:',
+        '            schema:',
+        '              type: object',
+        '              additionalProperties: true',
+        '              description: >-',
+        '                Operation-specific JSON object (AstrBot request shape',
+        '                where one exists; see docs/ASTRBOT_PARITY.md).',
+      );
+    }
   }
   lines.push('      responses:');
-  const responses = [
-    ['200', 'Success (AstrBot envelope)'],
+  const successCodes = route.method === 'POST' ? ['200', '201'] : ['200'];
+  for (const code of successCodes) {
+    lines.push(`        '${code}':`);
+    if (route.transport === 'binary') {
+      lines.push(
+        '          description: Binary asset (sandbox CSP + nosniff headers)',
+        '          content:',
+        '            application/octet-stream:',
+        '              schema:',
+        '                type: string',
+        '                format: binary',
+      );
+    } else if (route.transport === 'sse') {
+      lines.push(
+        '          description: Server-Sent Events stream (JSON error envelope on failure)',
+        '          content:',
+        '            text/event-stream:',
+        '              schema:',
+        '                type: string',
+      );
+    } else if (route.transport === 'ws') {
+      lines.push(
+        '          description: WebSocket upgrade (101); JSON error envelope when refused',
+        '          content:',
+        '            application/json:',
+        '              schema:',
+        "                $ref: '#/components/schemas/V1SuccessEnvelope'",
+      );
+    } else {
+      lines.push(
+        `          description: ${code === '201' ? 'Created (AstrBot envelope)' : 'Success (AstrBot envelope)'}`,
+        '          content:',
+        '            application/json:',
+        '              schema:',
+        "                $ref: '#/components/schemas/V1SuccessEnvelope'",
+      );
+    }
+  }
+  const errors = [
     ['400', 'Invalid input'],
     ['401', 'Unauthorized'],
     ['403', 'Forbidden (no policy or no permission)'],
     ['409', 'Conflict (confirmation required or degraded write)'],
   ];
-  for (const [code, description] of responses) {
+  for (const [code, description] of errors) {
     lines.push(
       `        '${code}':`,
       `          description: ${description}`,
       '          content:',
       '            application/json:',
       '              schema:',
-      `                $ref: '#/components/schemas/${code === '200' ? 'OkResponse' : 'ApiError'}'`,
+      "                $ref: '#/components/schemas/V1ErrorEnvelope'",
     );
   }
   return lines;
@@ -116,6 +257,56 @@ export function renderV1Block(routes) {
 }
 
 /** Splice the generated block into the spec, preserving the legacy part. */
+const ENVELOPE_SCHEMAS = [
+  '    # BEGIN GENERATED v1 envelope schemas (scripts/gen-openapi.mjs)',
+  '    V1SuccessEnvelope:',
+  '      type: object',
+  '      required:',
+  '      - status',
+  '      - data',
+  '      properties:',
+  '        status:',
+  '          type: string',
+  '          enum:',
+  '          - ok',
+  '        data:',
+  '          description: Operation-specific payload.',
+  '        message:',
+  '          type: string',
+  '    V1ErrorEnvelope:',
+  '      type: object',
+  '      required:',
+  '      - status',
+  '      - message',
+  '      properties:',
+  '        status:',
+  '          type: string',
+  '          enum:',
+  '          - error',
+  '        message:',
+  '          type: string',
+  '        data:',
+  '          type: object',
+  '          additionalProperties: true',
+  '    # END GENERATED v1 envelope schemas',
+].join('\n');
+
+/** Ensure the v1 envelope schemas exist under components.schemas. */
+export function ensureEnvelopeSchemas(spec) {
+  const begin = spec.indexOf('    # BEGIN GENERATED v1 envelope schemas');
+  if (begin !== -1) {
+    const endMarker = '    # END GENERATED v1 envelope schemas';
+    const end = spec.indexOf(endMarker, begin);
+    if (end === -1) throw new Error('docs/openapi.yaml: envelope schema block is unterminated');
+    return spec.slice(0, begin) + ENVELOPE_SCHEMAS + spec.slice(end + endMarker.length);
+  }
+  const schemasLine = '\n  schemas:\n';
+  const at = spec.indexOf(schemasLine);
+  if (at === -1) throw new Error('docs/openapi.yaml: components.schemas not found');
+  const insertAt = at + schemasLine.length;
+  return `${spec.slice(0, insertAt)}${ENVELOPE_SCHEMAS}\n${spec.slice(insertAt)}`;
+}
+
 export function mergeSpec(spec, block) {
   const lines = spec.split('\n');
   const componentsIndex = lines.findIndex((line) => line === 'components:');
@@ -140,7 +331,7 @@ export function mergeSpec(spec, block) {
 export function generate() {
   const routes = collectV1Routes();
   const spec = fs.readFileSync(specFile, 'utf8');
-  return { merged: mergeSpec(spec, renderV1Block(routes)), routeCount: routes.length };
+  return { merged: ensureEnvelopeSchemas(mergeSpec(spec, renderV1Block(routes))), routeCount: routes.length };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

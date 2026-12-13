@@ -8,14 +8,16 @@
 
 ## 1. 盘点结果（已核对，不是估计）
 
-> 现状注记（2026-12-13 删除批，基线 `9b4a236`）：旧 `/api` 面
+> 现状注记（2026-12-13 AstrBot 4.28 对照批）：旧 `/api` 面
 > 117 操作中 101 个已移除、16 个保留 deprecated（响应带
 > `Deprecation: true`，spec 中标 `deprecated: true`），逐条处置见
-> `docs/OLD_API_RETIREMENT.md`。现 `docs/openapi.yaml` 共 437 个
-> operationId / 343 路径 = 保留旧面 16 + `/api/v1` 段 421（v1 段由
-> `scripts/gen-openapi.mjs` 从 v1 注册表生成、CI `--check` 阻塞）。
+> `docs/OLD_API_RETIREMENT.md`。现 `docs/openapi.yaml` 共 446 个
+> operationId / 351 路径 = 保留旧面 16 + `/api/v1` 段 430（v1 段由
+> `scripts/gen-openapi.mjs` 从 v1 注册表生成、CI `--check` 阻塞；
+> v1 操作带 requestBody、已知 query 参数、确认头参数，响应为
+> `{status,data}` envelope schema，不再引用旧 `{ok}` 形状）。
 > Route Policy 现为手写 BASE 11 条（保留旧面）+ 从 v1 注册表派生的
-> 421 条策略拼接。下文为 2026-11-22 旧面盘点（历史）。
+> 430 条策略拼接。下文为 2026-11-22 旧面盘点（历史）。
 
 - Route Policy 条目：**107 条**（`ROUTE_POLICIES`，不含接口定义和 `routePolicy()` 函数本身）。
 - 其中 3 条 policy 展开为多个操作：
