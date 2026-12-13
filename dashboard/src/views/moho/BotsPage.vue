@@ -11,7 +11,11 @@
     <v-card class="mb-4">
       <v-data-table :headers="botHeaders" :items="bots" :loading="loading" density="compact" :items-per-page="20">
         <template #item.running="{ item }">
-          <v-chip size="small" :color="item.running ? 'success' : 'default'">{{ item.running ? '运行中' : '已停止' }}</v-chip>
+          <v-chip size="small" :color="item.state === 'crashed' ? 'error' : item.running ? 'success' : 'default'">{{ item.state === 'crashed' ? '启动失败' : item.running ? '运行中' : '已停止' }}</v-chip>
+        </template>
+        <template #item.last_error="{ item }">
+          <span v-if="item.last_error" class="text-error">{{ item.last_error }}</span>
+          <span v-else>—</span>
         </template>
         <template #item.gateway="{ item }">
           <span v-if="item.gateway">{{ item.gateway.connected ? `已连接${item.gateway.ping !== undefined && item.gateway.ping >= 0 ? ` (${item.gateway.ping}ms)` : ''}` : '未连接' }}</span>
@@ -166,7 +170,7 @@ import {
 
 interface BotRow {
   id: string; name?: string; adapter?: string; provider?: string; model?: string;
-  running?: boolean; sessions?: number;
+  running?: boolean; state?: string; last_error?: string | null; sessions?: number;
   gateway?: { connected?: boolean; ping?: number; reconnects?: number };
   [key: string]: unknown;
 }
@@ -196,6 +200,7 @@ const botHeaders = [
   { title: '供应商', key: 'provider' },
   { title: '模型', key: 'model' },
   { title: '状态', key: 'running' },
+  { title: '启动错误', key: 'last_error' },
   { title: '网关', key: 'gateway' },
   { title: '会话数', key: 'sessions' },
   { title: '操作', key: 'actions', sortable: false },

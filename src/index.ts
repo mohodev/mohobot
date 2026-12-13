@@ -5,8 +5,12 @@
  *  1. resolve config (yaml + env)
  *  2. build storage, the supervisor, the task manager
  *  3. build one BotRuntime per enabled bot and register them
- *  4. wire hot reload -> config reload / plugin reload
- *  5. install signal handlers for a graceful shutdown
+ *  4. start the admin console BEFORE starting any bot, so a bot that
+ *     throws or hangs on start can never take the console down with it
+ *  5. start bots under the supervisor; failures degrade to state=crashed
+ *     (visible + restartable in the dashboard), never to process exit
+ *  6. wire hot reload -> config reload / plugin reload
+ *  7. install signal handlers for a graceful shutdown
  *
  * Anything that can fail is contained. The process exits only on an explicit
  * signal or an unrecoverable critical failure.
@@ -25,7 +29,7 @@ import { discordChatLog } from './core/discord-chat-log.js';
 import { registries } from './core/registries.js';
 import { Supervisor } from './core/supervisor.js';
 import { TaskManager } from './core/task-manager.js';
-import { BotRuntime } from './bot/runtime.js';
+import { BotRuntime, type BotSnapshot } from './bot/runtime.js';
 import type { PluginHttpDispatchResult } from './plugins/types.js';
 import { createStorage } from './storage/index.js';
 import { resolveAppRoot, resolveDataDir, seedDataDir } from './core/data-dir.js';
@@ -53,7 +57,7 @@ import{GuildPlanner,type GuildPlanAdapter}from'./admin/guild-plan.js';
 import { FutureTaskRunner } from './tasks/future-task-runner.js';
 import { CronRescheduler } from './tasks/cron-schedule.js';
 import { maritimeTokenFromEnv, schedulerModeFromEnv } from './admin/maritime.js';
-import { registerSecret } from './core/logger.js';
+import { registerSecret, scrub } from './core/logger.js';
 import { FutureTaskStore } from './tasks/future-task.js';
 import type { ToolCommandPolicy } from './pipeline/tool-command-policy.js';
 import { WorldStore } from './admin/world.js';
@@ -83,6 +87,13 @@ export class Runtime {
   #loader!: ConfigLoader;
   #config!: ResolvedConfig;
   #bots = new Map<string, BotRuntime>();
+  /**
+   * Bots whose construction/registration threw before the supervisor could
+   * own them. Kept so the admin plane can still show the bot as crashed
+   * (with the scrubbed error) and retry registration via restart, instead
+   * of the failure killing boot or the bot silently vanishing.
+   */
+  #botFailures = new Map<string, { config: ResolvedConfig['bots'][number]; error: string; at: number }>();
   #mcp: McpManager | undefined;
   #hotReload?: HotReloader;
   #admin?: AdminServer;
@@ -141,6 +152,7 @@ export class Runtime {
       this.#logger.fatal({ reason }, 'fatal condition; shutting down');
       void this.shutdown(1);
     });
+    this.#installSignalHandlers();
 
     // Storage is optional: if it fails, the runtime degrades to memory-only.
     try {
@@ -190,108 +202,11 @@ export class Runtime {
         this.#logger.info({ bot: botConfig.id }, 'bot disabled by config; skipping');
         continue;
       }
-      this.#registerBot(botConfig);
+      this.#tryRegisterBot(botConfig);
     }
 
-    if (this.#bots.size === 0) {
+    if (this.#bots.size === 0 && this.#botFailures.size === 0) {
       this.#logger.warn('no enabled bots found; runtime will idle');
-    }
-
-    await this.#supervisor.startAll();
-
-    if (this.#storage) {
-      const futureStore = new FutureTaskStore(this.#storage);
-      this.#futureRunner = new FutureTaskRunner({
-        store: futureStore,
-        logger: this.#logger,
-        // Recurring cron jobs advance their chain on settle + reconcile
-        // on every poll, in both in-process and Maritime modes.
-        cronRescheduler: new CronRescheduler({ storage: this.#storage, store: futureStore, logger: this.#logger }),
-      });
-      this.#futureRunner.register('world.tick', async (task) => {
-        const botId = task.payload.botId;
-        if (typeof botId !== 'string' || !this.#bots.has(botId)) throw new Error('unknown botId for world.tick');
-        const world = new WorldStore(ROOT_DIR, botId, { dataDir: DATA_DIR, storage: this.#storage });
-        try { return await world.tick(); } finally { await world.close(); }
-      });
-      this.#futureRunner.register('discord.deliver', async (task) => {
-        const payload = task.payload;
-        if (Object.keys(payload).some((key) => !['botId', 'channelId', 'dedupeKey', 'content'].includes(key))) throw new Error('invalid payload for discord.deliver');
-        if (typeof payload.botId !== 'string' || !this.#bots.has(payload.botId)) throw new Error('unknown botId for discord.deliver');
-        if (typeof payload.channelId !== 'string' || !/^\d{1,32}$/.test(payload.channelId)) throw new Error('invalid channelId for discord.deliver');
-        if (typeof payload.dedupeKey !== 'string' || !/^[\w:.\-]{1,160}$/.test(payload.dedupeKey)) throw new Error('invalid dedupeKey for discord.deliver');
-        if (typeof payload.content !== 'string' || payload.content.length === 0 || payload.content.length > 2000) throw new Error('invalid content for discord.deliver');
-        const outbox = new DiscordDeliveryOutbox(this.#storage!);
-        const existing = await outbox.get(payload.dedupeKey);
-        if (existing?.status === 'delivered') return { status: 'delivered', deduplicated: true, messageId: existing.messageId };
-        const reservation = await outbox.reserve({ dedupeKey: payload.dedupeKey, botId: payload.botId, channelId: payload.channelId, content: payload.content });
-        if (!reservation.reserved) {
-          if (reservation.record.status === 'delivered') return { status: 'delivered', deduplicated: true, messageId: reservation.record.messageId };
-          if (reservation.record.status === 'unknown' || reservation.record.status === 'sending') {
-            return { status: 'unknown', error: reservation.record.error ?? `delivery already reserved: ${reservation.record.status}` };
-          }
-          throw new Error(`delivery already reserved: ${reservation.record.status}`);
-        }
-        const gateway = this.#bots.get(payload.botId)?.gateway;
-        if (!gateway) throw new Error('gateway unavailable for discord.deliver');
-        if (gateway.platform !== 'discord') throw new Error('discord gateway unavailable for discord.deliver');
-        let result: DeliveryResult;
-        try {
-          result = await gateway.send({ channelId: payload.channelId, content: payload.content, suppressMentions: true });
-        } catch (error) {
-          const unknown = { status: 'unknown' as const, error: error instanceof Error ? error.message : String(error) };
-          await outbox.record(payload.dedupeKey, unknown);
-          return unknown;
-        }
-        await outbox.record(payload.dedupeKey, result);
-        return result;
-      });
-      this.#futureRunner.register('cron.prompt', async (task) => {
-        const payload = task.payload;
-        if (Object.keys(payload).some((key) => !['botId', 'channelId', 'prompt'].includes(key))) throw new Error('invalid payload for cron.prompt');
-        if (typeof payload.botId !== 'string' || !this.#bots.has(payload.botId)) throw new Error('unknown botId for cron.prompt');
-        if (typeof payload.channelId !== 'string' || !/^\d{1,32}$/.test(payload.channelId)) throw new Error('invalid channelId for cron.prompt');
-        if (typeof payload.prompt !== 'string' || payload.prompt.length === 0 || payload.prompt.length > 2000) throw new Error('invalid prompt for cron.prompt');
-        const bot = this.#bots.get(payload.botId)!;
-        return await bot.runCronPrompt({
-          jobId: task.cronJobId ?? task.id,
-          channelId: payload.channelId,
-          prompt: payload.prompt,
-        });
-      });
-      this.#futureRunner.register(AUTO_BACKUP_TASK_TYPE, async (task) => {
-        const payload = task.payload;
-        if (Object.keys(payload).some((key) => !['retain_count', 'retain_max_bytes'].includes(key))) {
-          throw new Error('invalid payload for backup.auto');
-        }
-        // Auto-backup chain: a recurring cron job with payload
-        // {type:'backup.auto'} materialises occurrences; CronRescheduler
-        // advances them in both scheduler modes. No job = off (default).
-        return runAutoBackup(
-          { opts: { rootDir: ROOT_DIR, dataDir: DATA_DIR, storage: this.#storage }, futureTasks: futureStore },
-          { cronJobId: task.cronJobId, payload },
-        );
-      });
-      // Scheduler modes are mutually exclusive: in-process mode polls on
-      // timers (local always-on primary deployment); maritime mode leaves
-      // timers off and executes due work when the platform wakes the
-      // process through /chat or /schedules (see docs/DEPLOY.md).
-      if (schedulerModeFromEnv() === 'maritime') {
-        this.#logger.info({}, 'future task runner in maritime mode: no polling timers, executes on contract wake');
-      } else {
-        this.#futureRunner.start();
-      }
-    }
-
-    if (this.#config.global.hotReload.enabled) {
-      this.#hotReload = new HotReloader({
-        config: this.#config.global.hotReload,
-        rootDir: ROOT_DIR,
-        dataDir: DATA_DIR,
-        logger: this.#logger,
-        onReload: (event) => this.#onReload(event),
-      });
-      await this.#hotReload.start();
     }
 
     const adminToken = this.#config.global.admin.token.trim();
@@ -344,15 +259,24 @@ export class Runtime {
         this.#logger.warn({err:error instanceof Error?error.message:String(error)},'publication boot activation receipt failed (continuing)');
       }
       const botControl = new BotControlFacade({
-        snapshots: () => [...this.#bots.values()].map((bot) => bot.snapshot()),
+        snapshots: () => this.#snapshots(),
         restart: async (botId) => {
           const bot = this.#bots.get(botId);
-          return bot ? this.#supervisor.restartComponent(bot.name) : false;
+          if (bot) return this.#supervisor.restartComponent(bot.name);
+          // Construction-failed bot: restart re-attempts registration with
+          // the freshest config, then starts it.
+          return this.#retryFailedBot(botId);
         },
         reloadPlugin: async (botId, pluginId) => this.#bots.get(botId)?.reloadPlugin(pluginId) ?? false,
         setEnabled: async (botId, enabled) => {
           const bot = this.#bots.get(botId);
-          if (!bot) return false;
+          if (!bot) {
+            if (!this.#botFailures.has(botId)) return false;
+            // Not constructed, hence not running: disabling is already true
+            // at runtime (config persistence is the caller's job); enabling
+            // retries construction + start.
+            return enabled ? this.#retryFailedBot(botId) : true;
+          }
           if (enabled) return this.#supervisor.startComponent(bot.name);
           await this.#supervisor.stopComponent(bot.name);
           return !bot.running;
@@ -400,7 +324,7 @@ export class Runtime {
         token: adminToken,
         logger: this.#logger,
         storage: this.#storage,
-        snapshots: () => [...this.#bots.values()].map((bot) => bot.snapshot()),
+        snapshots: () => this.#snapshots(),
         botControl,
         // Live plugin fan-out for the v1 plugins domain: reload loads a
         // not-yet-loaded plugin (e.g. a fresh upload in
@@ -512,13 +436,124 @@ export class Runtime {
       this.#logger.info('admin WebUI disabled; persistent storage is required');
     }
 
-    this.#installSignalHandlers();
+    await this.#supervisor.startAll();
 
-    const running = this.#supervisor.status().filter((s) => s.state === 'running').length;
-    if (running !== this.#bots.size) {
-      throw new Error(`runtime readiness failed: ${running}/${this.#bots.size} enabled bot(s) running`);
+    if (this.#storage) {
+      const futureStore = new FutureTaskStore(this.#storage);
+      this.#futureRunner = new FutureTaskRunner({
+        store: futureStore,
+        logger: this.#logger,
+        // Recurring cron jobs advance their chain on settle + reconcile
+        // on every poll, in both in-process and Maritime modes.
+        cronRescheduler: new CronRescheduler({ storage: this.#storage, store: futureStore, logger: this.#logger }),
+      });
+      this.#futureRunner.register('world.tick', async (task) => {
+        const botId = task.payload.botId;
+        if (typeof botId !== 'string' || !this.#bots.has(botId)) throw new Error('unknown botId for world.tick');
+        const world = new WorldStore(ROOT_DIR, botId, { dataDir: DATA_DIR, storage: this.#storage });
+        try { return await world.tick(); } finally { await world.close(); }
+      });
+      this.#futureRunner.register('discord.deliver', async (task) => {
+        const payload = task.payload;
+        if (Object.keys(payload).some((key) => !['botId', 'channelId', 'dedupeKey', 'content'].includes(key))) throw new Error('invalid payload for discord.deliver');
+        if (typeof payload.botId !== 'string' || !this.#bots.has(payload.botId)) throw new Error('unknown botId for discord.deliver');
+        if (typeof payload.channelId !== 'string' || !/^\d{1,32}$/.test(payload.channelId)) throw new Error('invalid channelId for discord.deliver');
+        if (typeof payload.dedupeKey !== 'string' || !/^[\w:.\-]{1,160}$/.test(payload.dedupeKey)) throw new Error('invalid dedupeKey for discord.deliver');
+        if (typeof payload.content !== 'string' || payload.content.length === 0 || payload.content.length > 2000) throw new Error('invalid content for discord.deliver');
+        const outbox = new DiscordDeliveryOutbox(this.#storage!);
+        const existing = await outbox.get(payload.dedupeKey);
+        if (existing?.status === 'delivered') return { status: 'delivered', deduplicated: true, messageId: existing.messageId };
+        const reservation = await outbox.reserve({ dedupeKey: payload.dedupeKey, botId: payload.botId, channelId: payload.channelId, content: payload.content });
+        if (!reservation.reserved) {
+          if (reservation.record.status === 'delivered') return { status: 'delivered', deduplicated: true, messageId: reservation.record.messageId };
+          if (reservation.record.status === 'unknown' || reservation.record.status === 'sending') {
+            return { status: 'unknown', error: reservation.record.error ?? `delivery already reserved: ${reservation.record.status}` };
+          }
+          throw new Error(`delivery already reserved: ${reservation.record.status}`);
+        }
+        const gateway = this.#bots.get(payload.botId)?.gateway;
+        if (!gateway) throw new Error('gateway unavailable for discord.deliver');
+        if (gateway.platform !== 'discord') throw new Error('discord gateway unavailable for discord.deliver');
+        let result: DeliveryResult;
+        try {
+          result = await gateway.send({ channelId: payload.channelId, content: payload.content, suppressMentions: true });
+        } catch (error) {
+          const unknown = { status: 'unknown' as const, error: error instanceof Error ? error.message : String(error) };
+          await outbox.record(payload.dedupeKey, unknown);
+          return unknown;
+        }
+        await outbox.record(payload.dedupeKey, result);
+        return result;
+      });
+      this.#futureRunner.register('cron.prompt', async (task) => {
+        const payload = task.payload;
+        if (Object.keys(payload).some((key) => !['botId', 'channelId', 'prompt'].includes(key))) throw new Error('invalid payload for cron.prompt');
+        if (typeof payload.botId !== 'string' || !this.#bots.has(payload.botId)) throw new Error('unknown botId for cron.prompt');
+        if (typeof payload.channelId !== 'string' || !/^\d{1,32}$/.test(payload.channelId)) throw new Error('invalid channelId for cron.prompt');
+        if (typeof payload.prompt !== 'string' || payload.prompt.length === 0 || payload.prompt.length > 2000) throw new Error('invalid prompt for cron.prompt');
+        const bot = this.#bots.get(payload.botId)!;
+        return await bot.runCronPrompt({
+          jobId: task.cronJobId ?? task.id,
+          channelId: payload.channelId,
+          prompt: payload.prompt,
+        });
+      });
+      this.#futureRunner.register(AUTO_BACKUP_TASK_TYPE, async (task) => {
+        const payload = task.payload;
+        if (Object.keys(payload).some((key) => !['retain_count', 'retain_max_bytes'].includes(key))) {
+          throw new Error('invalid payload for backup.auto');
+        }
+        // Auto-backup chain: a recurring cron job with payload
+        // {type:'backup.auto'} materialises occurrences; CronRescheduler
+        // advances them in both scheduler modes. No job = off (default).
+        return runAutoBackup(
+          { opts: { rootDir: ROOT_DIR, dataDir: DATA_DIR, storage: this.#storage }, futureTasks: futureStore },
+          { cronJobId: task.cronJobId, payload },
+        );
+      });
+      // Scheduler modes are mutually exclusive: in-process mode polls on
+      // timers (local always-on primary deployment); maritime mode leaves
+      // timers off and executes due work when the platform wakes the
+      // process through /chat or /schedules (see docs/DEPLOY.md).
+      if (schedulerModeFromEnv() === 'maritime') {
+        this.#logger.info({}, 'future task runner in maritime mode: no polling timers, executes on contract wake');
+      } else {
+        this.#futureRunner.start();
+      }
     }
-    this.#logger.info({ running, total: this.#bots.size }, 'MohoBot is up');
+
+    if (this.#config.global.hotReload.enabled) {
+      this.#hotReload = new HotReloader({
+        config: this.#config.global.hotReload,
+        rootDir: ROOT_DIR,
+        dataDir: DATA_DIR,
+        logger: this.#logger,
+        onReload: (event) => this.#onReload(event),
+      });
+      await this.#hotReload.start();
+    }
+
+    const statuses = this.#supervisor.status();
+    const running = statuses.filter((status) => status.state === 'running').length;
+    const total = this.#bots.size + this.#botFailures.size;
+    if (running !== total) {
+      // Degraded, NOT fatal: exiting here is what turned one bad bot config
+      // into a pm2 restart loop with no dashboard to fix it from. The admin
+      // console is already listening; failed bots report state=crashed with
+      // their error via the API and can be retried with restart.
+      const failed = [
+        ...statuses
+          .filter((status) => status.state !== 'running')
+          .map((status) => ({ bot: status.name, state: status.state, err: status.lastError })),
+        ...[...this.#botFailures].map(([id, failure]) => ({ bot: id, state: 'crashed' as const, err: failure.error })),
+      ];
+      this.#logger.warn(
+        { running, total, failed },
+        'MohoBot is up (degraded: some bots failed to start; fix config in the admin console and restart them)',
+      );
+    } else {
+      this.#logger.info({ running, total }, 'MohoBot is up');
+    }
   }
 
   /** Hot reload dispatcher. Failure keeps the previous version running. */
@@ -527,6 +562,9 @@ export class Runtime {
       const next = await this.#loader.reload();
       discordChatLog.configure(next.global.chatLog);
       const enabled = new Map(next.bots.filter((config) => config.enabled).map((config) => [config.id, config]));
+      for (const id of [...this.#botFailures.keys()]) {
+        if (!enabled.has(id)) this.#botFailures.delete(id);
+      }
       // Stop and unregister bots removed from config or explicitly disabled.
       for (const [id, bot] of [...this.#bots]) {
         if (enabled.has(id)) continue;
@@ -544,13 +582,14 @@ export class Runtime {
         const bot = this.#bots.get(botConfig.id);
         if (!bot) {
           this.#logger.info({ bot: botConfig.id }, 'new bot in config; starting');
-          try {
-            this.#registerBot(botConfig, next.global);
-            await this.#supervisor.startComponent(`bot:${botConfig.id}`);
-          } catch (error) {
-            this.#logger.error({ bot: botConfig.id, err: String(error) }, 'new bot failed to activate (continuing)');
-            this.#supervisor.unregister(`bot:${botConfig.id}`);
-            this.#bots.delete(botConfig.id);
+          if (this.#tryRegisterBot(botConfig, next.global)) {
+            const started = await this.#supervisor.startComponent(`bot:${botConfig.id}`);
+            if (!started) {
+              this.#logger.error(
+                { bot: botConfig.id },
+                'new bot failed to start; left registered as crashed for dashboard restart (continuing)',
+              );
+            }
           }
           continue;
         }
@@ -653,9 +692,81 @@ export class Runtime {
       registries,
       mcp: this.#mcp,
     });
-    this.#bots.set(botConfig.id, bot);
     // Not critical: one dead bot must never take the runtime with it.
+    // Supervisor first: if registration throws, #bots holds no half-state.
     this.#supervisor.register(bot, { critical: false });
+    this.#bots.set(botConfig.id, bot);
+    this.#botFailures.delete(botConfig.id);
+  }
+
+  /**
+   * Register one bot, isolating construction/registration failures: the
+   * failure is recorded for the admin plane (state=crashed + scrubbed
+   * error, retryable via restart) and boot/reload carries on with the
+   * remaining bots. Returns true when the bot is registered.
+   */
+  #tryRegisterBot(botConfig: ResolvedConfig['bots'][number], global = this.#config.global): boolean {
+    try {
+      this.#registerBot(botConfig, global);
+      return true;
+    } catch (error) {
+      const detail = scrub(error instanceof Error ? error.message : String(error));
+      this.#botFailures.set(botConfig.id, { config: botConfig, error: detail, at: Date.now() });
+      this.#logger.error(
+        { bot: botConfig.id, err: detail },
+        'bot failed to construct/register; isolated as crashed (fix config and restart it from the admin console)',
+      );
+      return false;
+    }
+  }
+
+  /** Re-attempt construction + start for a bot in #botFailures. */
+  async #retryFailedBot(botId: string): Promise<boolean> {
+    const failure = this.#botFailures.get(botId);
+    if (!failure) return false;
+    const config = this.#config.bots.find((bot) => bot.id === botId) ?? failure.config;
+    if (!this.#tryRegisterBot(config)) return false;
+    return this.#supervisor.startComponent(`bot:${botId}`);
+  }
+
+  /**
+   * Snapshots for the admin plane: live bots overlaid with supervisor
+   * lifecycle state (crashed + scrubbed last error + restarts), plus a
+   * synthetic crashed snapshot per construction-failed bot so it stays
+   * visible and restartable instead of vanishing from the dashboard.
+   */
+  #snapshots(): BotSnapshot[] {
+    const statuses = new Map(this.#supervisor.status().map((status) => [status.name, status]));
+    const snapshots = [...this.#bots.values()].map((bot) => {
+      const snapshot = bot.snapshot();
+      const status = statuses.get(bot.name);
+      if (!status) return snapshot;
+      return {
+        ...snapshot,
+        state: status.state,
+        ...(status.lastError === undefined ? {} : { lastError: scrub(status.lastError) }),
+        restarts: status.restarts,
+      };
+    });
+    for (const [id, failure] of this.#botFailures) {
+      if (this.#bots.has(id)) continue;
+      snapshots.push({
+        id,
+        name: failure.config.name,
+        running: false,
+        adapter: failure.config.adapter,
+        model: failure.config.ai.model,
+        provider: failure.config.ai.provider,
+        gateway: { connected: false, ping: -1, reconnects: 0 },
+        sessions: 0,
+        plugins: [],
+        pipeline: { handled: 0, replied: 0, skipped: 0, aiFailures: 0, rateLimited: 0 },
+        state: 'crashed',
+        lastError: failure.error,
+        restarts: 0,
+      });
+    }
+    return snapshots;
   }
 
   /**

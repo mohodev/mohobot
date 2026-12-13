@@ -62,6 +62,29 @@ describe('v1 bots domain', () => {
     }
   });
 
+  it('exposes crashed state and last_error so a failed start is not just running=false', async () => {
+    const deps = depsWith([
+      snapshot(),
+      snapshot({
+        id: 'bad', running: false, state: 'crashed',
+        lastError: 'configured AI provider "nope" is unavailable', restarts: 1,
+        gateway: { connected: false, ping: -1, reconnects: 0 },
+      }),
+    ]);
+    const all = await call('GET', '/api/v1/bots', { deps });
+    const bad = all.body.data.bots.find((b: Rec) => b.id === 'bad');
+    expect(bad).toMatchObject({
+      running: false, state: 'crashed',
+      last_error: 'configured AI provider "nope" is unavailable', restarts: 1,
+    });
+    const main = all.body.data.bots.find((b: Rec) => b.id === 'main');
+    expect(main).toMatchObject({ running: true, state: 'running', last_error: null });
+    const tested = await call('POST', '/api/v1/bots/{bot_id}/test', { deps, params: { bot_id: 'bad' } });
+    expect(tested.body.data).toMatchObject({ success: false, state: 'crashed' });
+    expect(tested.body.data.error).toContain('bot failed to start');
+    expect(tested.body.data.error).toContain('nope');
+  });
+
   it('write routes carry confirmation+risk per existing policy pattern', () => {
     expect(route('POST', '/api/v1/bots')).toMatchObject({ risk: 'impact', confirmation: true });
     expect(route('DELETE', '/api/v1/bots/by-id')).toMatchObject({ risk: 'dangerous', confirmation: true });
