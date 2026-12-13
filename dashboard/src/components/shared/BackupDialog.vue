@@ -276,7 +276,7 @@
                                 <v-list-item-subtitle>
                                     {{ formatFileSize(backup.size) }} · {{ formatDate(backup.created_at) }}
                                     <v-chip size="x-small" color="primary" variant="tonal" class="ml-2">
-                                        v{{ backup.astrbot_version }}
+                                        v{{ backup.mohobot_version ?? backup.astrbot_version }}
                                     </v-chip>
                                     <v-chip v-if="backup.type === 'uploaded'" size="x-small" color="orange" variant="tonal" class="ml-1">
                                         {{ t('features.settings.backup.list.uploaded') }}

@@ -65,6 +65,9 @@ describe('v1 stats domain', () => {
     const versions = await call('GET', '/api/v1/stats/versions', { deps: deps() });
     expect(versions.body.data).toMatchObject({
       webui_version: '8.8.8-test',
+      // 主字段是 mohobot_*；astrbot_* 仅兼容别名，值同为 MohoBot 版本。
+      mohobot_version: '9.9.9-test',
+      mohobot_code_version: '9.9.9-test',
       astrbot_version: '9.9.9-test',
       astrbot_code_version: '9.9.9-test',
     });

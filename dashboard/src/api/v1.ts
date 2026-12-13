@@ -127,6 +127,13 @@ export interface VersionData {
 
 export interface PublicVersionData {
   webui_version?: string | null;
+  /** 主字段：MohoBot 版本。 */
+  mohobot_version?: string | null;
+  mohobot_code_version?: string | null;
+  /**
+   * 兼容别名（AstrBot 前端形状）：值与 mohobot_version 相同，
+   * 是 MohoBot 版本，不是 AstrBot 上游版本。新代码读 mohobot_*。
+   */
   astrbot_version?: string | null;
   astrbot_code_version?: string | null;
   [key: string]: unknown;

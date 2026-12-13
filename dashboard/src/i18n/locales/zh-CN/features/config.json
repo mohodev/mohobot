@@ -50,7 +50,7 @@
     "enable": "启用 AI",
     "more": "更多操作",
     "changeRunner": "切换 Agent Runtime",
-    "localSettingsTitle": "AstrBot 内置 AI",
+    "localSettingsTitle": "MohoBot 内置 AI",
     "settingsSuffix": "设置",
     "tabs": {
       "model": "模型",
@@ -87,8 +87,8 @@
     "runners": {
       "astrbot": {
         "title": "内置 AI",
-        "summary": "配置 AstrBot 的 AI 能力，包括模型、人格、知识库和工具。",
-        "description": "使用 AstrBot 内置 AI，支持模型、人格、知识库和工具能力。"
+        "summary": "配置 MohoBot 的 AI 能力，包括模型、人格、知识库和工具。",
+        "description": "使用 MohoBot 内置 AI，支持模型、人格、知识库和工具能力。"
       },
       "dify": {
         "title": "Dify",
@@ -146,7 +146,7 @@
   },
   "configManagement": {
     "title": "配置文件管理",
-    "description": "AstrBot 支持针对不同机器人分别设置配置文件。未指定时使用默认配置文件。",
+    "description": "MohoBot 支持针对不同机器人分别设置配置文件。未指定时使用默认配置文件。",
     "newConfig": "新建配置文件",
     "copyConfig": "复制配置文件",
     "editConfig": "编辑配置文件",
@@ -283,7 +283,7 @@
     "save": "保存修改",
     "emptyTitle": "为一个会话设置不同的行为",
     "emptyHint": "选择一个群聊或私聊，为它调整模型、人设或插件。其余设置会自动跟随配置文件。",
-    "aliasHint": "别名会在 AstrBot 各处同步显示，回到编辑器保存后生效。",
+    "aliasHint": "别名会在 MohoBot 各处同步显示，回到编辑器保存后生效。",
     "done": "完成",
     "groupHint": "分组用于筛选和批量修改。加入分组不会自动继承其他会话的配置。",
     "members": "{count} 个会话",
