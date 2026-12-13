@@ -469,7 +469,9 @@ async function testBot(ctx: V1Context, botId: string): Promise<Result> {
     status: connected ? 'ok' : 'error',
     running: Boolean(bot.running),
     connected,
-    state: bot.state ?? (bot.running ? 'running' : 'stopped'),
+    // state: crashed lifecycle wins; otherwise gateway state.
+    state: bot.state === 'crashed' ? 'crashed' : state,
+    bot_state: bot.state ?? (bot.running ? 'running' : 'stopped'),
     gateway_state: state,
     configured: typeof gateway.configured === 'boolean' ? gateway.configured : connected,
     fallback: gateway.fallback === true,
@@ -480,7 +482,6 @@ async function testBot(ctx: V1Context, botId: string): Promise<Result> {
     username: typeof gateway.username === 'string' ? gateway.username : null,
     guilds: typeof gateway.guilds === 'number' ? gateway.guilds : null,
     reconnects: typeof gateway.reconnects === 'number' ? gateway.reconnects : 0,
-    bot_state: bot.state ?? (bot.running ? 'running' : 'stopped'),
     last_error: bot.lastError ?? null,
     error: connected
       ? null
