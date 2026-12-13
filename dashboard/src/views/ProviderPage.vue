@@ -23,9 +23,12 @@
     <v-alert v-if="notice" type="success" variant="tonal" class="mb-4" closable @click:close="notice = ''">
       {{ notice }}
     </v-alert>
+    <v-alert v-if="warning" type="warning" variant="tonal" class="mb-4" closable @click:close="warning = ''">
+      {{ warning }}
+    </v-alert>
     <v-alert type="info" variant="tonal" class="mb-4">
       模型商与模型经 /api/v1/providers* 真实落盘（data/config.json，热重载生效；
-      非默认模型选为默认后才影响运行时）。
+      非默认模型点「设为默认」后才影响运行时，默认行有「默认」徽标与高亮）。
       <strong>密钥只接受环境变量占位</strong>（如 <code>${AI_API_KEY}</code> 或
       <code>env:AI_API_KEY</code>），明文 key 会被拒绝；请把明文放进后端环境变量。
       标为 bot-config 的条目是从机器人配置投影的：可编辑物化为可管理条目，但不可在此删除。
@@ -84,6 +87,7 @@
         :items="filteredProviders"
         :loading="loading"
         density="compact"
+        :row-props="providerRowProps"
         :items-per-page="20"
       >
         <template #item.id="{ item }">
@@ -120,6 +124,17 @@
           <span v-else class="text-medium-emphasis">未测试</span>
         </template>
         <template #item.actions="{ item }">
+          <v-btn
+            v-if="item.providerType === 'chat_completion'"
+            size="small"
+            variant="text"
+            color="primary"
+            :disabled="item.isDefault || busyId.startsWith('default:')"
+            :loading="busyId === `default:${item.id}`"
+            @click="setDefaultProvider(item)"
+          >
+            {{ item.isDefault ? '当前默认' : '设为默认' }}
+          </v-btn>
           <v-btn
             size="small"
             variant="text"
@@ -259,6 +274,8 @@ import {
   normalizeProvider,
   normalizeProviderSource,
   pageErrorMessage,
+  providerDefaultOutcome,
+  providerDefaultPlan,
   providerTestOutcome,
   REDACTED_KEY,
 } from '@/utils/mohoPages.mjs';
@@ -299,6 +316,7 @@ const saving = ref(false);
 const busyId = ref('');
 const error = ref('');
 const notice = ref('');
+const warning = ref('');
 const dialogError = ref('');
 const search = ref('');
 const sources = ref<SourceRow[]>([]);
@@ -571,6 +589,46 @@ async function toggleProvider(item: ProviderRow, next: boolean | null) {
   }
 }
 
+function providerRowProps({ item }: { item: ProviderRow }) {
+  return item.isDefault ? { class: 'provider-default-row' } : {};
+}
+
+async function setDefaultProvider(item: ProviderRow) {
+  const plan = providerDefaultPlan(item);
+  if (plan.kind !== 'set') {
+    notice.value = plan.message ?? '';
+    return;
+  }
+  const confirmed = await askForConfirmation(
+    `将 ${item.id}（${item.model}）设为默认模型？所有机器人将切换到该模型（热重载生效；后端会先校验该模型可用，校验失败不落盘、原默认模型继续运行）。`,
+    confirmDialog,
+  );
+  if (!confirmed) return;
+  busyId.value = `default:${item.id}`;
+  error.value = '';
+  notice.value = '';
+  warning.value = '';
+  try {
+    const res = await providerApi.setDefault(item.id);
+    const outcome = providerDefaultOutcome(res.data?.data);
+    await load();
+    if (outcome.applied) {
+      notice.value = `已将 ${item.id} 设为默认模型。${outcome.note}`;
+    } else {
+      // 已落盘但运行时未实测切换：不报成功，原文透传后端说明。
+      warning.value = `已将 ${item.id} 设为默认模型（已落盘），但运行时尚未确认切换${outcome.restartRequired ? '，可能需要重启' : ''}。${outcome.note}`;
+    }
+  } catch (e) {
+    await load();
+    error.value = pageErrorMessage(
+      e,
+      `将 ${item.id} 设为默认失败（未落盘，原默认模型继续运行）`,
+    );
+  } finally {
+    busyId.value = '';
+  }
+}
+
 async function deleteProvider(item: ProviderRow) {
   if (!item.deletable) {
     notice.value =
@@ -613,3 +671,9 @@ async function testProvider(item: ProviderRow) {
 
 onMounted(load);
 </script>
+
+<style scoped>
+:deep(.provider-default-row > td) {
+  background-color: rgba(var(--v-theme-primary), 0.08);
+}
+</style>
