@@ -1960,7 +1960,10 @@ function setProviderEnabled(ctx: V1Context, providerId: string | undefined): Pro
  */
 function setDefaultProvider(ctx: V1Context): Promise<JsonRecord> {
   const body = bodyRecord(ctx);
-  const raw = body['provider_id'] ?? body['id'] ?? body['default_provider_id'];
+  // provider_id: null is the documented clear-default signal; `??` would
+  // coalesce it to undefined and make clearing impossible, so test key
+  // presence instead of nullishness for the primary field.
+  const raw = 'provider_id' in body ? body['provider_id'] : body['id'] ?? body['default_provider_id'];
   const id = asString(raw);
   if (raw !== null && raw !== '' && !id) {
     throw new HttpError(400, 'provider_id (string, or null to clear the default) required');

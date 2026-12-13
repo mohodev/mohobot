@@ -657,6 +657,18 @@ describe('providers domain hot-apply selection', () => {
     expect(JSON.stringify(data)).not.toContain('env-secret-value');
   });
 
+  it('set-default provider_id null clears the default (live-test Y regression)', async () => {
+    const rootDir = await makeRoot(twoProviderSeed());
+    const { deps } = runtimeDeps(rootDir, { publishSwitches: true });
+    const data = await call(deps, 'PUT', '/api/v1/providers/default', {
+      body: { provider_id: null },
+    });
+    expect(data['provider']).toBeNull();
+    expect(data['default_provider_id']).toBeNull();
+    const onDisk = await readConfig(rootDir);
+    expect((onDisk['provider_settings'] as Row)['default_provider_id']).toBeUndefined();
+  });
+
   it('set-default with unset key env is rejected before saving; old provider keeps running', async () => {
     const rootDir = await makeRoot(twoProviderSeed());
     const { deps, runtime } = runtimeDeps(rootDir, { publishSwitches: true });
