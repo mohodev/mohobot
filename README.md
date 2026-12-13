@@ -378,6 +378,12 @@ songs:
 
 `data/prompts/` 下已导入 14 个来自 [`CarefreeSongs712/vc-character-prompt`](https://github.com/CarefreeSongs712/vc-character-prompt) 的预制提示词（commit `b932b68`），覆盖 12 位虚拟歌手角色（天依、初音未来、墨清弦、乐正绫、言和、心华、星尘、诗岸、摩柯、海伊、赤羽、龙牙）及 1 个图片识别提示词。这些文件可直接作为 `systemPromptFile` 使用，或作为角色 Bot 的预设提示词导入。引用记录见 `data/admin/prompt-source-vc.json`。
 
+> 许可待确认：来源仓库未声明许可（`data/admin/prompt-source-vc.json`
+> 与 `data/admin/prompt-source.json` 均标注 not declared / keep
+> imported prompt local unless permission is confirmed）。本仓库
+> 不声称已获再分发授权；对外分发本仓库或镜像前，需先向来源作者
+> 确认许可。
+
 ## 插件
 
 插件位于 `plugins/<id>/`，入口由 `plugin.json` 指定。示例：

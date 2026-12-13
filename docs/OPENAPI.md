@@ -90,14 +90,20 @@
   - 401：未认证（缺/无效 Session Token、主密钥错误、登录失败；账号锁定是 409）。
   - 403：无 policy、无权限、或被禁用的账号。
   - 404：资源不存在（bot / 会话 / 令牌 / 角色 / 知识库等按 handler 而定）。
-  - 409：需要二次确认、确认 nonce 无效、资源冲突、服务不可用
+  - 409：缺 confirmation nonce 或 nonce 无效、资源冲突、服务不可用
     （例如某 facade 未配置时抛的 `HttpError(409, …)`）、账号锁定。
   - 429：仅 Debug Chat 限流等明确抛出的场景才写。
   - 502：仅 MCP / Debug Chat 等明确返回 502 的场景才写。
   - 500：spec 出口自身读不到文件时；业务 handler 不承诺 500（兜底是 400）。
 - 每个操作只列它实际能返回的状态码，不许把 401/403/404/409 全套复制到每个操作上。
 
-## 6. 二次确认（高风险操作的硬性规则）
+## 6. Confirmation nonce（高风险操作的绑定规则）
+
+注意语义：这不是人工二次确认。v1 写请求由前端拦截器自动领取
+nonce 补齐（见 ADMIN_API.md「Confirmation 自动 nonce」），API
+调用方也可程序化领取；nonce 只做 principal + permission +
+method/path + payload 绑定、单次消费与防重放，不代表有人审批过
+这次操作，也不替代认证/RBAC/scope。
 
 - `confirmation: true` 的操作（39 个）必须带请求头 `X-Admin-Confirmation: <nonce>`，
   否则 409 `{ok:false, error:"confirmation required"}`。
