@@ -14,16 +14,22 @@ const tabs = computed(() => [
     routeName: "Extensions",
   },
   {
+    value: "skills",
+    label: t("core.navigation.extensionTabs.skills"),
+    icon: "mdi-puzzle-outline",
+    routeName: "ExtensionSkills",
+  },
+  {
     value: "mcp",
     label: t("core.navigation.extensionTabs.mcp"),
     icon: "mdi-server-network",
     routeName: "ExtensionMcp",
   },
   {
-    value: "skills",
-    label: t("core.navigation.extensionTabs.skills"),
-    icon: "mdi-puzzle-outline",
-    routeName: "ExtensionSkills",
+    value: "components",
+    label: t("core.navigation.extensionTabs.components"),
+    icon: "mdi-format-list-checks",
+    routeName: "ExtensionComponents",
   },
 ]);
 

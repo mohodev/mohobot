@@ -43,6 +43,8 @@ const MainRoutes = {
             const routeNames: Record<string, string> = {
               mcp: 'ExtensionMcp',
               skills: 'ExtensionSkills',
+              components: 'ExtensionComponents',
+              'plugin-components': 'ExtensionComponents',
             };
             return {
               name: routeNames[legacyTab] || EXTENSION_ROUTE_NAME,
@@ -70,6 +72,12 @@ const MainRoutes = {
           meta: { extensionTab: 'skills' }
         },
         {
+          name: 'ExtensionComponents',
+          path: 'components',
+          component: () => import('@/views/extension/ComponentsPage.vue'),
+          meta: { extensionTab: 'components' }
+        },
+        {
           name: EXTENSION_DETAILS_ROUTE_NAME,
           path: 'plugins/:pluginId',
           component: () => import('@/views/ExtensionPage.vue'),
@@ -84,9 +92,7 @@ const MainRoutes = {
         name: EXTENSION_DETAILS_ROUTE_NAME,
         params: { pluginId: to.params.pluginId },
         query: to.query,
-        // MohoBot has no plugin components tab (AstrBot's #plugin-components
-        // hash target was removed with the Components tab).
-        hash: ''
+        hash: to.hash
       })
     },
     {
