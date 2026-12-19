@@ -194,7 +194,7 @@ onMounted(() => {
     />
     <div class="moa-appbar-brand" @click="router.push('/welcome')">
       <span class="moa-appbar-logo" aria-hidden="true">
-        <Icon name="sparkles" :size="20" />
+        <Icon name="sparkles" filled :size="20" />
       </span>
       <span class="moa-appbar-title">moa</span>
     </div>

@@ -25,7 +25,7 @@ withDefaults(
     :title="label"
     :aria-pressed="active === undefined ? undefined : active"
   >
-    <Icon :name="icon" :size="size === 'sm' ? 18 : 20" />
+    <Icon :name="icon" :size="size === 'sm' ? 18 : 20" :filled="!!active" />
   </button>
 </template>
 

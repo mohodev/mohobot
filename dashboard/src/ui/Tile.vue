@@ -26,7 +26,7 @@ withDefaults(
     :disabled="disabled || unavailable"
     :aria-pressed="active === undefined ? undefined : active"
   >
-    <span class="moa-tile-icon"><Icon :name="icon" :size="20" /></span>
+    <span class="moa-tile-icon"><Icon :name="icon" :size="20" :filled="!!active" /></span>
     <span class="moa-tile-text">
       <span class="moa-tile-label">{{ label }}</span>
       <span v-if="sublabel" class="moa-tile-sublabel">{{ sublabel }}</span>

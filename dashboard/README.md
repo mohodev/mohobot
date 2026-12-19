@@ -78,8 +78,11 @@ dashboard/
   `themeMode` 兼容键）。
   深浅只换 `<html data-moa-theme>` + 变量集，组件不写深浅分支色。
 - **字体** 系统栈：`Roboto, "Noto Sans SC", "PingFang SC", system-ui…`，
-  不外链 Google Fonts（大陆可达性）。图标是 `ui/icons.ts` 内联 SVG
-  自研集，无图标字体。
+  不外链 Google Fonts（大陆可达性）。图标是 Material Symbols Rounded
+  （Google，Apache-2.0）path 数据内联在 `ui/icons.ts`，无图标字体；
+  默认 FILL 0，active/selected 面（QS 磁贴开、导航选中、Tab 选中）
+  用 FILL 1，与 SystemUI 开态磁贴填充图标一致。知识库/聊天项目的
+  emoji 字段显示时经 `ui/entityIcon.ts` 映射为同套图标。
 
 ## i18n 规范（页面包遵循）
 

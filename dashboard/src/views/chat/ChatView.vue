@@ -26,6 +26,7 @@ import {
   Switch,
   TextField,
   type MenuItem,
+  entityIcon,
 } from '@/ui';
 import { useI18n } from '@/i18n';
 import { chatApi, configProfileApi, configRouteApi, providerApi } from '@/api/v1';
@@ -1207,7 +1208,7 @@ onBeforeUnmount(() => {
         <div class="chat-title-block">
           <h1 class="chat-title">{{ headerTitle }}</h1>
           <span v-if="sessionProject" class="chat-subtitle">
-            {{ sessionProject.emoji || '📁' }} {{ sessionProject.title }}
+            <Icon :name="entityIcon(sessionProject.emoji, 'folder')" :size="16" filled /> {{ sessionProject.title }}
           </span>
           <span v-else-if="tokenUsage" class="chat-subtitle">{{ tokenUsage }}</span>
         </div>

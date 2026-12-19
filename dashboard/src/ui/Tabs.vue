@@ -30,7 +30,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
       :disabled="item.disabled"
       @click="emit('update:modelValue', item.value)"
     >
-      <Icon v-if="item.icon" :name="item.icon" :size="18" />
+      <Icon v-if="item.icon" :name="item.icon" :size="18" :filled="item.value === modelValue" />
       <span>{{ item.label }}</span>
       <span v-if="item.badge !== undefined" class="moa-tab-badge">{{ item.badge }}</span>
     </button>

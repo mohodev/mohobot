@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router';
 import { knowledgeApi } from '@/api/v1';
 import { useI18n } from '@/i18n';
 import { useToastStore } from '@/stores/toast';
-import { Button, Card, Chip, EmptyState, Icon, Progress, Tabs, Tile } from '@/ui';
+import { Button, Card, Chip, EmptyState, Icon, Progress, Tabs, Tile, entityIcon } from '@/ui';
 import BindingsTab from './BindingsTab.vue';
 import DocumentsTab from './DocumentsTab.vue';
 import RetrievalTab from './RetrievalTab.vue';
@@ -105,7 +105,7 @@ onMounted(load);
               <dt><Icon name="file" :size="18" />{{ t('knowledge.detail.description') }}</dt>
               <dd>{{ kb.description }}</dd>
             </div>
-            <div><dt><Icon name="star" :size="18" />{{ t('knowledge.detail.emoji') }}</dt><dd>{{ kb.emoji || '📚' }}</dd></div>
+            <div><dt><Icon name="palette" :size="18" />{{ t('knowledge.detail.emoji') }}</dt><dd><Icon :name="entityIcon(kb.emoji, 'book')" :size="22" filled /></dd></div>
             <div><dt><Icon name="calendar" :size="18" />{{ t('knowledge.detail.createdAt') }}</dt><dd>{{ formatDate(kb.created_at) }}</dd></div>
             <div><dt><Icon name="pencil" :size="18" />{{ t('knowledge.detail.updatedAt') }}</dt><dd>{{ formatDate(kb.updated_at) }}</dd></div>
             <div>

@@ -32,7 +32,7 @@ const themeIcon = computed(() =>
     <section class="moa-auth-card">
       <header class="moa-auth-header">
         <span class="moa-auth-logo" aria-hidden="true">
-          <Icon name="sparkles" :size="26" />
+          <Icon name="sparkles" filled :size="26" />
         </span>
         <div class="moa-auth-tools">
           <Menu

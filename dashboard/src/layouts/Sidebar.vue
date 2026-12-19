@@ -73,7 +73,7 @@ onMounted(() => {
         :title="rail ? t(item.titleKey!) : undefined"
         @click="go(item)"
       >
-        <Icon :name="item.icon" :size="20" />
+        <Icon :name="item.icon" :size="20" :filled="isNavActive(item.to, route.path)" />
         <span v-if="!rail" class="moa-nav-label">{{ t(item.titleKey!) }}</span>
       </button>
 
@@ -116,7 +116,7 @@ onMounted(() => {
             :title="rail ? (item.rawTitle ?? t(item.titleKey!)) : undefined"
             @click="go(item)"
           >
-            <Icon :name="item.icon" :size="20" />
+            <Icon :name="item.icon" :size="20" :filled="isNavActive(item.to, route.path)" />
             <span v-if="!rail" class="moa-nav-label">
               {{ item.rawTitle ?? t(item.titleKey!) }}
               <span v-if="item.subCaption" class="moa-nav-subcaption">
@@ -164,7 +164,7 @@ onMounted(() => {
           :title="rail ? t(item.titleKey!) : undefined"
           @click="go(item)"
         >
-          <Icon :name="item.icon" :size="20" />
+          <Icon :name="item.icon" :size="20" :filled="isNavActive(item.to, route.path)" />
           <span v-if="!rail" class="moa-nav-label">{{ t(item.titleKey!) }}</span>
         </button>
       </template>
@@ -178,7 +178,7 @@ onMounted(() => {
         :title="rail ? t('nav.settings') : undefined"
         @click="go({ titleKey: 'nav.settings', icon: 'settings', to: '/settings' })"
       >
-        <Icon name="settings" :size="20" />
+        <Icon name="settings" :size="20" :filled="isNavActive('/settings', route.path)" />
         <span v-if="!rail" class="moa-nav-label">{{ t('nav.settings') }}</span>
       </button>
       <div v-if="!rail && versionLabel" class="moa-sidebar-version">

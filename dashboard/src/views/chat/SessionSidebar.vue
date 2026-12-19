@@ -12,6 +12,7 @@ import {
   Progress,
   SearchInput,
   type MenuItem,
+  entityIcon,
 } from '@/ui';
 import { useI18n } from '@/i18n';
 import type { ChatProject, ChatSession } from './types';
@@ -74,8 +75,8 @@ function sessionMenuItems(session: ChatSession, inProject: boolean): MenuItem[] 
   for (const project of props.projects) {
     items.push({
       value: `move:${project.project_id}`,
-      label: `${t('chat.moveToProject')} · ${project.emoji || ''} ${project.title}`,
-      icon: 'folder',
+      label: `${t('chat.moveToProject')} · ${project.title}`,
+      icon: entityIcon(project.emoji, 'folder'),
     });
   }
   if (inProject) {
@@ -156,7 +157,7 @@ function sessionTime(session: ChatSession): string {
             class="nav-row-main"
             @click="emit('selectProject', project.project_id)"
           >
-            <span class="project-emoji">{{ project.emoji || '📁' }}</span>
+            <span class="project-emoji"><Icon :name="entityIcon(project.emoji, 'folder')" :size="20" :filled="selectedProjectId === project.project_id" /></span>
             <span class="nav-row-title">{{ project.title }}</span>
           </button>
           <IconButton

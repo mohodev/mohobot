@@ -18,6 +18,8 @@ import {
   Progress,
   Select,
   TextField,
+  entityIcon,
+  ENTITY_ICON_CHOICES,
 } from '@/ui';
 import { kbBindingSummary } from './kbLogic.mjs';
 
@@ -74,7 +76,7 @@ const embeddingError = computed(() =>
     ? t('knowledge.form.embeddingRequired')
     : '',
 );
-const EMOJI_CHOICES = ['📚', '📖', '🧠', '🗂️', '📝', '🔬', '💡', '🌐', '🎵', '🏠', '⚙️', '❤️'];
+const EMOJI_CHOICES = ENTITY_ICON_CHOICES;
 
 function bindingChip(kb: Row): { label: string; title: string; selected: boolean } {
   const summary = kbBindingSummary(kb, bots.value);
@@ -278,7 +280,7 @@ onMounted(() => {
         @click="openDetail(kb)"
       >
         <div class="kb-row-main">
-          <span class="kb-emoji" aria-hidden="true">{{ kb.emoji || '📚' }}</span>
+          <span class="kb-emoji" aria-hidden="true"><Icon :name="entityIcon(kb.emoji, 'book')" :size="28" filled /></span>
           <div class="kb-row-text">
             <div class="kb-row-title">
               <span class="kb-name">{{ kb.kb_name }}</span>
@@ -351,10 +353,10 @@ onMounted(() => {
               :key="emoji"
               type="button"
               class="kb-emoji-choice"
-              :class="{ 'is-active': form.emoji === emoji }"
+              :class="{ 'is-active': entityIcon(form.emoji, 'book') === emoji }"
               @click="form.emoji = emoji"
             >
-              {{ emoji }}
+              <Icon :name="emoji" :size="20" :filled="entityIcon(form.emoji, 'book') === emoji" />
             </button>
           </div>
         </div>

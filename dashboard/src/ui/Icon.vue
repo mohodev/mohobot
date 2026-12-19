@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ICONS, type IconName } from './icons';
+import { ICONS, ICONS_FILLED, type IconName } from './icons';
 
+// Material Symbols Rounded glyph. `filled` selects the FILL 1 variant,
+// used for active/selected surfaces (QS tile on, nav selected) the way
+// AOSP SystemUI fills the on-state tile icon.
 const props = withDefaults(
-  defineProps<{ name: IconName; size?: number | string }>(),
-  { size: 20 },
+  defineProps<{ name: IconName; size?: number | string; filled?: boolean }>(),
+  { size: 20, filled: false },
 );
-const markup = computed(() => ICONS[props.name]);
+const markup = computed(() =>
+  props.filled ? ICONS_FILLED[props.name] : ICONS[props.name],
+);
 </script>
 
 <template>
@@ -14,12 +19,8 @@ const markup = computed(() => ICONS[props.name]);
     class="moa-icon"
     :width="size"
     :height="size"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
+    viewBox="0 -960 960 960"
+    fill="currentColor"
     aria-hidden="true"
     v-html="markup"
   />
