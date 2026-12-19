@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useToastStore, type ToastKind } from '@/stores/toast';
 import Icon from './Icon.vue';
+import { vRipple } from './ripple';
 import type { IconName } from './icons';
 
 // Notification cards (SystemUI §3): 28px radius, 40px icon circle,
@@ -38,6 +39,7 @@ const KIND_ICON: Record<ToastKind, IconName> = {
             <p v-if="item.message" class="moa-toast-message">{{ item.message }}</p>
           </div>
           <button
+            v-ripple="{ inset: -8 }"
             class="moa-toast-close"
             type="button"
             aria-label="dismiss"
@@ -106,12 +108,27 @@ const KIND_ICON: Record<ToastKind, IconName> = {
   word-break: break-word;
 }
 .moa-toast-close {
+  position: relative;
   flex: none;
   display: inline-flex;
   border: 0; background: transparent; cursor: pointer;
   padding: var(--moa-space-1);
   border-radius: var(--moa-radius-full);
   color: var(--moa-color-on-surface-variant);
+}
+/* 视觉 24×24，靶区 pseudo 扩到 48×48（M3 最小触控目标）；
+   hover/focus state layer 8%/10%（pressed 由 v-ripple 扩散）。 */
+.moa-toast-close::after {
+  content: '';
+  position: absolute; left: 50%; top: 50%;
+  width: var(--moa-touch-target); height: var(--moa-touch-target);
+  transform: translate(-50%, -50%);
+}
+.moa-toast-close:hover {
+  background: color-mix(in srgb, currentColor calc(var(--moa-state-hover) * 100%), transparent);
+}
+.moa-toast-close:focus-visible {
+  background: color-mix(in srgb, currentColor calc(var(--moa-state-focus) * 100%), transparent);
 }
 .moa-toast-enter-active {
   transition:

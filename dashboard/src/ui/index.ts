@@ -27,3 +27,4 @@ export { default as Slider } from './Slider.vue';
 export { default as Combobox } from './Combobox.vue';
 export { ICONS, ICONS_FILLED, type IconName } from './icons';
 export { entityIcon, ENTITY_ICON_CHOICES } from './entityIcon';
+export { vRipple, useSheetDrag, type RippleOptions, type RippleBinding } from './ripple';

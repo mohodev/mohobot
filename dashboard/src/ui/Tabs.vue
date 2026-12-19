@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import Icon from './Icon.vue';
+import { vRipple } from './ripple';
 import type { IconName } from './icons';
 
 export interface TabItem {
@@ -74,6 +75,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
   >
     <button
       v-for="(item, index) in items"
+      v-ripple
       :key="item.value"
       class="moa-tab"
       :class="{ 'is-active': item.value === modelValue }"
@@ -123,9 +125,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
 .moa-tab:not(:disabled):hover {
   background: color-mix(in srgb, var(--moa-color-on-surface) 8%, transparent);
 }
-.moa-tab:not(:disabled):active {
-  background: color-mix(in srgb, var(--moa-color-on-surface) 10%, transparent);
-}
+/* pressed 层由 v-ripple 真扩散替代（10% currentColor，见 ripple.ts）。 */
 .moa-tab:disabled { opacity: var(--moa-disabled-opacity); cursor: not-allowed; }
 /* Focus ring: 2px primary (global token rule). Primary tabs ring inside
    the box so the horizontal scroll container / divider cannot clip it. */

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import IconButton from './IconButton.vue';
+import { useSheetDrag } from './ripple';
 
 // M3 basic dialog (m3.material.io/components/dialogs/specs): 28dp radius,
 // surface-container-high, 24dp padding, headline-small / body-medium,
@@ -18,6 +19,20 @@ const props = withDefaults(
   { width: 480 },
 );
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; close: [] }>();
+
+const sheet = ref<HTMLElement | null>(null);
+// 窄屏（<600，M3 compact）对话框呈 modal bottom sheet 形态：顶部
+// drag handle 下滑关闭（阈值+速度，见 ripple.ts useSheetDrag）。
+// persistent 对话框手势禁用、宽屏居中形态不响应，防误关；
+// scrim 点击关闭与 Escape 行为不变。
+const sheetDrag = useSheetDrag({
+  sheet,
+  enabled: () =>
+    !props.persistent &&
+    typeof window !== 'undefined' &&
+    window.matchMedia('(max-width: 599px)').matches,
+  onDismiss: () => close(),
+});
 
 function close() {
   if (props.persistent) return;
@@ -50,14 +65,38 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="moa-dialog">
-      <div v-if="modelValue" class="moa-dialog-scrim" @click.self="close">
+      <div
+        v-if="modelValue"
+        class="moa-dialog-scrim"
+        :style="
+          sheetDrag.active.value
+            ? { '--moa-sheet-scrim-ratio': sheetDrag.scrimRatio.value }
+            : undefined
+        "
+        @click.self="close"
+      >
         <div
+          ref="sheet"
           class="moa-dialog"
           role="dialog"
           aria-modal="true"
           :aria-label="title"
-          :style="{ maxWidth: typeof width === 'number' ? `${width}px` : width }"
+          :style="{
+            maxWidth: typeof width === 'number' ? `${width}px` : width,
+            ...sheetDrag.sheetStyle.value,
+          }"
         >
+          <!-- 窄屏 sheet 的 drag handle（32×4，48 高触控区）；宽屏不显示 -->
+          <div
+            class="moa-dialog-handle"
+            aria-hidden="true"
+            @pointerdown="sheetDrag.handlers.onPointerdown"
+            @pointermove="sheetDrag.handlers.onPointermove"
+            @pointerup="sheetDrag.handlers.onPointerup"
+            @pointercancel="sheetDrag.handlers.onPointercancel"
+          >
+            <span />
+          </div>
           <header v-if="title || $slots.header || !hideClose" class="moa-dialog-header">
             <div class="moa-dialog-title"><slot name="header">{{ title }}</slot></div>
             <IconButton
@@ -87,8 +126,13 @@ onBeforeUnmount(() => {
   padding: clamp(var(--moa-space-6), 10dvh, 80px) var(--moa-space-6);
   /* M3 dialog scrim is the scrim role at 32%, not the 50% biometric dim
      behind --moa-scrim-bg. */
-  background: color-mix(in srgb, var(--moa-color-scrim) 32%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--moa-color-scrim) calc(32% * var(--moa-sheet-scrim-ratio, 1)),
+    transparent
+  );
 }
+.moa-dialog-handle { display: none; }
 .moa-dialog {
   display: flex; flex-direction: column;
   width: 100%;
@@ -155,6 +199,37 @@ onBeforeUnmount(() => {
 }
 .moa-dialog-enter-from .moa-dialog { transform: translateY(8px) scale(0.96); }
 .moa-dialog-leave-to .moa-dialog { transform: scale(0.98); }
+/* ---- 窄屏（M3 compact <600）：modal bottom sheet 形态 ----
+   贴底全宽（最大 640，M3 bottom sheet 上限）、顶部 extra-large 28
+   圆角、底部贴边方角 + safe-area；入场自底边滑入、退场滑出，
+   与 Menu 的 sheet 形态一致。persistent 亦同形但无下滑手势。 */
+@media (max-width: 599px) {
+  .moa-dialog-scrim {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .moa-dialog {
+    max-width: 640px !important; /* 压过 width prop 的内联 maxWidth */
+    max-height: calc(100dvh - 72px);
+    padding-top: 0;
+    padding-bottom: calc(var(--moa-space-6) + env(safe-area-inset-bottom, 0px));
+    border-radius: var(--moa-radius-dialog) var(--moa-radius-dialog) 0 0;
+  }
+  .moa-dialog-handle {
+    display: flex; align-items: center; justify-content: center;
+    height: var(--moa-touch-target); flex: none;
+    margin-inline: calc(-1 * var(--moa-space-6));
+    touch-action: none; cursor: grab; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .moa-dialog-handle:active { cursor: grabbing; }
+  .moa-dialog-handle span {
+    width: 32px; height: 4px; border-radius: var(--moa-radius-full);
+    background: color-mix(in srgb, var(--moa-color-on-surface-variant) 40%, transparent);
+  }
+  .moa-dialog-enter-from .moa-dialog { transform: translateY(100%); }
+  .moa-dialog-leave-to .moa-dialog { transform: translateY(100%); }
+}
 @media (prefers-reduced-motion: reduce) {
   .moa-dialog-enter-active, .moa-dialog-leave-active,
   .moa-dialog-enter-active .moa-dialog, .moa-dialog-leave-active .moa-dialog {

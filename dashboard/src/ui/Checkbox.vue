@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useId } from 'vue';
 import Icon from './Icon.vue';
+import { vRipple } from './ripple';
 
 // M3 Checkbox: 18dp container with 2dp corners and 2dp outline
 // (on-surface-variant), selected/indeterminate = primary fill with
@@ -23,6 +24,13 @@ const labelId = useId();
 <template>
   <label class="moa-checkbox" :class="{ 'is-disabled': disabled }">
     <button
+      v-ripple="{
+        inset: 4,
+        color:
+          modelValue || indeterminate
+            ? 'var(--moa-color-primary)'
+            : 'var(--moa-color-on-surface)',
+      }"
       class="moa-checkbox-box"
       :class="{ 'is-on': modelValue || indeterminate }"
       type="button"
@@ -80,12 +88,7 @@ const labelId = useId();
 .moa-checkbox-box.is-on:not(:disabled):hover::before {
   background: color-mix(in srgb, var(--moa-color-primary) 8%, transparent);
 }
-.moa-checkbox-box:not(:disabled):active::before {
-  background: color-mix(in srgb, var(--moa-color-on-surface) 10%, transparent);
-}
-.moa-checkbox-box.is-on:not(:disabled):active::before {
-  background: color-mix(in srgb, var(--moa-color-primary) 10%, transparent);
-}
+/* pressed 层由 v-ripple 在 40dp state layer 内真扩散替代（见 ripple.ts）。 */
 /* 2px primary focus ring (global rule) pulled onto the 40dp state
    layer instead of the full 48dp target. */
 .moa-checkbox-box:focus-visible {

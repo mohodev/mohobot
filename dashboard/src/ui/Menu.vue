@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
 import Icon from './Icon.vue';
+import { useSheetDrag, vRipple } from './ripple';
 import type { IconName } from './icons';
 
 export interface MenuItem {
@@ -30,6 +31,16 @@ const emit = defineEmits<{ select: [value: string] }>();
 
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
+const sheet = ref<HTMLElement | null>(null);
+
+// 窄屏 bottom sheet 下滑关闭：只从 drag handle 起拖（宽屏锚定菜单
+// handle 不显示且 enabled 为 false，不误关）；scrim 点击关闭保留。
+const sheetDrag = useSheetDrag({
+  sheet,
+  enabled: () =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 599px)').matches,
+  onDismiss: () => close(),
+});
 
 function toggle() {
   open.value = !open.value;
@@ -72,18 +83,34 @@ defineExpose({ open, toggle, close });
     <Transition name="moa-menu">
       <div v-if="open" class="moa-menu-layer">
         <!-- 窄屏 bottom sheet 的 scrim；宽屏 display:none，点击关闭与外部点击一致 -->
-        <div class="moa-menu-scrim" aria-hidden="true" @click="close" />
         <div
+          class="moa-menu-scrim"
+          aria-hidden="true"
+          :style="sheetDrag.active.value ? { opacity: sheetDrag.scrimRatio.value } : undefined"
+          @click="close"
+        />
+        <div
+          ref="sheet"
           class="moa-menu"
           :class="`align-${align}`"
           role="menu"
-          :style="{ minWidth: `${minWidth}px` }"
+          :style="{ minWidth: `${minWidth}px`, ...sheetDrag.sheetStyle.value }"
         >
           <!-- 窄屏 drag handle（32×4，48 高触控区）；宽屏不显示 -->
-          <div class="moa-menu-handle" aria-hidden="true"><span /></div>
+          <div
+            class="moa-menu-handle"
+            aria-hidden="true"
+            @pointerdown="sheetDrag.handlers.onPointerdown"
+            @pointermove="sheetDrag.handlers.onPointermove"
+            @pointerup="sheetDrag.handlers.onPointerup"
+            @pointercancel="sheetDrag.handlers.onPointercancel"
+          >
+            <span />
+          </div>
           <template v-for="item in items" :key="item.value">
             <div v-if="item.dividerBefore" class="moa-menu-divider" />
             <button
+              v-ripple
               class="moa-menu-item"
               :class="{ 'is-danger': item.danger, 'is-selected': item.selected }"
               type="button"
@@ -132,6 +159,7 @@ defineExpose({ open, toggle, close });
   background: var(--moa-color-outline-variant);
 }
 .moa-menu-item {
+  position: relative;
   display: flex; align-items: center; gap: var(--moa-space-3);
   width: 100%;
   /* M3 菜单项高 48（= 最小触控目标），左右内边距 12，元素间距 12 */
@@ -153,9 +181,7 @@ defineExpose({ open, toggle, close });
 .moa-menu-item:not(:disabled):hover {
   background: color-mix(in srgb, var(--moa-color-on-surface) calc(var(--moa-state-hover) * 100%), transparent);
 }
-.moa-menu-item:not(:disabled):active {
-  background: color-mix(in srgb, var(--moa-color-on-surface) calc(var(--moa-state-pressed) * 100%), transparent);
-}
+/* pressed 层由 v-ripple 真扩散替代（见 ripple.ts）。 */
 .moa-menu-item:focus-visible {
   outline: 2px solid var(--moa-color-primary); outline-offset: -2px;
   background: color-mix(in srgb, var(--moa-color-on-surface) calc(var(--moa-state-focus) * 100%), transparent);
@@ -211,10 +237,16 @@ defineExpose({ open, toggle, close });
     transform-origin: bottom center;
   }
   .moa-menu-handle {
-    /* drag handle 32×4，置于 48 高触控区（上下各 22）居中 */
+    /* drag handle 32×4，置于 48 高触控区（上下各 22）居中；
+       touch-action: none 让下滑手势跟手不被滚动抢走 */
     display: flex; align-items: center; justify-content: center;
     height: var(--moa-touch-target); flex: none;
+    /* 长菜单滚动时 handle 吸顶，下滑关闭始终可达 */
+    position: sticky; top: 0; z-index: 1; background: inherit;
+    touch-action: none; cursor: grab; user-select: none;
+    -webkit-tap-highlight-color: transparent;
   }
+  .moa-menu-handle:active { cursor: grabbing; }
   .moa-menu-handle span {
     width: 32px; height: 4px; border-radius: var(--moa-radius-full);
     background: color-mix(in srgb, var(--moa-color-on-surface-variant) 40%, transparent);

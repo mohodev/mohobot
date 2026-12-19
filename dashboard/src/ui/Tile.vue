@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Icon from './Icon.vue';
+import { vRipple } from './ripple';
 import type { IconName } from './icons';
 
 // QS quick-settings tile (SystemUI §2): 80px tall, 28px radius, icon 20,
@@ -20,6 +21,7 @@ withDefaults(
 
 <template>
   <button
+    v-ripple
     class="moa-tile"
     :class="{ 'is-active': active, 'is-unavailable': unavailable }"
     type="button"
@@ -82,7 +84,7 @@ withDefaults(
 .moa-tile > * { position: relative; }
 .moa-tile:not(:disabled):hover::before { opacity: var(--moa-state-hover); }
 .moa-tile:not(:disabled):focus-visible::before { opacity: var(--moa-state-focus); }
-.moa-tile:not(:disabled):active::before { opacity: var(--moa-state-pressed); }
+/* pressed 层由 v-ripple 真扩散替代（见 ripple.ts）；active 缩放保留。 */
 .moa-tile:not(:disabled):active { transform: scale(0.98); }
 .moa-tile.is-active {
   background: var(--moa-tile-active-bg);

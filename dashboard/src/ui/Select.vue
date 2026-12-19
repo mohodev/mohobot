@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import FormField from './FormField.vue';
 import Icon from './Icon.vue';
+import { vRipple } from './ripple';
 
 export interface SelectOption {
   value: string | number;
@@ -229,6 +230,7 @@ onBeforeUnmount(() => {
     >
       <button
         :id="id"
+        v-ripple
         type="button"
         class="moa-select-trigger"
         :disabled="disabled"
@@ -262,6 +264,7 @@ onBeforeUnmount(() => {
           >
             <button
               v-for="(option, index) in options"
+              v-ripple
               :id="`${listId}-${index}`"
               :key="String(option.value)"
               type="button"
@@ -326,6 +329,7 @@ onBeforeUnmount(() => {
 }
 .moa-select.is-disabled { opacity: var(--moa-disabled-opacity); }
 .moa-select-trigger {
+  position: relative;
   flex: 1; min-width: 0;
   display: flex; align-items: center; gap: var(--moa-space-2);
   min-height: 50px;
@@ -367,6 +371,7 @@ onBeforeUnmount(() => {
   scrollbar-color: var(--moa-color-outline-variant) transparent;
 }
 .moa-select-option {
+  position: relative;
   display: flex; align-items: center; gap: var(--moa-space-3);
   width: 100%; min-height: 48px;
   padding: 0 var(--moa-space-3);
@@ -382,9 +387,7 @@ onBeforeUnmount(() => {
 .moa-select-option.is-highlighted:not(:disabled) {
   background: color-mix(in srgb, var(--moa-color-on-surface) 8%, transparent);
 }
-.moa-select-option:active:not(:disabled) {
-  background: color-mix(in srgb, var(--moa-color-on-surface) 10%, transparent);
-}
+/* pressed 层由 v-ripple 真扩散替代（见 ripple.ts）。 */
 .moa-select-option.is-selected {
   background: var(--moa-color-secondary-container);
   color: var(--moa-color-on-secondary-container);

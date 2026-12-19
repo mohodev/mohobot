@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Icon from './Icon.vue';
+import { vRipple } from './ripple';
 
 withDefaults(
   defineProps<{ modelValue?: string; placeholder?: string; disabled?: boolean }>(),
@@ -22,6 +23,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string]; submit: [] }>()
     />
     <button
       v-if="modelValue"
+      v-ripple
       class="moa-search-clear"
       type="button"
       aria-label="clear search"
@@ -84,6 +86,8 @@ const emit = defineEmits<{ 'update:modelValue': [value: string]; submit: [] }>()
 .moa-search:focus-within .moa-search-icon { color: var(--moa-color-on-surface); }
 .moa-search-input {
   flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+  /* 输入靶区撑满 56dp 容器高（≥48dp 最小触控目标） */
+  align-self: stretch; min-height: var(--moa-touch-target);
   font-size: var(--moa-type-body-large);
   line-height: var(--moa-type-body-large-line);
   color: var(--moa-color-on-surface);
@@ -98,7 +102,8 @@ const emit = defineEmits<{ 'update:modelValue': [value: string]; submit: [] }>()
 /* 已有自绘 clear，隐藏 WebKit 原生取消钮避免双 × */
 .moa-search-input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .moa-search-clear {
-  /* 触控区 40×40（与 IconButton md 一致），label 间距 4dp */
+  position: relative;
+  /* 视觉 40×40（与 IconButton md 一致），label 间距 4dp；靶区 pseudo 扩到 48 */
   display: inline-flex; align-items: center; justify-content: center;
   flex: none; width: 40px; height: 40px;
   margin-left: var(--moa-space-1);
@@ -117,12 +122,12 @@ const emit = defineEmits<{ 'update:modelValue': [value: string]; submit: [] }>()
   );
   color: var(--moa-color-on-surface);
 }
-.moa-search-clear:active {
-  background: color-mix(
-    in srgb,
-    var(--moa-color-on-surface) calc(var(--moa-state-pressed) * 100%),
-    transparent
-  );
+/* pressed 层由 v-ripple 真扩散替代（见 ripple.ts）。 */
+.moa-search-clear::after {
+  content: '';
+  position: absolute; left: 50%; top: 50%;
+  width: var(--moa-touch-target); height: var(--moa-touch-target);
+  transform: translate(-50%, -50%);
 }
 /* 全局 :focus-visible 外描边会溢出胶囊，改为内收 */
 .moa-search-clear:focus-visible { outline-offset: -2px; }

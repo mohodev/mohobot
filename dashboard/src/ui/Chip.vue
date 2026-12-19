@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Icon from './Icon.vue';
+import { vRipple } from './ripple';
 import type { IconName } from './icons';
 
 withDefaults(
@@ -19,6 +20,7 @@ defineEmits<{ close: [] }>();
 
 <template>
   <span
+    v-ripple="{ disabled: disabled || (!!tone && tone !== 'neutral') }"
     class="moa-chip"
     :class="[
       `is-${variant}`,
@@ -32,6 +34,7 @@ defineEmits<{ close: [] }>();
     <span class="moa-chip-label"><slot /></span>
     <button
       v-if="closable"
+      v-ripple="{ inset: -7 }"
       class="moa-chip-close"
       type="button"
       aria-label="close"
@@ -91,6 +94,23 @@ defineEmits<{ close: [] }>();
   transition: opacity var(--moa-duration-short3) var(--moa-ease-standard);
 }
 .moa-chip > * { position: relative; }
+/* 48dp 最小触控目标（M3）：32dp 视觉 chip 以 pseudo 扩靶区（状态 tone
+   chip 是标签不扩）；关闭钮视觉 18dp、靶区 48×48，z-index 压过 chip
+   自身的靶区 pseudo，点关闭区不误触 chip 本体。 */
+.moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error))::after {
+  content: '';
+  position: absolute; left: 50%; top: 50%;
+  width: max(100%, var(--moa-touch-target));
+  height: max(100%, var(--moa-touch-target));
+  transform: translate(-50%, -50%);
+}
+.moa-chip-close { z-index: 1; }
+.moa-chip-close::after {
+  content: '';
+  position: absolute; left: 50%; top: 50%;
+  width: var(--moa-touch-target); height: var(--moa-touch-target);
+  transform: translate(-50%, -50%);
+}
 .moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error)):hover::before {
   opacity: var(--moa-state-hover);
 }
@@ -98,9 +118,7 @@ defineEmits<{ close: [] }>();
 :global(button:focus-visible) .moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error))::before {
   opacity: var(--moa-state-focus);
 }
-.moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error)):active::before {
-  opacity: var(--moa-state-pressed);
-}
+/* pressed 层由 v-ripple 真扩散替代（见 ripple.ts）；active 缩放保留。 */
 .moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error)):active {
   transform: scale(0.97);
 }
@@ -146,6 +164,7 @@ defineEmits<{ close: [] }>();
   cursor: not-allowed;
 }
 .moa-chip-close {
+  position: relative;
   display: inline-flex;
   border: 0; background: transparent; padding: 2px;
   border-radius: var(--moa-radius-full);
@@ -161,10 +180,7 @@ defineEmits<{ close: [] }>();
 .moa-chip-close:not(:disabled):focus-visible {
   background: color-mix(in srgb, currentColor calc(var(--moa-state-focus) * 100%), transparent);
 }
-.moa-chip-close:not(:disabled):active {
-  background: color-mix(in srgb, currentColor calc(var(--moa-state-pressed) * 100%), transparent);
-  transform: scale(0.9);
-}
+.moa-chip-close:not(:disabled):active { transform: scale(0.9); }
 .moa-chip-close:disabled { cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   .moa-chip:active, .moa-chip-close:active { transform: none; }

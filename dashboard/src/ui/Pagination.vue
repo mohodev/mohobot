@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import IconButton from './IconButton.vue';
+import { vRipple } from './ripple';
 
 // Targets follow the M3 48dp minimum with a 40dp state-layer visual;
 // the current page is exposed with aria-current="page" and every page
@@ -49,6 +50,7 @@ function go(page: number) {
       <span v-if="page === '…'" class="moa-pagination-gap" aria-hidden="true">…</span>
       <button
         v-else
+        v-ripple="{ inset: 4 }"
         class="moa-pagination-page"
         :class="{ 'is-active': page === modelValue }"
         type="button"
@@ -82,6 +84,7 @@ function go(page: number) {
   -webkit-tap-highlight-color: transparent;
 }
 .moa-pagination :deep(.moa-pagination-nav:not(:disabled):hover) {
+  box-shadow: none; /* 40dp 视觉层由下面的径向渐变画，不铺满 48dp 靶区 */
   background: radial-gradient(
     circle 20px at center,
     color-mix(in srgb, var(--moa-color-on-surface) 8%, transparent) 20px,
@@ -89,6 +92,7 @@ function go(page: number) {
   );
 }
 .moa-pagination :deep(.moa-pagination-nav:focus-visible) {
+  box-shadow: none;
   outline-offset: -4px;
   background: radial-gradient(
     circle 20px at center,
@@ -125,9 +129,7 @@ function go(page: number) {
 .moa-pagination-page:hover::before {
   background: color-mix(in srgb, var(--moa-color-on-surface) 8%, transparent);
 }
-.moa-pagination-page:active::before {
-  background: color-mix(in srgb, var(--moa-color-on-surface) 10%, transparent);
-}
+/* pressed 层由 v-ripple 真扩散替代（见 ripple.ts）。 */
 /* 2px primary focus ring (global rule) on the 40dp visual. */
 .moa-pagination-page:focus-visible { outline-offset: -4px; }
 .moa-pagination-page:focus-visible::before {

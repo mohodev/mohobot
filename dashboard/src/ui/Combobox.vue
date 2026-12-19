@@ -212,7 +212,9 @@ function remove(value: string) {
 }
 .moa-combobox-input.is-draft {
   min-width: 140px;
-  height: 32px;
+  /* 靶区 48dp 高（M3 最小触控目标），负 margin 保持 32dp 布局占位 */
+  height: var(--moa-touch-target);
+  margin-block: -8px;
   padding: 0;
 }
 .moa-combobox-input::placeholder { color: var(--moa-color-on-surface-variant); }

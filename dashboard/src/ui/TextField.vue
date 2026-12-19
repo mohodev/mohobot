@@ -2,6 +2,7 @@
 import { computed, ref, useId } from 'vue';
 import FormField from './FormField.vue';
 import Icon from './Icon.vue';
+import { vRipple } from './ripple';
 import type { IconName } from './icons';
 
 const props = withDefaults(
@@ -100,6 +101,7 @@ function onInput(event: Event) {
       />
       <button
         v-if="revealable && type === 'password'"
+        v-ripple
         class="moa-textfield-reveal"
         type="button"
         tabindex="-1"
@@ -199,6 +201,7 @@ function onInput(event: Event) {
   color: transparent;
 }
 .moa-textfield-reveal {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -213,6 +216,13 @@ function onInput(event: Event) {
   color: var(--moa-color-on-surface-variant);
   border-radius: var(--moa-radius-full);
   transition: background-color var(--moa-duration-short4) var(--moa-ease-standard);
+}
+/* 视觉 40×40，靶区 pseudo 扩到 48×48（M3 最小触控目标） */
+.moa-textfield-reveal::after {
+  content: '';
+  position: absolute; left: 50%; top: 50%;
+  width: var(--moa-touch-target); height: var(--moa-touch-target);
+  transform: translate(-50%, -50%);
 }
 .moa-textfield-reveal:hover {
   background: color-mix(

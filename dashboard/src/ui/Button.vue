@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Icon from './Icon.vue';
+import { vRipple } from './ripple';
 import type { IconName } from './icons';
 
 withDefaults(
@@ -18,6 +19,7 @@ withDefaults(
 
 <template>
   <button
+    v-ripple
     class="moa-btn"
     :class="[
       `is-${variant}`,
@@ -47,6 +49,7 @@ withDefaults(
  * sm（32）/lg（48）为本项目密度档，沿用同一配色与 state layer。
  */
 .moa-btn {
+  position: relative;
   --btn-container: transparent;
   --btn-content: var(--moa-color-primary);
   --btn-state: var(--btn-content);
@@ -96,9 +99,15 @@ withDefaults(
   box-shadow: inset 0 0 0 999px
     color-mix(in srgb, var(--btn-state) calc(var(--moa-state-focus) * 100%), transparent);
 }
-.moa-btn:not(:disabled):active {
-  box-shadow: inset 0 0 0 999px
-    color-mix(in srgb, var(--btn-state) calc(var(--moa-state-pressed) * 100%), transparent);
+/* pressed 层由 v-ripple 真扩散替代（10% currentColor，见 ripple.ts）。 */
+/* 48dp 最小触控目标（M3）：视觉容器不变，pseudo 扩靶区到至少 48×48；
+   ripple 裁剪层在容器内，不裁 pseudo（见 ripple.ts）。 */
+.moa-btn::after {
+  content: '';
+  position: absolute; left: 50%; top: 50%;
+  width: max(100%, var(--moa-touch-target));
+  height: max(100%, var(--moa-touch-target));
+  transform: translate(-50%, -50%);
 }
 
 .moa-btn.is-filled {
