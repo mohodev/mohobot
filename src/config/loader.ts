@@ -9,6 +9,7 @@
  *    resolved secret is registered with the logger so it can never be printed.
  */
 
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -133,6 +134,31 @@ function normalizeAiAt(container: Record<string, unknown>): void {
 
 function errText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Persona files (CharacterCatalog.save) start with a `# 标题` heading line
+ * followed by blank lines; the heading is display metadata, not prompt
+ * text, so strip exactly that first line plus the blank lines after it.
+ * A `#` line anywhere else (or a `##` heading) is body and stays.
+ */
+function stripPersonaTitle(text: string): string {
+  const withoutBom = text.startsWith('\uFEFF') ? text.slice(1) : text;
+  const title = /^#[ \t]+[^\r\n]*(?:\r?\n|$)/.exec(withoutBom);
+  if (!title) return withoutBom;
+  return withoutBom.slice(title[0].length).replace(/^(?:[ \t]*\r?\n)+/, '');
+}
+
+/** A personaId is a bare file stem under `<DATA_DIR>/characters`, never a path. */
+function isSafePersonaId(id: string): boolean {
+  return (
+    id.length > 0 &&
+    id !== '.' &&
+    !id.includes('/') &&
+    !id.includes('\\') &&
+    !id.includes('..') &&
+    !id.includes('\0')
+  );
 }
 
 function formatIssues(error: z.ZodError): string[] {
@@ -656,11 +682,25 @@ export class ConfigLoader {
       else this.#log.warn({ MOHO_ADAPTER: adapterEnv }, 'ignoring empty MOHO_ADAPTER value');
     }
 
+    // System prompt precedence: bound persona (personaId ->
+    // <DATA_DIR>/characters/<id>.md|.txt) > systemPromptFile > inline
+    // systemPrompt. A persona that cannot be read logs a warning inside
+    // #loadPersonaPrompt and resolution falls through to the older logic.
+    let systemPrompt = bot.systemPrompt;
+    let personaRevision: string | undefined;
+    const personaId = bot.personaId?.trim();
+    if (personaId) {
+      const persona = await this.#loadPersonaPrompt(bot.id, personaId);
+      if (persona) {
+        systemPrompt = persona.body;
+        personaRevision = persona.revision;
+      }
+    }
+
     // A bot may keep its system prompt in a file (systemPromptFile) instead of
     // inline YAML - better for large prompts and hot reload. If the file is
     // missing or unreadable we fall back to the inline/ default systemPrompt.
-    let systemPrompt = bot.systemPrompt;
-    if (bot.systemPromptFile) {
+    if (personaRevision === undefined && bot.systemPromptFile) {
       try {
         // `data/...` prompt paths rebase onto DATA_DIR (seeded prompts are
         // read from the volume); other relative paths stay APP_ROOT-relative
@@ -687,7 +727,72 @@ export class ConfigLoader {
       ? { ...bot.rateLimit, enabled: true, max: Math.round(platformCount), windowMs: Math.round(platformTime * 1000) }
       : bot.rateLimit;
     if (platform['unique_session'] === true) session = { ...session, scope: 'channel' };
-    return { ...bot, adapter, discord, ai, session, memory, media, rateLimit, systemPrompt };
+    return {
+      ...bot,
+      adapter,
+      discord,
+      ai,
+      session,
+      memory,
+      media,
+      rateLimit,
+      systemPrompt,
+      // Only present when a persona actually bound; unbound/fallback bots
+      // carry no revision key at all (undefined either way when read).
+      ...(personaRevision !== undefined ? { personaRevision } : {}),
+    };
+  }
+
+  /**
+   * Resolve a bound personaId to its prompt body. The file lives in
+   * `<DATA_DIR>/characters` - the same directory CharacterCatalog (the
+   * dashboard 人格页) reads/writes, resolved from the loader's dataDir so
+   * an external DATA_DIR volume works exactly like systemPromptFile's
+   * `data/...` rebase. `.md` wins over `.txt` (CharacterCatalog.list
+   * order). Any failure - unsafe id, missing/unreadable file, empty body -
+   * warns and returns undefined so the caller falls back; booting a bot
+   * must never be blocked by a dangling persona binding.
+   */
+  async #loadPersonaPrompt(
+    botId: string,
+    personaId: string,
+  ): Promise<{ body: string; revision: string } | undefined> {
+    if (!isSafePersonaId(personaId)) {
+      this.#log.warn(
+        { bot: botId, personaId },
+        'personaId is not a bare persona id (path separators / ".." are not allowed) - falling back to systemPromptFile/inline systemPrompt',
+      );
+      return undefined;
+    }
+    const dir = path.join(this.#dataDir, 'characters');
+    const errors: string[] = [];
+    for (const ext of ['.md', '.txt']) {
+      const file = path.join(dir, `${personaId}${ext}`);
+      // Belt-and-braces containment on top of isSafePersonaId.
+      if (!path.resolve(file).startsWith(path.resolve(dir) + path.sep)) {
+        errors.push(`${file}: outside characters directory`);
+        continue;
+      }
+      try {
+        const body = stripPersonaTitle(await readFile(file, 'utf8')).trimEnd();
+        if (body.trim().length === 0) {
+          errors.push(`${file}: empty persona body`);
+          continue;
+        }
+        this.#log.debug({ bot: botId, personaId, file }, 'loaded persona system prompt');
+        return {
+          body,
+          revision: createHash('sha256').update(body).digest('hex').slice(0, 12),
+        };
+      } catch (error) {
+        errors.push(`${file}: ${errText(error)}`);
+      }
+    }
+    this.#log.warn(
+      { bot: botId, personaId, errors },
+      'persona file missing or unreadable - falling back to systemPromptFile/inline systemPrompt',
+    );
+    return undefined;
   }
 
   #applyGlobalEnv(global: GlobalConfig): GlobalConfig {

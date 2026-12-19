@@ -65,6 +65,9 @@ export function normalizeBot(raw) {
     type: asString(bot.type) || asString(bot.adapter) || 'discord',
     provider: typeof bot.provider === 'string' ? bot.provider : null,
     model: typeof bot.model === 'string' ? bot.model : null,
+    // 绑定的人格：列表/详情投影为 persona_id（未绑定为 null），bot yaml
+    // 里是 camelCase personaId；两种形状都认，统一成 personaId（'' = 未绑定）。
+    personaId: asString(bot.persona_id) || asString(bot.personaId),
     running,
     state: asString(bot.state),
     lastError: asString(bot.last_error),
@@ -140,6 +143,9 @@ export function buildBotCreateConfig(form) {
   };
   const ai = botAiPatch(row);
   if (ai) config.ai = ai;
+  // 人格绑定写 bot yaml 的 personaId；新建未选 = 不发该字段（用自带提示词）。
+  const personaId = asString(row.personaId ?? row.persona_id);
+  if (personaId) config.personaId = personaId;
   const token = normalizePlaintextSecret(
     row.discordToken ?? row.discord_token,
     'discordToken',
@@ -151,6 +157,8 @@ export function buildBotCreateConfig(form) {
 /**
  * 编辑机器人表单 → PUT /api/v1/bots/by-id 的 config patch。
  * provider/model 留空 = 不修改；id 不可改，不发。
+ * personaId 传了就发（含空字符串 = 解绑、回到自带提示词），
+ * undefined = 本次没动人格，不发（页面只在改动过时才传）。
  */
 export function buildBotUpdateConfig(form) {
   const row = isRecord(form) ? form : {};
@@ -163,6 +171,9 @@ export function buildBotUpdateConfig(form) {
   if (typeof row.enabled === 'boolean') config.enabled = row.enabled;
   const ai = botAiPatch(row);
   if (ai) config.ai = ai;
+  if (row.personaId !== undefined || row.persona_id !== undefined) {
+    config.personaId = asString(row.personaId ?? row.persona_id);
+  }
   const token = normalizePlaintextSecret(
     row.discordToken ?? row.discord_token,
     'discordToken',

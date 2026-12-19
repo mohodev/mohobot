@@ -207,6 +207,15 @@ export const BotConfigSchema = z.object({
    * set, systemPromptFile wins.
    */
   systemPromptFile: z.string().optional(),
+  /**
+   * Bound persona id (dashboard 人格页): the loader reads
+   * `<DATA_DIR>/characters/<personaId>.md` (or `.txt`), strips the leading
+   * `# 标题` line, and uses the body as systemPrompt. Wins over both
+   * systemPromptFile and the inline systemPrompt; a missing/unreadable
+   * persona file logs a warning and falls back to those. Unset/empty =
+   * unbound. See ConfigLoader persona resolution.
+   */
+  personaId: z.string().optional(),
   discord: DiscordConfigSchema.default({}),
   ai: AIConfigSchema.partial().default({}),
   // contextSummary stays truly partial here (no defaults) so a bot that tweaks
@@ -487,6 +496,7 @@ export const HotReloadConfigSchema = z.object({
    */
   paths: z.array(z.string()).default([
     'data/config',
+    'data/characters',
     'data/provider.yaml',
     'data/provider.local.yaml',
     'data/config.json',
@@ -602,4 +612,12 @@ export interface ResolvedBotConfig extends Omit<BotConfig, 'ai' | 'session' | 'm
   session: SessionConfig;
   memory: MemoryConfig;
   media: ResolvedMediaConfig;
+  /**
+   * sha256 (first 12 hex chars) of the resolved persona body when personaId
+   * bound successfully; undefined when unbound or when resolution fell back
+   * to systemPromptFile/inline. For session isolation: a persona edit (or
+   * rebind) changes the revision, so stale context can be fenced off.
+   * `personaId` itself is inherited from BotConfig unchanged.
+   */
+  personaRevision?: string;
 }

@@ -213,6 +213,7 @@ function configBotShape(record: BotConfigRecord): Rec {
     configured: true,
     config_file: `data/config/bots/${record.file}`,
     knowledge: knowledgeShape(record),
+    persona_id: typeof record.config?.['personaId'] === 'string' && record.config['personaId'] !== '' ? record.config['personaId'] : null,
     local_override: record.localOverride,
     // Per-bot feature switches (src/config/features.ts): dashboard toggle
     // card reads this; writes go through PUT /api/v1/bots/{bot_id}.
@@ -245,6 +246,7 @@ async function mergedBots(deps: BotsDeps): Promise<Rec[]> {
           existing['configured'] = true;
           existing['config_file'] = `data/config/bots/${record.file}`;
           existing['knowledge'] = knowledgeShape(record);
+          existing['persona_id'] = typeof record.config?.['personaId'] === 'string' && record.config['personaId'] !== '' ? record.config['personaId'] : null;
           existing['local_override'] = record.localOverride;
           existing['features'] = botFeatureStates(record.config);
         } else {

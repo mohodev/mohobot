@@ -20,6 +20,7 @@ hotReload:
   enabled: true
   paths:
     - data/config
+    - data/characters
     - data/provider.yaml
     - data/provider.local.yaml
     - data/config.json

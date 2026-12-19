@@ -22,6 +22,7 @@ export interface BotRow {
   type: string;
   provider: string | null;
   model: string | null;
+  personaId: string;
   running: boolean;
   state: string;
   lastError: string;

@@ -36,7 +36,16 @@ export interface SessionManagerOptions {
   summarizer?: Summarizer;
 }
 
-/** `session:<botId>:<channelId>[:<userId>]` depending on scope. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * `session:<botId>:<channelId>[:<userId>]` depending on scope.
+ * The botId segment may carry a persona revision (`<botId>@<revision>`, see
+ * pipeline sessionBotId) so a persona change starts a fresh session while
+ * the previous revision's session stays stored under its own key.
+ */
 export function sessionKey(scope: SessionConfig['scope'], input: SessionKeyInput): string {
   return scope === 'channel'
     ? `session:${input.botId}:${input.channelId}`
@@ -95,6 +104,34 @@ export class SessionManager implements SessionManagerLike {
 
   keyFor(input: SessionKeyInput): string {
     return sessionKey(input.scope ?? this.#config.scope, { ...input, botId: input.botId || this.#botId });
+  }
+
+  /**
+   * Plain bot id for long-term memory: session keys may carry a persona
+   * revision (`<botId>@<revision>`), but memory/relationships are long-term
+   * data and must not be isolated per persona revision.
+   */
+  #memoryBotId(botId: string): string {
+    return botId.startsWith(`${this.#botId}@`) ? this.#botId : botId;
+  }
+
+  /**
+   * Matches session keys for one channel across every persona revision
+   * (plain and `<botId>@<revision>`), in either scope. With `userId`, only
+   * the channel-scoped key and that user's key match; without it, every
+   * user-scoped child matches too. The `@<revision>` segment cannot contain
+   * `:`, so prefix collisions (`bot1` vs `bot12`, `thread1` vs `thread10`)
+   * never match.
+   */
+  #channelKeyMatcher(botId: string, channelId: string, userId?: string): (key: string) => boolean {
+    const pattern = new RegExp(
+      `^session:${escapeRegExp(botId)}(?:@[^:]+)?:${escapeRegExp(channelId)}(?::(.*))?$`,
+    );
+    return (key) => {
+      const match = pattern.exec(key);
+      if (!match) return false;
+      return userId === undefined || match[1] === undefined || match[1] === userId;
+    };
   }
 
   get #persistEnabled(): boolean {
@@ -192,7 +229,9 @@ export class SessionManager implements SessionManagerLike {
     if (this.#memory === nullMemoryAdapter) return;
     try {
       await this.#memory.remember({
-        botId: input.botId,
+        // Long-term memory stays under the plain bot id even when the
+        // session key carries a persona revision.
+        botId: this.#memoryBotId(input.botId),
         channelId: input.channelId,
         userId: input.userId,
         user,
@@ -227,37 +266,40 @@ export class SessionManager implements SessionManagerLike {
     mutate: (message: ChatMessage) => boolean,
   ): Promise<boolean> {
     const sessions = await this.#sourceCandidates(input);
+    // The same source turn can live in several sessions at once (plain and
+    // persona-revision keys, channel- and user-scoped), so an edit/delete
+    // must land in every copy, not just the first one found.
+    let changed = false;
     for (const session of sessions) {
       const message = session.messages.find((candidate) => candidate.role === 'user'
         && candidate.sourceMessageId === input.sourceMessageId
         && candidate.sourcePlatform === input.sourcePlatform);
       if (!message) continue;
-      if (!mutate(message)) return false;
+      if (!mutate(message)) continue;
       session.updatedAt = Date.now();
       this.#save(session);
-      return true;
+      changed = true;
     }
-    return false;
+    return changed;
   }
 
   async #sourceCandidates(input: SourceMessageMutation): Promise<Session[]> {
-    if (this.#config.scope === 'channel' || input.userId) {
-      return [await this.get({
-        botId: input.botId,
-        channelId: input.channelId,
-        userId: input.userId ?? '',
-      })];
-    }
-
-    const prefix = `session:${input.botId || this.#botId}:${input.channelId}:`;
-    const candidates = [...this.#cache.values()].filter((session) => session.key.startsWith(prefix));
+    // Callers pass the plain bot id; the live session may sit under a
+    // persona-revision key (`<botId>@<revision>`), so scan every revision
+    // (and both scopes) for this channel instead of one exact key.
+    const botId = this.#memoryBotId(input.botId || this.#botId);
+    const matches = this.#channelKeyMatcher(botId, input.channelId, input.userId);
+    const candidates = [...this.#cache.values()].filter((session) => matches(session.key));
     const seen = new Set(candidates.map((session) => session.key));
     if (!this.#persistEnabled || !this.#storage) return candidates;
 
+    // The revision segment sits between botId and channelId, so no single
+    // prefix narrows to the channel; query the bot's sessions and filter.
+    const prefix = `session:${botId}`;
     try {
       const stored = await this.#storage.query<unknown>({ prefix });
       for (const row of stored) {
-        if (seen.has(row.key)) continue;
+        if (seen.has(row.key) || !matches(row.key)) continue;
         const decoded = decodePersistedSession(row.value, row.key);
         if (!decoded.ok) { this.#logger.warn({ key: row.key, reason: decoded.reason }, 'skipping unsupported persisted session'); continue; }
         const value = decoded.value;
@@ -450,7 +492,9 @@ export class SessionManager implements SessionManagerLike {
     let recalled: ChatMessage[] = [];
     try {
       const result = await this.#memory.recall({
-        botId: input.botId || this.#botId,
+        // Recall under the plain bot id: persona revisions isolate the
+        // live session only, never long-term memory.
+        botId: this.#memoryBotId(input.botId || this.#botId),
         channelId: input.channelId,
         userId: input.userId,
         query,
@@ -516,10 +560,14 @@ export class SessionManager implements SessionManagerLike {
   }
 
   async clearChannel(channelId: string): Promise<number> {
-    const prefix = `session:${this.#botId}:${channelId}`;
-    const matches = (key: string): boolean => key === prefix || key.startsWith(`${prefix}:`);
+    // Every persona revision of this channel goes: a deleted thread must
+    // not leave a revision-keyed session behind to resurrect its context.
+    const matches = this.#channelKeyMatcher(this.#botId, channelId);
     const keys = new Set([...this.#cache.keys(), ...this.#hydrated].filter(matches));
     if (this.#persistEnabled && this.#storage) {
+      // The revision segment sits between botId and channelId, so no single
+      // prefix narrows to the channel; query the bot's sessions and filter.
+      const prefix = `session:${this.#botId}`;
       try {
         for (const row of await this.#storage.query({ prefix })) if (matches(row.key)) keys.add(row.key);
       } catch (error) {

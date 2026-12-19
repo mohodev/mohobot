@@ -2,6 +2,7 @@
  * ConfigLoader behaviour: defaults, inheritance, env precedence, fault tolerance.
  */
 
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -709,5 +710,116 @@ describe('data/config.json projection', () => {
     expect(bot.ai.model).toBe('global-model');
     const warning = entries.find((entry) => entry.level === 'warn' && entry.msg?.includes('not a chat_completion'));
     expect(warning).toBeDefined();
+  });
+});
+
+describe('personaId binding', () => {
+  interface LogEntry { level: string; obj: unknown; msg?: string }
+  function capturingLogger(): { logger: Logger; entries: LogEntry[] } {
+    const entries: LogEntry[] = [];
+    const record = (level: string) => (obj: unknown, msg?: string) => { entries.push({ level, obj, msg }); };
+    const logger: Logger = {
+      trace: record('trace'), debug: record('debug'), info: record('info'),
+      warn: record('warn'), error: record('error'), fatal: record('fatal'),
+      child: () => logger,
+    };
+    return { logger, entries };
+  }
+
+  async function writePersona(name: string, body: string): Promise<void> {
+    await mkdir(path.join(rootDir, 'data', 'characters'), { recursive: true });
+    await writeFile(path.join(rootDir, 'data', 'characters', name), body, 'utf8');
+  }
+
+  const revisionOf = (body: string) => createHash('sha256').update(body).digest('hex').slice(0, 12);
+
+  it('binds <dataDir>/characters/<id>.md as systemPrompt, strips the title, and stamps personaRevision', async () => {
+    await writePersona('alice.md', '# 爱丽丝\n\n\n你是爱丽丝。\n说话简短。\n');
+    await writeBot('main.yaml', 'name: Main\npersonaId: alice\nsystemPrompt: inline prompt\n');
+
+    const loader = newLoader();
+    const bot = (await loader.load()).bots[0]!;
+    expect(bot.personaId).toBe('alice');
+    expect(bot.systemPrompt).toBe('你是爱丽丝。\n说话简短。');
+    expect(bot.personaRevision).toBe(revisionOf('你是爱丽丝。\n说话简短。'));
+
+    // Editing the persona body changes the revision on reload (session fencing).
+    await writePersona('alice.md', '# 爱丽丝\n\n你是爱丽丝，改版。\n');
+    const reloaded = (await loader.reload()).bots[0]!;
+    expect(reloaded.systemPrompt).toBe('你是爱丽丝，改版。');
+    expect(reloaded.personaRevision).toBe(revisionOf('你是爱丽丝，改版。'));
+    expect(reloaded.personaRevision).not.toBe(bot.personaRevision);
+  });
+
+  it('persona wins over systemPromptFile and inline; .txt is used when no .md exists', async () => {
+    await writePersona('bob.txt', '# Bob\n\npersona body\n');
+    await mkdir(path.join(rootDir, 'data', 'prompts'), { recursive: true });
+    await writeFile(path.join(rootDir, 'data', 'prompts', 'file-prompt.md'), 'file prompt\n', 'utf8');
+    await writeBot('main.yaml', [
+      'name: Main',
+      'personaId: bob',
+      'systemPrompt: inline prompt',
+      'systemPromptFile: data/prompts/file-prompt.md',
+      '',
+    ].join('\n'));
+
+    const bot = (await newLoader().load()).bots[0]!;
+    expect(bot.systemPrompt).toBe('persona body');
+    expect(bot.personaRevision).toBe(revisionOf('persona body'));
+  });
+
+  it('missing persona file warns and falls back to systemPromptFile, keeping personaId without a revision', async () => {
+    await mkdir(path.join(rootDir, 'data', 'prompts'), { recursive: true });
+    await writeFile(path.join(rootDir, 'data', 'prompts', 'file-prompt.md'), 'file prompt\n', 'utf8');
+    await writeBot('main.yaml', [
+      'name: Main',
+      'personaId: ghost',
+      'systemPrompt: inline prompt',
+      'systemPromptFile: data/prompts/file-prompt.md',
+      '',
+    ].join('\n'));
+    const { logger, entries } = capturingLogger();
+
+    const bot = (await new ConfigLoader({ rootDir, logger }).load()).bots[0]!;
+    expect(bot.personaId).toBe('ghost');
+    expect(bot.systemPrompt).toBe('file prompt');
+    expect(bot.personaRevision).toBeUndefined();
+    const warning = entries.find((entry) => entry.level === 'warn' && entry.msg?.includes('persona file missing'));
+    expect(warning).toBeDefined();
+    expect(warning?.obj).toMatchObject({ bot: 'main', personaId: 'ghost' });
+  });
+
+  it('strips only a leading "# 标题" line: no-title, ## heading, CRLF and in-body # lines survive', async () => {
+    await writePersona('plain.md', 'no title here\n# not a title, it is body\n');
+    await writePersona('sub.md', '## 二级标题\n\nbody\n');
+    await writePersona('crlf.md', '# 标题\r\n\r\ncrlf body\r\n');
+    await writeBot('a.yaml', 'id: a\npersonaId: plain\n');
+    await writeBot('b.yaml', 'id: b\npersonaId: sub\n');
+    await writeBot('c.yaml', 'id: c\npersonaId: crlf\n');
+
+    const bots = (await newLoader().load()).bots;
+    expect(bots.find((bot) => bot.id === 'a')?.systemPrompt).toBe('no title here\n# not a title, it is body');
+    expect(bots.find((bot) => bot.id === 'b')?.systemPrompt).toBe('## 二级标题\n\nbody');
+    expect(bots.find((bot) => bot.id === 'c')?.systemPrompt).toBe('crlf body');
+  });
+
+  it('rejects path-traversal personaIds and falls back to the inline prompt', async () => {
+    await mkdir(path.join(rootDir, 'data'), { recursive: true });
+    await writeFile(path.join(rootDir, 'data', 'secret.md'), '# Secret\n\nmust not load\n', 'utf8');
+    await writeBot('main.yaml', 'name: Main\npersonaId: "../secret"\nsystemPrompt: inline prompt\n');
+    const { logger, entries } = capturingLogger();
+
+    const bot = (await new ConfigLoader({ rootDir, logger }).load()).bots[0]!;
+    expect(bot.systemPrompt).toBe('inline prompt');
+    expect(bot.personaRevision).toBeUndefined();
+    expect(entries.some((entry) => entry.level === 'warn' && entry.msg?.includes('not a bare persona id'))).toBe(true);
+  });
+
+  it('unbound bots carry no personaId/personaRevision and keep the inline prompt', async () => {
+    await writeBot('main.yaml', 'name: Main\nsystemPrompt: inline prompt\n');
+    const bot = (await newLoader().load()).bots[0]!;
+    expect(bot.personaId).toBeUndefined();
+    expect(bot.personaRevision).toBeUndefined();
+    expect(bot.systemPrompt).toBe('inline prompt');
   });
 });

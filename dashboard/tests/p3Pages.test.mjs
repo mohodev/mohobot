@@ -46,6 +46,12 @@ test('bot normalize keeps enabled truth separate from running', () => {
   assert.equal(bot.running, true);
   assert.equal(bot.discordToken.masked, 'abc…xyz');
   assert.equal(normalizeBot({ id: 'x', running: true }).enabled, true);
+  // persona binding: list/detail project persona_id (null = unbound),
+  // bot yaml shape is personaId; both read into personaId.
+  assert.equal(normalizeBot({ id: 'x', persona_id: 'luo' }).personaId, 'luo');
+  assert.equal(normalizeBot({ id: 'x', personaId: 'luo' }).personaId, 'luo');
+  assert.equal(normalizeBot({ id: 'x', persona_id: null }).personaId, '');
+  assert.equal(normalizeBot({ id: 'x' }).personaId, '');
 });
 
 test('bot create/update config validation and secret handling', () => {
@@ -61,6 +67,13 @@ test('bot create/update config validation and secret handling', () => {
   // edit: empty provider/model/token means "leave unchanged", not overwrite
   const patch = buildBotUpdateConfig({ name: 'A', enabled: true, provider: '', model: '', discordToken: '' });
   assert.deepEqual(patch, { name: 'A', enabled: true });
+  // persona: create sends personaId only when bound; update sends it
+  // whenever present ('' unbinds), and omits it when untouched (undefined).
+  assert.equal(buildBotCreateConfig({ id: 'a', personaId: 'luo' }).personaId, 'luo');
+  assert.equal('personaId' in buildBotCreateConfig({ id: 'a', personaId: '' }), false);
+  assert.equal(buildBotUpdateConfig({ name: 'A', personaId: 'luo' }).personaId, 'luo');
+  assert.equal(buildBotUpdateConfig({ name: 'A', personaId: '' }).personaId, '');
+  assert.equal('personaId' in buildBotUpdateConfig({ name: 'A', personaId: undefined }), false);
 });
 
 test('gateway status never fakes a connection', () => {

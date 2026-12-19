@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
-import { botApi } from '@/api/v1';
+import { botApi, personaApi } from '@/api/v1';
 import { useI18n } from '@/i18n';
 import { useConfirmStore } from '@/stores/confirm';
 import { useToastStore } from '@/stores/toast';
@@ -16,6 +16,7 @@ import {
   Icon,
   Progress,
   PullToRefresh,
+  Select,
   Skeleton,
   Switch,
   Table,
@@ -55,7 +56,12 @@ const busy = reactive({ toggle: false, test: false, restart: false, save: false,
 const formOpen = ref(false);
 const formMode = ref<'create' | 'edit'>('create');
 const formError = ref('');
-const form = reactive({ id: '', name: '', provider: '', model: '', enabled: true, discordToken: '' });
+const form = reactive({ id: '', name: '', provider: '', model: '', personaId: '', enabled: true, discordToken: '' });
+// 打开表单时的人格绑定：保存时没改就不发 personaId，改了才发（含空串解绑）。
+const formPersonaInitial = ref('');
+const personaOptions = ref<Array<{ value: string; label: string }>>([]);
+const personasLoading = ref(false);
+const personaLoadError = ref('');
 
 const deleteOpen = ref(false);
 const deleteTarget = ref<BotRow | null>(null);
@@ -161,11 +167,43 @@ onBeforeUnmount(() => {
   if (refreshTimer) window.clearInterval(refreshTimer);
 });
 
+// 人格下拉选项：不传 folder_id = 全部人格；显示人格名、值 persona_id。
+// 当前绑定的若不在列表里（已删/加载失败）也保留一项，避免打开编辑就被清掉。
+const personaSelectOptions = computed(() => [
+  { value: '', label: t('platforms.formPersonaNone') },
+  ...personaOptions.value,
+  ...(form.personaId && !personaOptions.value.some((option) => option.value === form.personaId)
+    ? [{ value: form.personaId, label: form.personaId }]
+    : []),
+]);
+
+async function loadPersonas() {
+  personasLoading.value = true;
+  personaLoadError.value = '';
+  try {
+    const res = await personaApi.list();
+    const rows = (res.data?.data ?? []) as Array<Record<string, unknown>>;
+    personaOptions.value = rows
+      .map((row) => ({
+        value: String(row.persona_id ?? row.personaId ?? ''),
+        label: String(row.name ?? row.persona_id ?? row.personaId ?? ''),
+      }))
+      .filter((option) => option.value);
+  } catch {
+    personaOptions.value = [];
+    personaLoadError.value = t('platforms.formPersonaLoadFailed');
+  } finally {
+    personasLoading.value = false;
+  }
+}
+
 function openCreate() {
   formMode.value = 'create';
-  Object.assign(form, { id: '', name: '', provider: '', model: '', enabled: true, discordToken: '' });
+  Object.assign(form, { id: '', name: '', provider: '', model: '', personaId: '', enabled: true, discordToken: '' });
+  formPersonaInitial.value = '';
   formError.value = '';
   formOpen.value = true;
+  void loadPersonas();
 }
 
 function openEdit(bot: BotRow) {
@@ -175,11 +213,14 @@ function openEdit(bot: BotRow) {
     name: bot.name || bot.id,
     provider: bot.provider || '',
     model: bot.model || '',
+    personaId: bot.personaId || '',
     enabled: bot.enabled,
     discordToken: '',
   });
+  formPersonaInitial.value = form.personaId;
   formError.value = '';
   formOpen.value = true;
+  void loadPersonas();
 }
 
 async function saveForm() {
@@ -187,7 +228,13 @@ async function saveForm() {
   formError.value = '';
   try {
     const isCreate = formMode.value === 'create';
-    const config = isCreate ? buildBotCreateConfig(form) : buildBotUpdateConfig(form);
+    // 编辑时人格没改就不发 personaId；改了发新值，选「不绑定」发空字符串解绑。
+    const config = isCreate
+      ? buildBotCreateConfig(form)
+      : buildBotUpdateConfig({
+          ...form,
+          personaId: form.personaId === formPersonaInitial.value ? undefined : form.personaId,
+        });
     const res = isCreate ? await botApi.create(config) : await botApi.update(form.id, config);
     const savedId = (res.data?.data?.bot as { id?: string } | undefined)?.id || form.id;
     formOpen.value = false;
@@ -511,6 +558,14 @@ async function tryRegistration() {
             :hint="formMode === 'edit' ? t('platforms.formLeaveEmptyKeep') : t('platforms.formLeaveEmptyDefault')"
           />
         </div>
+        <Select
+          v-model="form.personaId"
+          :options="personaSelectOptions"
+          :label="t('platforms.formPersona')"
+          :hint="t('platforms.formPersonaHint')"
+          :disabled="personasLoading"
+        />
+        <Alert v-if="personaLoadError" kind="warning">{{ personaLoadError }}</Alert>
         <TextField
           v-model="form.discordToken"
           type="password"

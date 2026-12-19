@@ -7,6 +7,11 @@ import type { ChatMessage, Platform } from '../core/types.js';
 import type { SessionSummary } from '../storage/types.js';
 
 export interface SessionKeyInput {
+  /**
+   * Plain bot id, or `<botId>@<personaRevision>` when a persona is bound
+   * (pipeline sessionBotId) so a persona change starts a fresh session.
+   * Long-term memory always resolves back to the plain bot id.
+   */
   botId: string;
   channelId: string;
   userId: string;

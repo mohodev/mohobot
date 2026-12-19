@@ -76,6 +76,25 @@ export { ADMIN_COMMAND_ALIASES, normalizeAbVote } from './command-tokens.js';
 /** moa brand color for rich embed cards (hex 0x6a5acd). */
 const EMBED_THEME_COLOR = 0x6a5acd;
 
+/**
+ * Bot id used for the short-term session key. When a persona is bound, the
+ * persona revision (hash of the persona text) is folded in so editing or
+ * swapping the persona starts a fresh session instead of letting the old
+ * long context dilute the new persona's constraints; the old session is
+ * left in storage untouched. Unbound bots keep the plain id, so their
+ * session keys are unchanged. Long-term data (memory, relationships,
+ * archives) must keep using the plain `cfg.id` — only the live session
+ * context is isolated per persona revision.
+ *
+ * `personaRevision` is read through an optional-field intersection so this
+ * compiles whether or not ResolvedBotConfig declares it yet.
+ */
+export function sessionBotId(
+  cfg: Pick<ResolvedBotConfig, 'id'> & { personaRevision?: string },
+): string {
+  return cfg.personaRevision ? `${cfg.id}@${cfg.personaRevision}` : cfg.id;
+}
+
 export interface PipelineDeps {
   config: ResolvedBotConfig;
   provider: AIProvider;
@@ -695,7 +714,7 @@ export class MessagePipeline {
     }
 
     const key = {
-      botId: cfg.id,
+      botId: sessionBotId(cfg),
       channelId: effectiveSessionChannelId(cfg.session, message),
       userId: message.author.id,
       ...(policy?.uniqueSession !== undefined

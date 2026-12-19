@@ -413,3 +413,85 @@ describe('Thread and forum context policy', () => {
     expect([...storage.data.keys()]).toEqual(['session:bot1:thread10:u1']);
   });
 });
+
+describe('SessionManager persona revision isolation', () => {
+  const revised = { botId: 'bot1@abc123def456', channelId: 'chan1', userId: 'user1' };
+  const revisedAgain = { botId: 'bot1@0123456789ab', channelId: 'chan1', userId: 'user1' };
+
+  it('a new revision starts a fresh session and the old one is retained', async () => {
+    const storage = fakeStorage();
+    const mgr = new SessionManager({ botId: 'bot1', config: config({ persist: true }), logger, storage });
+    await mgr.append(input, user('old persona turn'));
+    await mgr.append(revised, user('new persona turn'));
+    await mgr.flush();
+
+    expect((await mgr.get(input)).messages.map((m) => m.content)).toEqual(['old persona turn']);
+    const fresh = await mgr.get(revised);
+    expect(fresh.key).toBe('session:bot1@abc123def456:chan1:user1');
+    expect(fresh.messages.map((m) => m.content)).toEqual(['new persona turn']);
+    expect((await mgr.get(revisedAgain)).messages).toEqual([]);
+    expect([...storage.data.keys()].sort()).toEqual([
+      'session:bot1:chan1:user1',
+      'session:bot1@abc123def456:chan1:user1',
+    ]);
+  });
+
+  it('long-term memory recall/remember stay under the plain bot id', async () => {
+    const seen: Array<{ op: string; botId: string }> = [];
+    const memory: MemoryAdapter = {
+      name: 'test-memory',
+      async recall(query) { seen.push({ op: 'recall', botId: query.botId }); return []; },
+      async remember(exchange) { seen.push({ op: 'remember', botId: exchange.botId }); },
+    };
+    const mgr = new SessionManager({ botId: 'bot1', config: config(), logger, memory });
+    await mgr.append(revised, user('hello'));
+    await mgr.buildContext(revised, 'SYS');
+    await mgr.completeExchange(revised, user('hello'), { role: 'assistant', content: 'hi' });
+    expect(seen).toEqual([
+      { op: 'recall', botId: 'bot1' },
+      { op: 'remember', botId: 'bot1' },
+    ]);
+  });
+
+  it('source edit/delete by plain bot id reaches revision-keyed sessions', async () => {
+    const storage = fakeStorage();
+    const cfg = config({ persist: true, scope: 'user' });
+    const first = new SessionManager({ botId: 'bot1', config: cfg, logger, storage });
+    const sourced: ChatMessage = {
+      role: 'user', content: 'before edit', sourceMessageId: 'discord-message-1', sourcePlatform: 'discord', createdAt: 100,
+    };
+    await first.append(input, sourced);
+    await first.append(revised, { ...sourced });
+    await first.flush();
+
+    // After restart, runtime corrections carry only the plain bot id; both
+    // the plain and the revision-keyed copy must be corrected.
+    const restarted = new SessionManager({ botId: 'bot1', config: cfg, logger, storage });
+    await expect(restarted.updateSourceMessage({
+      botId: 'bot1', channelId: 'chan1', userId: 'user1',
+      sourceMessageId: 'discord-message-1', sourcePlatform: 'discord', content: 'after edit',
+    })).resolves.toBe(true);
+    expect((await restarted.get(input)).messages[0]?.content).toBe('after edit');
+    expect((await restarted.get(revised)).messages[0]?.content).toBe('after edit');
+
+    await expect(restarted.deleteSourceMessage({
+      botId: 'bot1', channelId: 'chan1', userId: 'user1',
+      sourceMessageId: 'discord-message-1', sourcePlatform: 'discord',
+    })).resolves.toBe(true);
+    expect((await restarted.get(revised)).messages[0]).toMatchObject({ content: 'after edit', deleted: true });
+    expect((await restarted.buildContext(revised, 'SYS')).map((m) => m.content)).toEqual(['SYS']);
+  });
+
+  it('clearChannel removes plain and revision-keyed sessions of the channel only', async () => {
+    const storage = fakeStorage();
+    const mgr = new SessionManager({ botId: 'bot1', config: config({ persist: true, scope: 'user' }), logger, storage });
+    await mgr.append({ botId: 'bot1', channelId: 'thread1', userId: 'u1' }, user('plain'));
+    await mgr.append({ botId: 'bot1@abc123def456', channelId: 'thread1', userId: 'u1' }, user('revised'));
+    await mgr.append({ botId: 'bot1@abc123def456', channelId: 'thread1', userId: 'u2' }, user('revised two'));
+    await mgr.append({ botId: 'bot1@abc123def456', channelId: 'thread10', userId: 'u1' }, user('keep'));
+    await mgr.flush();
+    expect(await mgr.clearChannel('thread1')).toBe(3);
+    await mgr.flush();
+    expect([...storage.data.keys()]).toEqual(['session:bot1@abc123def456:thread10:u1']);
+  });
+});
