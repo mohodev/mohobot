@@ -24,8 +24,11 @@ const open = computed({
       <Button variant="text" @click="confirm.answer(false)">
         {{ confirm.pending?.cancelText ?? t('common.cancel') }}
       </Button>
+      <!-- M3 alert dialog: both actions are text buttons; a destructive
+           confirm is error-coloured text, not a filled button. -->
       <Button
-        :variant="confirm.pending?.danger ? 'danger' : 'filled'"
+        :class="{ 'moa-confirm-danger': confirm.pending?.danger }"
+        :variant="confirm.pending?.danger ? 'danger' : 'text'"
         @click="confirm.answer(true)"
       >
         {{ confirm.pending?.confirmText ?? t('common.confirm') }}
@@ -35,5 +38,20 @@ const open = computed({
 </template>
 
 <style scoped>
-.moa-confirm-message { margin: 0; white-space: pre-wrap; word-break: break-word; }
+/* Supporting text inherits Dialog's body-medium / on-surface-variant. */
+.moa-confirm-message {
+  margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* Restyle the filled danger variant into M3's destructive text button
+   (Button.vue has no text-danger variant; scoped here only). */
+/* Class falls through to Button root (carries this scope id);
+   repeated class beats Button.vue's scoped .is-danger rule. */
+.moa-btn.moa-confirm-danger.moa-confirm-danger {
+  background: transparent;
+  color: var(--moa-color-error);
+  padding: 0 var(--moa-space-3); /* text-button padding, as .is-text */
+}
+.moa-btn.moa-confirm-danger.moa-confirm-danger:not(:disabled):hover {
+  background: color-mix(in srgb, var(--moa-color-error) 8%, transparent);
+}
 </style>
