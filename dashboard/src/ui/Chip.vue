@@ -44,7 +44,22 @@ defineEmits<{ close: [] }>();
 </template>
 
 <style scoped>
+/*
+ * State layer (M3): hover 8% / focus 10% / pressed 10% / dragged 16%;
+ * disabled content 38% / container 12%.
+ * Source: https://m3.material.io/foundations/interaction/states/state-layers
+ * Hover/focus/pressed reuse --moa-state-* tokens; dragged is unused
+ * (chips are not draggable) and there is no disabled-container token,
+ * so the 12% container value is written out below. The layer color is
+ * currentColor: on-surface-variant unselected, on-secondary-container
+ * selected. Tone chips are status labels, not actions, so they get no
+ * state layer. The chip root stays a span (callers may wrap it in a
+ * button or nest the close button), so focus also lights up when a
+ * wrapping button is :focus-visible; that button keeps the global
+ * :focus-visible outline (tokens.css) on top.
+ */
 .moa-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
@@ -58,8 +73,40 @@ defineEmits<{ close: [] }>();
   font-size: var(--moa-type-label-large);
   font-weight: var(--moa-weight-medium);
   white-space: nowrap;
-  transition: background-color var(--moa-duration-short4) var(--moa-ease-standard);
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--moa-duration-short4) var(--moa-ease-standard),
+    border-color var(--moa-duration-short4) var(--moa-ease-standard),
+    color var(--moa-duration-short4) var(--moa-ease-standard),
+    transform var(--moa-duration-short2) var(--moa-ease-standard);
 }
+.moa-chip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--moa-duration-short3) var(--moa-ease-standard);
+}
+.moa-chip > * { position: relative; }
+.moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error)):hover::before {
+  opacity: var(--moa-state-hover);
+}
+.moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error)):focus-visible::before,
+:global(button:focus-visible) .moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error))::before {
+  opacity: var(--moa-state-focus);
+}
+.moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error)):active::before {
+  opacity: var(--moa-state-pressed);
+}
+.moa-chip:not(.is-disabled):where(:not(.tone-primary):not(.tone-success):not(.tone-warning):not(.tone-error)):active {
+  transform: scale(0.97);
+}
+/* Pressing the close icon is its own target: don't also press the chip. */
+.moa-chip:has(> .moa-chip-close:active) { transform: none; }
+.moa-chip:has(> .moa-chip-close:active)::before { opacity: 0; }
 .moa-chip.is-selected {
   background: var(--moa-color-secondary-container);
   color: var(--moa-color-on-secondary-container);
@@ -85,11 +132,41 @@ defineEmits<{ close: [] }>();
   color: var(--moa-color-on-error-container);
   border-color: transparent;
 }
-.moa-chip.is-disabled { opacity: var(--moa-disabled-opacity); }
+/* Disabled (M3): container/outline on-surface 12%, content on-surface
+   38% (the close icon inherits the content color). Overrides the
+   selected/tone tints above. */
+.moa-chip.is-disabled {
+  background: color-mix(in srgb, var(--moa-color-on-surface) 12%, transparent);
+  border-color: color-mix(in srgb, var(--moa-color-on-surface) 12%, transparent);
+  color: color-mix(
+    in srgb,
+    var(--moa-color-on-surface) calc(var(--moa-disabled-opacity) * 100%),
+    transparent
+  );
+  cursor: not-allowed;
+}
 .moa-chip-close {
   display: inline-flex;
   border: 0; background: transparent; padding: 2px;
   border-radius: var(--moa-radius-full);
   cursor: pointer; color: inherit;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--moa-duration-short3) var(--moa-ease-standard),
+    transform var(--moa-duration-short2) var(--moa-ease-standard);
+}
+.moa-chip-close:not(:disabled):hover {
+  background: color-mix(in srgb, currentColor calc(var(--moa-state-hover) * 100%), transparent);
+}
+.moa-chip-close:not(:disabled):focus-visible {
+  background: color-mix(in srgb, currentColor calc(var(--moa-state-focus) * 100%), transparent);
+}
+.moa-chip-close:not(:disabled):active {
+  background: color-mix(in srgb, currentColor calc(var(--moa-state-pressed) * 100%), transparent);
+  transform: scale(0.9);
+}
+.moa-chip-close:disabled { cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  .moa-chip:active, .moa-chip-close:active { transform: none; }
 }
 </style>
