@@ -147,8 +147,8 @@ describe('pm2 ecosystem paths are derived, not hardcoded', () => {
     expect(app.cwd).toBe(repoRoot);
     expect(app.env['MOHO_ROOT']).toBe(repoRoot);
     expect(app.script).toBe(path.join(repoRoot, 'node_modules/tsx/dist/cli.mjs'));
-    expect(app.out_file).toBe(path.join(repoRoot, 'logs/mohobot-out.log'));
-    expect(app.error_file).toBe(path.join(repoRoot, 'logs/mohobot-err.log'));
+    expect(app.out_file).toBe(path.join(repoRoot, 'logs/moa-out.log'));
+    expect(app.error_file).toBe(path.join(repoRoot, 'logs/moa-err.log'));
     expect(app.env['MOHO_DATA_DIR']).toBeUndefined();
   });
 
@@ -156,7 +156,7 @@ describe('pm2 ecosystem paths are derived, not hardcoded', () => {
     const absolute = loadEcosystem({ MOHO_ROOT: '/opt/moho' });
     expect(absolute.cwd).toBe('/opt/moho');
     expect(absolute.env['MOHO_ROOT']).toBe('/opt/moho');
-    expect(absolute.out_file).toBe('/opt/moho/logs/mohobot-out.log');
+    expect(absolute.out_file).toBe('/opt/moho/logs/moa-out.log');
 
     const relative = loadEcosystem({ MOHO_ROOT: 'elsewhere' });
     expect(relative.cwd).toBe(path.join(repoRoot, 'elsewhere'));
@@ -164,14 +164,14 @@ describe('pm2 ecosystem paths are derived, not hardcoded', () => {
 
   it('MOHO_DATA_DIR moves pm2 logs under it, mirroring resolveLogsDir', () => {
     const external = loadEcosystem({ MOHO_DATA_DIR: '/srv/moho-data' });
-    expect(external.out_file).toBe('/srv/moho-data/logs/mohobot-out.log');
+    expect(external.out_file).toBe('/srv/moho-data/logs/moa-out.log');
     expect(external.env['MOHO_DATA_DIR']).toBe('/srv/moho-data');
 
     const relative = loadEcosystem({ MOHO_DATA_DIR: 'state' });
-    expect(relative.out_file).toBe(path.join(repoRoot, 'state/logs/mohobot-out.log'));
+    expect(relative.out_file).toBe(path.join(repoRoot, 'state/logs/moa-out.log'));
 
     // Explicit in-tree data dir keeps the historical <APP_ROOT>/logs.
     const inTree = loadEcosystem({ MOHO_DATA_DIR: 'data' });
-    expect(inTree.out_file).toBe(path.join(repoRoot, 'logs/mohobot-out.log'));
+    expect(inTree.out_file).toBe(path.join(repoRoot, 'logs/moa-out.log'));
   });
 });
