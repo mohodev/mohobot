@@ -3,7 +3,7 @@
 // Key convention (page packages must follow; see README):
 //   <domain>.<camelCaseKey>            e.g. nav.welcome, auth.login
 //   <domain>.<group>.<camelCaseKey>    e.g. settings.backup.export
-// Domains: common / nav / shell / auth / stub / notFound (foundation),
+// Domains: common / nav / shell / auth / notFound (foundation),
 // then one domain per page area (welcome, platforms, providers, ...).
 // Every key must exist in all four locales; tests/i18n.test.mjs enforces
 // key parity. Interpolation is {name} placeholders. Missing keys fall back

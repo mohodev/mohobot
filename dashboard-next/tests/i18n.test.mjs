@@ -26,8 +26,8 @@ test('no empty translations', () => {
 });
 
 test('translate interpolates and falls back', () => {
-  assert.match(translate('zh-CN', 'stub.body', { phase: 'P2' }), /P2/);
-  assert.match(translate('en-US', 'stub.body', { phase: 'P6' }), /P6/);
+  assert.match(translate('zh-CN', 'common.confirmPrompt', { phrase: '确认' }), /确认/);
+  assert.match(translate('en-US', 'common.confirmPrompt', { phrase: 'CONFIRM' }), /CONFIRM/);
   // Missing key surfaces as the key itself (visible, never blank).
   assert.equal(translate('zh-CN', 'nope.missing'), 'nope.missing');
 });

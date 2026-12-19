@@ -25,6 +25,10 @@ export default {
     actions: 'Actions',
     yes: 'Yes',
     no: 'No',
+    confirmPrompt: 'Type "{phrase}" to continue:',
+    confirmPhrase: 'CONFIRM',
+    confirmCancelled: 'Operation cancelled',
+    confirmNonceMissing: 'Confirmation service returned no nonce',
   },
   nav: {
     welcome: 'Welcome',
@@ -128,11 +132,6 @@ export default {
     masterTokenAcknowledge: 'I have saved the master token',
     masterTokenContinue: 'Enter the console',
   },
-  stub: {
-    title: 'Page being rewritten',
-    body: 'This page is being rebuilt in the self-developed dashboard ({phase}); its features will match the previous version.',
-    route: 'Route',
-  },
   settings: {
     title: 'Settings',
     section: {
@@ -231,6 +230,8 @@ export default {
       beginHint: 'Add the secret below to your authenticator app manually (or open the otpauth link), then enter the generated code to confirm.',
       secretLabel: 'Secret',
       uriLabel: 'otpauth link',
+      qrHint: 'Scan the QR code with your authenticator app (or add the secret below manually), then enter the generated code to confirm.',
+      qrAlt: 'TOTP enrollment QR code',
       verify: 'Verify and enable',
       cancelPending: 'Cancel',
       regenerateRecovery: 'Regenerate recovery codes',

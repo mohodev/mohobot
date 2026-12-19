@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { router } from '@/router';
 import {
   getSessionToken,
+  getSessionUsername,
   httpClient,
   MOHO_SESSION_KEY,
   MOHO_SESSION_USER_KEY,
@@ -53,7 +54,9 @@ function setupStatus(): Promise<ReturnType<typeof parseSetupStatus>> {
 
 export const useAuthStore = defineStore("auth", {
   state: () => ({
-    username: '',
+    // Restore after a page refresh: the session (token + username) lives
+    // in sessionStorage, so a reload must not blank the account name.
+    username: getSessionUsername() || '',
     returnUrl: null as string | null,
     // Shown once after first-run setup; the server only issues it at init.
     // Memory only: never persisted to local/session storage, never put in

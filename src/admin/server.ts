@@ -203,14 +203,38 @@ function isSpaFallback(method: string, pathname: string, accept: string | undefi
   return ext === '' || (accept ?? '').toLowerCase().includes('text/html');
 }
 
+/** Static bundle MIME types (dashboard assets); unknown = octet-stream. */
+const STATIC_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.json': 'application/json',
+  '.map': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.wasm': 'application/wasm',
+};
+
 function securityHeaders(): Record<string, string> {
   return {
     'cache-control': 'no-store',
-    // img-src allows data: for inline SVG/data-URI images in the dashboard
-    // bundle. style-src needs 'unsafe-inline' (Vuetify sets inline styles at
-    // runtime; without it buttons/chips render as black blobs) plus Google
-    // Fonts, which the dashboard index.html links; font-src mirrors that.
-    'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'",
+    // moa dashboard is self-developed (no Vuetify, no webfonts): styles
+    // ship as files, so style-src-elem stays 'self'; only style
+    // *attributes* (dynamic widths, slider fill vars) need
+    // 'unsafe-inline' via style-src-attr. img/media allow data:/blob:
+    // for the TOTP QR, upload previews and chat audio/video blobs.
+    'content-security-policy': "default-src 'self'; script-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'",
     'cross-origin-opener-policy': 'same-origin',
     'permissions-policy': 'camera=(), microphone=(), geolocation=()',
     'referrer-policy': 'no-referrer',
@@ -1226,9 +1250,12 @@ export class AdminServer {
     const file = path.resolve(root, relative);
     if (!file.startsWith(`${root}${path.sep}`) && file !== path.join(root, 'index.html')) return json(res, 403, { error: 'forbidden' });
     const serve = (data: Buffer, servedFile: string): void => {
-      const ext = path.extname(servedFile);
-      const type = ext === '.html' ? 'text/html' : ext === '.css' ? 'text/css' : ext === '.js' ? 'text/javascript' : 'application/octet-stream';
-      res.writeHead(200, { ...securityHeaders(), 'cache-control': 'no-cache', 'content-type': `${type}; charset=utf-8`, 'content-length': data.length });
+      const type = STATIC_MIME_TYPES[path.extname(servedFile).toLowerCase()]
+        ?? 'application/octet-stream';
+      const charset = /^(text\/|application\/(javascript|json))/.test(type)
+        ? '; charset=utf-8'
+        : '';
+      res.writeHead(200, { ...securityHeaders(), 'cache-control': 'no-cache', 'content-type': `${type}${charset}`, 'content-length': data.length });
       res.end(data);
     };
     try {

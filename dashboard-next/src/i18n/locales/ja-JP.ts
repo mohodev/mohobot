@@ -25,6 +25,10 @@ export default {
     actions: '操作',
     yes: 'はい',
     no: 'いいえ',
+    confirmPrompt: '誤操作防止のため「{phrase}」と入力して続行してください：',
+    confirmPhrase: '確認',
+    confirmCancelled: '操作をキャンセルしました',
+    confirmNonceMissing: '確認サービスから nonce が返されませんでした',
   },
   nav: {
     welcome: 'ようこそ',
@@ -128,11 +132,6 @@ export default {
     masterTokenAcknowledge: 'マスタートークンを保存しました',
     masterTokenContinue: 'コンソールに入る',
   },
-  stub: {
-    title: 'ページ移行中',
-    body: 'このページは自社開発ダッシュボードで再構築中です（{phase}）。機能は旧版と同等になります。',
-    route: 'ルート',
-  },
   settings: {
     title: '設定',
     section: {
@@ -231,6 +230,8 @@ export default {
       beginHint: '下のシークレットを認証アプリに手動で追加（または otpauth リンクを開く）し、生成されたコードを入力して確認してください。',
       secretLabel: 'シークレット',
       uriLabel: 'otpauth リンク',
+      qrHint: '認証アプリで QR コードをスキャン（または下のシークレットを手動追加）し、生成されたコードを入力して確認してください。',
+      qrAlt: 'TOTP 登録用 QR コード',
       verify: '確認して有効化',
       cancelPending: 'キャンセル',
       regenerateRecovery: 'リカバリーコードを再生成',

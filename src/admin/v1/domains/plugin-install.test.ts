@@ -439,6 +439,14 @@ describe('v1 plugin-install domain', () => {
     const sdk = await call('GET', '/api/v1/plugins/page-bridge-sdk.js');
     expect(sdk.status).toBe(200);
     expect(String(sdk.body)).toContain('astrbot-plugin-page');
+    // Dual compat: moa channel/globals/theme vars alongside legacy names.
+    expect(String(sdk.body)).toContain('moa-plugin-page');
+    expect(String(sdk.body)).toContain('window.AstrBotPluginView');
+    expect(String(sdk.body)).toContain('window.AstrBotPluginPage');
+    expect(String(sdk.body)).toContain('window.MoaPluginView');
+    expect(String(sdk.body)).toContain('window.MoaPluginPage');
+    expect(String(sdk.body)).toContain('--astrbot-color-');
+    expect(String(sdk.body)).toContain('--moa-color-');
     expect(sdk.headers['content-type']).toContain('text/javascript');
 
     // No dispatchPluginHttp capability in this harness: never fake data.

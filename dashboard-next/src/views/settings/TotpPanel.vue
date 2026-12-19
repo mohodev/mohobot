@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
+import QRCode from 'qrcode';
 import { Button, Card, Chip, TextField } from '@/ui';
 import { useI18n } from '@/i18n';
 import { authApi } from '@/api/v1';
@@ -8,9 +9,9 @@ import SecretValue from './SecretValue.vue';
 
 // Per-account TOTP management. Secrets and recovery codes live only in
 // these refs, are shown once (masked until revealed), and are cleared
-// on acknowledge/cancel; nothing is persisted to web storage. There is
-// no QR renderer in dashboard-next yet, so enrollment is manual-secret
-// / otpauth-link based (authenticator apps accept both).
+// on acknowledge/cancel; nothing is persisted to web storage. Enrollment
+// shows a QR code of the otpauth URI (rendered locally, data: URL only)
+// plus the manual secret / otpauth link as fallback.
 const { t } = useI18n();
 const auth = useAuthStore();
 
@@ -21,6 +22,7 @@ const password = ref('');
 const code = ref('');
 const pendingSecret = ref('');
 const pendingUri = ref('');
+const pendingQr = ref('');
 const recoveryCodes = ref<string[]>([]);
 const error = ref('');
 const notice = ref('');
@@ -61,6 +63,18 @@ async function refresh() {
   }
 }
 onMounted(refresh);
+
+// Render the enrollment QR locally from the otpauth URI; the secret never
+// leaves the browser (no external QR service).
+watch(pendingUri, async (uri) => {
+  pendingQr.value = '';
+  if (!uri) return;
+  try {
+    pendingQr.value = await QRCode.toDataURL(uri, { width: 220, margin: 2 });
+  } catch {
+    pendingQr.value = '';
+  }
+});
 
 async function run(action: () => Promise<any>): Promise<any | null> {
   if (!password.value) {
@@ -206,7 +220,10 @@ async function disableTotp() {
         :disabled="loading"
       />
       <template v-if="pendingSecret">
-        <p class="set-muted">{{ t('settings.totp.beginHint') }}</p>
+        <p class="set-muted">{{ t(pendingQr ? 'settings.totp.qrHint' : 'settings.totp.beginHint') }}</p>
+        <div v-if="pendingQr" class="totp-qr">
+          <img :src="pendingQr" :alt="t('settings.totp.qrAlt')" width="220" height="220" />
+        </div>
         <div class="set-row">
           <div class="set-row-label"><div class="set-row-title">{{ t('settings.totp.secretLabel') }}</div></div>
           <div class="set-row-control">
@@ -245,6 +262,18 @@ async function disableTotp() {
           </Button>
         </div>
       </template>
+
+<style scoped>
+.totp-qr {
+  display: flex;
+  justify-content: center;
+  padding: var(--moa-space-3);
+}
+.totp-qr img {
+  border-radius: var(--moa-radius-card);
+  background: #fff;
+}
+</style>
       <template v-else-if="!enabled">
         <div class="set-actions">
           <Button variant="filled" icon="shield" :loading="loading" @click="beginSetup(false)">

@@ -1,8 +1,8 @@
 /**
  * AstrBot `/api/v1` misc 收口域（第三波 26-30）：
  * config-routes / sessions 规则 / session-groups、cron/jobs、backups、
- * commands / tools、updates / changelogs / pip、trace、t2i，
- * 以及 plugins/page-bridge-sdk.js。
+ * commands / tools、updates / changelogs / pip、trace、t2i。
+ * （plugins/page-bridge-sdk.js 由 plugin-install 域注册。）
  *
  * 做真原则：
  * - cron 映射现有 TaskControlFacade（interval 任务 pause/resume/run）与
@@ -4021,35 +4021,6 @@ async function renderT2i(ctx: V1Context): Promise<Result> {
     },
     svg: rendered.svg,
   });
-}
-
-/* ------------------------------------------------------- page bridge SDK */
-
-async function pluginPageBridgeSdk(ctx: V1Context): Promise<Result> {
-  const deps = depsOf(ctx);
-  const candidates = [
-    path.join(rootDirOf(deps), 'dashboard', 'public', 'plugin_page_bridge.js'),
-    path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      '..', '..', '..', '..', 'dashboard', 'public', 'plugin_page_bridge.js',
-    ),
-  ];
-  for (const candidate of candidates) {
-    try {
-      const data = fs.readFileSync(candidate);
-      return {
-        status: 200,
-        body: data,
-        headers: {
-          'content-type': 'text/javascript; charset=utf-8',
-          'content-length': String(data.length),
-          'x-content-type-options': 'nosniff',
-          'cache-control': 'private, max-age=3600',
-        },
-      };
-    } catch { /* try next */ }
-  }
-  throw notFound('plugin page bridge SDK not found (dashboard/public/plugin_page_bridge.js)');
 }
 
 /* ----------------------------------------------------------------- routes */

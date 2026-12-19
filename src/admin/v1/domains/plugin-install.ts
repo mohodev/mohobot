@@ -1478,28 +1478,76 @@ async function serveViewAsset(ctx: V1Context, id: string, viewName: string, asse
 
 /**
  * Minimal real bridge SDK for plugin pages. Implements the postMessage
- * protocol PluginViewFrame.vue speaks: channel `astrbot-plugin-page`,
- * `ready` -> `context`, `request`/`response` pairs for api/files/sse.
- * Api/files/sse calls land on the plugin's registered HTTP extension
- * routes (`ctx.registerHttpRoute`); unregistered routes surface the
- * explicit 404 to the page.
+ * protocol PluginViewFrame.vue speaks: `ready` -> `context`,
+ * `request`/`response` pairs for api/files/sse. Api/files/sse calls land
+ * on the plugin's registered HTTP extension routes
+ * (`ctx.registerHttpRoute`); unregistered routes surface the explicit
+ * 404 to the page.
+ *
+ * Dual compatibility (same contract as the full guest SDK in
+ * dashboard/public/plugin_page_bridge.js): the legacy AstrBot names are
+ * an author-facing contract and stay — channel `astrbot-plugin-page`,
+ * globals `window.AstrBotPluginView` / `window.AstrBotPluginPage`, CSS
+ * variables `--astrbot-color-*` — with moa aliases alongside: channel
+ * `moa-plugin-page`, `window.MoaPluginView` / `window.MoaPluginPage`,
+ * `--moa-color-*`. The guest sends on the legacy channel (older hosts
+ * keep working), listens on both, and dedupes the host's mirrored
+ * context/sse messages.
  */
-const PAGE_BRIDGE_SDK = `/* MohoBot plugin page bridge SDK (AstrBot-compatible channel). */
+const PAGE_BRIDGE_SDK = `/* moa plugin page bridge SDK (dual AstrBot/moa names). */
 (function () {
-  var CHANNEL = 'astrbot-plugin-page';
+  var SEND_CHANNEL = 'astrbot-plugin-page';
+  var LISTEN_CHANNELS = ['astrbot-plugin-page', 'moa-plugin-page'];
+  var VAR_PREFIXES = ['--astrbot-color-', '--moa-color-'];
   var sequence = 0;
   var pending = new Map();
   var contextWaiters = [];
   var context = null;
   var sseHandlers = new Map();
+  var lastContextSignature = '';
+  var lastSseSignature = '';
+  var lastSseAt = 0;
+  var session = null;
   function send(payload) {
-    window.parent.postMessage(Object.assign({ channel: CHANNEL }, payload), '*');
+    var message = Object.assign({ channel: SEND_CHANNEL }, payload);
+    if (session) message.session = session;
+    window.parent.postMessage(message, '*');
+  }
+  function kebab(name) {
+    return name.replace(/[A-Z]/g, function (ch) { return '-' + ch.toLowerCase(); });
+  }
+  function applyTheme() {
+    var root = document.documentElement;
+    if (!root) return;
+    var dark = !!(context && context.isDark);
+    if (typeof root.setAttribute === 'function') {
+      root.setAttribute('data-theme', dark ? 'dark' : 'light');
+      root.setAttribute('data-moa-theme', dark ? 'dark' : 'light');
+    }
+    var style = root.style;
+    if (!style || typeof style.setProperty !== 'function') return;
+    style.setProperty('color-scheme', dark ? 'dark' : 'light');
+    var colors = context && (context.moaThemeColors || context.themeColors);
+    if (!colors || typeof colors !== 'object') return;
+    Object.keys(colors).forEach(function (key) {
+      if (colors[key] === null || colors[key] === undefined) return;
+      var name = key === 'primaryText' ? 'text' : kebab(key);
+      VAR_PREFIXES.forEach(function (prefix) {
+        style.setProperty(prefix + name, String(colors[key]));
+      });
+    });
   }
   window.addEventListener('message', function (event) {
     var message = event.data;
-    if (!message || message.channel !== CHANNEL) return;
+    if (!message || LISTEN_CHANNELS.indexOf(message.channel) === -1) return;
     if (message.kind === 'context') {
+      if (message.session) session = message.session;
+      var signature = '';
+      try { signature = JSON.stringify(message.context); } catch (e) { /* keep */ }
+      if (signature && signature === lastContextSignature) return;
+      lastContextSignature = signature;
       context = message.context;
+      applyTheme();
       contextWaiters.splice(0).forEach(function (resolve) { resolve(context); });
     } else if (message.kind === 'response') {
       var entry = pending.get(message.requestId);
@@ -1508,6 +1556,15 @@ const PAGE_BRIDGE_SDK = `/* MohoBot plugin page bridge SDK (AstrBot-compatible c
       if (message.ok) entry.resolve(message.data);
       else entry.reject(new Error(message.error || 'plugin bridge request failed'));
     } else if (message.kind === 'sse_message' || message.kind === 'sse_state') {
+      var sseSignature = '';
+      try {
+        sseSignature = message.kind + ':' + message.subscriptionId + ':' +
+          JSON.stringify(message.data !== undefined ? message.data : message.state);
+      } catch (e) { /* keep */ }
+      var now = Date.now();
+      if (sseSignature && sseSignature === lastSseSignature && now - lastSseAt < 1000) return;
+      lastSseSignature = sseSignature;
+      lastSseAt = now;
       var handler = sseHandlers.get(message.subscriptionId);
       if (handler) handler(message);
     }
@@ -1557,7 +1614,10 @@ const PAGE_BRIDGE_SDK = `/* MohoBot plugin page bridge SDK (AstrBot-compatible c
         });
     },
   };
+  window.AstrBotPluginView = api;
   window.AstrBotPluginPage = api;
+  window.MoaPluginView = api;
+  window.MoaPluginPage = api;
   window.MohoPluginPage = api;
   send({ kind: 'ready' });
 })();

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Plugin view card inside a chat message (part.type === 'view').
-// Bridge contract preserved for plugin authors: channel
-// `astrbot-plugin-page`, per-card session id, kinds ready/context/
+// Bridge contract preserved for plugin authors: channels
+// `astrbot-plugin-page` + `moa-plugin-page` (dual compat, guest dedupes
+// mirrored messages), per-card session id, kinds ready/context/
 // resize/request/response, action `view:action` only. The iframe is
 // sandboxed (allow-scripts, opaque origin) and fed via srcdoc with the
 // server bridge SDK prepended; theme colors come from --moa-* tokens.
@@ -53,11 +54,15 @@ function themeColors(): Record<string, string> {
   };
 }
 
+const BRIDGE_CHANNELS = ['astrbot-plugin-page', 'moa-plugin-page'];
+
 function send(message: Record<string, unknown>): void {
-  frame.value?.contentWindow?.postMessage(
-    { channel: 'astrbot-plugin-page', session, ...message },
-    '*',
-  );
+  for (const channel of BRIDGE_CHANNELS) {
+    frame.value?.contentWindow?.postMessage(
+      { channel, session, ...message },
+      '*',
+    );
+  }
 }
 
 function sendContext(extra: Record<string, unknown> = {}): void {
@@ -70,6 +75,7 @@ function sendContext(extra: Record<string, unknown> = {}): void {
       target: viewContext.target || props.part.target || 'chat_message',
       isDark: appearance.dark,
       themeColors: themeColors(),
+      moaThemeColors: themeColors(),
       locale: locale.value,
     },
   });
@@ -78,7 +84,7 @@ function sendContext(extra: Record<string, unknown> = {}): void {
 async function receive(event: MessageEvent): Promise<void> {
   if (
     event.source !== frame.value?.contentWindow ||
-    event.data?.channel !== 'astrbot-plugin-page' ||
+    !BRIDGE_CHANNELS.includes(event.data?.channel) ||
     (event.origin !== 'null' && event.origin !== window.location.origin)
   ) {
     return;

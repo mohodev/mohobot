@@ -19,15 +19,12 @@ import {
 } from './routeTable.mjs';
 
 // Component kinds from the route table -> lazy page components.
-// Page packages (P2-P8) replace 'stub' entries with real components by
-// editing routeTable.mjs (component kind) + this map, nothing else.
 const COMPONENTS: Record<string, () => Promise<unknown>> = {
   shell: () => import('@/layouts/AppShell.vue'),
   blank: () => import('@/layouts/BlankLayout.vue'),
   login: () => import('@/views/LoginPage.vue'),
   setup: () => import('@/views/SetupPage.vue'),
   notFound: () => import('@/views/NotFoundPage.vue'),
-  stub: () => import('@/views/StubPage.vue'),
   // P2: welcome + data pages.
   welcome: () => import('@/views/welcome/WelcomePage.vue'),
   dataLayout: () => import('@/views/data/DataLayout.vue'),
@@ -150,8 +147,6 @@ function toRouteRecord(entry: RouteTableEntry): RouteRecordRaw {
       : {}),
     meta: {
       ...(entry.meta ?? {}),
-      ...(entry.phase ? { phase: entry.phase } : {}),
-      ...(entry.titleKey ? { titleKey: entry.titleKey } : {}),
     },
     ...(entry.children ? { children: entry.children.map(toRouteRecord) } : {}),
   } as RouteRecordRaw;

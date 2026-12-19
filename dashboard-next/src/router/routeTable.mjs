@@ -1,18 +1,10 @@
-// Route table — mirrors the old dashboard routes item for item
-// (dashboard/src/router/{MainRoutes,AuthRoutes,ChatBoxRoutes}.ts),
-// including every legacy redirect and the catch-all 404.
+// Route table — mirrors the legacy dashboard routes item for item,
+// including every legacy redirect and the catch-all 404. All page
+// bodies are real components (no stubs).
 //
 // Pure data (no Vue imports) so tests can assert coverage under node --test.
 // router/index.ts turns entries into RouteRecordRaw:
-//   component: 'shell' | 'blank' | 'login' | 'setup' | 'notFound' | 'stub'
-//              | page kinds filled by P2-P8 (welcome, dataLayout, ...)
-//   stub entries carry `phase` (which page package fills them, P3-P8)
-//   component: 'shell' | 'blank' | 'login' | 'setup' | 'notFound' | 'stub' |
-//             'chat' | 'chatbox' (P6)
-//              | page-package kinds (P7: 'mohoHub' | 'mohoBots' |
-//                'mohoModels' | 'sessionManagement' | 'tasks' | 'subagents')
-//   stub entries carry `phase` (which page package fills them, P2-P8)
-//   and `titleKey` (i18n key for the stub heading).
+//   component: page kind string resolved by router/index.ts COMPONENTS
 //   redirect: string path | { name } | { path, query } |
 //             { kind: 'extensionRoot' | 'extensionDetails' | 'dataRoot' |
 //                     'dataTab', name? }  (function redirects, see index.ts)
@@ -23,8 +15,6 @@ export const PLUGIN_VIEW_ROUTE_NAME = 'PluginView';
 export const PLUGIN_VIEW_ROUTE_PATH = '/plugin-view/:pluginId/:viewName';
 export const NOT_FOUND_ROUTE_NAME = 'NotFound';
 export const NOT_FOUND_ROUTE_PATH = '/:pathMatch(.*)*';
-
-const stub = (phase, titleKey) => ({ component: 'stub', phase, titleKey });
 
 export const mainRoutes = {
   path: '/main',

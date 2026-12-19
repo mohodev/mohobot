@@ -25,6 +25,10 @@ export default {
     actions: 'Действия',
     yes: 'Да',
     no: 'Нет',
+    confirmPrompt: 'Введите «{phrase}», чтобы продолжить:',
+    confirmPhrase: 'ПОДТВЕРДИТЬ',
+    confirmCancelled: 'Операция отменена',
+    confirmNonceMissing: 'Служба подтверждения не вернула nonce',
   },
   nav: {
     welcome: 'Главная',
@@ -128,11 +132,6 @@ export default {
     masterTokenAcknowledge: 'Я сохранил(а) главный токен',
     masterTokenContinue: 'Войти в консоль',
   },
-  stub: {
-    title: 'Страница переписывается',
-    body: 'Эта страница перестраивается в собственной панели ({phase}); её функции будут соответствовать предыдущей версии.',
-    route: 'Маршрут',
-  },
   settings: {
     title: 'Настройки',
     section: {
@@ -231,6 +230,8 @@ export default {
       beginHint: 'Добавьте секрет ниже в приложение-аутентификатор вручную (или откройте ссылку otpauth), затем введите сгенерированный код.',
       secretLabel: 'Секрет',
       uriLabel: 'Ссылка otpauth',
+      qrHint: 'Отсканируйте QR-код приложением-аутентификатором (или добавьте секрет ниже вручную), затем введите сгенерированный код.',
+      qrAlt: 'QR-код для подключения TOTP',
       verify: 'Проверить и включить',
       cancelPending: 'Отмена',
       regenerateRecovery: 'Пересоздать коды восстановления',

@@ -3,8 +3,7 @@ import { test } from 'node:test';
 import { flattenRoutes, routeTable } from '../src/router/routeTable.mjs';
 
 // Expected coverage: old dashboard MainRoutes/AuthRoutes/ChatBoxRoutes,
-// item for item (FRONTEND_INVENTORY.md §2). Page bodies are stubs until
-// P2-P8, but every route/redirect/404 must already resolve.
+// item for item (FRONTEND_INVENTORY.md §2).
 const EXPECTED_NAMED = {
   MainPage: '/',
   Welcome: '/welcome',
@@ -91,13 +90,10 @@ test('every legacy redirect is present', () => {
   }
 });
 
-test('stub pages carry a phase and title key; auth pages are real', () => {
+test('no stub pages remain; auth pages are real', () => {
   const flat = flattenRoutes(routeTable);
   for (const route of flat) {
-    if (route.component === 'stub') {
-      assert.match(route.phase, /^P[2-8]$/, route.path);
-      assert.ok(route.titleKey, route.path);
-    }
+    assert.notEqual(route.component, 'stub', route.path);
   }
   const byName = new Map(flat.filter((r) => r.name).map((r) => [r.name, r]));
   assert.equal(byName.get('Login').component, 'login');

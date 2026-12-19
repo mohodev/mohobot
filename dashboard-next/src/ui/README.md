@@ -38,14 +38,10 @@ P6 新增图标：`image`、`reply`、`wrench`、`chevronUp`、`audio`、`branch
 | `Progress` | 进度条/环 | `value?: 0-100`（不传=不定式）, `variant: linear\|circular`, `size` |
 | `EmptyState` | 空状态 | `icon`, `title`, `description`, 默认槽放动作按钮 |
 | `FormField` | 表单字段外壳（label/hint/error） | `label`, `hint`, `error`, `required`, `htmlFor`；TextField/Select 已内含，自定义控件时用 |
-| `Alert` | 内联横幅（通知卡语言） | `tone: info\|success\|warning\|error`, `icon`, `closable` + `@close`, `#actions` 槽 |
+| `Alert` | 内联横幅（通知卡语言，tonal 容器色面） | `tone\|kind\|variant: info\|success\|warning\|error`（别名）, `title`, `icon`, `closable` + `@close`, `closeLabel`, `#actions` 槽 |
 | `StatCard` | 指标卡（概览/统计网格） | `icon`, `label`, `value`, `sub`, `tone: primary\|success\|warning\|error\|tertiary`（只染图标圆）, `title`, 默认槽 |
-| `Alert` | 页内提示条（tonal 容器色面） | `kind: info\|success\|warning\|error`, `title`, `icon`, `closable` + `@close`, `closeLabel` |
 | `Slider` | 滑杆（原生 range，键盘可达） | `v-model: number`, `min/max/step`, `disabled`, `label` |
-| `Slider` | M3 滑杆（原生 range 换皮） | `v-model: number`, `min/max/step`, `disabled`, `label` |
-| `Alert` | 内联提示条（tonal 容器色） | `kind: info\|success\|warning\|error`, `icon`, `#actions` 槽 |
 | `Pagination` | 分页器 | `v-model: number`（当前页）, `totalPages`, `siblings=1` |
-| `Alert` | 内联提示卡 | `variant: info\|success\|warning\|error`, `closable`, `closeLabel`, `@close` |
 | `Combobox` | 可手填的建议输入（原生 datalist） | `v-model: string` 或 `multiple` 时 `string[]`（chip 多选）, `options: string[]`, `label/hint/error/placeholder` |
 
 ## 常用组合

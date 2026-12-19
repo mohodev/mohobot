@@ -25,6 +25,10 @@ export default {
     actions: '操作',
     yes: '是',
     no: '否',
+    confirmPrompt: '输入“{phrase}”以防误触，继续执行：',
+    confirmPhrase: '确认',
+    confirmCancelled: '操作已取消',
+    confirmNonceMissing: '确认服务没有返回 nonce',
   },
   nav: {
     welcome: '欢迎',
@@ -124,11 +128,6 @@ export default {
     masterTokenAcknowledge: '我已保存主密钥',
     masterTokenContinue: '进入控制台',
   },
-  stub: {
-    title: '页面迁移中',
-    body: '此页正在自研重写中（{phase}），功能与旧版保持一致，敬请期待。',
-    route: '路由',
-  },
   settings: {
     title: '设置',
     section: {
@@ -227,6 +226,8 @@ export default {
       beginHint: '在认证器应用中手动添加下面的密钥（或打开 otpauth 链接），然后输入生成的验证码确认。',
       secretLabel: '密钥',
       uriLabel: 'otpauth 链接',
+      qrHint: '用认证器应用扫描二维码添加（或手动添加下面的密钥），然后输入生成的验证码确认。',
+      qrAlt: 'TOTP 绑定二维码',
       verify: '验证并启用',
       cancelPending: '取消',
       regenerateRecovery: '重新生成恢复码',
