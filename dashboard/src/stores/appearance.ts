@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia';
 import {
   applyPalette,
+  CONTRAST_MEDIUM,
+  CONTRAST_STANDARD,
   DEFAULT_SEED,
   loadStoredSeed,
   normalizeSeed,
@@ -34,6 +36,13 @@ function systemPrefersDark(): boolean {
   );
 }
 
+function systemPrefersMoreContrast(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-contrast: more)').matches
+  );
+}
+
 /**
  * Appearance: theme mode (light/dark/system) + Material You seed color.
  * Applying writes --moa-color-* variables and data-moa-theme on <html>.
@@ -43,11 +52,21 @@ export const useAppearanceStore = defineStore('appearance', {
     mode: loadThemeMode() as ThemeMode,
     seed: loadStoredSeed(),
     systemDark: systemPrefersDark(),
+    systemMoreContrast: systemPrefersMoreContrast(),
     listening: false,
   }),
   getters: {
     dark(state): boolean {
       return state.mode === 'dark' || (state.mode === 'system' && state.systemDark);
+    },
+    /**
+     * M3 contrast level: standard (AOSP default) unless the OS asks
+     * for more contrast, which steps up to medium (0.5) — in dark
+     * mode that lifts on-surface to tone 100 and outline from NV60
+     * to ~NV73 while surface stays tone 6.
+     */
+    contrastLevel(state): number {
+      return state.systemMoreContrast ? CONTRAST_MEDIUM : CONTRAST_STANDARD;
     },
   },
   actions: {
@@ -60,12 +79,18 @@ export const useAppearanceStore = defineStore('appearance', {
             this.systemDark = event.matches;
             if (this.mode === 'system') this.apply();
           });
+        window
+          .matchMedia('(prefers-contrast: more)')
+          .addEventListener('change', (event) => {
+            this.systemMoreContrast = event.matches;
+            this.apply();
+          });
       }
       this.apply();
     },
     apply() {
       if (typeof document === 'undefined') return;
-      applyPalette(this.seed, this.dark);
+      applyPalette(this.seed, this.dark, undefined, this.contrastLevel);
     },
     setMode(mode: ThemeMode) {
       this.mode = mode;
