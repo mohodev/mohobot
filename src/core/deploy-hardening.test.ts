@@ -6,6 +6,10 @@
  *   - SEED_FILES (src/core/data-dir.ts) -- app fill-missing seeding;
  *   - Dockerfile explicit `COPY data/<file> data-seed/<file>` lines --
  *     what enters the runtime image (never `COPY data ./data-seed`);
+ *     sole exception: `COPY data/prompts/ data-seed/prompts/` whole-dir,
+ *     because per-file COPY of the Chinese-named templates fails
+ *     checksum on some builders (Maritime). .dockerignore still keeps
+ *     *.local.* out of prompts/, and the entrypoint seeds allowlist-only;
  *   - scripts/docker-entrypoint.sh seed_allowlist() -- first-boot copy
  *     into the data volume (never a whole-tree cp);
  *   - .dockerignore default-deny under data/ -- what enters the build
@@ -32,6 +36,9 @@ async function readRepo(relative: string): Promise<string> {
 }
 
 const sortedSeed = [...SEED_FILES].sort();
+// prompts/* seeds ride the whole-directory COPY (see header); every
+// other seed is copied / re-included by explicit name.
+const sortedSeedNonPrompts = sortedSeed.filter((f) => !f.startsWith('prompts/'));
 
 describe('Docker seed allowlist stays in sync with SEED_FILES', () => {
   it('Dockerfile copies each seed template by explicit name, nothing else from data/', async () => {
@@ -53,7 +60,13 @@ describe('Docker seed allowlist stays in sync with SEED_FILES', () => {
     // No whole-tree seed copy in any spelling.
     expect(dockerfile).not.toMatch(/^COPY\s+data\s/m);
     expect(dockerfile).not.toMatch(/^COPY\s+data\/\s/m);
-    expect(pairs.map(([src]) => src.replace(/^data\//, '')).sort()).toEqual(sortedSeed);
+    expect(pairs).toContainEqual(['data/prompts/', 'data-seed/prompts/']);
+    expect(
+      pairs
+        .map(([src]) => src.replace(/^data\//, ''))
+        .filter((src) => src !== 'prompts/')
+        .sort(),
+    ).toEqual(sortedSeedNonPrompts);
     for (const [src, dest] of pairs) {
       expect(dest).toBe(`data-seed/${src.replace(/^data\//, '')}`);
     }
@@ -79,15 +92,21 @@ describe('Docker seed allowlist stays in sync with SEED_FILES', () => {
         ancestors.add(`data/${parts.slice(0, i).join('/')}`);
       }
     }
+    ancestors.delete('data/prompts'); // whole-dir exception, see header
     for (const dir of ancestors) {
       expect(lines, `${dir}/* exclusion`).toContain(`${dir}/*`);
     }
+    expect(lines).toContain('!data/prompts/');
+    expect(lines).not.toContain('data/prompts/*');
+    // Local overlays inside prompts/ stay out of the context.
+    expect(lines).toContain('data/prompts/*.local.*');
+    expect(lines).toContain('**/*.local.md');
     // ...and the only re-included files under data/ are the seed list.
     const reincluded = lines
       .filter((line) => line.startsWith('!data/') && !line.endsWith('/'))
       .map((line) => line.slice('!data/'.length))
       .sort();
-    expect(reincluded).toEqual(sortedSeed);
+    expect(reincluded).toEqual(sortedSeedNonPrompts);
   });
 
   it('allowlist carries no secret-shaped file', () => {

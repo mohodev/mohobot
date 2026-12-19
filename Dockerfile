@@ -141,22 +141,11 @@ COPY data/provider.example.yaml data-seed/provider.example.yaml
 COPY data/config.example.json data-seed/config.example.json
 COPY data/.env.example data-seed/.env.example
 COPY data/characters/moho.md data-seed/characters/moho.md
-COPY data/prompts/moho-system.md data-seed/prompts/moho-system.md
+# prompts/ copied as a directory: per-file COPY of the Chinese-named
+# templates fails checksum on some builders (Maritime). .dockerignore
+# still excludes *.local.* under it; entrypoint seeds allowlist-only.
+COPY data/prompts/ data-seed/prompts/
 COPY data/models/free-endpoint-catalog.json data-seed/models/free-endpoint-catalog.json
-COPY ["data/prompts/V6 图片识别提示词.txt", "data-seed/prompts/V6 图片识别提示词.txt"]
-COPY data/prompts/乐正绫1.0.txt data-seed/prompts/乐正绫1.0.txt
-COPY data/prompts/初音未来1.0.txt data-seed/prompts/初音未来1.0.txt
-COPY data/prompts/墨清弦1.0.txt data-seed/prompts/墨清弦1.0.txt
-COPY data/prompts/天依1.0.txt data-seed/prompts/天依1.0.txt
-COPY data/prompts/天依测试.txt data-seed/prompts/天依测试.txt
-COPY data/prompts/心华1.0.txt data-seed/prompts/心华1.0.txt
-COPY data/prompts/摩柯1.0.txt data-seed/prompts/摩柯1.0.txt
-COPY data/prompts/星尘1.0.txt data-seed/prompts/星尘1.0.txt
-COPY data/prompts/海伊1.0.txt data-seed/prompts/海伊1.0.txt
-COPY data/prompts/言和1.0.txt data-seed/prompts/言和1.0.txt
-COPY data/prompts/诗岸1.0.txt data-seed/prompts/诗岸1.0.txt
-COPY data/prompts/赤羽1.0.txt data-seed/prompts/赤羽1.0.txt
-COPY data/prompts/龙牙1.0.txt data-seed/prompts/龙牙1.0.txt
 COPY data/admin/prompt-source.json data-seed/admin/prompt-source.json
 COPY data/admin/prompt-source-vc.json data-seed/admin/prompt-source-vc.json
 

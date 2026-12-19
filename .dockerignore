@@ -69,6 +69,9 @@ data/*
 !data/config/
 !data/models/
 !data/prompts/
+# prompts/ enters whole (Chinese-named templates break per-file COPY
+# checksum on some builders); local overlays inside it stay out.
+data/prompts/*.local.*
 data/admin/*
 !data/admin/prompt-source-vc.json
 !data/admin/prompt-source.json
@@ -80,21 +83,5 @@ data/config/*
 !data/config/bots/
 data/models/*
 !data/models/free-endpoint-catalog.json
-data/prompts/*
-!data/prompts/V6 图片识别提示词.txt
-!data/prompts/moho-system.md
-!data/prompts/乐正绫1.0.txt
-!data/prompts/初音未来1.0.txt
-!data/prompts/墨清弦1.0.txt
-!data/prompts/天依1.0.txt
-!data/prompts/天依测试.txt
-!data/prompts/心华1.0.txt
-!data/prompts/摩柯1.0.txt
-!data/prompts/星尘1.0.txt
-!data/prompts/海伊1.0.txt
-!data/prompts/言和1.0.txt
-!data/prompts/诗岸1.0.txt
-!data/prompts/赤羽1.0.txt
-!data/prompts/龙牙1.0.txt
 data/config/bots/*
 !data/config/bots/main.yaml
