@@ -1,12 +1,13 @@
 # moa 控制台状态与交付范围
 
-最后核对：2026-12-12（终刷，基线 `8bfaeb9`；注册表 363 条 = real 319 / degraded 43 / unsupported 1、棘轮 44，见 ASTRBOT_PARITY.md）。
+最后核对：2026-12-19（自研 dashboard 切换；注册表 430 条 = real 410 / degraded 20，历史对照见 ASTRBOT_PARITY.md）。
 
 ## 当前入口
 
-moa 只有一套管理界面：**移植自 AstrBot 的 Vue 3 + Vuetify Dashboard**
-（`dashboard/`，来源与 AGPL-3.0 许可见 `dashboard/NOTICE`），取代了旧的
-React 控制中心与原生经典控制台（均为历史，已退场）。
+moa 只有一套管理界面：**自研 Vue 3 Dashboard**（`dashboard/`，UI 组件/
+图标/i18n 自研，视觉参数学 AOSP SystemUI，见
+[`SYSTEMUI_DESIGN.md`](SYSTEMUI_DESIGN.md)）。旧 AstrBot 移植版
+（2026-11-22 至 2026-12-19）与更早的 React 控制中心均为历史，已删除。
 
 - 构建：根目录 `npm run build`（或 `npm run dashboard:build`）输出到
   `webui/`（生成产物，已 gitignore），由 AdminServer 在 `/` 静态托管，
@@ -19,11 +20,11 @@ React 控制中心与原生经典控制台（均为历史，已退场）。
 
 ## API 面
 
-- AstrBot 基础页面走 `/api/v1/*`（生成 client
-  `dashboard/src/api/generated/openapi-v1/`，334 操作 / 249 路径；
+- 基础页面走 `/api/v1/*`（手写 client `dashboard/src/api/v1.ts`；
+  操作面清单冻结在 `src/admin/v1/sdk-routes.json`，334 操作 / 249 路径；
   统一 envelope、degraded 降级与棘轮见 [`ADMIN_API.md`](ADMIN_API.md)）。
-- moa 专属页（`dashboard/src/views/moho/`，并入 Persona/Data/Settings
-  等 AstrBot 入口）走 `/api/v1/moho/*` 专属域；旧 `/api/*` 101 操作已
+- moa 专属页（`dashboard/src/views/moho/` 等）走 `/api/v1/moho/*`
+  专属域；旧 `/api/*` 操作已
   退役，dashboard 仅剩 confirmation 发行与 ops/chat-log 两个 deprecated
   调用，见 [`OLD_API_RETIREMENT.md`](OLD_API_RETIREMENT.md)。
 - 前端请求层在 `dashboard/src/api/`（`http.ts` 拦截器含 v1 confirmation
@@ -32,6 +33,6 @@ React 控制中心与原生经典控制台（均为历史，已退场）。
   契约由 `src/admin/webui-contract.test.ts` 与
   `src/admin/v1/v1-contract.test.ts` 守护。
 
-导航分组、专属页归属、各域 real/degraded 清单与接线状态以
-[`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md) 为准，本文不再维护逐页接口表
-（旧表已随旧 React 控制台退场而失效——历史语境）。
+各域 real/degraded 清单以注册表与
+[`ADMIN_API.md`](ADMIN_API.md) 为准；[`ASTRBOT_PARITY.md`](ASTRBOT_PARITY.md)
+是 2026-12-13 对照批的历史记录，moa 不再跟踪 AstrBot 后续版本。

@@ -45,7 +45,7 @@
 | Model Catalog / Health / Usage | 已实现 | `src/ai/`、model-catalog 插件、Model Operations | Provider 配置体验和自动化回归继续完善 |
 | OpenCode CLI | 已实现 | `src/ai/opencode-cli.ts` | 明确 CLI Agent / Provider / ACP 的契约边界 |
 | LLM Tool Calling | 已实现 | ChatToolRegistry、有界轮次和 allowlist | 扩展工具结果审计、超时与取消 |
-| MCP | 已实现 | stdio/HTTP transport、权限、审计、viewer bridge；默认关闭；Vue Dashboard（AstrBot 移植版）有策略/Server/工具/脱敏审计视图，`/api/v1/mcp/*` 11/11 real 且 servers CRUD/enable/disable live 生效、ModelScope sync 真实现（token 不落盘），调用受 `mcp.call` RBAC + nonce + MCP tool policy 约束 | 新 UI 仍需补更多异常状态和 schema 表单体验；ModelScope 真账号未实测 |
+| MCP | 已实现 | stdio/HTTP transport、权限、审计、viewer bridge；默认关闭；自研 Vue Dashboard 有策略/Server/工具/脱敏审计视图，`/api/v1/mcp/*` 11/11 real 且 servers CRUD/enable/disable live 生效、ModelScope sync 真实现（token 不落盘），调用受 `mcp.call` RBAC + nonce + MCP tool policy 约束 | 新 UI 仍需补更多异常状态和 schema 表单体验；ModelScope 真账号未实测 |
 | ACP | 已实现 | `src/acp/` | 兼容性和恢复/取消行为继续完善 |
 | Operator Agent | 已实现 | 受控诊断/写操作暂存/确认，独立权限平面 | 增加工具执行 trace UI 和更细能力范围 |
 | 本地插件 | 已实现 | `plugins/<id>/plugin.json`、热加载、生命周期回收 | SDK 文档、manifest schema、兼容性契约 |
@@ -85,7 +85,7 @@
 | Debug Chat | 已实现 | 单次模型调试、权限门控 | 不能当作面向用户的本地聊天产品 |
 | Model Operations UI | 已实现 | 模型健康、用量、fallback/circuit 事件等 | 增加筛选、时间区间和路由解释 |
 | 插件管理 UI | 已实现 | Vue Dashboard 显示本地插件状态，`/api/v1/plugins*` 55/55 real（上传/github/url/git 受控 clone 安装+加载真、市场空集明示、extensions `registerHttpRoute`、source 绑定、log-level 真生效）；重载由 `plugin.reload` + nonce + 审计保护 | 缺完整市场、签名与回滚；git clone 真实远程仓库未实测（见 ASTRBOT_PARITY 未验证清单） |
-| WebUI 新前端 | 已实现 | `dashboard/`：Vue 3 + Vuetify（AstrBot 移植版，2026-11-22 起取代旧 React 控制台——历史语境，React 版仅存于备份分支）；复用现有 Session Token（sessionStorage）、Admin API 与 RBAC；12 个 moa 专属页面（世界、设备、记忆、表达/黑话、好感度、Bot、模型、会话、任务、用户、服务健康、调试聊天）+ AstrBot 基础页面；API client 由 OpenAPI 生成（`dashboard/src/api/generated/moho`）；确认流程经 `api/moho.ts` 的 `confirmed()`（输入“确认”→ 发 nonce → 带 `X-Admin-Confirmation` 头重放）；含首次部署向导；专属页已迁 v1（moho 域 74 条） | 补浏览器 E2E 与逐页 response schema；旧 `/api/*` 后端路由待外部调用方确认后分批删除 |
+| WebUI 前端 | 已实现 | `dashboard/`：自研 Vue 3（组件/图标/i18n 自研，AOSP SystemUI 参数，见 SYSTEMUI_DESIGN.md；2026-12-19 删除旧 AstrBot 移植版）；复用 Session Token（sessionStorage）、Admin API 与 RBAC；基础页面 + moa 专属页（世界、设备、记忆、表达/黑话、好感度、Bot、模型、会话、任务、用户等）；手写 API client（`dashboard/src/api/v1.ts`，无 generated client）；确认流程经 `api/moho.ts` 的 `confirmed()`（输入本地化确认词 → 发 nonce → 带 `X-Admin-Confirmation` 头）；含首次部署向导与 TOTP 二维码绑定 | 补浏览器 E2E 与逐页 response schema；旧 `/api/*` 后端路由待外部调用方确认后分批删除 |
 | 生成式 API Client | 已实现 | `dashboard/src/api/generated/moho` 由 `docs/openapi.yaml` 经 `@hey-api/openapi-ts` 生成并提交入库；`npm run generate:api` 可重生成 | 后续补逐个 response schema 与契约测试 |
 | Skills（本地包 + Neo） | 已实现 | `/api/v1/skills*` 24/24 real：SKILL.md/zip 包落 `<DATA_DIR>/skills/`、文件读写、启停、prompt 注入（`skills.enabled` 默认开、只注入已启用 skill、按不可信数据包裹，脚本不执行）；Neo 9 条为本地候选/发布流水线（手动提交/inbox sync、evaluate/promote/rollback 真落盘，无远程 Neo 源） | 无远程 Neo 市场/自动生成 |
 | Trace / Webhooks / Commands-Tools | 已实现 | trace 摘要历史（独立 SQLite、保留期设置、正文不落盘）；webhooks HMAC 签名回调；commands/tools 列表与 PATCH 真生效 | trace 仅摘要非 span 树；discord/admin 来源待接线 |

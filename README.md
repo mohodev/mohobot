@@ -20,7 +20,7 @@ npm run setup -- --non-interactive
 npm start
 ```
 
-首次启动向导会创建 `data/.env.local`、随机管理员 Token、运行目录和 SQLite；已有 `.env.local` 不会被覆盖，根目录遗留的 `.env*` 与 `config/` 会被自动迁移到 `data/`。管理服务默认在 `127.0.0.1:3210`。控制台是移植自 AstrBot 的 Vue 3 + Vuetify 前端（`dashboard/`，来源与许可见 `dashboard/NOTICE`），构建产物 `webui/` 由后端在 `/` 静态托管，`/dashboard/` 为别名；与后端共用 Admin API（旧 `/api/*` + AstrBot 形状的 `/api/v1/*`）、登录会话和服务端 RBAC。parity 现状见 [`docs/ASTRBOT_PARITY.md`](docs/ASTRBOT_PARITY.md)。
+首次启动向导会创建 `data/.env.local`、随机管理员 Token、运行目录和 SQLite；已有 `.env.local` 不会被覆盖，根目录遗留的 `.env*` 与 `config/` 会被自动迁移到 `data/`。管理服务默认在 `127.0.0.1:3210`。控制台是自研 Vue 3 前端（`dashboard/`，UI 组件/图标/i18n 全部自研，视觉参数学 AOSP SystemUI，见 [`docs/SYSTEMUI_DESIGN.md`](docs/SYSTEMUI_DESIGN.md)），构建产物 `webui/` 由后端在 `/` 静态托管，`/dashboard/` 为别名；与后端共用 Admin API（旧 `/api/*` 兼容面 + `/api/v1/*`）、登录会话和服务端 RBAC。
 
 **也可以完全跳过 CLI**：`npm start` 后在浏览器打开管理 WebUI。未初始化的部署会直接进入「首次部署」向导——创建第一个管理员账号（developer 角色）即自动完成 setup（生成部署主密钥写入 `data/.env.local`、初始化 SQLite），主密钥仅在向导完成页显示一次，请妥善保存。已有部署不受影响；`GET /api/setup/status` 可随时查询初始化状态。初始化后在 dashboard「平台」页填 Discord token、「模型商」页填 API Key 即可（后端写入 `<DATA_DIR>/.env.local` 权限 0600，config 只留 `${ENV_NAME}` 占位，API 只回掩码，热重载生效）；进程环境变量同名时优先于文件。模型商支持 OpenAI-compatible 端点（含 DeepSeek/SiliconFlow/Ollama 等兼容厂商自动适配，Anthropic/Gemini 用其 OpenAI 兼容端点）；Bedrock/Vertex/Azure 经典部署等原生协议不支持，保存时会明确拒绝并给出替代路径。
 
@@ -433,23 +433,30 @@ export default plugin;
 
 不要把规格页当成功能实现；每一阶段必须有 API、UI、权限边界和自动化测试闭环。
 
-## 来源与许可（AstrBot 移植说明）
+## 来源与许可
 
-- **dashboard 移植来源**：`dashboard/` 控制台移植自上游项目
+- **dashboard 自研**：`dashboard/` 控制台为 moa 自研前端（Vue 3，
+  组件/图标/文案自写，设计参数来自 AOSP SystemUI 公开参数与
+  Material 3 规范，见 [`docs/SYSTEMUI_DESIGN.md`](docs/SYSTEMUI_DESIGN.md)）。
+  历史上（2026-11-22 至 2026-12-19）控制台曾移植自
   [AstrBotDevs/AstrBot](https://github.com/AstrBotDevs/AstrBot) 的
-  Dashboard，移植日期 **2026-11-22**；移植时未记录上游
-  版本/tag/commit，**移植基线至今未知**，不要声称与某个具体
-  AstrBot 版本对齐。
-- **参照版本（与移植基线分开）**：2026-12-13 的 API/页面对照以
-  真 AstrBot **4.28.0-beta.1** 实例为参照快照（OpenAPI 308 操作
-  登记面已清零、页面 P0 六项已修复，记录见
-  [`docs/ASTRBOT_PARITY.md`](docs/ASTRBOT_PARITY.md)）；该实例
-  只是对照参照，**不是** dashboard 的移植来源版本。
-- **许可**：AstrBot 整体为 **AGPL-3.0**，`dashboard/` 内源自
-  AstrBot 的代码遵循上游 AGPL-3.0 条款；`dashboard/LICENSE` 是
-  其底层 CodedThemes 模板的 MIT 许可，不替代 AGPL-3.0。
-  完整说明见 [`dashboard/NOTICE`](dashboard/NOTICE)；moa
-  本体为 MIT（根目录 [`LICENSE`](LICENSE)）。
+  Dashboard；该移植版已于 2026-12-19 整体删除（连同其
+  `dashboard/NOTICE` 与模板 `LICENSE`），现行 `dashboard/` 不含
+  AstrBot/CodedThemes 代码，因此不再适用 AstrBot 的 AGPL-3.0 条款。
+  API 客户端层（`dashboard/src/api/`）平移自本仓库自研的适配层，
+  非上游代码。
+- **保留的兼容面（非代码移植）**：后端 `/api/v1` 形状、插件桥协议
+  双名（`astrbot-plugin-page`/`window.AstrBotPluginView`/
+  `--astrbot-color-*` 与 moa 别名并存）、AstrBot 备份部分导入、
+  插件 manifest 的 `astrbot_version` 字段、本地偏好旧 key 迁移读。
+  这些是作者面/数据面兼容契约，逐项保留原因见
+  `docs/SYSTEMUI_DESIGN.md`「与旧前端的关系」。
+- **参照版本（历史）**：2026-12-13 的 API/页面对照以真 AstrBot
+  **4.28.0-beta.1** 实例为参照快照，记录见
+  [`docs/ASTRBOT_PARITY.md`](docs/ASTRBOT_PARITY.md)（历史文档，
+  moa 不再跟踪 AstrBot 后续版本）。
+- **许可**：moa 本体为 MIT（根目录 [`LICENSE`](LICENSE)），
+  含自研 dashboard。
 - **人格 prompt 许可（待确认）**：种子人格 prompt 两份来源
   （CarefreeSongs712/vc-character-prompt、hvnstd/moho-bot-prompt）
   均未声明许可，本仓库不声称已获授权；对外分发前需向来源作者

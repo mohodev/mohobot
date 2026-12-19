@@ -1,5 +1,11 @@
 # AstrBot parity 现状（Discord 精简版）
 
+> **历史文档（2026-12-19 起）**：moa 已改名并自研 dashboard（学 AOSP
+> SystemUI），旧 AstrBot 移植版前端已删除，moa 不再跟踪 AstrBot 后续
+> 版本。本文保留为 2026-12-13 对照批的记录，不再更新 parity；现行
+> 设计与兼容面说明见 `docs/SYSTEMUI_DESIGN.md`，来源与许可见根
+> `README.md`。
+
 核对日期：2026-12-13（docs-final2 终刷），最终基线提交 `b7b5108`。
 数字为该基线实测（三个 gen `--check` + `gen-openapi.mjs` 的
 `collectV1Routes` 静态提取逐域实算 + `degraded-ratchet.json` +
