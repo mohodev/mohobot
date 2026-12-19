@@ -30,7 +30,7 @@
     "dashboard:test": "npm run test --workspace=@moa/dashboard"
   },
   "dependencies": {
-    "better-sqlite3": "^13.0.3",
+    "better-sqlite3": "^13.2.0",
     "chokidar": "^4.0.3",
     "discord.js": "^14.16.3",
     "pino": "^9.5.0",
