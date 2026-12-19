@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { LOCALES, LOCALE_LABELS, useI18n, type Locale } from '@/i18n';
 import { useAppearanceStore, type ThemeMode } from '@/stores/appearance';
@@ -20,6 +20,7 @@ import {
   type MenuItem,
 } from '@/ui';
 import { DEFAULT_SEED } from '@/design/palette';
+import { MAIN_NAV, MOA_NAV, MORE_NAV } from './navItems';
 
 // Status-bar style top bar (SystemUI §10.1): 56px, translucent surface +
 // backdrop blur, compact icon cluster on the trailing side.
@@ -32,6 +33,60 @@ const route = useRoute();
 const router = useRouter();
 
 const username = computed(() => auth.username || getSessionUsername() || '');
+
+// ---- Collapsing toolbar (pad-11, com.android.settings / M3 medium) ----
+// Settings sub-pages use a collapsing toolbar: a large title at the top
+// that collapses into the action bar on scroll (SettingsLib
+// CollapsingToolbarBaseActivity). M3 medium top app bar: 112dp expanded
+// with a headline-small (24/32) title, collapsing to the small bar whose
+// title is title-large (22/28); on scroll the container colour goes from
+// surface to surface-container. Here the collapsed height stays at the
+// existing 56px token, so the headline row adds the other 56px, and the
+// collapse progress interpolates continuously with the scroll offset the
+// way CollapsingToolbarLayout shrinks its title by scroll offset.
+const COLLAPSE_RANGE_PX = 56;
+const collapse = ref(0);
+const appbarStyle = computed(
+  () => ({ '--moa-appbar-collapse': String(collapse.value) }) as Record<string, string>,
+);
+const pageTitle = computed(() => {
+  const path = route.path === '/' ? '/welcome' : route.path;
+  let best: { to: string; titleKey?: string } | undefined;
+  for (const item of [...MAIN_NAV, ...MORE_NAV, ...MOA_NAV]) {
+    const to = item.to.split('?')[0];
+    if ((path === to || path.startsWith(`${to}/`)) && (!best || to.length > best.to.length)) {
+      best = { to, titleKey: item.titleKey };
+    }
+  }
+  return best?.titleKey ? t(best.titleKey) : '';
+});
+let scroller: Element | null = null;
+let collapseFrame = 0;
+function syncCollapse() {
+  const top = scroller ? scroller.scrollTop : window.scrollY;
+  collapse.value = Math.min(1, Math.max(0, top / COLLAPSE_RANGE_PX));
+}
+function onScrollCapture(event: Event) {
+  if (event.target !== scroller && event.target !== document) return;
+  if (collapseFrame) return;
+  collapseFrame = requestAnimationFrame(() => {
+    collapseFrame = 0;
+    syncCollapse();
+  });
+}
+onMounted(() => {
+  scroller = document.querySelector('.moa-shell-main');
+  document.addEventListener('scroll', onScrollCapture, { capture: true, passive: true });
+  syncCollapse();
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('scroll', onScrollCapture, { capture: true });
+  if (collapseFrame) cancelAnimationFrame(collapseFrame);
+});
+watch(
+  () => route.path,
+  () => syncCollapse(),
+);
 
 // ---- Bot / Chat mode switch (last-route memory, legacy session keys) ----
 const LAST_BOT_ROUTE_KEY = 'astrbot:last_bot_route';
@@ -185,7 +240,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <header class="moa-appbar">
+  <header class="moa-appbar" :style="appbarStyle">
+    <div class="moa-appbar-row">
     <IconButton
       class="moa-appbar-menu-btn"
       icon="menu"
@@ -198,6 +254,7 @@ onMounted(() => {
       </span>
       <span class="moa-appbar-title">moa</span>
     </div>
+    <span v-if="pageTitle" class="moa-appbar-page-title" aria-hidden="true">{{ pageTitle }}</span>
 
     <Tabs
       v-model="mode"
@@ -252,6 +309,11 @@ onMounted(() => {
           </button>
         </template>
       </Menu>
+    </div>
+
+    </div>
+    <div v-if="pageTitle" class="moa-appbar-headline" aria-hidden="true">
+      <span class="moa-appbar-headline-text">{{ pageTitle }}</span>
     </div>
 
     <Dialog v-model="accountDialogOpen" :title="t('shell.changePassword')" :width="460">
@@ -328,16 +390,66 @@ onMounted(() => {
 
 <style scoped>
 .moa-appbar {
-  display: flex; align-items: center; gap: var(--moa-space-3);
-  height: var(--moa-appbar-height);
-  padding: 0 var(--moa-appbar-padding-x);
-  background: var(--moa-appbar-bg);
+  /* Collapse progress 0 (expanded) -> 1 (collapsed), scroll-driven. */
+  --moa-appbar-collapse: 0;
+  display: flex; flex-direction: column;
+  /* Rest: translucent surface (existing SystemUI token). Scrolled: M3
+     on-scroll container colour is surface-container; the divider fades
+     in with it instead of a shadow (tokens: layering by surface colour). */
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--moa-color-surface-container) 88%, transparent)
+      calc(var(--moa-appbar-collapse) * 100%),
+    var(--moa-appbar-bg)
+  );
   backdrop-filter: blur(var(--moa-blur-appbar));
   -webkit-backdrop-filter: blur(var(--moa-blur-appbar));
-  border-bottom: 1px solid var(--moa-color-outline-variant);
+  border-bottom: 1px solid color-mix(
+    in srgb,
+    var(--moa-color-outline-variant) calc(var(--moa-appbar-collapse) * 100%),
+    transparent
+  );
   flex: none;
   position: relative;
   z-index: 800;
+}
+.moa-appbar-row {
+  display: flex; align-items: center; gap: var(--moa-space-3);
+  height: var(--moa-appbar-height);
+  padding: 0 var(--moa-appbar-padding-x);
+  flex: none;
+}
+/* Collapsed title (title-large 22/28): crossfades in as the headline
+   row collapses; max-width + negative margin keep the row gap honest. */
+.moa-appbar-page-title {
+  font-size: var(--moa-type-title-large);
+  line-height: var(--moa-type-title-large-line);
+  font-weight: var(--moa-weight-medium);
+  color: var(--moa-color-on-surface);
+  max-width: calc(240px * var(--moa-appbar-collapse));
+  margin-left: calc(var(--moa-space-3) * (var(--moa-appbar-collapse) - 1));
+  opacity: var(--moa-appbar-collapse);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+/* Expanded headline row: 56px toolbar + 56px row = M3 medium 112dp.
+   Headline-small 24/32, bottom-aligned, shrinking toward title-large
+   as it collapses into the toolbar row. */
+.moa-appbar-headline {
+  display: flex; align-items: flex-end;
+  height: calc(56px * (1 - var(--moa-appbar-collapse)));
+  padding: 0 var(--moa-appbar-padding-x);
+  overflow: hidden;
+  flex: none;
+}
+.moa-appbar-headline-text {
+  font-size: calc(var(--moa-type-headline-small) - 2px * var(--moa-appbar-collapse));
+  line-height: var(--moa-type-headline-small-line);
+  font-weight: var(--moa-weight-medium);
+  color: var(--moa-color-on-surface);
+  padding-bottom: calc(var(--moa-space-4) * (1 - var(--moa-appbar-collapse)));
+  opacity: calc(1 - var(--moa-appbar-collapse));
+  transform: translateY(calc(-8px * var(--moa-appbar-collapse)));
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .moa-appbar-menu-btn { display: none; }
 /* Brand / account header, modelled on the AOSP Settings homepage account
