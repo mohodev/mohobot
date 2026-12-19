@@ -1,4 +1,6 @@
 // ru-RU
+import p7 from './p7/ru-RU.ts';
+
 export default {
   common: {
     appName: 'moa',
@@ -135,4 +137,5 @@ export default {
     body: 'По этому адресу страницы нет.',
     backHome: 'На главную',
   },
+  ...p7,
 } as const;

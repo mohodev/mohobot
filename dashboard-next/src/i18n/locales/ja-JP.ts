@@ -1,4 +1,6 @@
 // ja-JP
+import p7 from './p7/ja-JP.ts';
+
 export default {
   common: {
     appName: 'moa',
@@ -135,4 +137,5 @@ export default {
     body: 'このアドレスに対応するページはありません。',
     backHome: 'ようこそページへ戻る',
   },
+  ...p7,
 } as const;

@@ -1,4 +1,6 @@
 // en-US
+import p7 from './p7/en-US.ts';
+
 export default {
   common: {
     appName: 'moa',
@@ -135,4 +137,5 @@ export default {
     body: 'There is no page at this address.',
     backHome: 'Back to welcome',
   },
+  ...p7,
 } as const;

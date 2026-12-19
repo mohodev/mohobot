@@ -37,6 +37,8 @@ icons.ts 加简单几何路径，24×24、2px 描边，不要贴第三方图标 
 | `EmptyState` | 空状态 | `icon`, `title`, `description`, 默认槽放动作按钮 |
 | `FormField` | 表单字段外壳（label/hint/error） | `label`, `hint`, `error`, `required`, `htmlFor`；TextField/Select 已内含，自定义控件时用 |
 | `Pagination` | 分页器 | `v-model: number`（当前页）, `totalPages`, `siblings=1` |
+| `Alert` | 内联提示卡 | `variant: info\|success\|warning\|error`, `closable`, `closeLabel`, `@close` |
+| `Combobox` | 可手填的建议输入（原生 datalist） | `v-model: string` 或 `multiple` 时 `string[]`（chip 多选）, `options: string[]`, `label/hint/error/placeholder` |
 
 ## 常用组合
 
