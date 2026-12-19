@@ -2,9 +2,17 @@
 import { computed } from 'vue';
 import IconButton from './IconButton.vue';
 
+// Targets follow the M3 48dp minimum with a 40dp state-layer visual;
+// the current page is exposed with aria-current="page" and every page
+// button carries an explicit "Page N" accessible name.
 const props = withDefaults(
-  defineProps<{ modelValue: number; totalPages: number; siblings?: number }>(),
-  { siblings: 1 },
+  defineProps<{
+    modelValue: number;
+    totalPages: number;
+    siblings?: number;
+    ariaLabel?: string;
+  }>(),
+  { siblings: 1, ariaLabel: 'pagination' },
 );
 const emit = defineEmits<{ 'update:modelValue': [page: number] }>();
 
@@ -28,8 +36,9 @@ function go(page: number) {
 </script>
 
 <template>
-  <nav class="moa-pagination" aria-label="pagination">
+  <nav class="moa-pagination" :aria-label="ariaLabel">
     <IconButton
+      class="moa-pagination-nav"
       icon="chevronLeft"
       label="previous page"
       size="sm"
@@ -37,12 +46,13 @@ function go(page: number) {
       @click="go(modelValue - 1)"
     />
     <template v-for="(page, index) in pages" :key="`${page}-${index}`">
-      <span v-if="page === '…'" class="moa-pagination-gap">…</span>
+      <span v-if="page === '…'" class="moa-pagination-gap" aria-hidden="true">…</span>
       <button
         v-else
         class="moa-pagination-page"
         :class="{ 'is-active': page === modelValue }"
         type="button"
+        :aria-label="`Page ${page}`"
         :aria-current="page === modelValue ? 'page' : undefined"
         @click="go(page)"
       >
@@ -50,6 +60,7 @@ function go(page: number) {
       </button>
     </template>
     <IconButton
+      class="moa-pagination-nav"
       icon="chevronRight"
       label="next page"
       size="sm"
@@ -60,24 +71,84 @@ function go(page: number) {
 </template>
 
 <style scoped>
-.moa-pagination { display: flex; align-items: center; gap: var(--moa-space-1); }
+.moa-pagination {
+  display: flex; align-items: center; justify-content: center;
+  flex-wrap: wrap;
+}
+/* Prev/next: widen IconButton's 32dp small box to the 48dp target while
+   keeping the hover/focus state layer at 40dp. */
+.moa-pagination :deep(.moa-pagination-nav) {
+  width: var(--moa-touch-target); height: var(--moa-touch-target);
+  -webkit-tap-highlight-color: transparent;
+}
+.moa-pagination :deep(.moa-pagination-nav:not(:disabled):hover) {
+  background: radial-gradient(
+    circle 20px at center,
+    color-mix(in srgb, var(--moa-color-on-surface) 8%, transparent) 20px,
+    transparent 20px
+  );
+}
+.moa-pagination :deep(.moa-pagination-nav:focus-visible) {
+  outline-offset: -4px;
+  background: radial-gradient(
+    circle 20px at center,
+    color-mix(in srgb, var(--moa-color-primary) 10%, transparent) 20px,
+    transparent 20px
+  );
+}
 .moa-pagination-page {
-  min-width: 36px; height: 36px;
+  position: relative;
+  isolation: isolate;
+  /* 48dp target; the painted circle below is the 40dp state layer. */
+  min-width: var(--moa-touch-target); height: var(--moa-touch-target);
   padding: 0 var(--moa-space-2);
   border: 0; border-radius: var(--moa-radius-full);
   background: transparent;
   color: var(--moa-color-on-surface-variant);
   font-size: var(--moa-type-label-large);
+  line-height: var(--moa-type-label-large-line);
   font-weight: var(--moa-weight-medium);
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color var(--moa-duration-short4) var(--moa-ease-standard);
+}
+.moa-pagination-page::before {
+  content: '';
+  position: absolute; z-index: -1; top: 50%; left: 50%;
+  width: 40px; height: 40px;
+  /* Wide page numbers (3+ digits) grow the pill past 40dp. */
+  min-width: calc(100% - 8px);
+  transform: translate(-50%, -50%);
+  border-radius: var(--moa-radius-full);
   transition: background-color var(--moa-duration-short4) var(--moa-ease-standard);
 }
-.moa-pagination-page:hover {
+.moa-pagination-page:hover::before {
   background: color-mix(in srgb, var(--moa-color-on-surface) 8%, transparent);
 }
+.moa-pagination-page:active::before {
+  background: color-mix(in srgb, var(--moa-color-on-surface) 10%, transparent);
+}
+/* 2px primary focus ring (global rule) on the 40dp visual. */
+.moa-pagination-page:focus-visible { outline-offset: -4px; }
+.moa-pagination-page:focus-visible::before {
+  background: color-mix(in srgb, var(--moa-color-primary) 10%, transparent);
+}
 .moa-pagination-page.is-active {
-  background: var(--moa-color-secondary-container);
   color: var(--moa-color-on-secondary-container);
 }
-.moa-pagination-gap { color: var(--moa-color-on-surface-variant); padding: 0 var(--moa-space-1); }
+.moa-pagination-page.is-active::before {
+  background: var(--moa-color-secondary-container);
+}
+.moa-pagination-page.is-active:hover::before {
+  background: color-mix(
+    in srgb,
+    var(--moa-color-on-secondary-container) 8%,
+    var(--moa-color-secondary-container)
+  );
+}
+.moa-pagination-gap {
+  color: var(--moa-color-on-surface-variant);
+  padding: 0 var(--moa-space-1);
+  user-select: none;
+}
 </style>
