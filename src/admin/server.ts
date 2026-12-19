@@ -359,6 +359,17 @@ export class AdminServer {
   #server?: http.Server;
   /** Deployment master token; swapped in-place when setup initializes the deployment. */
   #token: string;
+  /**
+   * Maritime platform deployment (entrypoint asserts MOHO_PLATFORM=
+   * maritime when it detects HOME=/data). The agent URL is Private by
+   * default -- only platform-authenticated/share-link visitors reach
+   * it -- so first-run setup may run on the non-loopback bind exactly
+   * like loopback locally, as long as the operator keeps it Private
+   * until setup is done and only then switches to Public. Setting
+   * MOHO_PLATFORM=maritime by hand asserts that same private front
+   * door; never set it on a directly public binding.
+   */
+  readonly #maritimePlatform: boolean;
 
   /** Select a bot-owned state store. Legacy no-bot deployments retain their old path. */
   #stateBotId(raw: unknown): string | undefined {
@@ -393,13 +404,16 @@ export class AdminServer {
     this.#modelDashboard=new ModelOperationsDashboard({snapshots:opts.snapshots,usage:{totals:(botId,days)=>opts.snapshots().find((snapshot)=>snapshot.id===botId)?.usage?.totals(botId,days)??Promise.resolve([])}});
     this.#futureTasks=new FutureTaskStore(opts.storage);
     this.#token = opts.token;
+    this.#maritimePlatform = process.env.MOHO_PLATFORM === 'maritime';
     this.#setup = new SetupControl({
       rootDir: opts.rootDir, dataDir: this.#dataDir, auth: this.#auth, token: () => this.#token,
-      // Unauthenticated first-run setup is a loopback-only trust model.
-      // On a non-loopback binding the deployment must preset
+      // Unauthenticated first-run setup trust model: loopback locally,
+      // or a Maritime deployment whose URL is Private (platform
+      // authenticated) until the operator flips it Public after
+      // setup. Any other non-loopback binding must preset
       // MOHO_ADMIN_TOKEN; setup/init is refused (setup_disabled)
       // instead of letting the first remote caller claim the deployment.
-      allowUnauthenticatedSetup: loopbackHost(opts.host),
+      allowUnauthenticatedSetup: loopbackHost(opts.host) || this.#maritimePlatform,
     });
     this.#apiRouter = new AdminApiRouter({
       opts: this.#opts,
@@ -464,7 +478,11 @@ export class AdminServer {
     // MOHO_ADMIN_ALLOW_NON_LOOPBACK=1 (see docs/DEPLOY.md).
     if (!loopbackHost(this.#opts.host) && process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK !== '1') throw new Error('admin server must bind to a loopback host; use an HTTPS reverse proxy for remote access, or set MOHO_ADMIN_ALLOW_NON_LOOPBACK=1 for container deployments');
     if (!loopbackHost(this.#opts.host)) this.#opts.logger.warn({ host: this.#opts.host, port: this.#opts.port }, 'admin WebUI binding non-loopback host (MOHO_ADMIN_ALLOW_NON_LOOPBACK=1); keep the deployment private or behind an HTTPS reverse proxy');
-    if (!loopbackHost(this.#opts.host) && !this.#token.trim()) this.#opts.logger.warn({ host: this.#opts.host, port: this.#opts.port }, 'non-loopback binding without a preset MOHO_ADMIN_TOKEN: unauthenticated setup is disabled; preset the token in the environment or bind to loopback to initialize');
+    if (this.#maritimePlatform && !loopbackHost(this.#opts.host) && !this.#token.trim()) {
+      this.#opts.logger.warn({ host: this.#opts.host, port: this.#opts.port }, 'Maritime platform deployment (MOHO_PLATFORM=maritime): first-run setup is open while uninitialized because the agent URL is Private by default; create the admin account in the dashboard, then switch the URL to Public');
+    } else if (!loopbackHost(this.#opts.host) && !this.#token.trim()) {
+      this.#opts.logger.warn({ host: this.#opts.host, port: this.#opts.port }, 'non-loopback binding without a preset MOHO_ADMIN_TOKEN: unauthenticated setup is disabled; preset the token in the environment or bind to loopback to initialize');
+    }
     this.#server = http.createServer((req, res) => void this.#handle(req, res));
     this.#server.on('upgrade', (req, socket, head) => void this.#handleV1Upgrade(req, socket as Socket, head));
     await new Promise<void>((resolve, reject) => {

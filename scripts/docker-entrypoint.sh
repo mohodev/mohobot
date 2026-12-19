@@ -22,11 +22,23 @@
 #      into the data volume, even if an operator points MOHO_SEED_DIR at
 #      a live data/ directory.
 #   3. Point TMPDIR under /data (persistent volume) when writable.
-#   4. Map an injected $PORT (Maritime) onto the admin server:
-#      MOHO_ADMIN_PORT=$PORT and MOHO_ADMIN_HOST=0.0.0.0, unless already set.
+#   4. Resolve the admin bind, per variable, in priority order: explicit
+#      MOHO_ADMIN_HOST/PORT > injected $PORT mapping (0.0.0.0:$PORT) >
+#      Maritime detection > app default 127.0.0.1:3210. Maritime's
+#      contract injects PORT=18789 (forwarder 8080 -> 18789; never set
+#      PORT yourself) and sets HOME=/data, but a dashboard GitHub-source
+#      deploy was measured (2026-12-19) NOT injecting PORT, which left
+#      the app on loopback:3210 unreachable behind the forwarder. So
+#      HOME=/data is the platform signal: it exports MOHO_PLATFORM=
+#      maritime for the app (first-run setup trust model, see
+#      AdminServer) and, for any bind variable still unset after the
+#      $PORT mapping, defaults it to the Maritime bind 0.0.0.0:18789 --
+#      exactly the built-in PORT semantics, no manual env needed.
+#      Local Docker (HOME=/root or /home/node) never triggers this.
 #      Binding non-loopback additionally requires the explicit
-#      MOHO_ADMIN_ALLOW_NON_LOOPBACK=1 opt-in checked by the admin server;
-#      setting a non-loopback host here is that opt-in, so default it on.
+#      MOHO_ADMIN_ALLOW_NON_LOOPBACK=1 opt-in checked by the admin
+#      server; setting a non-loopback host here is that opt-in, so
+#      default it on.
 #   5. Drop privileges: when started as root, chown the data/tmp dirs to
 #      the unprivileged `node` user and exec the command via gosu. The
 #      image deliberately has no USER directive so this root phase can
@@ -236,7 +248,7 @@ else
   warn "TMPDIR not writable under /data; falling back to /tmp (may be memory-backed on Maritime)"
 fi
 
-# 4. $PORT mapping (Maritime injects PORT; local Docker usually does not).
+# 4. Admin bind resolution (see header job 4 for the priority order).
 if [ -n "${PORT:-}" ]; then
   if [ -z "${MOHO_ADMIN_PORT:-}" ]; then
     MOHO_ADMIN_PORT="$PORT"
@@ -248,11 +260,47 @@ if [ -n "${PORT:-}" ]; then
   fi
 fi
 
+# Maritime detection: the platform sets HOME=/data (its persistent
+# volume). Assert the platform to the app and fill any bind variable
+# the $PORT mapping left unset with the built-in PORT semantics
+# (18789, forwarder 8080 -> 18789), so a zero-env Maritime deploy
+# listens where the forwarder sends traffic even when the platform
+# did not inject PORT. Explicit MOHO_ADMIN_* always wins, per variable.
+case "${HOME:-}" in
+  /data | /data/)
+    if [ -z "${MOHO_PLATFORM:-}" ]; then
+      MOHO_PLATFORM=maritime
+      export MOHO_PLATFORM
+    fi
+    maritime_defaulted=""
+    if [ -z "${MOHO_ADMIN_PORT:-}" ]; then
+      MOHO_ADMIN_PORT=18789
+      export MOHO_ADMIN_PORT
+      maritime_defaulted="MOHO_ADMIN_PORT=18789"
+    fi
+    if [ -z "${MOHO_ADMIN_HOST:-}" ]; then
+      MOHO_ADMIN_HOST="0.0.0.0"
+      export MOHO_ADMIN_HOST
+      maritime_defaulted="${maritime_defaulted:+$maritime_defaulted }MOHO_ADMIN_HOST=0.0.0.0"
+    fi
+    log "=============================================================="
+    log "Maritime detected (HOME=/data): MOHO_PLATFORM=$MOHO_PLATFORM"
+    if [ -n "$maritime_defaulted" ]; then
+      log "no usable \$PORT/mapping for: $maritime_defaulted (built-in PORT=18789 semantics; forwarder 8080 -> 18789)"
+      log "zero manual env needed; set MOHO_ADMIN_HOST / MOHO_ADMIN_PORT explicitly only to override"
+    fi
+    log "=============================================================="
+    ;;
+esac
+
 # Non-loopback admin binding is refused by the server unless explicitly
 # opted in. Reaching this point with a non-loopback host means the operator
-# asked for it (directly or via $PORT), so default the opt-in on -- but warn
-# loudly when no master token is preset, because first-run setup can then be
-# claimed by whoever reaches the port first.
+# asked for it (directly, via $PORT, or via Maritime detection), so default
+# the opt-in on -- but warn loudly about first-run setup exposure: on
+# Maritime the URL is Private (platform-authenticated) by default and
+# setup creates the first admin there, so it must stay Private until
+# setup is done; elsewhere, without a preset master token setup is
+# refused on non-loopback, so say what to do instead.
 case "${MOHO_ADMIN_HOST:-}" in
   "" | 127.* | localhost | ::1)
     ;;
@@ -261,9 +309,13 @@ case "${MOHO_ADMIN_HOST:-}" in
       MOHO_ADMIN_ALLOW_NON_LOOPBACK=1
       export MOHO_ADMIN_ALLOW_NON_LOOPBACK
     fi
-    if [ -z "${MOHO_ADMIN_TOKEN:-}" ]; then
+    if [ "${MOHO_PLATFORM:-}" = "maritime" ]; then
+      warn "admin console binds ${MOHO_ADMIN_HOST}:${MOHO_ADMIN_PORT:-3210} on Maritime."
+      warn "first-run setup (create the admin account in the dashboard) is open while uninitialized:"
+      warn "keep the agent URL Private until setup is done, then switch to Public."
+    elif [ -z "${MOHO_ADMIN_TOKEN:-}" ]; then
       warn "admin console binds ${MOHO_ADMIN_HOST}:${MOHO_ADMIN_PORT:-3210} without MOHO_ADMIN_TOKEN preset."
-      warn "keep this deployment private until first-run setup is done, or preset MOHO_ADMIN_TOKEN via env secret."
+      warn "unauthenticated setup is refused on non-loopback; preset MOHO_ADMIN_TOKEN via env secret, or bind loopback to initialize."
     fi
     ;;
 esac

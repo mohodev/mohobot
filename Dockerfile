@@ -152,15 +152,21 @@ COPY data/admin/prompt-source-vc.json data-seed/admin/prompt-source-vc.json
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-# Default admin port for local Docker use. When $PORT is injected (Maritime),
-# the entrypoint maps it onto the admin server instead; see docs/DEPLOY.md.
+# Default admin port for local Docker use (app default 127.0.0.1:3210;
+# image ENV deliberately does not override it). On Maritime the
+# entrypoint resolves 0.0.0.0:18789 instead: injected $PORT mapping, or
+# HOME=/data detection defaulting to the built-in PORT semantics when
+# the platform did not inject PORT. See docs/DEPLOY.md.
 EXPOSE 3210
 
 # Liveness only: the Maritime contract's unauthenticated GET /health
 # (minimal {status:"ok"}, no side effects) proves the admin HTTP server
 # is answering. Authenticated readiness is GET /readyz, not probed here.
+# The probe port mirrors the entrypoint's bind resolution because
+# entrypoint exports do not reach the healthcheck process: explicit
+# MOHO_ADMIN_PORT > injected PORT > HOME=/data (Maritime) 18789 > 3210.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["node", "-e", "const p=process.env.MOHO_ADMIN_PORT||process.env.PORT||3210;fetch('http://127.0.0.1:'+p+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+  CMD ["node", "-e", "const e=process.env;const p=e.MOHO_ADMIN_PORT||e.PORT||(e.HOME==='/data'||e.HOME==='/data/'?18789:3210);fetch('http://127.0.0.1:'+p+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "app.js"]

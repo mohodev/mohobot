@@ -76,10 +76,13 @@ Maritime 上进程退出把生命周期交给平台，拉起时机是平台语�
    （约 228K；`MOHO_SEED_DIR=/app/data-seed` 使其同时是应用原生 seed 与
    入口脚本首跑 seed 的来源，镜像内不再有 `/app/data`）。种子是
    allowlist-only：Dockerfile 按名逐个 `COPY` 模板文件（与
-   `src/core/data-dir.ts` 的 `SEED_FILES` 同一份名单）、`.dockerignore`
-   对 `data/` 默认拒绝（只有名单内文件进构建上下文，builder 阶段亦然）、
-   入口脚本首跑也只拷名单内文件——部署者本地 `data/` 里的 `.env*`、
-   `*.local.*` overlay、数据库、私人笔记不会被种子进镜像或数据卷。
+   `src/core/data-dir.ts` 的 `SEED_FILES` 同一份名单），唯一例外是
+   `data/prompts/` 整目录 `COPY`——逐文件 COPY 中文文件名模板在
+   Maritime 构建器上 checksum 失败（2026-12-19 实测），不要改回逐文件；
+   `.dockerignore` 对 `data/` 默认拒绝（只有名单内文件进构建上下文，
+   `prompts/*.local.*` 仍被排除，builder 阶段亦然）、入口脚本首跑也只
+   拷名单内文件——部署者本地 `data/` 里的 `.env*`、`*.local.*`
+   overlay、数据库、私人笔记不会被种子进镜像或数据卷。
 
 ```bash
 docker build -t moa .
@@ -137,18 +140,29 @@ exec 应用。应用本体（含 better-sqlite3）只需要写 `MOHO_DATA_DIR` �
 - `/etc/hosts` 缺 `localhost` 时补 `127.0.0.1 localhost`（只读则跳过）。
 - `TMPDIR` 默认 `/data/tmp`（不可写时回退 `/tmp` 并警告；Maritime 的
   `/tmp` 是内存盘，大临时文件会吃 RAM）。
-- 端口映射：注入了 `$PORT` 时（Maritime 如此），入口脚本默认
-  `MOHO_ADMIN_PORT=$PORT`、`MOHO_ADMIN_HOST=0.0.0.0`（两者都可被显式
-  环境变量覆盖）。不注入 `$PORT` 时保持应用默认 `127.0.0.1:3210`——注意
-  此时容器内 loopback 绑定无法通过 `docker -p` 从宿主机访问，所以本地
-  Docker 用法要么传 `-e PORT=3210`（如上），要么显式设
-  `MOHO_ADMIN_HOST=0.0.0.0`。
+- 端口解析（逐变量独立，优先级：显式 `MOHO_ADMIN_HOST/PORT` > 注入的
+  `$PORT` 映射 `0.0.0.0:$PORT` > Maritime 检测兜底 > 应用默认
+  `127.0.0.1:3210`）。Maritime 契约是注入 `PORT=18789`、forwarder
+  8080→18789、不要自己设 `PORT`；但 2026-12-19 实测 dashboard
+  GitHub-source 部署的 agent **没有**注入 `PORT`，应用停在
+  loopback:3210 时 forwarder 够不着。所以入口脚本以平台信号
+  `HOME=/data` 检测 Maritime：导出 `MOHO_PLATFORM=maritime` 给应用
+  （首跑 setup 信任模型，见下），且任一绑定变量在 `$PORT` 映射后仍
+  未设时默认 `0.0.0.0:18789`——等价内置 `PORT` 语义，零手动 env，
+  日志会响亮打印检测命中。本地 Docker（`HOME=/root` 或
+  `/home/node`）永不触发，保持应用默认；注意此时容器内 loopback
+  绑定无法通过 `docker -p` 从宿主机访问，所以本地 Docker 用法要么
+  传 `-e PORT=3210`（如上），要么显式设 `MOHO_ADMIN_HOST=0.0.0.0`。
+  镜像 ENV 故意不钉 `MOHO_ADMIN_HOST/PORT`。
 - 逻辑测试：`bash scripts/docker-entrypoint.test.sh` 用临时目录模拟
   seed（种子树里放 `.env.local`/数据库/overlay/符号链接等诱饵，断言
   只拷 allowlist）/ 旧软链迁移 / 已有数据 / 双边冲突 / 旧 opt-out /
-  TMPDIR 回退，不需要 Docker；Dockerfile / 入口脚本 / `.dockerignore`
-  三份名单与 `SEED_FILES` 的一致性由
-  `src/core/deploy-hardening.test.ts` 锁定。
+  TMPDIR 回退 / Maritime 检测（`HOME=/data` 命中、显式变量优先、
+  `$PORT` 优先、本地 HOME 不误触发），不需要 Docker；Dockerfile /
+  入口脚本 / `.dockerignore` 三份名单与 `SEED_FILES` 的一致性、
+  Maritime 零 env 契约（healthcheck 镜像解析、ENV 不钉绑定、
+  `maritime.json` 只写 `name`）由 `src/core/deploy-hardening.test.ts`
+  锁定。
 
 ### admin 非 loopback 绑定与首跑 setup 安全
 
@@ -157,37 +171,62 @@ admin server 默认拒绝非 loopback 绑定（防误暴露）。容器/Maritime
 （入口脚本在检测到非 loopback host 时会自动默认打开，因为这代表操作者已
 明确要求；直接跑 `node app.js` 时需自己设置）。
 
-**首跑抢注警告**：未预置 `MOHO_ADMIN_TOKEN` 时首启进入 setup 向导，谁先
-访问谁就能完成初始化并拿到主密钥。非 loopback 部署必须预置
-`MOHO_ADMIN_TOKEN`（env secret），或在完成 setup 前保持部署私有（private
-+ share link）；入口脚本在「非 loopback + 未预置 token」组合下会打警告，
-但不拒绝启动。同理 `POST /chat` 等契约端点在非 loopback 下必须配
+**首跑 setup 信任模型**：setup 页本身就是建号入口（建首个管理员 +
+一次性返回 master token 并落盘 `<DATA_DIR>/.env.local`），不需要预置
+任何账号/token env。未初始化时谁先访问谁就能完成初始化并拿到主密钥，
+所以 unauthenticated setup 只在「能到达端口即操作者」的绑定上开放：
+
+- 本地 loopback 绑定：开放（主部署语义）。
+- Maritime（入口脚本检测 `HOME=/data` 后断言
+  `MOHO_PLATFORM=maritime`）：开放。agent URL 默认 Private，平台账号
+  鉴权/share link 后才进得来；**setup 完成前保持 Private，完成后再
+  切 Public**。setup 一旦完成（有管理员账号或 master token）永久
+  关闭，Public 后也不会重开。
+- 其它非 loopback 绑定（公网裸奔）：拒绝（`setup_disabled` 403），
+  必须预置 `MOHO_ADMIN_TOKEN`（env secret，此时部署天然已
+  initialized、setup 关闭，靠 bootstrap session 进）或先绑 loopback
+  初始化。入口脚本与 admin server 都会在日志里说明当前处于哪种
+  模型。手动设 `MOHO_PLATFORM=maritime` 等于断言「前面有私有鉴权
+  门面」，直绑公网时绝不要设。
+
+同理 `POST /chat` 等契约端点在非 loopback 下必须配
 `MOHO_MARITIME_CHAT_TOKEN`，未配时只允许 loopback 对端（见 §3.1）。
 
 ### 健康检查
 
 镜像带 `HEALTHCHECK`，探活免鉴权的 `GET /health`（极简 `{status:"ok"}`、
 无副作用，只证明 admin HTTP 在应答）。带鉴权的 readiness 是
-`GET /readyz`，`/api/admin/health` 仍需 admin 鉴权。
+`GET /readyz`，`/api/admin/health` 仍需 admin 鉴权。探活端口镜像入口
+脚本的绑定解析（显式 `MOHO_ADMIN_PORT` > 注入 `PORT` >
+`HOME=/data` 时 18789 > 3210），因为入口脚本导出的变量传不到
+healthcheck 进程。
 
 ### 备份
 
 - Docker/Maritime：备份 `/data/mohobot-data`（即 `MOHO_DATA_DIR`）整个
-  目录；含 SQLite（`mohobot.db` 等）、config、`.env*`、characters、
-  logs、`.secrets`。热备 SQLite 请用其 backup 机制或先停容器再拷，
-  不要在写入中直接拷 db+wal 文件组。`/data/tmp` 不需要备份。
+  目录；一切可变状态都在里面——管理员账号（主库 `mohobot.db`）、
+  config（含 Bot Token/平台凭据的 overlay 与 `config.json`）、模型
+  key（`config.json` / `.env.local`）、各专用 SQLite（chat/files/
+  api-keys/totp/trace）、插件安装与插件数据（`plugins-installed/`、
+  主库内 per-plugin 命名空间）、characters/prompts、logs、`.secrets`。
+  Maritime 上用平台文件管理导出整个 `/data/mohobot-data` 目录即可；
+  恢复就是把目录放回新 agent 的同一路径再启动（seed 只补缺、永不
+  覆盖）。热备 SQLite 请用其 backup 机制或先停 agent/容器再拷，不要
+  在写入中直接拷 db+wal 文件组。`/data/tmp` 不需要备份，`/app`
+  （镜像层）不含任何状态、不用备份。
 - 本地常驻：备份 `data/`（或自定义的 `MOHO_DATA_DIR`），同上。
 
 ### 环境变量清单（部署相关）
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PORT` | 无 | 平台注入（Maritime）；入口脚本映射为 admin host/port。本地 Docker 需自传或改设 `MOHO_ADMIN_HOST`。不要在 Maritime 上自设 `PORT` |
+| `PORT` | 无 | 平台注入（Maritime 契约 `18789`，forwarder 8080→18789）；入口脚本映射为 admin host/port。实测 dashboard GitHub 部署曾未注入，靠 `HOME=/data` 检测兜底等价语义。不要在 Maritime 上自设 `PORT`；本地 Docker 需自传或改设 `MOHO_ADMIN_HOST` |
+| `MOHO_PLATFORM` | 无 | 入口脚本检测 `HOME=/data` 后断言 `maritime`：首跑 setup 在 Private URL 后开放。手动设置等于断言私有鉴权门面，直绑公网绝不要设 |
 | `MOHO_DATA_DIR` | 镜像内 `/data/mohobot-data`；本地 `<APP_ROOT>/data` | 全部可变状态根目录。必须是进程环境变量；相对值相对 `MOHO_ROOT` 解析 |
-| `MOHO_ADMIN_TOKEN` | 无 | 预置 admin 主密钥（env secret），防首跑 setup 抢注；非 loopback 部署必设 |
+| `MOHO_ADMIN_TOKEN` | 无 | 预置 admin 主密钥（env secret）；预置后部署天然已 initialized、setup 关闭。Maritime/本地 loopback 不需要（setup 页建号）；普通公网非 loopback 部署必设 |
 | `MOHO_MARITIME_CHAT_TOKEN` | 无 | `POST /chat`、`GET /schedules`、`GET /readyz` 的 token；未设时仅 loopback 可调用 |
 | `MOHO_SCHEDULER_MODE` | `in-process` | `maritime` 时不跑进程内轮询，靠平台按 `/schedules` 唤醒（见 §3.1）；本地常驻保持默认 |
-| `MOHO_ADMIN_HOST` / `MOHO_ADMIN_PORT` | `127.0.0.1` / `3210` | admin 监听；`PORT` 注入时入口脚本默认 `0.0.0.0:$PORT` |
+| `MOHO_ADMIN_HOST` / `MOHO_ADMIN_PORT` | `127.0.0.1` / `3210` | admin 监听；入口脚本逐变量解析：显式值 > `$PORT` 映射 `0.0.0.0:$PORT` > Maritime 检测（`HOME=/data`）`0.0.0.0:18789` > 应用默认。Maritime 零 env，不用设 |
 | `MOHO_ADMIN_ALLOW_NON_LOOPBACK` | 无 | 非 loopback 绑定的显式 opt-in；入口脚本在 host 非 loopback 时自动默认 `1` |
 | `TMPDIR` | 镜像内 `/data/tmp` | 临时文件目录；不可写时入口脚本回退 `/tmp` |
 | `MOHO_RUN_AS_USER` | `node` | 入口脚本降权目标；`root` 为调试逃生口 |
@@ -208,17 +247,75 @@ admin server 默认拒绝非 loopback 绑定（防误暴露）。容器/Maritime
 - dashboard 构建含字体子集化与 webfont 下载，构建机需要能访问 npm
   registry 与字体源；离线构建未验证。
 
-## 3. Maritime 兼容清单现状
+## 3. Maritime 部署（零 env）
 
-Maritime 是兼容目标（可选/演示部署），不是主部署：当前 plan 不卖
-always-on，闲置会睡眠，Discord 网关常驻靠本地主部署解决，睡眠不构成
-主部署阻塞。仓库根 `maritime.json` 只写了平台文档明确记载的字段
-（`name`；文档称该文件含 name/template/persona/env keys，但未公布完整
-schema，template/persona/env 的确切键名与形状、以及 port/health 路径
-是否可在此声明，均需平台侧确认后再补，不要编造字段）。契约绑定靠
-Dockerfile + 环境变量 + §3.1 端点，不靠该文件。注意 `.maritime/`
-（机器本地 link）应 git-ignore（平台文档如此要求），当前仓库
-`.gitignore` 尚未包含它，已在 `.dockerignore` 中排除。
+Maritime 是兼容/演示目标，不是主部署：当前 plan 不卖 always-on，闲置
+会睡眠，Discord 等长连接随睡眠断开、唤醒后重连，消息可能漏接——只
+适合演示/测试，网关常驻靠本地主部署。仓库根 `maritime.json` 只写
+平台文档明确记载且形状确知的字段（`name`；文档称该文件含
+name/template/persona/env keys，但未公布 template/persona/env 的
+确切形状与 port/health 声明方式，不要编造字段）。契约绑定靠
+Dockerfile + 入口脚本检测 + §3.1 端点，不靠该文件。`.maritime/`
+（CLI 机器本地 link）已 git-ignore（平台文档要求）。
+
+### 3.0 实测契约与零 env 流程（2026-12-19 实测）
+
+平台契约（官方文档）：绑定 `0.0.0.0:$PORT`，`PORT` 由平台注入
+（micro-VM 内 `18789`），forwarder 把 VM 的 8080 转到该端口，不要
+自己设 `PORT`、不要绑 8080；`HOME=/data`，只有 `/data` 持久；
+`GET /health` 免鉴权 2xx；agent URL 默认 Private（平台账号鉴权/
+share link 后才进得来），Public 需手动切。
+
+实测与文档的出入：dashboard GitHub-source 部署的 agent **没有注入
+`PORT`**（手动设 `MOHO_ADMIN_PORT=18789` + `MOHO_ADMIN_HOST=0.0.0.0`
+才通，exposed port 配置为 18789、forwarder 8080→18789）。入口脚本
+确实被执行（日志有 `[entrypoint] data directory: ...`）。所以适配
+不依赖注入是否发生：入口脚本检测 `HOME=/data` 后断言
+`MOHO_PLATFORM=maritime` 并把未设的绑定变量默认到 `0.0.0.0:18789`
+（等价内置 `PORT` 语义，见 §2 入口脚本），手动 env 全部可去掉。
+
+零 env 流程：
+
+1. GitHub App 授权：dashboard 里把 Maritime GitHub App 装到仓库所在
+   账号/org 并确认已关联到 Maritime 账号（实测装了但未关联时仓库
+   约 30 分钟不可见，关联后才出现）。
+2. 从 GitHub 仓库建 agent（Dockerfile 在仓库根）。平台固定 clone
+   `main` 分支、dashboard 无分支选择器：仓库没有 `main` 时构建约
+   16 秒报 `Source execution could not be prepared`。exposed port
+   保持 18789（forwarder 8080→18789 的目标）。
+3. 环境变量一个都不用设：不要设 `PORT`（平台参数），不要设
+   `MOHO_ADMIN_PORT/HOST`（入口脚本检测兜底），不要预置
+   `MOHO_ADMIN_TOKEN`/账号（setup 页建号）。
+4. 保持 URL **Private**，打开 agent URL（平台鉴权后进入），dashboard
+   首跑 setup 页创建管理员账号（密码至少 10 位），保存一次性展示的
+   master token。setup 完成即永久关闭。
+5. 登录后在 dashboard 里填 Bot Token/平台凭据/模型 key 等配置——
+   全部落 `/data/mohobot-data` 持久卷（见下「持久化」），重启/
+   redeploy/sleep-wake 不丢。
+6. 确认能登录、配置无误后，再把 URL 切 **Public**（需要时）。
+   Public 前没做完 setup 等于把首个管理员让给先到的人。
+
+持久化：一切可变状态在 `/data/mohobot-data`（镜像预设
+`MOHO_DATA_DIR`）——管理员账号、config、Bot Token/平台凭据、模型
+key、全部 SQLite、插件安装与插件数据、characters/prompts、logs、
+`.secrets`；`/app` 是只读镜像层、不含状态，`TMPDIR=/data/tmp`。
+seed 只补缺不覆盖：redeploy/升级新增模板自动补齐，已有 config/
+账号/数据库永不被种子覆盖。备份 = 平台文件管理导出整个
+`/data/mohobot-data`（见 §2 备份）。
+
+排障速查：
+
+| 症状 | 原因 / 处理 |
+|---|---|
+| 构建约 16 秒 `Source execution could not be prepared` | 仓库没有 `main` 分支（平台固定 clone main、无分支选择器）；建 main 或把默认分支改 main |
+| GitHub 仓库在 dashboard 里看不见 | GitHub App 未装到该 org，或装了但未关联 Maritime 账号；重新授权并等关联生效 |
+| 构建 checksum 失败（中文文件名） | 旧 Dockerfile 逐文件 COPY 中文 prompts；现已整目录 COPY，不要改回 |
+| URL 打开 502/超时、日志停在 loopback:3210 | 旧镜像无检测兜底且平台未注入 `PORT`；升级到含入口脚本检测的镜像，或临时手动设 `MOHO_ADMIN_PORT=18789` + `MOHO_ADMIN_HOST=0.0.0.0` |
+| setup 页提交 403 `setup_disabled` | 旧镜像在非 loopback 拒绝 unauthenticated setup；升级镜像（`HOME=/data` 检测后 Private URL 后开放），并确认 URL 保持 Private |
+| setup 报 `already_initialized` | 已有管理员账号或预置了 `MOHO_ADMIN_TOKEN`；直接用账号登录，不要再走 setup |
+| 改了 env 不生效 | env 变更下次 boot 才进容器（或平台 reload）；绑定类 env 本就不用设，删掉手动 `PORT`/`MOHO_ADMIN_*` 后 redeploy |
+| 睡眠后 Discord 断线/漏消息 | 平台语义：闲置睡眠、长连接断开；演示可接受，常驻网关用本地主部署 |
+| redeploy 后配置/账号没了 | 状态没落卷：检查是否改过 `MOHO_DATA_DIR` 或把状态写进 `/app`；正常路径全在 `/data/mohobot-data`，用文件管理确认该目录存在 |
 
 清单逐项现状：
 
@@ -227,22 +324,22 @@ Dockerfile + 环境变量 + §3.1 端点，不靠该文件。注意 `.maritime/`
 | 仓库根多阶段 Dockerfile，Node >= 22.12 | ✅ `node:22-bookworm-slim` 三阶段 |
 | ca-certificates | ✅ builder/prod-deps/runtime 均装 |
 | better-sqlite3 镜像内编译 | ✅ prod-deps 阶段 `node-gyp rebuild --force_build=1`（v13 自带 prebuilds，普通 install 不会编译，见 Dockerfile 注释） |
-| CMD exec 形式、禁 shell 字符串 | ✅ `CMD ["node", "app.js"]`，入口脚本 `exec "$@"` 转发信号。⚠️ 平台文档称 micro-VM init 会把 CMD 拍平重执行；`ENTRYPOINT` 是否被 honoured 需平台侧确认——若被绕过，`$PORT` 映射/localhost/降权都会失效（应用本身不读 `PORT`，只认 `MOHO_ADMIN_PORT`），届时需把映射下沉到应用入口 |
+| CMD exec 形式、禁 shell 字符串 | ✅ `CMD ["node", "app.js"]`，入口脚本 `exec "$@"` 转发信号。实测 `ENTRYPOINT` 被 honoured（日志有 `[entrypoint] data directory: ...`），端口解析/localhost/降权都在入口脚本完成；应用本身不读 `PORT`，只认入口脚本解析出的 `MOHO_ADMIN_PORT/HOST` |
 | 启动写 `127.0.0.1 localhost` 到 `/etc/hosts` | ✅ 入口脚本，幂等、只读时跳过 |
 | `.dockerignore` 防 db/.env/node_modules/.git 入镜像 | ✅ 见仓库根 `.dockerignore`（含 `.maritime/`） |
-| 监听 `0.0.0.0:$PORT` | ✅ 入口脚本映射 `$PORT` → admin host/port；非 loopback 需 `MOHO_ADMIN_ALLOW_NON_LOOPBACK=1`（入口脚本自动默认）。⚠️ trusted-proxy 语义（转发头信任、share-link cookie 与 dashboard session 关系）未做，当前是直绑 |
+| 监听 `0.0.0.0:$PORT` | ✅ 入口脚本逐变量解析：显式 `MOHO_ADMIN_*` > 注入 `$PORT` 映射 > `HOME=/data` 检测兜底 `0.0.0.0:18789`（实测 dashboard GitHub 部署未注入 `PORT`，兜底等价内置语义，零手动 env）；非 loopback 需 `MOHO_ADMIN_ALLOW_NON_LOOPBACK=1`（入口脚本自动默认）。⚠️ trusted-proxy 语义（转发头信任、share-link cookie 与 dashboard session 关系）未做，当前是直绑 |
 | 持久化只靠 `/data` | ✅ 原生 `MOHO_DATA_DIR=/data/mohobot-data`（config/characters/运行时状态全走 `resolveDataDir`），入口脚本首跑 seed + 应用 fill-missing seed；旧软链/旧卷自动采用不丢状态。不再依赖软链 |
 | 非 root 运行 | ✅ 入口脚本 root 建目录/chown 后 `gosu` 降权到 `node`；`--user node` 亦可（卷需已属 node）。镜像无 `USER` 指令，原因见 §2 |
 | `TMPDIR` 指 `/data` 下 | ✅ 默认 `/data/tmp`，不可写回退 `/tmp` 并警告 |
-| `HOME=/data` | 平台已设；镜像不覆盖，入口脚本降权前对 HOME 顶层 chown |
+| `HOME=/data` | 平台已设；镜像不覆盖，入口脚本以此检测 Maritime（断言 `MOHO_PLATFORM=maritime` + 绑定兜底），降权前对 HOME 顶层 chown |
 | `GET /health` 免鉴权 | ✅ 极简 `{status:"ok"}`、无副作用；镜像 `HEALTHCHECK` 已切到它；带鉴权 readiness 为 `GET /readyz` |
 | `POST /chat` BYO 契约 | ✅ 走正式 pipeline（记忆/插件不绕过）、自有 token + 限流、慢任务下轮交付，见 §3.1 |
 | `GET /schedules` | ✅ future tasks 唤醒清单 + interval 任务形状；调度模式互斥开关见 §3.1 |
 | 睡眠与 Discord 网关 | 按主部署决策接受：Maritime 上网关会随睡眠断开，唤醒重连/消息回补未做 |
 | Secrets 走 env secrets | ✅ 应用本就只从环境读密钥；admin 主密钥可由 `MOHO_ADMIN_TOKEN` 预置 |
-| setup 预置防抢注 | ⚠️ 可预置 `MOHO_ADMIN_TOKEN`；未预置时入口脚本警告，但不拒绝启动，public 部署前必须预置并保持 private + share link |
+| 首跑 setup 建号 | ✅ 零 env：URL 默认 Private（平台鉴权），setup 页建首个管理员，完成后永久关闭再切 Public；普通公网非 loopback 仍拒绝 unauthenticated setup（防抢注保留），预置 `MOHO_ADMIN_TOKEN` 亦可（天然已 initialized） |
 | 日志打 stdout/stderr | ✅ pino 输出到 stdout |
-| 镜像体积 / 内存规格 | spike 已量镜像体积（见提交说明）；2GB 基础规格内存未实测，本轮亦未跑 docker build（见 §4） |
+| 镜像体积 / 内存规格 | ✅ GitHub-source 与 ZIP 两种构建均实测成功、health `{"status":"ok"}`、dashboard 可打开；2GB 基础规格内存余量未量化（见 §4） |
 
 ### 3.1 Maritime 契约端点（/health、/chat、/schedules、/readyz）
 
@@ -294,19 +391,19 @@ Dockerfile + 环境变量 + §3.1 端点，不靠该文件。注意 `.maritime/`
 
 ## 4. 剩余事项（未实测 / 待确认）
 
-- **本轮未跑 docker build**（构建机根盘紧张）：Dockerfile 只做了静态核查，
-  入口脚本只做了临时目录模拟测试。镜像能否构建、首跑 seed、降权后
-  better-sqlite3 加载、`/health` 探活，都需在有余量的机器上实测一遍
-  `docker build` + 空卷冷启动 + 旧卷升级启动。
-- **2GB 内存规格未实测**：Maritime 基础规格下 dashboard + 网关 + pipeline
-  的常驻内存与睡眠唤醒行为未知；`/tmp` 内存盘已用 `TMPDIR=/data/tmp`
-  规避，大文件/缓存不要写 `/tmp`。
+- **已实测**（2026-12-19，Maritime 真机）：GitHub-source 构建（main
+  分支）与 ZIP 构建均成功，入口脚本执行、health `{"status":"ok"}`、
+  dashboard 可打开；dashboard GitHub 部署未注入 `PORT`、exposed port
+  18789 + forwarder 8080→18789。零 env 新流程（检测兜底 + Private
+  setup 建号）待下一次 redeploy 真机验收。
+- **2GB 内存规格未量化**：Maritime 基础规格下 dashboard + 网关 +
+  pipeline 的常驻内存余量与睡眠唤醒细节未知；`/tmp` 内存盘已用
+  `TMPDIR=/data/tmp` 规避，大文件/缓存不要写 `/tmp`。
 - **平台侧待确认**：`maritime.json` 完整 schema（template/persona/env
-  键名与形状、port/health 声明方式）；micro-VM init 是否 honoured
-  `ENTRYPOINT`（见 §3 表格）；`/data` 卷的初始属主（影响降权 chown 是否
-  需要、以及平台若强制非 root uid 时卷是否可写）。
-- **应用侧缺口**（不在本包范围）：operator 工具的 `data/config/` 前缀
-  语义（已评估未改，安全边界单独评审）见 `docs/DATA_DIR.md` §6；
-  `MOHO_SEED_DIR` 单份种子与种子模板化已落地（同文件 §7）。
-  APP_ROOT 只读冒烟（`--read-only` + 只挂 `/data`）亦待实测：残余
-  `<root>/data` 写路径在只读根下会失败，需逐个确认是可接受降级还是漏迁。
+  形状、port/health 声明方式）——确认前只写 `name`；不同创建路径
+  （dashboard GitHub / CLI `--repo` / framework custom）注入 `PORT`
+  的行为是否一致，未逐一实测，入口脚本兜底使结果一致。
+- **应用侧缺口**（不在本包范围）：独立构造 World/Device 的共享
+  Storage 透传（自定义 `storage.path` 分叉）见 `docs/DATA_DIR.md` §6；
+  容器级 `--read-only` 真挂载冒烟待有余量的机器（进程级只读冒烟已过，
+  同文件 §8）。

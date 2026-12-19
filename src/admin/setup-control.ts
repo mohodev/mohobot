@@ -17,7 +17,8 @@ export interface SetupStatus {
   users: number;
   /**
    * Whether POST setup/init would currently be accepted: not initialized
-   * and unauthenticated setup allowed for this binding (loopback). A
+   * and unauthenticated setup allowed for this binding (loopback, or a
+   * Maritime deployment behind its Private-by-default URL). A plain
    * non-loopback deployment without a preset master token reports false
    * and init is refused with setup_disabled.
    */
@@ -53,9 +54,12 @@ export interface SetupControlOptions {
   /**
    * Whether unauthenticated first-run setup may run on this binding.
    * Defaults to true (loopback local-resident deployment). AdminServer
-   * passes false for non-loopback hosts: there, a preset MOHO_ADMIN_TOKEN
-   * is required and setup/init is refused instead of letting whoever
-   * reaches the public port first claim the deployment.
+   * passes false for plain non-loopback hosts: there, a preset
+   * MOHO_ADMIN_TOKEN is required and setup/init is refused instead of
+   * letting whoever reaches the public port first claim the deployment.
+   * Maritime deployments pass true on their non-loopback bind because
+   * the agent URL is Private (platform-authenticated) until the
+   * operator completes setup and flips it Public.
    */
   allowUnauthenticatedSetup?: boolean;
 }
@@ -68,12 +72,15 @@ const INIT_LOCK_STALE_MS = 10 * 60 * 1000;
 /**
  * First-run deployment initialization behind the admin WebUI.
  *
- * The pre-setup trust model matches the CLI: whoever reaches the loopback
- * admin port first owns the deployment. Setup closes permanently as soon
- * as a master token exists OR any admin account exists, and concurrent
- * initializers are serialized by an in-process claim plus an atomic
- * lock file, so exactly one init can ever succeed. Non-loopback bindings
- * never offer unauthenticated setup (preset token required).
+ * The pre-setup trust model matches the CLI: whoever reaches the admin
+ * port first owns the deployment, so unauthenticated setup is only
+ * offered where reaching the port already implies operator trust --
+ * loopback locally, or Maritime's Private-by-default agent URL. Setup
+ * closes permanently as soon as a master token exists OR any admin
+ * account exists, and concurrent initializers are serialized by an
+ * in-process claim plus an atomic lock file, so exactly one init can
+ * ever succeed. Plain non-loopback bindings never offer unauthenticated
+ * setup (preset token required).
  */
 export class SetupControl {
   readonly #opts: SetupControlOptions;
@@ -119,7 +126,7 @@ export class SetupControl {
       if (!this.#setupAllowed()) {
         throw new SetupError(
           'setup_disabled',
-          'unauthenticated setup is disabled on a non-loopback binding; preset MOHO_ADMIN_TOKEN in the environment (or bind to loopback) and restart',
+          'unauthenticated setup is disabled on a non-loopback binding; preset MOHO_ADMIN_TOKEN in the environment, bind to loopback, or deploy behind a private platform front door (Maritime: MOHO_PLATFORM=maritime, URL kept Private until setup is done), then restart',
         );
       }
       releaseLock = await this.#acquireInitLock();

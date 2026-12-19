@@ -229,4 +229,66 @@ describe('SetupControl security regressions', () => {
       else process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK = prev;
     }
   });
+
+  it('allows first-run setup on a Maritime non-loopback binding and persists it on the data volume', async () => {
+    // Maritime: entrypoint detects HOME=/data, asserts
+    // MOHO_PLATFORM=maritime and defaults the bind to 0.0.0.0:18789;
+    // the agent URL is Private until the operator flips it Public, so
+    // the dashboard setup page itself creates the first admin -- no
+    // preset token, no manual env. State must land on the volume
+    // (v1DataDir here, /data/mohobot-data in the image), never in the
+    // app tree, so restart/redeploy/sleep-wake keep the account.
+    await fs.mkdir(path.join(root, 'webui'), { recursive: true });
+    await fs.writeFile(path.join(root, 'webui', 'index.html'), '<h1>Moho</h1>');
+    const volume = path.join(root, 'volume');
+    const prevAllow = process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK;
+    const prevPlatform = process.env.MOHO_PLATFORM;
+    process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK = '1';
+    process.env.MOHO_PLATFORM = 'maritime';
+    const server = new AdminServer({
+      rootDir: root, v1DataDir: volume, host: '0.0.0.0', port: 0, token: '', logger: createNullLogger(), storage,
+      snapshots: () => [],
+    });
+    try {
+      await server.start();
+      const base = `http://127.0.0.1:${server.port}`;
+      const status = await fetch(`${base}/api/setup/status`);
+      expect(status.status).toBe(200);
+      expect(await status.json()).toMatchObject({ initialized: false, setupAllowed: true });
+
+      const init = await fetch(`${base}/api/setup/init`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: 'owner', password: 'owner password 123' }),
+      });
+      expect(init.status).toBe(201);
+      const body = await init.json() as { ok: boolean; masterToken: string; auth: { principal: { role: string } } };
+      expect(body.ok).toBe(true);
+      expect(body.auth.principal.role).toBe('developer');
+
+      // Persisted on the volume: master token file + account database,
+      // and nothing stateful created in the app tree.
+      const envLocal = await fs.readFile(path.join(volume, '.env.local'), 'utf8');
+      expect(envLocal).toContain(`MOHO_ADMIN_TOKEN=${body.masterToken}`);
+      await fs.access(path.join(volume, 'mohobot.db'));
+      await expect(fs.access(path.join(root, 'data'))).rejects.toThrow();
+      expect((await auth.listUsers()).map((user) => user.username)).toEqual(['owner']);
+      // The created account logs in with its password (dashboard flow).
+      expect((await auth.login('owner', 'owner password 123')).auth.principal.role).toBe('developer');
+
+      // Setup closes permanently once initialized, Maritime or not.
+      const again = await fetch(`${base}/api/setup/init`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: 'mallory', password: 'attacker password 1' }),
+      });
+      expect(again.status).toBe(409);
+    } finally {
+      await server.stop();
+      if (prevAllow === undefined) delete process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK;
+      else process.env.MOHO_ADMIN_ALLOW_NON_LOOPBACK = prevAllow;
+      if (prevPlatform === undefined) delete process.env.MOHO_PLATFORM;
+      else process.env.MOHO_PLATFORM = prevPlatform;
+    }
+  });
 });

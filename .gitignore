@@ -58,3 +58,6 @@ REPO_CLEAN_PUSH_TODO.md
 
 # generated dashboard bundle (recreated by build)
 /webui/
+
+# Maritime CLI machine-local agent link (maritime.json is the committed config)
+.maritime/

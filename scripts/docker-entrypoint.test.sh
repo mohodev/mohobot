@@ -7,7 +7,10 @@
 # prints the resolved environment. Covers the three required scenarios
 # -- first-boot seed, legacy symlink migration, pre-existing data --
 # plus the conflict, legacy opt-out, stateful /app/data, old-layout
-# (data/-only) seed fallback, explicit MOHO_SEED_DIR and TMPDIR edges.
+# (data/-only) seed fallback, explicit MOHO_SEED_DIR, TMPDIR edges and
+# Maritime detection (HOME=/data -> MOHO_PLATFORM + 0.0.0.0:18789 bind
+# defaults, explicit vars and $PORT winning per variable, local HOME
+# never triggering).
 # The seed tree also carries decoy non-allowlist files (.env.local,
 # config.json, a database, a *.local.* overlay/note, a private key, a
 # non-allowlist example, a symlinked allowlisted name pointing outside
@@ -58,7 +61,7 @@ run_entrypoint() {
     MOHO_RUN_AS_USER=root \
     TMPDIR="$VOL/tmp" \
     "$@" \
-    sh "$ENTRYPOINT" sh -c 'printf "DATA_DIR=%s\nSEED_DIR=%s\nADMIN_HOST=%s\nADMIN_PORT=%s\nTMPDIR=%s\n" "$MOHO_DATA_DIR" "${MOHO_SEED_DIR:-}" "${MOHO_ADMIN_HOST:-}" "${MOHO_ADMIN_PORT:-}" "$TMPDIR"' \
+    sh "$ENTRYPOINT" sh -c 'printf "DATA_DIR=%s\nSEED_DIR=%s\nADMIN_HOST=%s\nADMIN_PORT=%s\nTMPDIR=%s\nPLATFORM=%s\n" "$MOHO_DATA_DIR" "${MOHO_SEED_DIR:-}" "${MOHO_ADMIN_HOST:-}" "${MOHO_ADMIN_PORT:-}" "$TMPDIR" "${MOHO_PLATFORM:-}"' \
     2>"$ROOT/stderr")"
   STATUS=$?
   ERR="$(cat "$ROOT/stderr")"
@@ -174,6 +177,45 @@ echo "custom-global" > "$ROOT/custom-seed/config/global.yaml"
 run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data" MOHO_SEED_DIR="$ROOT/custom-seed"
 check "s9 explicit MOHO_SEED_DIR exported" test "$(probe SEED_DIR)" = "$ROOT/custom-seed"
 check "s9 seeded from explicit seed dir" test "$(cat "$VOL/mohobot-data/config/global.yaml")" = "custom-global"
+
+# --- Scenario 10: Maritime detection (HOME=/data) -----------------------
+# Zero-env Maritime deploy: no PORT injected, no MOHO_ADMIN_* set. The
+# entrypoint must assert the platform and default the bind to the
+# built-in PORT semantics (0.0.0.0:18789) the forwarder targets.
+make_layout "$WORK/s10"
+run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data" HOME=/data
+check "s10 exit 0" test "$STATUS" -eq 0
+check "s10 Maritime bind defaulted" test "$(probe ADMIN_HOST):$(probe ADMIN_PORT)" = "0.0.0.0:18789"
+check "s10 MOHO_PLATFORM asserted" test "$(probe PLATFORM)" = "maritime"
+check "s10 detection logged loudly" grep -q "Maritime detected (HOME=/data)" <<<"$OUT"
+check "s10 keep-Private setup warning" grep -q "keep the agent URL Private until setup is done" <<<"$ERR"
+
+# Explicit bind vars win over detection, per variable.
+make_layout "$WORK/s10b"
+run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data" HOME=/data MOHO_ADMIN_HOST=127.0.0.1 MOHO_ADMIN_PORT=9999
+check "s10b explicit host/port kept" test "$(probe ADMIN_HOST):$(probe ADMIN_PORT)" = "127.0.0.1:9999"
+check "s10b platform still asserted" test "$(probe PLATFORM)" = "maritime"
+
+make_layout "$WORK/s10c"
+run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data" HOME=/data MOHO_ADMIN_PORT=9999
+check "s10c explicit port kept, host defaulted" test "$(probe ADMIN_HOST):$(probe ADMIN_PORT)" = "0.0.0.0:9999"
+
+make_layout "$WORK/s10d"
+run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data" HOME=/data MOHO_ADMIN_HOST=127.0.0.1
+check "s10d explicit host kept, port defaulted" test "$(probe ADMIN_HOST):$(probe ADMIN_PORT)" = "127.0.0.1:18789"
+
+# Injected $PORT mapping wins over detection defaults.
+make_layout "$WORK/s10e"
+run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data" HOME=/data PORT=8080
+check "s10e PORT mapping wins" test "$(probe ADMIN_HOST):$(probe ADMIN_PORT)" = "0.0.0.0:8080"
+
+# Local Docker HOME never triggers detection: bind vars stay unset so
+# the app default (127.0.0.1:3210) applies, no platform asserted.
+make_layout "$WORK/s10f"
+run_entrypoint MOHO_DATA_DIR="$VOL/mohobot-data"
+check "s10f local HOME: no bind defaults" test -z "$(probe ADMIN_HOST)$(probe ADMIN_PORT)"
+check "s10f local HOME: no platform" test -z "$(probe PLATFORM)"
+check "s10f local HOME: no detection log" bash -c '! grep -q "Maritime detected" <<<"$1"' _ "$OUT"
 
 echo
 echo "docker-entrypoint.test.sh: $PASS passed, $FAIL failed"

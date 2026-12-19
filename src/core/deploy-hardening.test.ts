@@ -19,6 +19,19 @@
  * image or the volume. These tests fail if the lists drift apart; the
  * entrypoint's runtime behaviour with decoy files is covered by
  * scripts/docker-entrypoint.test.sh.
+ *
+ * Maritime contract (docs/DEPLOY.md section 3): zero manual env. The
+ * platform sets HOME=/data and its forwarder targets 18789 (built-in
+ * PORT semantics; a dashboard GitHub deploy was measured not injecting
+ * PORT). The entrypoint detects HOME=/data, asserts MOHO_PLATFORM=
+ * maritime (first-run setup trust model) and defaults any unset bind
+ * variable to 0.0.0.0:18789; the Dockerfile HEALTHCHECK mirrors that
+ * resolution because entrypoint exports never reach it. Image ENV must
+ * NOT pin MOHO_ADMIN_HOST/PORT (local Docker keeps 127.0.0.1:3210),
+ * and all mutable state must resolve under MOHO_DATA_DIR=/data/
+ * mohobot-data. maritime.json carries only the documented `name`
+ * field -- template/persona/env shapes are not published, do not
+ * fabricate them.
  */
 
 import fs from 'node:fs/promises';
@@ -119,6 +132,47 @@ describe('Docker seed allowlist stays in sync with SEED_FILES', () => {
         expect(relative).toBe('config/global.local.example.yaml');
       }
     }
+  });
+});
+
+describe('Maritime zero-env contract stays wired', () => {
+  it('entrypoint detects HOME=/data, asserts the platform, defaults the bind', async () => {
+    const entrypoint = await readRepo('scripts/docker-entrypoint.sh');
+    expect(entrypoint).toContain('MOHO_PLATFORM=maritime');
+    expect(entrypoint).toContain('MOHO_ADMIN_PORT=18789');
+    expect(entrypoint).toContain('MOHO_ADMIN_HOST="0.0.0.0"');
+    // Explicit vars and the injected-$PORT mapping are consulted before
+    // the Maritime defaults (per-variable priority, behaviour-tested in
+    // scripts/docker-entrypoint.test.sh scenario 10).
+    expect(entrypoint.indexOf('MOHO_ADMIN_PORT="$PORT"'))
+      .toBeLessThan(entrypoint.indexOf('MOHO_ADMIN_PORT=18789'));
+  });
+
+  it('Dockerfile keeps local defaults, persists state on /data, healthcheck mirrors the bind', async () => {
+    const dockerfile = await readRepo('Dockerfile');
+    // All mutable state on the persistent volume; seed read-only.
+    expect(dockerfile).toContain('MOHO_DATA_DIR=/data/mohobot-data');
+    expect(dockerfile).toContain('MOHO_SEED_DIR=/app/data-seed');
+    expect(dockerfile).toContain('TMPDIR=/data/tmp');
+    // Image ENV must not pin the admin bind: local Docker keeps the app
+    // default 127.0.0.1:3210, Maritime resolution is the entrypoint's.
+    expect(dockerfile).not.toMatch(/^\s*MOHO_ADMIN_(HOST|PORT)=/m);
+    expect(dockerfile).not.toMatch(/^ENV[^\n]*MOHO_ADMIN_(HOST|PORT)/m);
+    // HEALTHCHECK probe port mirrors entrypoint resolution, including
+    // the HOME=/data -> 18789 Maritime fallback.
+    const healthcheck = dockerfile.split('\n').find((line) => line.trimStart().startsWith('CMD') && line.includes('/health'));
+    expect(healthcheck).toBeTruthy();
+    expect(healthcheck).toContain('MOHO_ADMIN_PORT');
+    expect(healthcheck).toContain('18789');
+    expect(healthcheck).toContain("HOME==='/data'");
+  });
+
+  it('maritime.json carries only the documented name field; .maritime/ is git-ignored', async () => {
+    const manifest = JSON.parse(await readRepo('maritime.json')) as Record<string, unknown>;
+    expect(Object.keys(manifest)).toEqual(['name']);
+    expect(manifest['name']).toBe('moa');
+    const gitignore = await readRepo('.gitignore');
+    expect(gitignore.split('\n').map((line) => line.trim())).toContain('.maritime/');
   });
 });
 

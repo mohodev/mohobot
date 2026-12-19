@@ -258,13 +258,15 @@ export async function setupHandler(
   if (confirm !== undefined && String(confirm) !== password) {
     throw new HttpError(400, '两次输入的密码不一致');
   }
-  // 本地常驻部署语义：首个到达 loopback admin 端口的人完成初始化。
+  // 首个到达 admin 端口的人完成初始化，信任前提是「能到达端口即
+  // 操作者」：本地 loopback，或 Maritime 的 Private URL（平台鉴权后
+  // 才进得来，setup 完成前保持 Private、之后再 Public）。
   // SetupControl 以 master token 存在或已有任一管理员账号判定
   // initialized（.env.local 丢失/空 env 覆盖也不能重开抢注），已
   // 初始化一律拒绝（already_initialized -> 409），并发 init 只有一个
-  // 成功。非 loopback 绑定未预置 MOHO_ADMIN_TOKEN 时 setup 直接拒绝
-  // （setup_disabled -> 403），禁止公网抢注首个管理员；预置 token 的
-  // 部署（Maritime/容器）天然已 initialized，同样关闭 setup。
+  // 成功。普通非 loopback 绑定未预置 MOHO_ADMIN_TOKEN 时 setup 直接
+  // 拒绝（setup_disabled -> 403），禁止公网抢注首个管理员；预置
+  // token 的部署天然已 initialized，同样关闭 setup。
   try {
     const result = await setup.init({ username, password });
     deps.onSetupInitialized?.(result.masterToken);
