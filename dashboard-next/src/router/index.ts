@@ -28,6 +28,17 @@ const COMPONENTS: Record<string, () => Promise<unknown>> = {
   setup: () => import('@/views/SetupPage.vue'),
   notFound: () => import('@/views/NotFoundPage.vue'),
   stub: () => import('@/views/StubPage.vue'),
+  knowledgeShell: () => import('@/views/knowledge/KnowledgeShell.vue'),
+  kbList: () => import('@/views/knowledge/KbListPage.vue'),
+  kbDetail: () => import('@/views/knowledge/KbDetailPage.vue'),
+  kbDocument: () => import('@/views/knowledge/DocumentDetailPage.vue'),
+  personaShell: () => import('@/views/persona/PersonaShell.vue'),
+  personaList: () => import('@/views/persona/PersonaListPage.vue'),
+  personaWorld: () => import('@/views/persona/WorldPage.vue'),
+  personaDevice: () => import('@/views/persona/DevicePage.vue'),
+  personaAffinity: () => import('@/views/persona/AffinityPage.vue'),
+  personaMemory: () => import('@/views/persona/MemoryPage.vue'),
+  personaJargon: () => import('@/views/persona/JargonPage.vue'),
 };
 
 type Redirect = RouteRecordRaw['redirect'];

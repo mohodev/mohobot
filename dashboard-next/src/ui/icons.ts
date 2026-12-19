@@ -88,6 +88,14 @@ export const ICONS = {
   wifi: '<path d="M3 10a13 13 0 0 1 18 0M6 13.5a8.5 8.5 0 0 1 12 0M9 17a4 4 0 0 1 6 0"/><circle cx="12" cy="19.8" r="1" fill="currentColor" stroke="none"/>',
   battery:
     '<rect x="3" y="8" width="15" height="8" rx="2.5"/><path d="M21 11v2"/><rect x="5.5" y="10.5" width="8" height="3" rx="1" fill="currentColor" stroke="none"/>',
+  link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4.2 4.2 0 1 0-6-6l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4.2 4.2 0 1 0 6 6l1.5-1.5"/>',
+  smartphone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.5 18.8h3"/>',
+  brain: '<path d="M9 4a3.5 3.5 0 0 0-3.5 3.5c-1.6.5-2.5 1.8-2.5 3.5 0 1.2.5 2.2 1.4 2.9A3.8 3.8 0 0 0 8 20.5c.6 0 1-.4 1-1V6c0-1.1 0-2 0-2z"/><path d="M15 4a3.5 3.5 0 0 1 3.5 3.5c1.6.5 2.5 1.8 2.5 3.5 0 1.2-.5 2.2-1.4 2.9A3.8 3.8 0 0 1 16 20.5c-.6 0-1-.4-1-1V6c0-1.1 0-2 0-2z"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  grip: '<circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/>',
+  move: '<path d="M12 3v18M3 12h18"/><path d="M8.5 6.5L12 3l3.5 3.5M8.5 17.5L12 21l3.5-3.5M6.5 8.5L3 12l3.5 3.5M17.5 8.5L21 12l-3.5 3.5"/>',
+  zap: '<path d="M13 2.5L4.5 13.5H11L9.5 21.5 19 10h-6.5z"/>',
+  wrench: '<path d="M14.5 6.5a4.5 4.5 0 0 1 5.7-4.3l-3 3 1.8 1.8 3-3a4.5 4.5 0 0 1-5.8 5.5L7 19a2.1 2.1 0 0 1-3-3l9.3-9.2a4.5 4.5 0 0 1 1.2-.3z"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;
