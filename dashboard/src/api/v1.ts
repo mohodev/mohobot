@@ -1,68 +1,123 @@
+// moa /api/v1 手写客户端（平移自旧版同名客户端，形状不变）。
+//
+// 旧版内部委托 generated openapi client（@hey-api）；新版不带 generated
+// client，每个 Api 方法直接以 (method, url 模板, { path, query, body,
+// headers, ...axiosConfig }) 调 v1Call，端点与参数形状与旧版逐项一致。
+// 请求走 httpClient，因此 session Bearer、Accept-Language、confirmation
+// nonce 自动补齐与 401 处理（api/http.ts）全部保留。
+// 返回 AxiosResponse<ApiEnvelope<T>>，页面读 res.data.data / res.data.status。
 import type { AxiosRequestConfig, AxiosResponse } from 'axios';
 
-import * as openApiV1 from './generated/openapi-v1';
-import {
-  type BackupChunkUploadRequest,
-  client as openApiV1Client,
-  type BackupExportRequest,
-  type BackupRenameRequest,
-  type BackupUploadInitRequest,
-  type BackupUploadRequest,
-  type BackupUploadSessionRequest,
-  type BotConfigRequest,
-  type BotCleanupTarget,
-  type BotRegistrationRequest,
-  type ChatChunkUploadRequest,
-  type ChatMessagePatchRequest,
-  type ChatMessageRegenerateRequest,
-  type ChatProjectRequest,
-  type ChatRequest,
-  type ChatSessionBatchDeleteRequest,
-  type ChatSessionPatchRequest,
-  type ChatThreadCreateRequest,
-  type ChatThreadMessageRequest,
-  type ChatUploadInitRequest,
-  type ChatUploadSessionRequest,
-  type CommandPatchRequest,
-  type ConfigRouteUpsertRequest,
-  type ConfigRoutesReplaceRequest,
-  type ConversationBatchDeleteRequest,
-  type ConversationExportRequest,
-  type ConversationMessagesReplaceRequest,
-  type ConversationPatchRequest,
-  type CreateApiKeyRequest,
-  type CronJobPatchRequest,
-  type CronJobRequest,
-  type DynamicConfig,
-  type EnabledPatch,
-  type KnowledgeBaseCreateRequest,
-  type KnowledgeBaseRequest,
-  type LoginRequest,
-  type ListConversationsData,
-  type McpServerConfig,
-  type PipInstallRequest,
-  type PluginVersionSupportRequest,
-  type PluginValidateRepoRequest,
-  type PluginConfigFileDeleteRequest,
-  type ProviderConfigRequest,
-  type RuntimeInfo,
-  type SetupAuthRequest,
-  type SessionGroupRequest,
-  type SessionRuleRequest,
-  type UmoListRequest,
-  type SuccessEnvelope,
-  type T2iTemplateRequest,
-  type TotpSetupRequest,
-  type TraceSettingsRequest,
-  type UpdateAccountRequest,
-  type UpdateRequest,
-} from './generated/openapi-v1';
 import { apiV1Client, fetchWithAuth, httpClient } from './http';
 
-openApiV1Client.setConfig({
-  axios: httpClient,
-  throwOnError: true,
-});
+// 请求体类型：旧 generated client 的具名类型在此收敛为开放对象，
+// 字段形状由后端 /api/v1 契约决定，页面包按需在本地收窄。
+export type BackupChunkUploadRequest = Record<string, any>;
+export type BackupExportRequest = Record<string, any>;
+export type BackupRenameRequest = Record<string, any>;
+export type BackupUploadInitRequest = Record<string, any>;
+export type BackupUploadRequest = Record<string, any>;
+export type BackupUploadSessionRequest = Record<string, any>;
+export type BotConfigRequest = Record<string, any>;
+export type BotCleanupTarget = Record<string, any>;
+export type BotRegistrationRequest = Record<string, any>;
+export type ChatChunkUploadRequest = Record<string, any>;
+export type ChatMessagePatchRequest = Record<string, any>;
+export type ChatMessageRegenerateRequest = Record<string, any>;
+export type ChatProjectRequest = Record<string, any>;
+export type ChatRequest = Record<string, any>;
+export type ChatSessionBatchDeleteRequest = Record<string, any>;
+export type ChatSessionPatchRequest = Record<string, any>;
+export type ChatThreadCreateRequest = Record<string, any>;
+export type ChatThreadMessageRequest = Record<string, any>;
+export type ChatUploadInitRequest = Record<string, any>;
+export type ChatUploadSessionRequest = Record<string, any>;
+export type CommandPatchRequest = Record<string, any>;
+export type ConfigRouteUpsertRequest = Record<string, any>;
+export type ConfigRoutesReplaceRequest = Record<string, any>;
+export type ConversationBatchDeleteRequest = Record<string, any>;
+export type ConversationExportRequest = Record<string, any>;
+export type ConversationMessagesReplaceRequest = Record<string, any>;
+export type ConversationPatchRequest = Record<string, any>;
+export type CreateApiKeyRequest = Record<string, any>;
+export type CronJobPatchRequest = Record<string, any>;
+export type CronJobRequest = Record<string, any>;
+export type DynamicConfig = Record<string, any>;
+export type EnabledPatch = Record<string, any>;
+export type KnowledgeBaseCreateRequest = Record<string, any>;
+export type KnowledgeBaseRequest = Record<string, any>;
+export type LoginRequest = Record<string, any>;
+export interface ListConversationsData { query?: Record<string, any>; [key: string]: any }
+export type McpServerConfig = Record<string, any>;
+export type PipInstallRequest = Record<string, any>;
+export type PluginVersionSupportRequest = Record<string, any>;
+export type PluginValidateRepoRequest = Record<string, any>;
+export type PluginConfigFileDeleteRequest = Record<string, any>;
+export type ProviderConfigRequest = Record<string, any>;
+export interface RuntimeInfo { [key: string]: any }
+export type SetupAuthRequest = Record<string, any>;
+export type SessionGroupRequest = Record<string, any>;
+export type SessionRuleRequest = Record<string, any>;
+export type UmoListRequest = Record<string, any>;
+export interface SuccessEnvelope<T = any> { status: 'ok' | 'error'; message?: string | null; data: T; [key: string]: any }
+export type T2iTemplateRequest = Record<string, any>;
+export type TotpSetupRequest = Record<string, any>;
+export type TraceSettingsRequest = Record<string, any>;
+export type UpdateAccountRequest = Record<string, any>;
+export type UpdateRequest = Record<string, any>;
+
+export interface V1CallOptions {
+  path?: Record<string, string | number>;
+  query?: Record<string, unknown>;
+  body?: unknown;
+  headers?: Record<string, string>;
+  [key: string]: unknown;
+}
+
+/** plain object 里含 File/Blob 时转 FormData（旧 generated 的 form 序列化语义）。 */
+function toFormDataIfNeeded(body: unknown): unknown {
+  if (!body || typeof body !== 'object' || body instanceof FormData) return body;
+  const entries = Object.entries(body as Record<string, unknown>);
+  const hasFile = entries.some(([, v]) =>
+    v instanceof Blob || (Array.isArray(v) && v.some((x) => x instanceof Blob)));
+  if (!hasFile) return body;
+  const form = new FormData();
+  for (const [key, value] of entries) {
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) form.append(key, item as Blob);
+    } else if (value instanceof Blob) {
+      form.append(key, value);
+    } else {
+      form.append(key, String(value));
+    }
+  }
+  return form;
+}
+
+/**
+ * 单个 /api/v1 端点调用：url 模板的 {param} 用 path 填充并逐段编码，
+ * query/body/headers 与其余 axios 配置（signal/responseType 等）透传。
+ */
+export function v1Call(
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  urlTemplate: string,
+  options: V1CallOptions = {},
+) {
+  const { path, query, body, headers, ...rest } = options;
+  const url = urlTemplate.replace(/\{([^}]+)\}/g, (_m, key: string) =>
+    encodeURIComponent(String(path?.[key] ?? '')),
+  );
+  return httpClient.request({
+    method,
+    url,
+    params: query,
+    data: toFormDataIfNeeded(body),
+    headers,
+    ...(rest as AxiosRequestConfig),
+  });
+}
+
 
 export interface ApiEnvelope<T> {
   status: 'ok' | 'error';
@@ -70,6 +125,7 @@ export interface ApiEnvelope<T> {
   data: T;
 }
 
+// 值保留旧名：升级恢复 token 可能已存在用户 localStorage，改名会丢恢复入口。
 export const UPGRADE_RECOVERY_EVENT = 'astrbot-upgrade-recovery';
 export const UPGRADE_RECOVERY_TOKEN_KEY = 'astrbot-upgrade-recovery-token';
 
@@ -131,8 +187,8 @@ export interface PublicVersionData {
   mohobot_version?: string | null;
   mohobot_code_version?: string | null;
   /**
-   * 兼容别名（AstrBot 前端形状）：值与 mohobot_version 相同，
-   * 是 moa 版本，不是 AstrBot 上游版本。新代码读 mohobot_*。
+   * 兼容别名（后端保留的旧字段名）：值与 mohobot_version 相同。
+   * 新代码读 mohobot_*。
    */
   astrbot_version?: string | null;
   astrbot_code_version?: string | null;
@@ -219,20 +275,20 @@ function typed<T>(response: Promise<unknown>): V1Response<T> {
   return response as unknown as V1Response<T>;
 }
 
-function generatedOptions(
+function callOptions(
   options: Record<string, unknown>,
   requestConfig?: AxiosRequestConfig,
 ) {
   return { ...options, ...(requestConfig || {}) } as any;
 }
 
-function generatedQuery<T extends object>(
+function queryParams<T extends object>(
   params?: T,
 ): (T & Record<string, unknown>) | undefined {
   return params as (T & Record<string, unknown>) | undefined;
 }
 
-function generatedFormData(formData: FormData | Record<string, unknown>) {
+function formBody(formData: FormData | Record<string, unknown>) {
   if (typeof FormData !== 'undefined' && formData instanceof FormData) {
     const body: Record<string, unknown> = {};
     formData.forEach((value, key) => {
@@ -287,14 +343,14 @@ function pluginExtensionPath(pluginPath: string): string {
 
 export const configProfileApi = {
   schema() {
-    return typed<OpenConfig>(openApiV1.getConfigProfileSchema());
+    return typed<OpenConfig>(v1Call('GET', '/api/v1/config-profiles/schema'));
   },
   list() {
-    return typed<{ info_list: OpenConfig[] }>(openApiV1.listConfigProfiles());
+    return typed<{ info_list: OpenConfig[] }>(v1Call('GET', '/api/v1/config-profiles'));
   },
   create(payload: { name?: string | null; config?: OpenConfig | null }) {
     return typed<{ conf_id: string }>(
-      openApiV1.createConfigProfile({
+      v1Call('POST', '/api/v1/config-profiles', {
         body: {
           name: payload.name ?? undefined,
           config: payload.config ?? undefined,
@@ -304,7 +360,7 @@ export const configProfileApi = {
   },
   get(configId: string) {
     return typed<OpenConfig>(
-      openApiV1.getConfigProfile({ path: { config_id: configId } }),
+      v1Call('GET', '/api/v1/config-profiles/{config_id}', { path: { config_id: configId } }),
     );
   },
   update(
@@ -313,20 +369,18 @@ export const configProfileApi = {
     requestConfig?: AxiosRequestConfig,
   ) {
     return typed<OpenConfig>(
-      openApiV1.updateConfigProfileContent(
-        generatedOptions(
+      v1Call('PUT', '/api/v1/config-profiles/{config_id}', callOptions(
           {
             path: { config_id: configId },
             body: config,
           },
           requestConfig,
-        ),
-      ),
+        ),),
     );
   },
   rename(configId: string, name: string | null) {
     return typed<OpenConfig>(
-      openApiV1.renameConfigProfile({
+      v1Call('PATCH', '/api/v1/config-profiles/{config_id}', {
         path: { config_id: configId },
         body: { name: name ?? '' },
       }),
@@ -334,94 +388,92 @@ export const configProfileApi = {
   },
   delete(configId: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteConfigProfile({ path: { config_id: configId } }),
+      v1Call('DELETE', '/api/v1/config-profiles/{config_id}', { path: { config_id: configId } }),
     );
   },
 };
 
 export const systemConfigApi = {
   schema() {
-    return typed<OpenConfig>(openApiV1.getSystemConfigSchema());
+    return typed<OpenConfig>(v1Call('GET', '/api/v1/system-config/schema'));
   },
   get() {
-    return typed<OpenConfig>(openApiV1.getSystemConfig());
+    return typed<OpenConfig>(v1Call('GET', '/api/v1/system-config'));
   },
   runtime() {
-    return typed<OpenConfig>(openApiV1.getSystemConfigRuntime());
+    return typed<OpenConfig>(v1Call('GET', '/api/v1/system-config/runtime'));
   },
   update(config: OpenConfig, requestConfig?: AxiosRequestConfig) {
     return typed<OpenConfig>(
-      openApiV1.updateSystemConfig(
-        generatedOptions({ body: config }, requestConfig),
-      ),
+      v1Call('PUT', '/api/v1/system-config', callOptions({ body: config }, requestConfig),),
     );
   },
 };
 
 export const configRouteApi = {
   list() {
-    return typed<{ routing?: Record<string, string> }>(openApiV1.listConfigRoutes());
+    return typed<{ routing?: Record<string, string> }>(v1Call('GET', '/api/v1/config-routes'));
   },
   replace(payload: ConfigRoutesReplaceRequest) {
-    return typed<OpenConfig>(openApiV1.replaceConfigRoutes({ body: payload }));
+    return typed<OpenConfig>(v1Call('PUT', '/api/v1/config-routes', { body: payload }));
   },
   upsert(umo: string, payload: ConfigRouteUpsertRequest) {
     return typed<OpenConfig>(
-      openApiV1.upsertConfigRoute({ path: { umo }, body: payload }),
+      v1Call('PUT', '/api/v1/config-routes/{umo}', { path: { umo }, body: payload }),
     );
   },
   delete(umo: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteConfigRoute({ path: { umo } }),
+      v1Call('DELETE', '/api/v1/config-routes/{umo}', { path: { umo } }),
     );
   },
 };
 
 export const botApi = {
   types() {
-    return typed<{ bot_types: OpenConfig[] }>(openApiV1.listBotTypes());
+    return typed<{ bot_types: OpenConfig[] }>(v1Call('GET', '/api/v1/bot-types'));
   },
   list(params?: BotListParams) {
     return typed<{ bots: OpenConfig[] }>(
-      openApiV1.listBots({ query: generatedQuery(params) }),
+      v1Call('GET', '/api/v1/bots', { query: queryParams(params) }),
     );
   },
   stats() {
-    return typed<{ platforms: OpenConfig[] }>(openApiV1.listBotStats());
+    return typed<{ platforms: OpenConfig[] }>(v1Call('GET', '/api/v1/bots/stats'));
   },
   registration(botType: string, payload: BotRegistrationRequest) {
     return typed<any>(
-      openApiV1.registerBotType({
+      v1Call('POST', '/api/v1/bot-types/{bot_type}/registration', {
         path: { bot_type: botType },
         body: payload,
       }),
     );
   },
   create(config: OpenConfig) {
-    return typed<OpenConfig>(openApiV1.createBot({ body: botConfig(config) }));
+    return typed<OpenConfig>(v1Call('POST', '/api/v1/bots', { body: botConfig(config) }));
   },
   get(botId: string) {
     return typed<{ bot: OpenConfig }>(
-      openApiV1.getBotById({ query: { bot_id: botId } }),
+      v1Call('GET', '/api/v1/bots/by-id', { query: { bot_id: botId } }),
     );
   },
   update(botId: string, config: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.updateBotById({
+      v1Call('PUT', '/api/v1/bots/by-id', {
         body: { bot_id: botId, config },
       }),
     );
   },
   setEnabled(botId: string, payload: EnabledPatch) {
     return typed<OpenConfig>(
-      openApiV1.setBotEnabledById({
+      v1Call('PATCH', '/api/v1/bots/enabled', {
         body: { bot_id: botId, enabled: payload.enabled },
       }),
     );
   },
   delete(botId: string, cleanup: BotCleanupTarget[] = []) {
     return typed<OpenConfig>(
-      openApiV1.deleteBotById({
+      v1Call('DELETE', '/api/v1/bots/by-id', {
         query: { bot_id: botId, cleanup },
         paramsSerializer: { indexes: null },
       }),
@@ -430,7 +482,7 @@ export const botApi = {
   // 测试连接：后端读真实 gateway 状态，不新开连接。
   test(botId: string) {
     return typed<OpenConfig>(
-      openApiV1.testBotById({ body: { bot_id: botId } }),
+      v1Call('POST', '/api/v1/bots/test', { body: { bot_id: botId } }),
     );
   },
   // 重启单个平台：generated client 无此路径（bots 域登记的 v1 对应物），
@@ -444,40 +496,40 @@ export const botApi = {
 
 export const providerApi = {
   schema() {
-    return typed<ProviderSchemaData>(openApiV1.getProviderSchema());
+    return typed<ProviderSchemaData>(v1Call('GET', '/api/v1/providers/schema'));
   },
   sources() {
     return typed<{ provider_sources: OpenConfig[] }>(
-      openApiV1.listProviderSources(),
+      v1Call('GET', '/api/v1/provider-sources'),
     );
   },
   createSource(config: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.createProviderSource({ body: providerConfig(config) }),
+      v1Call('POST', '/api/v1/provider-sources', { body: providerConfig(config) }),
     );
   },
   upsertSource(sourceId: string, config: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.upsertProviderSourceById({
+      v1Call('PUT', '/api/v1/provider-sources/by-id', {
         body: { source_id: sourceId, config },
       }),
     );
   },
   deleteSource(sourceId: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteProviderSourceById({ query: { source_id: sourceId } }),
+      v1Call('DELETE', '/api/v1/provider-sources/by-id', { query: { source_id: sourceId } }),
     );
   },
   sourceModels(sourceId: string) {
     return typed<ProviderSourceModelsData>(
-      openApiV1.listProviderSourceModelsById({
+      v1Call('GET', '/api/v1/provider-sources/models', {
         query: { source_id: sourceId },
       }),
     );
   },
   list(params?: ProviderListParams) {
     return typed<ProviderListData>(
-      openApiV1.listProviders({ query: generatedQuery(params) }),
+      v1Call('GET', '/api/v1/providers', { query: queryParams(params) }),
     );
   },
   async listByProviderType(
@@ -520,46 +572,46 @@ export const providerApi = {
   },
   create(config: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.createProvider({ body: providerConfig(config) }),
+      v1Call('POST', '/api/v1/providers', { body: providerConfig(config) }),
     );
   },
   listBySource(sourceId: string, params?: Pick<ProviderListParams, 'capability'>) {
     return typed<{ providers: OpenConfig[] }>(
-      openApiV1.listProvidersBySourceId({
+      v1Call('GET', '/api/v1/provider-sources/providers', {
         query: { source_id: sourceId, ...params },
       }),
     );
   },
   createInSource(sourceId: string, config: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.createProviderInSourceById({
+      v1Call('POST', '/api/v1/provider-sources/providers', {
         body: { source_id: sourceId, config },
       }),
     );
   },
   get(providerId: string, merged = false) {
     return typed<ProviderByIdData>(
-      openApiV1.getProviderById({
+      v1Call('GET', '/api/v1/providers/by-id', {
         query: { provider_id: providerId, merged },
       }),
     );
   },
   update(providerId: string, config: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.updateProviderById({
+      v1Call('PUT', '/api/v1/providers/by-id', {
         body: { provider_id: providerId, config },
       }),
     );
   },
   setEnabled(providerId: string, payload: EnabledPatch) {
     return typed<OpenConfig>(
-      openApiV1.setProviderEnabledById({
+      v1Call('PATCH', '/api/v1/providers/enabled', {
         body: { provider_id: providerId, enabled: payload.enabled },
       }),
     );
   },
   // 设默认：generated client 无 PUT /api/v1/providers/default（moa
-  // 新增端点，AstrBot OpenAPI 无此路径），直接走 httpClient，
+  // 新增端点，OpenAPI 无此路径），直接走 httpClient，
   // confirmation nonce 由 http 拦截器自动补齐（同 bot restart）。
   // providerId=null 清除默认（回退 bot/env 配置）。
   setDefault(providerId: string | null) {
@@ -569,17 +621,17 @@ export const providerApi = {
   },
   delete(providerId: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteProviderById({ query: { provider_id: providerId } }),
+      v1Call('DELETE', '/api/v1/providers/by-id', { query: { provider_id: providerId } }),
     );
   },
   test(providerId: string) {
     return typed<ProviderTestData>(
-      openApiV1.testProviderById({ body: { provider_id: providerId } }),
+      v1Call('POST', '/api/v1/providers/test', { body: { provider_id: providerId } }),
     );
   },
   embeddingDimension(providerId: string, providerConfig?: OpenConfig) {
     return typed<ProviderEmbeddingDimensionData>(
-      openApiV1.getProviderEmbeddingDimensionById({
+      v1Call('POST', '/api/v1/providers/embedding-dimension', {
         body: {
           provider_id: providerId,
           ...(providerConfig ? { provider_config: providerConfig } : {}),
@@ -604,16 +656,16 @@ export interface TotpSetupPayload extends TotpSetupRequest {
 }
 export const authApi = {
   login(payload: LoginRequest) {
-    return typed<any>(openApiV1.login({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/auth/login', { body: payload }));
   },
   logout() {
-    return typed<OpenConfig>(openApiV1.logout());
+    return typed<OpenConfig>(v1Call('POST', '/api/v1/auth/logout'));
   },
   setupStatus() {
-    return typed<any>(openApiV1.getAuthSetupStatus());
+    return typed<any>(v1Call('GET', '/api/v1/auth/setup-status'));
   },
   setup(payload: SetupAuthRequest) {
-    return typed<OpenConfig>(openApiV1.setupAuth({ body: payload }));
+    return typed<OpenConfig>(v1Call('POST', '/api/v1/auth/setup', { body: payload }));
   },
   setupTotp(payload: TotpSetupPayload) {
     return typed<any>(
@@ -635,88 +687,88 @@ export const authApi = {
     );
   },
   updateAccount(payload: UpdateAccountRequest) {
-    return typed<OpenConfig>(openApiV1.updateAuthAccount({ body: payload }));
+    return typed<OpenConfig>(v1Call('PATCH', '/api/v1/auth/account', { body: payload }));
   },
 };
 
 export const apiKeyApi = {
   list() {
-    return typed<OpenConfig[]>(openApiV1.listApiKeys());
+    return typed<OpenConfig[]>(v1Call('GET', '/api/v1/api-keys'));
   },
   create(payload: CreateApiKeyRequest & { access?: 'read' | 'write' }) {
-    return typed<{ api_key?: string }>(openApiV1.createApiKey({ body: payload }));
+    return typed<{ api_key?: string }>(v1Call('POST', '/api/v1/api-keys', { body: payload }));
   },
   revoke(keyId: string) {
     return typed<OpenConfig>(
-      openApiV1.revokeApiKey({ path: { key_id: keyId } }),
+      v1Call('POST', '/api/v1/api-keys/{key_id}/revoke', { path: { key_id: keyId } }),
     );
   },
   delete(keyId: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteApiKey({ path: { key_id: keyId } }),
+      v1Call('DELETE', '/api/v1/api-keys/{key_id}', { path: { key_id: keyId } }),
     );
   },
 };
 
 export const traceApi = {
   history(query?: { limit?: number; page?: number; cursor?: string; query?: string; errors?: boolean; models?: boolean; plugins?: boolean }) {
-    return typed<OpenConfig>(openApiV1.listTraces({ query }));
+    return typed<OpenConfig>(v1Call('GET', '/api/v1/trace/history', { query }));
   },
   detail(traceId: string) {
-    return typed<OpenConfig>(openApiV1.getTraceDetail({ path: { trace_id: traceId } }));
+    return typed<OpenConfig>(v1Call('GET', '/api/v1/trace/{trace_id}', { path: { trace_id: traceId } }));
   },
   getSettings() {
-    return typed<OpenConfig>(openApiV1.getTraceSettings());
+    return typed<OpenConfig>(v1Call('GET', '/api/v1/trace/settings'));
   },
   updateSettings(settings: TraceSettingsRequest) {
     return typed<OpenConfig>(
-      openApiV1.updateTraceSettings({ body: settings }),
+      v1Call('PUT', '/api/v1/trace/settings', { body: settings }),
     );
   },
 };
 
 export const backupApi = {
   list(params?: BackupListParams) {
-    return typed<any>(openApiV1.listBackups({ query: generatedQuery(params) }));
+    return typed<any>(v1Call('GET', '/api/v1/backups', { query: queryParams(params) }));
   },
   create(payload?: BackupExportRequest) {
-    return typed<any>(openApiV1.createBackup({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/backups', { body: payload }));
   },
   progress(taskId: string) {
     return typed<any>(
-      openApiV1.getBackupProgress({ path: { task_id: taskId } }),
+      v1Call('GET', '/api/v1/backups/tasks/{task_id}', { path: { task_id: taskId } }),
     );
   },
   upload(formData: FormData | BackupUploadRequest) {
     return typed<any>(
-      openApiV1.uploadBackup({ body: generatedFormData(formData) }),
+      v1Call('POST', '/api/v1/backups/upload', { body: formBody(formData) }),
     );
   },
   initUpload(payload: BackupUploadInitRequest) {
-    return typed<any>(openApiV1.initBackupUpload({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/backups/upload/init', { body: payload }));
   },
   uploadChunk(formData: FormData | BackupChunkUploadRequest) {
     return typed<any>(
-      openApiV1.uploadBackupChunk({ body: generatedFormData(formData) }),
+      v1Call('POST', '/api/v1/backups/upload/chunk', { body: formBody(formData) }),
     );
   },
   completeUpload(payload: BackupUploadSessionRequest) {
-    return typed<any>(openApiV1.completeBackupUpload({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/backups/upload/complete', { body: payload }));
   },
   abortUpload(payload: BackupUploadSessionRequest) {
-    return typed<OpenConfig>(openApiV1.abortBackupUpload({ body: payload }));
+    return typed<OpenConfig>(v1Call('POST', '/api/v1/backups/upload/abort', { body: payload }));
   },
   statusUpload(payload: BackupUploadSessionRequest) {
-    return typed<any>(openApiV1.statusBackupUpload({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/backups/upload/status', { body: payload }));
   },
   check(filename: string) {
     return typed<any>(
-      openApiV1.checkBackup({ path: { filename } }),
+      v1Call('POST', '/api/v1/backups/{filename}/check', { path: { filename } }),
     );
   },
   import(filename: string, confirmed = true) {
     return typed<any>(
-      openApiV1.importBackup({
+      v1Call('POST', '/api/v1/backups/{filename}/import', {
         path: { filename },
         body: { confirmed } as any,
       }),
@@ -724,12 +776,12 @@ export const backupApi = {
   },
   delete(filename: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteBackup({ path: { filename } }),
+      v1Call('DELETE', '/api/v1/backups/{filename}', { path: { filename } }),
     );
   },
   rename(filename: string, payload: BackupRenameRequest) {
     return typed<any>(
-      openApiV1.renameBackup({ path: { filename }, body: payload }),
+      v1Call('PATCH', '/api/v1/backups/{filename}', { path: { filename }, body: payload }),
     );
   },
   downloadUrl(filename: string, token: string) {
@@ -740,11 +792,11 @@ export const backupApi = {
 export const chatApi = {
   transcribeAudio(file: File, providerId: string, signal?: AbortSignal) {
     return typed<{ text: string; provider_id: string }>(
-      openApiV1.transcribeChatAudio({ body: { file, provider_id: providerId }, signal }),
+      v1Call('POST', '/api/v1/chat/transcriptions', { body: { file, provider_id: providerId }, signal }),
     );
   },
   send(payload: ChatRequest) {
-    return typed<any>(openApiV1.sendChatMessage({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/chat', { body: payload }));
   },
   sendStreamUrl() {
     return '/api/v1/chat';
@@ -765,27 +817,27 @@ export const chatApi = {
   },
   listSessions(params?: ChatSessionListParams) {
     return typed<any>(
-      openApiV1.listChatSessions({ query: generatedQuery(params) }),
+      v1Call('GET', '/api/v1/chat/sessions', { query: queryParams(params) }),
     );
   },
   createSession(platformId?: string) {
     return typed<any>(
-      openApiV1.createChatSession({
+      v1Call('GET', '/api/v1/chat/sessions/new', {
         query: platformId ? { platform_id: platformId } : undefined,
       }),
     );
   },
   getSession(sessionId: string, params?: ChatHistoryPageParams) {
     return typed<any>(
-      openApiV1.getChatSession({
+      v1Call('GET', '/api/v1/chat/sessions/{session_id}', {
         path: { session_id: sessionId },
-        query: generatedQuery(params),
+        query: queryParams(params),
       }),
     );
   },
   updateSession(sessionId: string, payload: ChatSessionPatchRequest) {
     return typed<any>(
-      openApiV1.updateChatSession({
+      v1Call('PATCH', '/api/v1/chat/sessions/{session_id}', {
         path: { session_id: sessionId },
         body: payload,
       }),
@@ -793,15 +845,15 @@ export const chatApi = {
   },
   deleteSession(sessionId: string) {
     return typed<any>(
-      openApiV1.deleteChatSession({ path: { session_id: sessionId } }),
+      v1Call('DELETE', '/api/v1/chat/sessions/{session_id}', { path: { session_id: sessionId } }),
     );
   },
   batchDeleteSessions(payload: ChatSessionBatchDeleteRequest) {
-    return typed<any>(openApiV1.batchDeleteChatSessions({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/chat/sessions/batch-delete', { body: payload }));
   },
   stopSession(sessionId: string) {
     return typed<any>(
-      openApiV1.stopChatSession({ path: { session_id: sessionId } }),
+      v1Call('POST', '/api/v1/chat/sessions/{session_id}/stop', { path: { session_id: sessionId } }),
     );
   },
   updateMessage(
@@ -810,7 +862,7 @@ export const chatApi = {
     payload: ChatMessagePatchRequest,
   ) {
     return typed<any>(
-      openApiV1.updateChatMessage({
+      v1Call('PATCH', '/api/v1/chat/sessions/{session_id}/messages/{message_id}', {
         path: { session_id: sessionId, message_id: String(messageId) },
         body: payload,
       }),
@@ -822,7 +874,7 @@ export const chatApi = {
     payload?: ChatMessageRegenerateRequest,
   ) {
     return typed<any>(
-      openApiV1.regenerateChatMessage({
+      v1Call('POST', '/api/v1/chat/sessions/{session_id}/messages/{message_id}/regenerate', {
         path: { session_id: sessionId, message_id: String(messageId) },
         body: payload,
       }) as any,
@@ -832,21 +884,21 @@ export const chatApi = {
     return `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(String(messageId))}/regenerate`;
   },
   createThread(payload: ChatThreadCreateRequest) {
-    return typed<any>(openApiV1.createChatThread({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/chat/threads', { body: payload }));
   },
   getThread(threadId: string) {
     return typed<any>(
-      openApiV1.getChatThread({ path: { thread_id: threadId } }),
+      v1Call('GET', '/api/v1/chat/threads/{thread_id}', { path: { thread_id: threadId } }),
     );
   },
   deleteThread(threadId: string) {
     return typed<any>(
-      openApiV1.deleteChatThread({ path: { thread_id: threadId } }),
+      v1Call('DELETE', '/api/v1/chat/threads/{thread_id}', { path: { thread_id: threadId } }),
     );
   },
   sendThreadMessage(threadId: string, payload: ChatThreadMessageRequest) {
     return typed<any>(
-      openApiV1.sendChatThreadMessage({
+      v1Call('POST', '/api/v1/chat/threads/{thread_id}/messages', {
         path: { thread_id: threadId },
         body: payload,
       }) as any,
@@ -856,19 +908,19 @@ export const chatApi = {
     return `/api/v1/chat/threads/${encodeURIComponent(threadId)}/messages`;
   },
   listProjects() {
-    return typed<any>(openApiV1.listChatProjects());
+    return typed<any>(v1Call('GET', '/api/v1/chat/projects'));
   },
   createProject(payload: ChatProjectRequest) {
-    return typed<any>(openApiV1.createChatProject({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/chat/projects', { body: payload }));
   },
   getProject(projectId: string) {
     return typed<any>(
-      openApiV1.getChatProject({ path: { project_id: projectId } }),
+      v1Call('GET', '/api/v1/chat/projects/{project_id}', { path: { project_id: projectId } }),
     );
   },
   updateProject(projectId: string, payload: ChatProjectRequest) {
     return typed<any>(
-      openApiV1.updateChatProject({
+      v1Call('PATCH', '/api/v1/chat/projects/{project_id}', {
         path: { project_id: projectId },
         body: payload,
       }),
@@ -876,17 +928,17 @@ export const chatApi = {
   },
   deleteProject(projectId: string) {
     return typed<any>(
-      openApiV1.deleteChatProject({ path: { project_id: projectId } }),
+      v1Call('DELETE', '/api/v1/chat/projects/{project_id}', { path: { project_id: projectId } }),
     );
   },
   listProjectSessions(projectId: string) {
     return typed<any>(
-      openApiV1.listChatProjectSessions({ path: { project_id: projectId } }),
+      v1Call('GET', '/api/v1/chat/projects/{project_id}/sessions', { path: { project_id: projectId } }),
     );
   },
   listProjectWorkspaceFiles(projectId: string, path = '', sessionId?: string) {
     return typed<any>(
-      openApiV1.listChatProjectWorkspaceFiles({
+      v1Call('GET', '/api/v1/chat/projects/{project_id}/workspace/files', {
         path: { project_id: projectId },
         query: { path, session_id: sessionId },
       }),
@@ -894,14 +946,14 @@ export const chatApi = {
   },
   getProjectWorkspaceFile(projectId: string, path: string, sessionId?: string) {
     return typed<any>(
-      openApiV1.getChatProjectWorkspaceFile({
+      v1Call('GET', '/api/v1/chat/projects/{project_id}/workspace/file', {
         path: { project_id: projectId },
         query: { path, session_id: sessionId },
       }),
     );
   },
   downloadProjectWorkspaceFile(projectId: string, path: string, sessionId?: string) {
-    return openApiV1.downloadChatProjectWorkspaceFile({
+    return v1Call('GET', '/api/v1/chat/projects/{project_id}/workspace/file/download', {
       path: { project_id: projectId },
       query: { path, session_id: sessionId },
       responseType: 'blob',
@@ -909,14 +961,14 @@ export const chatApi = {
   },
   addProjectSession(projectId: string, sessionId: string) {
     return typed<any>(
-      openApiV1.addChatProjectSession({
+      v1Call('POST', '/api/v1/chat/projects/{project_id}/sessions/{session_id}', {
         path: { project_id: projectId, session_id: sessionId },
       }),
     );
   },
   removeProjectSession(sessionId: string) {
     return typed<any>(
-      openApiV1.removeChatProjectSession({ path: { session_id: sessionId } }),
+      v1Call('DELETE', '/api/v1/chat/projects/sessions/{session_id}', { path: { session_id: sessionId } }),
     );
   },
 };
@@ -924,28 +976,28 @@ export const chatApi = {
 export const fileApi = {
   upload(formData: FormData, signal?: AbortSignal) {
     return typed<any>(
-      openApiV1.uploadFile({ body: generatedFormData(formData), signal }),
+      v1Call('POST', '/api/v1/files', { body: formBody(formData), signal }),
     );
   },
   initUpload(payload: ChatUploadInitRequest) {
-    return typed<any>(openApiV1.initFileUpload({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/files/upload/init', { body: payload }));
   },
   uploadChunk(formData: FormData | ChatChunkUploadRequest) {
     return typed<any>(
-      openApiV1.uploadFileChunk({ body: generatedFormData(formData) }),
+      v1Call('POST', '/api/v1/files/upload/chunk', { body: formBody(formData) }),
     );
   },
   completeUpload(payload: ChatUploadSessionRequest) {
-    return typed<any>(openApiV1.completeFileUpload({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/files/upload/complete', { body: payload }));
   },
   abortUpload(payload: ChatUploadSessionRequest) {
-    return typed<any>(openApiV1.abortFileUpload({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/files/upload/abort', { body: payload }));
   },
   statusUpload(payload: ChatUploadSessionRequest) {
-    return typed<any>(openApiV1.statusFileUpload({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/files/upload/status', { body: payload }));
   },
   getByName(filename: string) {
-    return openApiV1.getFileByName({
+    return v1Call('GET', '/api/v1/files/content', {
       query: { filename },
       responseType: 'blob',
     }) as Promise<AxiosResponse<Blob>>;
@@ -963,7 +1015,7 @@ export const fileApi = {
 
 export const sessionApi = {
   overrides(umo: string, profileId?: string) {
-    return typed<any>(openApiV1.getSessionOverrides({ query: { umo, profile_id: profileId } }));
+    return typed<any>(v1Call('GET', '/api/v1/sessions/overrides', { query: { umo, profile_id: profileId } }));
   },
   senders(params?: { search?: string; limit?: number; page?: number; sender_ids?: string[] }) {
     return typed<{ page: number; has_more: boolean; senders: Array<{
@@ -972,31 +1024,31 @@ export const sessionApi = {
       sender_name: string;
       platform: string;
       display_name: string;
-    }> }>(openApiV1.listSessionSenders({ query: params }));
+    }> }>(v1Call('GET', '/api/v1/sessions/senders', { query: params }));
   },
   activeUmos(params?: { platform_id?: string }) {
-    return typed<any>(openApiV1.listActiveUmos({ query: params }));
+    return typed<any>(v1Call('GET', '/api/v1/sessions/active-umos', { query: params }));
   },
   listRules(params?: SessionRuleListParams) {
     return typed<any>(
-      openApiV1.listSessionRules({ query: generatedQuery(params) }),
+      v1Call('GET', '/api/v1/sessions/rules', { query: queryParams(params) }),
     );
   },
   upsertRule(payload: SessionRuleRequest) {
-    return typed<any>(openApiV1.upsertSessionRule({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/sessions/rules', { body: payload }));
   },
   deleteRules(payload: UmoListRequest) {
-    return typed<any>(openApiV1.deleteSessionRules({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/sessions/rules/delete', { body: payload }));
   },
   listGroups() {
-    return typed<any>(openApiV1.listSessionGroups());
+    return typed<any>(v1Call('GET', '/api/v1/session-groups'));
   },
   createGroup(payload: SessionGroupRequest) {
-    return typed<any>(openApiV1.createSessionGroup({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/session-groups', { body: payload }));
   },
   updateGroup(groupId: string, payload: SessionGroupRequest) {
     return typed<any>(
-      openApiV1.updateSessionGroup({
+      v1Call('PUT', '/api/v1/session-groups/{group_id}', {
         path: { group_id: groupId },
         body: payload,
       }),
@@ -1004,28 +1056,28 @@ export const sessionApi = {
   },
   deleteGroup(groupId: string) {
     return typed<any>(
-      openApiV1.deleteSessionGroup({ path: { group_id: groupId } }),
+      v1Call('DELETE', '/api/v1/session-groups/{group_id}', { path: { group_id: groupId } }),
     );
   },
 };
 
 export const cronApi = {
   list(params?: CronJobListParams) {
-    return typed<any>(openApiV1.listCronJobs({ query: generatedQuery(params) }));
+    return typed<any>(v1Call('GET', '/api/v1/cron/jobs', { query: queryParams(params) }));
   },
   create(payload: CronJobRequest) {
-    return typed<any>(openApiV1.createCronJob({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/cron/jobs', { body: payload }));
   },
   update(jobId: string, payload: CronJobPatchRequest) {
     return typed<any>(
-      openApiV1.updateCronJob({ path: { job_id: jobId }, body: payload }),
+      v1Call('PATCH', '/api/v1/cron/jobs/{job_id}', { path: { job_id: jobId }, body: payload }),
     );
   },
   delete(jobId: string) {
-    return typed<any>(openApiV1.deleteCronJob({ path: { job_id: jobId } }));
+    return typed<any>(v1Call('DELETE', '/api/v1/cron/jobs/{job_id}', { path: { job_id: jobId } }));
   },
   run(jobId: string) {
-    return typed<any>(openApiV1.runCronJob({ path: { job_id: jobId } }));
+    return typed<any>(v1Call('POST', '/api/v1/cron/jobs/{job_id}/run', { path: { job_id: jobId } }));
   },
 };
 
@@ -1041,19 +1093,19 @@ export type AgentConfigInput = Omit<AgentConfig, 'config_id'>;
 export type AgentRuntimeInfo = { runtime: string; config: Record<string, any> };
 
 export const agentConfigApi = {
-  list() { return typed<AgentConfig[]>(openApiV1.listAgentConfigs()); },
-  runtimes() { return typed<AgentRuntimeInfo[]>(openApiV1.listAgentRuntimes()); },
-  create(body: AgentConfigInput) { return typed<AgentConfig>(openApiV1.createAgentConfig({ body })); },
+  list() { return typed<AgentConfig[]>(v1Call('GET', '/api/v1/agent-configs')); },
+  runtimes() { return typed<AgentRuntimeInfo[]>(v1Call('GET', '/api/v1/agent-runtimes')); },
+  create(body: AgentConfigInput) { return typed<AgentConfig>(v1Call('POST', '/api/v1/agent-configs', { body })); },
   update(configId: string, body: AgentConfigInput) {
-    return typed<AgentConfig>(openApiV1.updateAgentConfig({ path: { config_id: configId }, body }));
+    return typed<AgentConfig>(v1Call('PUT', '/api/v1/agent-configs/{config_id}', { path: { config_id: configId }, body }));
   },
   delete(configId: string) {
-    return typed<unknown>(openApiV1.deleteAgentConfig({ path: { config_id: configId } }));
+    return typed<unknown>(v1Call('DELETE', '/api/v1/agent-configs/{config_id}', { path: { config_id: configId } }));
   },
 };
 
 /**
- * AstrBot 4.28 subagents surface. The generated client predates these
+ * Subagents surface (hand-written; no generated client in the dashboard).
  * routes (its baseline is not 4.28), so they are hand-written against
  * httpClient; do not regenerate the client from the 4.28 spec.
  * Config writes are confirmation-gated server-side; http.ts auto-fills
@@ -1088,7 +1140,7 @@ export const subagentApi = {
   },
 };
 
-/** AstrBot 4.28 unified session (UMO) surface; hand-written, see above. */
+/** Unified session (UMO) surface; hand-written, see above. */
 export const umoSessionApi = {
   list(params?: { page?: number; page_size?: number; search?: string; message_type?: string; platform?: string }) {
     return typed<{ sessions: Array<Record<string, any>>; total: number; page: number; page_size: number }>(
@@ -1110,17 +1162,17 @@ export const umoSessionApi = {
 export const commandApi = {
   list(configId?: string) {
     return typed<CommandListData>(
-      openApiV1.listCommands({
+      v1Call('GET', '/api/v1/commands', {
         query: configId ? { config_id: configId } : undefined,
       }),
     );
   },
   conflicts() {
-    return typed<OpenConfig>(openApiV1.listCommandConflicts());
+    return typed<OpenConfig>(v1Call('GET', '/api/v1/commands/conflicts'));
   },
   update(commandId: string, patch: CommandPatchRequest) {
     return typed<OpenConfig>(
-      openApiV1.updateCommand({
+      v1Call('PATCH', '/api/v1/commands/{command_id}', {
         path: { command_id: commandId },
         body: patch,
       }),
@@ -1130,11 +1182,11 @@ export const commandApi = {
 
 export const toolApi = {
   list(params?: ToolListParams) {
-    return typed<any[]>(openApiV1.listTools({ query: generatedQuery(params) }));
+    return typed<any[]>(v1Call('GET', '/api/v1/tools', { query: queryParams(params) }));
   },
   setEnabled(toolId: string, enabled: boolean) {
     return typed<OpenConfig>(
-      openApiV1.setToolEnabled({
+      v1Call('PATCH', '/api/v1/tools/{tool_id}/enabled', {
         path: { tool_id: toolId },
         body: { enabled },
       }),
@@ -1142,7 +1194,7 @@ export const toolApi = {
   },
   setPermission(toolId: string, permission: 'admin' | 'member') {
     return typed<OpenConfig>(
-      openApiV1.setToolPermission({
+      v1Call('PATCH', '/api/v1/tools/{tool_id}/permission', {
         path: { tool_id: toolId },
         body: { permission },
       }),
@@ -1152,33 +1204,33 @@ export const toolApi = {
 
 export const mcpApi = {
   list() {
-    return typed<OpenConfig[]>(openApiV1.listMcpServers());
+    return typed<OpenConfig[]>(v1Call('GET', '/api/v1/mcp/servers'));
   },
   create(config: McpServerConfig) {
-    return typed<OpenConfig>(openApiV1.createMcpServer({ body: config }));
+    return typed<OpenConfig>(v1Call('POST', '/api/v1/mcp/servers', { body: config }));
   },
   update(serverName: string, config: McpServerConfig) {
     return typed<OpenConfig>(
-      openApiV1.updateMcpServerByName({
+      v1Call('PUT', '/api/v1/mcp/servers/by-name', {
         body: { server_name: serverName, config },
       }),
     );
   },
   delete(serverName: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteMcpServerByName({ query: { server_name: serverName } }),
+      v1Call('DELETE', '/api/v1/mcp/servers/by-name', { query: { server_name: serverName } }),
     );
   },
   setEnabled(serverName: string, enabled: boolean) {
     return typed<OpenConfig>(
-      openApiV1.setMcpServerEnabledByName({
+      v1Call('PATCH', '/api/v1/mcp/servers/enabled', {
         body: { server_name: serverName, enabled },
       }),
     );
   },
   test(serverName: string, config?: DynamicConfig) {
     return typed<OpenConfig>(
-      openApiV1.testMcpServerByName({
+      v1Call('POST', '/api/v1/mcp/servers/test', {
         body: {
           server_name: serverName,
           ...(config ? { mcp_server_config: config } : {}),
@@ -1186,25 +1238,34 @@ export const mcpApi = {
       }),
     );
   },
+  // ModelScope hosted-server sync: the token is sent once for this call
+  // and never stored client-side; imported servers land disabled.
+  syncModelScope(accessToken: string) {
+    return typed<OpenConfig>(
+      v1Call('POST', '/api/v1/mcp/providers/modelscope/sync', {
+        body: { access_token: accessToken },
+      }),
+    );
+  },
 };
 
 export const t2iApi = {
   listTemplates() {
-    return typed<OpenConfig[]>(openApiV1.listT2iTemplates());
+    return typed<OpenConfig[]>(v1Call('GET', '/api/v1/t2i/templates'));
   },
   getTemplate(name: string) {
     return typed<{ name: string; content: string }>(
-      openApiV1.getT2iTemplate({ path: { name } }),
+      v1Call('GET', '/api/v1/t2i/templates/{name}', { path: { name } }),
     );
   },
   createTemplate(payload: T2iTemplateRequest) {
     return typed<OpenConfig>(
-      openApiV1.createT2iTemplate({ body: payload }),
+      v1Call('POST', '/api/v1/t2i/templates', { body: payload }),
     );
   },
   updateTemplate(name: string, content: string) {
     return typed<OpenConfig>(
-      openApiV1.updateT2iTemplate({
+      v1Call('PUT', '/api/v1/t2i/templates/{name}', {
         path: { name },
         body: { content },
       }),
@@ -1212,19 +1273,19 @@ export const t2iApi = {
   },
   deleteTemplate(name: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteT2iTemplate({ path: { name } }),
+      v1Call('DELETE', '/api/v1/t2i/templates/{name}', { path: { name } }),
     );
   },
   getActiveTemplate() {
-    return typed<{ active_template?: string }>(openApiV1.getActiveT2iTemplate());
+    return typed<{ active_template?: string }>(v1Call('GET', '/api/v1/t2i/templates/active'));
   },
   setActiveTemplate(name: string) {
     return typed<OpenConfig>(
-      openApiV1.setActiveT2iTemplate({ body: { name } }),
+      v1Call('PUT', '/api/v1/t2i/templates/active', { body: { name } }),
     );
   },
   resetDefaultTemplate() {
-    return typed<OpenConfig>(openApiV1.resetDefaultT2iTemplate());
+    return typed<OpenConfig>(v1Call('POST', '/api/v1/t2i/templates/default/reset'));
   },
   /**
    * Server-side render (SVG-only; format=png is a structured 422 —
@@ -1246,10 +1307,10 @@ export const t2iApi = {
 
 export const logApi = {
   history() {
-    return typed<{ logs?: OpenConfig[] }>(openApiV1.getLogHistory());
+    return typed<{ logs?: OpenConfig[] }>(v1Call('GET', '/api/v1/logs/history'));
   },
   exportArchive(redact = true, startTime?: number, endTime?: number) {
-    return openApiV1.exportLogs({
+    return v1Call('GET', '/api/v1/logs/export', {
       query: { redact, start_time: startTime, end_time: endTime },
       responseType: 'blob',
     }) as Promise<AxiosResponse<Blob>>;
@@ -1261,19 +1322,19 @@ export const logApi = {
 
 export const pluginApi = {
   list(params?: { include_reserved?: boolean; enabled?: boolean }) {
-    return typed<any[]>(openApiV1.listPlugins({ query: params }));
+    return typed<any[]>(v1Call('GET', '/api/v1/plugins', { query: params }));
   },
   get(pluginId: string) {
     return typed<OpenConfig>(
-      openApiV1.getPluginById({ query: { plugin_id: pluginId } }),
+      v1Call('GET', '/api/v1/plugins/by-id', { query: { plugin_id: pluginId } }),
     );
   },
   failed() {
-    return typed<Record<string, OpenConfig>>(openApiV1.listFailedPlugins());
+    return typed<Record<string, OpenConfig>>(v1Call('GET', '/api/v1/plugins/failed'));
   },
   reloadFailed(pluginId: string) {
     return typed<OpenConfig>(
-      openApiV1.reloadFailedPlugin({ path: { plugin_id: pluginId } }),
+      v1Call('POST', '/api/v1/plugins/failed/{plugin_id}/reload', { path: { plugin_id: pluginId } }),
     );
   },
   uninstallFailed(
@@ -1281,7 +1342,7 @@ export const pluginApi = {
     options?: { delete_config?: boolean; delete_data?: boolean },
   ) {
     return typed<OpenConfig>(
-      openApiV1.uninstallFailedPlugin({
+      v1Call('DELETE', '/api/v1/plugins/failed/{plugin_id}', {
         path: { plugin_id: pluginId },
         body: options,
       }),
@@ -1292,7 +1353,7 @@ export const pluginApi = {
     options?: { delete_config?: boolean; delete_data?: boolean },
   ) {
     return typed<OpenConfig>(
-      openApiV1.uninstallPluginById({
+      v1Call('DELETE', '/api/v1/plugins/by-id', {
         query: { plugin_id: pluginId },
         body: options,
       }),
@@ -1300,41 +1361,41 @@ export const pluginApi = {
   },
   reload(pluginId: string) {
     return typed<OpenConfig>(
-      openApiV1.reloadPluginById({ body: { plugin_id: pluginId } }),
+      v1Call('POST', '/api/v1/plugins/reload', { body: { plugin_id: pluginId } }),
     );
   },
   setEnabled(pluginId: string, enabled: boolean) {
     return typed<OpenConfig>(
-      openApiV1.setPluginEnabledById({
+      v1Call('PATCH', '/api/v1/plugins/enabled', {
         body: { plugin_id: pluginId, enabled },
       }),
     );
   },
   update(pluginId: string, body?: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.updatePlugins({
+      v1Call('POST', '/api/v1/plugins/update', {
         body: { plugin_id: pluginId, ...(body || {}) } as any,
       }),
     );
   },
   updateMany(body: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.updatePlugins({ body: body as any }),
+      v1Call('POST', '/api/v1/plugins/update', { body: body as any }),
     );
   },
   checkVersionSupport(payload: PluginVersionSupportRequest) {
     return typed<any>(
-      openApiV1.checkPluginVersionSupport({ body: payload }),
+      v1Call('POST', '/api/v1/plugins/version-support/check', { body: payload }),
     );
   },
   config(pluginId: string) {
     return typed<OpenConfig>(
-      openApiV1.getPluginConfigById({ query: { plugin_id: pluginId } }),
+      v1Call('GET', '/api/v1/plugins/config', { query: { plugin_id: pluginId } }),
     );
   },
   updateConfig(pluginId: string, config: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.updatePluginConfigById({
+      v1Call('PUT', '/api/v1/plugins/config', {
         body: { plugin_id: pluginId, config },
       }),
     );
@@ -1344,7 +1405,7 @@ export const pluginApi = {
     level: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL" | null,
   ) {
     return typed<OpenConfig>(
-      openApiV1.updatePluginLogLevel({
+      v1Call('PUT', '/api/v1/plugins/{plugin_id}/log-level', {
         path: { plugin_id: pluginId },
         body: { level },
       }),
@@ -1352,22 +1413,22 @@ export const pluginApi = {
   },
   listConfigFiles(pluginId: string, configKey: string) {
     return typed<any>(
-      openApiV1.listPluginConfigFilesById({
+      v1Call('GET', '/api/v1/plugins/config-files', {
         query: { plugin_id: pluginId, config_key: configKey },
       }),
     );
   },
   uploadConfigFiles(pluginId: string, configKey: string, formData: FormData) {
     return typed<any>(
-      openApiV1.uploadPluginConfigFilesById({
+      v1Call('POST', '/api/v1/plugins/config-files', {
         query: { plugin_id: pluginId, config_key: configKey },
-        body: generatedFormData(formData),
+        body: formBody(formData),
       }),
     );
   },
   deleteConfigFile(pluginId: string, payload: PluginConfigFileDeleteRequest) {
     return typed<OpenConfig>(
-      openApiV1.deletePluginConfigFileById({
+      v1Call('DELETE', '/api/v1/plugins/config-files', {
         query: { plugin_id: pluginId },
         body: payload,
       }),
@@ -1375,12 +1436,12 @@ export const pluginApi = {
   },
   readme(pluginId: string) {
     return typed<OpenConfig>(
-      openApiV1.getPluginReadmeById({ query: { plugin_id: pluginId } }),
+      v1Call('GET', '/api/v1/plugins/readme', { query: { plugin_id: pluginId } }),
     );
   },
   changelog(pluginId: string) {
     return typed<OpenConfig>(
-      openApiV1.getPluginChangelogById({ query: { plugin_id: pluginId } }),
+      v1Call('GET', '/api/v1/plugins/changelog', { query: { plugin_id: pluginId } }),
     );
   },
   market(params?: {
@@ -1392,14 +1453,14 @@ export const pluginApi = {
     force_refresh?: boolean;
     custom_registry?: string;
   }) {
-    return typed<any>(openApiV1.listPluginMarket({ query: params }));
+    return typed<any>(v1Call('GET', '/api/v1/plugins/market', { query: params }));
   },
   sources() {
-    return typed<any>(openApiV1.listPluginSources());
+    return typed<any>(v1Call('GET', '/api/v1/plugin-sources'));
   },
   replaceSources(sources: OpenConfig[]) {
     return typed<OpenConfig>(
-      openApiV1.replacePluginSources({ body: { sources: sources as any } }),
+      v1Call('PUT', '/api/v1/plugin-sources', { body: { sources: sources as any } }),
     );
   },
   async installUpload(formData: FormData) {
@@ -1417,27 +1478,27 @@ export const pluginApi = {
   },
   installGithub(body: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.installPluginFromGithub({ body: body as any }),
+      v1Call('POST', '/api/v1/plugins/install/github', { body: body as any }),
     );
   },
   installGit(body: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.installPluginFromGit({ body: body as any }),
+      v1Call('POST', '/api/v1/plugins/install/git', { body: body as any }),
     );
   },
   installUrl(body: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.installPluginFromUrl({ body: body as any }),
+      v1Call('POST', '/api/v1/plugins/install/url', { body: body as any }),
     );
   },
   validateRepo(body: PluginValidateRepoRequest) {
     return typed<OpenConfig>(
-      openApiV1.validatePluginRepo({ body }),
+      v1Call('POST', '/api/v1/plugins/validate/repo', { body }),
     );
   },
   bindSource(pluginId: string, body: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.bindPluginSource({
+      v1Call('POST', '/api/v1/plugins/{plugin_id}/source', {
         path: { plugin_id: pluginId },
         body: body as any,
       }),
@@ -1445,9 +1506,14 @@ export const pluginApi = {
   },
   page(pluginId: string, pageName: string) {
     return typed<any>(
-      openApiV1.getPluginViewById({
+      v1Call('GET', '/api/v1/plugins/view', {
         query: { plugin_id: pluginId, page_name: pageName },
       }) as any,
+    );
+  },
+  views(pluginId: string) {
+    return typed<any[]>(
+      v1Call('GET', '/api/v1/plugins/views', { query: { plugin_id: pluginId } }),
     );
   },
 };
@@ -1494,21 +1560,21 @@ export const pluginExtensionApi = {
 
 export const knowledgeApi = {
   list(params?: { page?: number; page_size?: number; refresh_stats?: boolean }) {
-    return typed<any>(openApiV1.listKnowledgeBases({ query: params }));
+    return typed<any>(v1Call('GET', '/api/v1/knowledge-bases', { query: params }));
   },
   get(kbId: string) {
     return typed<OpenConfig>(
-      openApiV1.getKnowledgeBase({ path: { kb_id: kbId } }),
+      v1Call('GET', '/api/v1/knowledge-bases/{kb_id}', { path: { kb_id: kbId } }),
     );
   },
   create(config: KnowledgeBaseCreateRequest) {
     return typed<OpenConfig>(
-      openApiV1.createKnowledgeBase({ body: config }),
+      v1Call('POST', '/api/v1/knowledge-bases', { body: config }),
     );
   },
   update(kbId: string, config: KnowledgeBaseRequest) {
     return typed<OpenConfig>(
-      openApiV1.updateKnowledgeBase({
+      v1Call('PUT', '/api/v1/knowledge-bases/{kb_id}', {
         path: { kb_id: kbId },
         body: config,
       }),
@@ -1516,12 +1582,12 @@ export const knowledgeApi = {
   },
   delete(kbId: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteKnowledgeBase({ path: { kb_id: kbId } }),
+      v1Call('DELETE', '/api/v1/knowledge-bases/{kb_id}', { path: { kb_id: kbId } }),
     );
   },
   documents(kbId: string, params?: { page?: number; page_size?: number; search?: string }) {
     return typed<any>(
-      openApiV1.listKnowledgeDocuments({
+      v1Call('GET', '/api/v1/knowledge-bases/{kb_id}/documents', {
         path: { kb_id: kbId },
         query: params,
       }),
@@ -1529,15 +1595,15 @@ export const knowledgeApi = {
   },
   uploadDocument(kbId: string, formData: FormData) {
     return typed<any>(
-      openApiV1.uploadKnowledgeDocument({
+      v1Call('POST', '/api/v1/knowledge-bases/{kb_id}/documents', {
         path: { kb_id: kbId },
-        body: generatedFormData(formData),
+        body: formBody(formData),
       }),
     );
   },
   importDocumentFromUrl(kbId: string, payload: OpenConfig) {
     return typed<any>(
-      openApiV1.importKnowledgeDocumentFromUrl({
+      v1Call('POST', '/api/v1/knowledge-bases/{kb_id}/documents/import-url', {
         path: { kb_id: kbId },
         body: payload as any,
       }),
@@ -1545,19 +1611,19 @@ export const knowledgeApi = {
   },
   task(taskId: string) {
     return typed<any>(
-      openApiV1.getKnowledgeTask({ path: { task_id: taskId } }),
+      v1Call('GET', '/api/v1/knowledge-bases/tasks/{task_id}', { path: { task_id: taskId } }),
     );
   },
   document(kbId: string, documentId: string) {
     return typed<OpenConfig>(
-      openApiV1.getKnowledgeDocument({
+      v1Call('GET', '/api/v1/knowledge-bases/{kb_id}/documents/{document_id}', {
         path: { kb_id: kbId, document_id: documentId },
       }),
     );
   },
   deleteDocument(kbId: string, documentId: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteKnowledgeDocument({
+      v1Call('DELETE', '/api/v1/knowledge-bases/{kb_id}/documents/{document_id}', {
         path: { kb_id: kbId, document_id: documentId },
       }),
     );
@@ -1567,7 +1633,7 @@ export const knowledgeApi = {
     params?: { document_id?: string; page?: number; page_size?: number },
   ) {
     return typed<any>(
-      openApiV1.listKnowledgeChunks({
+      v1Call('GET', '/api/v1/knowledge-bases/{kb_id}/chunks', {
         path: { kb_id: kbId },
         query: params,
       }),
@@ -1575,7 +1641,7 @@ export const knowledgeApi = {
   },
   deleteChunk(kbId: string, chunkId: string, documentId: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteKnowledgeChunk({
+      v1Call('DELETE', '/api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}', {
         path: { kb_id: kbId, chunk_id: chunkId },
         query: { document_id: documentId },
       }),
@@ -1583,7 +1649,7 @@ export const knowledgeApi = {
   },
   retrieve(kbId: string, payload: OpenConfig) {
     return typed<any>(
-      openApiV1.retrieveKnowledgeBase({
+      v1Call('POST', '/api/v1/knowledge-bases/{kb_id}/retrieve', {
         path: { kb_id: kbId },
         body: payload as any,
       }),
@@ -1616,16 +1682,23 @@ export const knowledgeApi = {
 
 export const skillApi = {
   list(params?: SkillListParams) {
-    return typed<any>(openApiV1.listSkills({ query: params }));
+    return typed<any>(v1Call('GET', '/api/v1/skills', { query: params }));
   },
-  uploadBatch(files: File[]) {
+  uploadBatch(files: File[], overwrite = false) {
     return typed<any>(
-      openApiV1.uploadSkillsBatch({ body: { files } }),
+      v1Call('POST', '/api/v1/skills/batch', { body: { files, overwrite } }),
+    );
+  },
+  updateMeta(skillName: string, patch: { display_name?: string; description?: string }) {
+    return typed<OpenConfig>(
+      v1Call('PATCH', '/api/v1/skills/by-name', {
+        body: { skill_name: skillName, ...patch },
+      }),
     );
   },
   setEnabled(skillName: string, enabled: boolean) {
     return typed<OpenConfig>(
-      openApiV1.updateSkillByName({
+      v1Call('PATCH', '/api/v1/skills/by-name', {
         body: { skill_name: skillName, enabled },
       }),
     );
@@ -1635,39 +1708,39 @@ export const skillApi = {
   // 后端接受后响应 SkillView 带回 scripts_enabled。
   setScriptsEnabled(skillName: string, scriptsEnabled: boolean) {
     return typed<OpenConfig>(
-      openApiV1.updateSkillByName({
+      v1Call('PATCH', '/api/v1/skills/by-name', {
         body: { skill_name: skillName, scripts_enabled: scriptsEnabled },
       }),
     );
   },
   delete(skillName: string) {
     return typed<OpenConfig>(
-      openApiV1.deleteSkillByName({ query: { skill_name: skillName } }),
+      v1Call('DELETE', '/api/v1/skills/by-name', { query: { skill_name: skillName } }),
     );
   },
   download(skillName: string) {
-    return openApiV1.downloadSkillByName({
+    return v1Call('GET', '/api/v1/skills/archive', {
       query: { skill_name: skillName },
       responseType: 'blob',
     });
   },
   listFiles(skillName: string, path = '') {
     return typed<any>(
-      openApiV1.listSkillFilesByName({
+      v1Call('GET', '/api/v1/skills/files', {
         query: { skill_name: skillName, ...(path ? { path } : {}) },
       }),
     );
   },
   getFile(skillName: string, path: string) {
     return typed<any>(
-      openApiV1.getSkillFileByName({
+      v1Call('GET', '/api/v1/skills/file', {
         query: { skill_name: skillName, path },
       }),
     );
   },
   updateFile(skillName: string, path: string, content: string) {
     return typed<OpenConfig>(
-      openApiV1.updateSkillFileByName({
+      v1Call('PUT', '/api/v1/skills/file', {
         body: { skill_name: skillName, path, content },
       }),
     );
@@ -1676,11 +1749,11 @@ export const skillApi = {
 
 export const personaApi = {
   tree() {
-    return typed<any>(openApiV1.getPersonaTree());
+    return typed<any>(v1Call('GET', '/api/v1/personas/tree'));
   },
   folders(parentId?: string | null) {
     return typed<any[]>(
-      openApiV1.listPersonaFolders({
+      v1Call('GET', '/api/v1/persona-folders', {
         query:
           parentId === undefined ? undefined : { parent_id: parentId ?? '' },
       }),
@@ -1688,12 +1761,12 @@ export const personaApi = {
   },
   createFolder(folder: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.createPersonaFolder({ body: folder as any }),
+      v1Call('POST', '/api/v1/persona-folders', { body: folder as any }),
     );
   },
   updateFolder(folderId: string, folder: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.updatePersonaFolder({
+      v1Call('PUT', '/api/v1/persona-folders/{folder_id}', {
         path: { folder_id: folderId },
         body: folder as any,
       }),
@@ -1701,12 +1774,12 @@ export const personaApi = {
   },
   deleteFolder(folderId: string) {
     return typed<OpenConfig>(
-      openApiV1.deletePersonaFolder({ path: { folder_id: folderId } }),
+      v1Call('DELETE', '/api/v1/persona-folders/{folder_id}', { path: { folder_id: folderId } }),
     );
   },
   list(folderId?: string | null) {
     return typed<any[]>(
-      openApiV1.listPersonas({
+      v1Call('GET', '/api/v1/personas', {
         query:
           folderId === undefined ? undefined : { folder_id: folderId ?? '' },
       }),
@@ -1714,36 +1787,36 @@ export const personaApi = {
   },
   get(personaId: string) {
     return typed<OpenConfig>(
-      openApiV1.getPersonaById({ query: { persona_id: personaId } }),
+      v1Call('GET', '/api/v1/personas/by-id', { query: { persona_id: personaId } }),
     );
   },
   create(persona: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.createPersona({ body: persona as any }),
+      v1Call('POST', '/api/v1/personas', { body: persona as any }),
     );
   },
   update(personaId: string, persona: OpenConfig) {
     return typed<OpenConfig>(
-      openApiV1.updatePersonaById({
+      v1Call('PUT', '/api/v1/personas/by-id', {
         body: { persona_id: personaId, ...persona } as any,
       }),
     );
   },
   delete(personaId: string) {
     return typed<OpenConfig>(
-      openApiV1.deletePersonaById({ query: { persona_id: personaId } }),
+      v1Call('DELETE', '/api/v1/personas/by-id', { query: { persona_id: personaId } }),
     );
   },
   move(personaId: string, folderId: string | null) {
     return typed<OpenConfig>(
-      openApiV1.movePersonaItem({
+      v1Call('POST', '/api/v1/personas/move', {
         body: { persona_id: personaId, folder_id: folderId } as any,
       }),
     );
   },
   reorder(items: any[]) {
     return typed<OpenConfig>(
-      openApiV1.reorderPersonaItems({ body: { items } as any }),
+      v1Call('POST', '/api/v1/personas/reorder', { body: { items } as any }),
     );
   },
 };
@@ -1751,22 +1824,20 @@ export const personaApi = {
 export const conversationApi = {
   filterOptions() {
     return typed<{ bots: Array<{ id: string; type: string }> }>(
-      openApiV1.getConversationFilterOptions(),
+      v1Call('GET', '/api/v1/conversations/filter-options'),
     );
   },
   list(params?: ListConversationsQuery, requestConfig?: AxiosRequestConfig) {
     return typed<any>(
-      openApiV1.listConversations(
-        generatedOptions(
-          { query: generatedQuery(params) },
+      v1Call('GET', '/api/v1/conversations', callOptions(
+          { query: queryParams(params) },
           requestConfig,
-        ),
-      ),
+        ),),
     );
   },
   get(userId: string, cid: string) {
     return typed<any>(
-      openApiV1.getConversation({
+      v1Call('GET', '/api/v1/conversations/{conversation_id}', {
         path: { conversation_id: cid },
         query: { user_id: userId },
       }),
@@ -1774,7 +1845,7 @@ export const conversationApi = {
   },
   update(userId: string, cid: string, payload: ConversationPatchRequest) {
     return typed<any>(
-      openApiV1.updateConversation({
+      v1Call('PATCH', '/api/v1/conversations/{conversation_id}', {
         path: { conversation_id: cid },
         query: { user_id: userId },
         body: payload,
@@ -1787,7 +1858,7 @@ export const conversationApi = {
     payload: ConversationMessagesReplaceRequest,
   ) {
     return typed<any>(
-      openApiV1.replaceConversationMessages({
+      v1Call('PUT', '/api/v1/conversations/{conversation_id}/messages', {
         path: { conversation_id: cid },
         query: { user_id: userId },
         body: payload,
@@ -1796,17 +1867,17 @@ export const conversationApi = {
   },
   delete(userId: string, cid: string) {
     return typed<any>(
-      openApiV1.deleteConversation({
+      v1Call('DELETE', '/api/v1/conversations/{conversation_id}', {
         path: { conversation_id: cid },
         query: { user_id: userId },
       }),
     );
   },
   batchDelete(payload: ConversationBatchDeleteRequest) {
-    return typed<any>(openApiV1.batchDeleteConversations({ body: payload }));
+    return typed<any>(v1Call('POST', '/api/v1/conversations/batch-delete', { body: payload }));
   },
   export(payload: ConversationExportRequest) {
-    return openApiV1.exportConversations({
+    return v1Call('POST', '/api/v1/conversations/export', {
       body: payload,
       responseType: 'blob',
     }) as Promise<AxiosResponse<Blob>>;
@@ -1816,7 +1887,7 @@ export const conversationApi = {
 export const statsApi = {
   get(offsetSec?: number, sections?: string) {
     return typed<any>(
-      openApiV1.getStats({
+      v1Call('GET', '/api/v1/stats', {
         query: { offset_sec: offsetSec, sections },
       }),
     );
@@ -1833,31 +1904,47 @@ export const statsApi = {
   },
   providerTokens(days?: number) {
     return typed<any>(
-      openApiV1.getProviderTokenStats({
+      v1Call('GET', '/api/v1/stats/provider-tokens', {
         query: days === undefined ? undefined : { days },
       }),
     );
   },
   version() {
-    return typed<VersionData>(openApiV1.getVersion());
+    return typed<VersionData>(v1Call('GET', '/api/v1/stats/version'));
   },
   startTime() {
-    return typed<StartTimeData>(openApiV1.getStartTime());
+    return typed<StartTimeData>(v1Call('GET', '/api/v1/stats/start-time'));
   },
   restart() {
     // Backend requires confirmed=true once the restart opt-in is on;
     // the confirmation nonce is auto-attached by the http interceptor.
     return typed<OpenConfig>(
-      openApiV1.restartCore({ body: { confirmed: true } as any }),
+      v1Call('POST', '/api/v1/system/restart', { body: { confirmed: true } as any }),
     );
   },
   storage() {
-    return typed<OpenConfig>(openApiV1.getStorageStatus());
+    return typed<OpenConfig>(v1Call('GET', '/api/v1/stats/storage'));
   },
   cleanupStorage(target: 'logs' | 'cache' | 'traces' | 'all' = 'all') {
     return typed<OpenConfig>(
-      openApiV1.cleanupStorage({
+      v1Call('POST', '/api/v1/stats/storage/cleanup', {
         body: target ? { target } : undefined,
+      }),
+    );
+  },
+  // Mirror probes (settings page): measurement only — the backend
+  // reports cached/applied/persisted=false and never stores a choice.
+  probeGhproxy(mode: 'test' | 'speed', proxyUrl: string) {
+    return typed<OpenConfig>(
+      v1Call('POST', `/api/v1/stats/ghproxy/${mode}`, {
+        body: { proxy_url: proxyUrl } as any,
+      }),
+    );
+  },
+  probePypiIndex(mode: 'test' | 'speed', indexUrl: string) {
+    return typed<OpenConfig>(
+      v1Call('POST', `/api/v1/stats/pypi-index/${mode}`, {
+        body: { index_url: indexUrl } as any,
       }),
     );
   },
@@ -1865,33 +1952,33 @@ export const statsApi = {
 
 export const updatesApi = {
   check() {
-    return typed<any>(openApiV1.checkUpdate());
+    return typed<any>(v1Call('GET', '/api/v1/updates/check'));
   },
   applyCore() {
     return typed<any>(
-      openApiV1.updateCore({ body: { confirmed: true } as any }),
+      v1Call('POST', '/api/v1/updates/core', { body: { confirmed: true } as any }),
     );
   },
   progress(taskId: string) {
     return typed<any>(
-      openApiV1.getUpdateProgress({ path: { task_id: taskId } }),
+      v1Call('GET', '/api/v1/updates/progress/{task_id}', { path: { task_id: taskId } }),
     );
   },
 };
 
 export const publicApi = {
   versions() {
-    return typed<PublicVersionData>(openApiV1.getPublicVersions());
+    return typed<PublicVersionData>(v1Call('GET', '/api/v1/stats/versions'));
   },
 };
 
 export const changelogApi = {
   listVersions() {
-    return typed<{ versions?: string[] }>(openApiV1.listChangelogVersions());
+    return typed<{ versions?: string[] }>(v1Call('GET', '/api/v1/changelogs'));
   },
   get(version: string) {
     return typed<{ content?: string }>(
-      openApiV1.getChangelog({ path: { version } }),
+      v1Call('GET', '/api/v1/changelogs/{version}', { path: { version } }),
     );
   },
 };

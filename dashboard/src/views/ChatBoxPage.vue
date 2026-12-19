@@ -1,23 +1,10 @@
-<script setup>
-import Chat from '@/components/chat/Chat.vue'
-import { useCustomizerStore } from '@/stores/customizer';
-const customizer = useCustomizerStore();
+<script setup lang="ts">
+// Standalone chat box: same chat page without the app shell.
+import ChatView from './chat/ChatView.vue';
+
+defineProps<{ conversationId?: string }>();
 </script>
 
 <template>
-    <v-app :theme="customizer.uiTheme" style="height: 100%; width: 100%;">
-        <div
-            style="height: 100%; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;">
-            <div id="container">
-                <Chat :chatbox-mode="true"></Chat>
-            </div>
-        </div>
-    </v-app>
+  <ChatView mode="chatbox" :conversation-id="conversationId" />
 </template>
-
-<style scoped>
-#container {
-    width: 100%;
-    height: 100vh;
-}
-</style>

@@ -110,7 +110,7 @@ if (!process.env.MOHO_ACCEPTANCE_TSX) {
   process.exit(child.status ?? 2);
 }
 
-const { extractSdkRoutes } = await import('./gen-degraded-all.mjs');
+const { loadSdkRoutes } = await import('./gen-degraded-all.mjs');
 
 // --- args ------------------------------------------------------------------
 const args = process.argv.slice(2);
@@ -1848,30 +1848,25 @@ async function main() {
     if (!probe.ok) fail(`probe:${probe.name}`, 'probe', probe.detail);
   }
 
-  // Frontend SDK coverage: every generated operation must be registered.
-  const sdkSource = await fsp.readFile(
-    path.join(root, 'dashboard/src/api/generated/openapi-v1/sdk.gen.ts'), 'utf8',
-  );
-  const sdkRoutes = extractSdkRoutes(sdkSource);
+  // API inventory coverage: every frozen operation must be registered.
+  const sdkRoutes = loadSdkRoutes();
   const registryKeys = new Set(routes.map((r) => `${r.method} ${r.path}`));
   const sdkMissing = sdkRoutes.filter((r) => !registryKeys.has(`${r.method} ${r.path}`));
   for (const missing of sdkMissing) {
-    fail(`${missing.method} ${missing.path}`, 'sdk-unregistered', `frontend SDK ${missing.name} has no registered route`);
+    fail(`${missing.method} ${missing.path}`, 'sdk-unregistered', `API inventory ${missing.name} has no registered route`);
   }
 
   // Sidebar/router static inventory (14 entries incl. session-management + subagents + MohoBot hub + chat/settings/auth).
   const sidebarSource = await fsp.readFile(
-    path.join(root, 'dashboard/src/layouts/full/vertical-sidebar/sidebarItem.ts'), 'utf8',
+    path.join(root, 'dashboard/src/layouts/navItems.ts'), 'utf8',
   );
   const sidebarTargets = [...sidebarSource.matchAll(/\bto:\s*'([^']+)'/g)].map((m) => m[1]);
-  const routerSource = [
-    'dashboard/src/router/MainRoutes.ts',
-    'dashboard/src/router/AuthRoutes.ts',
-    'dashboard/src/router/ChatBoxRoutes.ts',
-  ].map((f) => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+  const routerSource = fs.readFileSync(
+    path.join(root, 'dashboard/src/router/routeTable.mjs'), 'utf8',
+  );
   const expectedEntries = ['/welcome', '/platforms', '/providers', '/extension', '/config', '/data', '/persona', '/knowledge-base', '/session-management', '/tasks?tab=cron', '/subagents', '/moho', '/bots', '/models'];
   for (const entry of expectedEntries) {
-    if (!sidebarTargets.includes(entry)) fail(`sidebar:${entry}`, 'frontend-entry', 'missing from sidebarItem.ts');
+    if (!sidebarTargets.includes(entry)) fail(`sidebar:${entry}`, 'frontend-entry', 'missing from navItems.ts');
     if (!routerSource.includes(`'${entry.split('?')[0]}'`)) fail(`route:${entry}`, 'frontend-entry', 'missing from router sources');
   }
   if (sidebarTargets.length !== expectedEntries.length) {

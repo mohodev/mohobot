@@ -8,8 +8,7 @@
     "node": ">=22.12.0"
   },
   "workspaces": [
-    "dashboard",
-    "dashboard-next"
+    "dashboard"
   ],
   "scripts": {
     "start": "node app.js",
@@ -28,11 +27,7 @@
     "dashboard:dev": "npm run dev --workspace=@moa/dashboard",
     "dashboard:typecheck": "npm run typecheck --workspace=@moa/dashboard",
     "dashboard:build": "npm run build --workspace=@moa/dashboard",
-    "dashboard:test": "npm run test --workspace=@moa/dashboard",
-    "dashboard-next:dev": "npm run dev --workspace=@moa/dashboard-next",
-    "dashboard-next:typecheck": "npm run typecheck --workspace=@moa/dashboard-next",
-    "dashboard-next:build": "npm run build --workspace=@moa/dashboard-next",
-    "dashboard-next:test": "npm run test --workspace=@moa/dashboard-next"
+    "dashboard:test": "npm run test --workspace=@moa/dashboard"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

@@ -42,7 +42,8 @@ export function getSessionUsername(): string | null {
 }
 
 function getLocale(): string | null {
-  return localStorage.getItem('astrbot-locale');
+  // 新 key moa-locale；迁移期回退读旧 key（隐形契约：本地偏好不丢）。
+  return localStorage.getItem('moa-locale') ?? localStorage.getItem('astrbot-locale');
 }
 
 function setAxiosHeader(
@@ -123,7 +124,7 @@ function attachAxiosHeaders(config: InternalAxiosRequestConfig) {
 // 防误触只来自页面对话框与 moho.ts confirmed() 的人工输入。
 //
 // 服务端对 confirmation 路由要求 x-admin-confirmation nonce（绑定
-// principal + permission + action + payload，一次性），AstrBot 页面
+// principal + permission + action + payload，一次性），页面
 // 不带这个头，保存会 409。旧 /api 写操作有 moho.ts confirmed() 的
 // 输入“确认”人工流程，绝不能被这里自动绕过，所以只处理 /api/v1。
 //
@@ -509,7 +510,7 @@ function normalizeAxiosError(error: AxiosError) {
     const isAuthChallenge = AUTH_CHALLENGE_PATHS.includes(requestPath);
 
     if (requestPath.startsWith('/api/') && !isAuthChallenge) {
-      // Clear the moa session; also drop any stale AstrBot-era keys.
+      // Clear the moa session; also drop any stale legacy keys.
       try {
         sessionStorage.removeItem(MOHO_SESSION_KEY);
         sessionStorage.removeItem(MOHO_SESSION_USER_KEY);

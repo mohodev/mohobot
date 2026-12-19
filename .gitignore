@@ -56,7 +56,5 @@ RESIGN_UNCOMMITTED_TODO.md
 
 REPO_CLEAN_PUSH_TODO.md
 
-# generated dashboard bundles (webui = current console, webui-next =
-# dashboard-next parallel-run output; both recreated by build)
+# generated dashboard bundle (recreated by build)
 /webui/
-/webui-next/

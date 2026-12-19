@@ -31,11 +31,8 @@ RUN npm ci --no-audit --no-fund
 
 COPY . .
 
-# Builds dist/ (src + plugins + extensions) and the dashboard into webui/.
-# Note: dashboard/vite.config.ts references a shiki runtime from a sibling
-# AstrBot checkout (../astrbot/...). That file is not in this repo; the Vite
-# plugin warns and skips the t2i asset, so the build succeeds without it and
-# only the t2i shiki asset is absent from the image. See docs/DEPLOY.md.
+# Builds dist/ (src + plugins + extensions) and the self-developed
+# dashboard into webui/.
 RUN npm run build
 
 # -------------------------------------------------------------- prod-deps

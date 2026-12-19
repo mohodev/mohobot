@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
- * Generate the degraded-route registry from the AstrBot frontend's
- * generated client (`dashboard/src/api/generated/openapi-v1/sdk.gen.ts`).
+ * Generate the degraded-route registry from the frozen /api/v1 operation
+ * inventory (`src/admin/v1/sdk-routes.json`, extracted from the former
+ * generated client when the AstrBot-ported dashboard was deleted; the
+ * API shape is retained, the client code is not).
  *
- * Every method+path in the SDK that is not already registered by a real
+ * Every method+path in the inventory that is not already registered by a real
  * domain file (`src/admin/v1/domains/*.ts`, excluding the generated
  * `degraded-all.ts` itself) is emitted as a `degradedRoute(...)` entry
  * in `domains/degraded-all.ts`, and the degraded ratchet清单 is written
@@ -23,20 +25,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const sdkFile = path.join(root, 'dashboard/src/api/generated/openapi-v1/sdk.gen.ts');
+const sdkFile = path.join(root, 'src/admin/v1/sdk-routes.json');
 const domainsDir = path.join(root, 'src/admin/v1/domains');
 const outFile = path.join(domainsDir, 'degraded-all.ts');
 const ratchetFile = path.join(root, 'src/admin/v1/degraded-ratchet.json');
 export const RATCHET_EXPIRES = '2027-01-31';
 
-/** Extract `{ name, method, path }` for every SDK function. */
-export function extractSdkRoutes(source) {
-  const routes = [];
-  const pattern = /export const (\w+)[\s\S]*?\)\.(get|post|put|delete|patch)<[\s\S]*?url:\s*'([^']+)'/g;
-  for (const match of source.matchAll(pattern)) {
-    routes.push({ name: match[1], method: match[2].toUpperCase(), path: match[3] });
-  }
-  return routes;
+/** Load the frozen `{ name, method, path }` operation inventory. */
+export function loadSdkRoutes() {
+  return JSON.parse(fs.readFileSync(sdkFile, 'utf8')).routes;
 }
 
 /**
@@ -316,7 +313,7 @@ function renderEntry(meta) {
 }
 
 export function generate() {
-  const sdkRoutes = extractSdkRoutes(fs.readFileSync(sdkFile, 'utf8'));
+  const sdkRoutes = loadSdkRoutes();
   const domainFiles = fs.readdirSync(domainsDir)
     .filter((name) => name.endsWith('.ts') && name !== 'index.ts' && name !== 'degraded-all.ts' && !name.endsWith('.test.ts'))
     .sort();

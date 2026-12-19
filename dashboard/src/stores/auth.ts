@@ -1,9 +1,8 @@
 import { defineStore } from 'pinia';
-import { useCustomizerStore } from '@/stores/customizer';
-import { chatPreferences } from '@/utils/chatPreferences';
 import { router } from '@/router';
 import {
   getSessionToken,
+  getSessionUsername,
   httpClient,
   MOHO_SESSION_KEY,
   MOHO_SESSION_USER_KEY,
@@ -18,7 +17,7 @@ import {
   totpLoginOutcome,
 } from '@/utils/authFlow.mjs';
 
-// moa v1 auth (src/admin/v1/domains/auth.ts), AstrBot envelope
+// moa v1 auth (src/admin/v1/domains/auth.ts), v1 envelope
 // { status: 'ok' | 'error', message?, data }:
 //   POST /api/v1/auth/login        { username, password }
 //     -> 201 data { token, username, role, auth }
@@ -55,7 +54,9 @@ function setupStatus(): Promise<ReturnType<typeof parseSetupStatus>> {
 
 export const useAuthStore = defineStore("auth", {
   state: () => ({
-    username: '',
+    // Restore after a page refresh: the session (token + username) lives
+    // in sessionStorage, so a reload must not blank the account name.
+    username: getSessionUsername() || '',
     returnUrl: null as string | null,
     // Shown once after first-run setup; the server only issues it at init.
     // Memory only: never persisted to local/session storage, never put in
@@ -78,7 +79,6 @@ export const useAuthStore = defineStore("auth", {
       } catch {
         // Storage failure surfaces on the next authenticated request.
       }
-      useCustomizerStore().chatNavigationInSidebar = chatPreferences().global.navigationInSidebar === true;
 
       // A live session implies first-run setup already happened (login)
       // or just completed (setup token hot-swap): cache it so the router
@@ -208,14 +208,13 @@ export const useAuthStore = defineStore("auth", {
       return this.setupInitialized;
     },
     async checkOnboardingCompleted(): Promise<boolean> {
-      // moa has no AstrBot-style platform/provider onboarding; a
+      // moa has no platform/provider onboarding wizard; a
       // deployment counts as onboarded once first-run setup has run.
       return (await this.refreshSetupInitialized(true)) === true;
     },
     clearLocalSession() {
       this.username = '';
       this.masterToken = '';
-      useCustomizerStore().chatNavigationInSidebar = false;
       try {
         sessionStorage.removeItem(MOHO_SESSION_KEY);
         sessionStorage.removeItem(MOHO_SESSION_USER_KEY);

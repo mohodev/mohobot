@@ -7,6 +7,7 @@
 // equivalent yet). Responses keep the legacy `{ ok: true, ...payload }`
 // envelope.
 import { httpClient } from './http';
+import { getLocale, translate } from '@/i18n';
 
 export type MohoEnvelope<T = Record<string, unknown>> = {
   ok: boolean;
@@ -30,14 +31,14 @@ export async function issueConfirmation(
   const confirmation = data.confirmation as Record<string, unknown> | undefined;
   const nonce = confirmation?.nonce ?? data.nonce;
   if (typeof nonce !== 'string' || !nonce) {
-    throw new Error('确认服务没有返回 nonce');
+    throw new Error(translate(getLocale(), 'common.confirmNonceMissing'));
   }
   return nonce;
 }
 
 /**
  * Run a protected write behind the two-step confirmation: prompt the admin
- * to type "确认", issue a nonce for the target operation, then run the
+ * to type the localized confirm phrase, issue a nonce, then run the
  * request with the X-Admin-Confirmation header. `run` receives the header
  * to pass into the v1 client call, e.g.
  *   confirmed('调整好感度', 'POST', '/api/v1/moho/affinity/adjust', payload,
@@ -50,10 +51,14 @@ export async function confirmed<T>(
   body: unknown,
   run: (headers: Record<string, string>) => Promise<T>,
 ): Promise<T> {
+  const locale = getLocale();
+  const expected = translate(locale, 'common.confirmPhrase');
   const phrase = window.prompt(
-    `${description}\n\n输入“确认”以防误触，继续执行：`,
+    `${description}\n\n${translate(locale, 'common.confirmPrompt', { phrase: expected })}`,
   );
-  if (phrase !== '确认') throw new Error('操作已取消');
+  if (phrase !== expected) {
+    throw new Error(translate(locale, 'common.confirmCancelled'));
+  }
   const nonce = await issueConfirmation(method, path, body);
   return run({ 'X-Admin-Confirmation': nonce });
 }

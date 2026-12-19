@@ -7,9 +7,9 @@ moa is a TypeScript ESM, Node.js >= 22.12 Discord AI runtime. It has no applicat
 - `npm run dev` runs `src/index.ts` with `tsx watch`.
 - `npm start` runs `app.js`, which loads compiled `dist/`; run `npm run build` after source changes or `npm start` will run stale code.
 - `npm run typecheck` checks only `src/**/*.ts` and `scripts/setup.ts`.
-- `npm run dashboard:dev` starts the React dashboard at `/dashboard/` (Vite port 5174); `npm run dashboard:typecheck` type-checks the independent frontend; `npm run dashboard:build` builds it into `webui/dashboard/`.
+- `npm run dashboard:dev` starts the self-developed Vue dashboard dev server (Vite port 5174, `/api` proxied to the backend on 3210); `npm run dashboard:typecheck` type-checks it; `npm run dashboard:build` builds it into `webui/` (served by the backend at `/`, `/dashboard/` is a legacy alias). Design parameters come from AOSP SystemUI; see `docs/SYSTEMUI_DESIGN.md` and `dashboard/README.md`.
 - `npm run build` now builds the Node runtime/plugins and the dashboard workspace. The generated dashboard bundle is ignored by Git and is recreated by the build.
-- `npm test` runs the backend `src/**/*.test.ts` suite and the isolated React Dashboard Vitest suite (`dashboard/src/**/*.test.ts(x)`).
+- `npm test` runs the backend `src/**/*.test.ts` Vitest suite and the dashboard suite (`dashboard/tests/*.test.mjs`, node --test).
 - Pipeline module boundaries are documented in `docs/PIPELINE.md`. Keep `pipeline.ts` as orchestration; put context assembly, bounded tool loops, and reply delivery in their respective modules. Preserve the characterization/integration tests before changing message semantics. Focus a test with `npx vitest run src/path/file.test.ts`.
 - `npm run build` runs the broader build config (`src`, `plugins`, `extensions`) and copies plugin manifests; use it to verify plugin/extension TypeScript.
 - `npm run scan-secrets` scans tracked files; `npm run scan-secrets -- --history` also scans added lines in git history.

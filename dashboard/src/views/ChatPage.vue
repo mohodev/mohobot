@@ -1,15 +1,9 @@
-<script setup>
-import Chat from '@/components/chat/Chat.vue'
+<script setup lang="ts">
+import ChatView from './chat/ChatView.vue';
+
+defineProps<{ conversationId?: string }>();
 </script>
 
 <template>
-    <div class="chat-container">
-        <Chat />
-    </div>
+  <ChatView mode="chat" :conversation-id="conversationId" />
 </template>
-
-<style scoped>
-.chat-container {
-    height: calc(100vh - 60px)
-}
-</style>

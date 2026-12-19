@@ -2,9 +2,9 @@ import { readFile, readdir } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 
 /**
- * The Vue (AstrBot-ported) control center in `dashboard/` is the shipped
- * console. These tests preserve the guarantees the legacy vanilla and React
- * suites enforced, now guarding the Vue source that actually ships:
+ * The self-developed Vue control center in `dashboard/` is the shipped
+ * console. These tests preserve the guarantees the legacy suites
+ * enforced, now guarding the Vue source that actually ships:
  * confirmation replay payload, session-scoped token storage (never
  * localStorage), and the documented write payload shapes.
  */
@@ -20,7 +20,6 @@ async function readSourceTree(dir: URL): Promise<string> {
   const entries = await readdir(dir, { withFileTypes: true });
   const parts: string[] = [];
   for (const entry of entries) {
-    if (entry.name === 'generated') continue; // generated API client; contract lives in hand-written code
     const target = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir);
     if (entry.isDirectory()) parts.push(await readSourceTree(target));
     else if (/\.(ts|tsx|vue)$/.test(entry.name)) parts.push(stripComments(await readFile(target, 'utf8')));
@@ -33,9 +32,10 @@ describe('Vue control center API contract', () => {
     const api = await readFile(new URL('api/moho.ts', SRC), 'utf8');
     // Confirmation is requested with the exact replay payload the server verifies.
     expect(api).toContain("httpClient.post('/api/confirmations', { method, path, body })");
-    expect(api).toContain("phrase !== '确认'");
+    // Type-to-confirm phrase is localized via i18n, not hardcoded.
+    expect(api).toContain("translate(locale, 'common.confirmPhrase')");
+    expect(api).toContain('phrase !== expected');
     expect(api).toContain("'X-Admin-Confirmation': nonce");
-    expect(api).not.toContain("'CONFIRM'");
     expect(api).not.toContain('x-admin-actor');
   });
 

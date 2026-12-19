@@ -5,7 +5,7 @@
 // interceptor. Kept dependency-free (.mjs) so dashboard/tests can import it
 // under plain node --test, same as brand.mjs / routerReadiness.mjs.
 //
-// Backend contract (src/admin/v1/domains/auth.ts + account.ts), AstrBot
+// Backend contract (src/admin/v1/domains/auth.ts + account.ts), v1
 // envelope { status: 'ok' | 'error' | 'degraded', message?, data }:
 //   GET  /api/v1/auth/setup-status -> data { initialized, setup_required, users }
 //   POST /api/v1/auth/login|setup  -> data { token, username, ... }
@@ -26,7 +26,7 @@ export const SETUP_ROUTE = '/auth/setup';
 /**
  * Landing page after login/setup. Must be a real route and match the first
  * sidebar entry (sidebarItem.ts) and MainRoutes' redirect: /welcome.
- * (The old AstrBot-era dashboard/default target never existed here.)
+ * (No other landing target exists; keep in sync with the sidebar.)
  */
 export const POST_LOGIN_ROUTE = '/welcome';
 

@@ -1,12 +1,7 @@
 /*
- * Plugin page bridge SDK (vendored).
+ * moa plugin page bridge SDK (guest side, runs inside the plugin iframe).
  *
- * Injected into plugin view iframes by the dashboard host. Chat views
- * (PluginViewCard) fetch this source from /api/plugin/page/bridge-sdk.js
- * and inline it into the srcdoc document; plugin pages and workbench
- * launcher views (PluginViewFrame) load it as part of the served page.
- * Either way it talks to the host window over postMessage:
- *
+ * Protocol (postMessage):
  *   guest -> host  { channel, session?, kind: "ready" }
  *   guest -> host  { channel, session?, kind: "resize", height }
  *   guest -> host  { channel, session?, kind: "request", requestId, action, ... }
@@ -14,9 +9,18 @@
  *   host  -> guest { channel, session?, kind: "response", requestId, ok, data|error, snapshot? }
  *   host  -> guest { channel, kind: "sse_message"|"sse_state", subscriptionId, ... }
  *
+ * Compatibility names are an author-facing contract and are kept:
+ * channel "astrbot-plugin-page", globals window.AstrBotPluginView /
+ * window.AstrBotPluginPage, CSS variables --astrbot-color-*. moa aliases
+ * are provided alongside (dual compat): channel "moa-plugin-page",
+ * window.MoaPluginView / window.MoaPluginPage, --moa-color-*.
+ * The guest sends on the legacy channel (so older hosts keep working)
+ * and listens on both; the host mirrors replies on both channels and
+ * this SDK dedupes them.
+ *
  * `session` is a per-card nonce the host includes in chat-view messages;
- * the guest adopts it from the first context message and echoes it back so
- * the host can tell its own iframe apart. Plugin pages have no session.
+ * the guest adopts it from the first context message and echoes it back.
+ * Plugin pages have no session.
  *
  * Capability split, by what the host put in the context:
  *   - context.view present (chat message / workbench snapshot views):
@@ -27,9 +31,16 @@
  */
 (function () {
   "use strict";
-  if (window.AstrBotPluginView) return;
+  if (window.AstrBotPluginView) {
+    window.MoaPluginView = window.MoaPluginView || window.AstrBotPluginView;
+    window.MoaPluginPage = window.MoaPluginPage || window.AstrBotPluginView;
+    window.AstrBotPluginPage = window.AstrBotPluginPage || window.AstrBotPluginView;
+    return;
+  }
 
-  var CHANNEL = "astrbot-plugin-page";
+  var SEND_CHANNEL = "astrbot-plugin-page";
+  var LISTEN_CHANNELS = ["astrbot-plugin-page", "moa-plugin-page"];
+  var VAR_PREFIXES = ["--astrbot-color-", "--moa-color-"];
   var context = null;
   var hostOrigin = null;
   var session = null;
@@ -42,6 +53,9 @@
   var observerStarted = false;
   var tokenNames = [];
   var counter = 0;
+  var lastContextSignature = "";
+  var lastSseSignature = "";
+  var lastSseAt = 0;
   var resolveReady;
   var readyPromise = new Promise(function (resolve) {
     resolveReady = resolve;
@@ -63,7 +77,7 @@
   }
 
   function post(message) {
-    var payload = { channel: CHANNEL };
+    var payload = { channel: SEND_CHANNEL };
     if (session) payload.session = session;
     Object.assign(payload, message);
     window.parent.postMessage(payload, "*");
@@ -97,6 +111,7 @@
     var dark = !!(context && context.isDark);
     if (typeof root.setAttribute === "function") {
       root.setAttribute("data-theme", dark ? "dark" : "light");
+      root.setAttribute("data-moa-theme", dark ? "dark" : "light");
     }
     var style = root.style;
     if (!style || typeof style.setProperty !== "function") return;
@@ -114,12 +129,16 @@
     });
     tokenNames.forEach(function (name) {
       if (!(name in tokens) && typeof style.removeProperty === "function") {
-        style.removeProperty("--astrbot-color-" + name);
+        VAR_PREFIXES.forEach(function (prefix) {
+          style.removeProperty(prefix + name);
+        });
       }
     });
     tokenNames = Object.keys(tokens);
     tokenNames.forEach(function (name) {
-      style.setProperty("--astrbot-color-" + name, String(tokens[name]));
+      VAR_PREFIXES.forEach(function (prefix) {
+        style.setProperty(prefix + name, String(tokens[name]));
+      });
     });
   }
 
@@ -151,6 +170,15 @@
 
   function setContext(partial) {
     if (!partial || typeof partial !== "object") return;
+    // The host mirrors context on both channels; drop exact duplicates.
+    var signature = "";
+    try {
+      signature = JSON.stringify(partial);
+    } catch (err) {
+      signature = "";
+    }
+    if (signature && signature === lastContextSignature && context) return;
+    lastContextSignature = signature;
     var rest = clone(partial);
     var view = rest.view;
     delete rest.view;
@@ -168,14 +196,19 @@
     var requestId = uid();
     return new Promise(function (resolve, reject) {
       pending.set(requestId, { resolve: resolve, reject: reject });
-      post(Object.assign({ kind: "request", requestId: requestId, action: action }, payload || {}));
+      post(
+        Object.assign(
+          { kind: "request", requestId: requestId, action: action },
+          payload || {},
+        ),
+      );
     });
   }
 
   function onMessage(event) {
     if (!event || event.source !== window.parent) return;
     var data = event.data;
-    if (!data || data.channel !== CHANNEL) return;
+    if (!data || LISTEN_CHANNELS.indexOf(data.channel) === -1) return;
     if (hostOrigin !== null && event.origin !== hostOrigin) return;
     if (session !== null && data.session !== session) return;
 
@@ -195,6 +228,14 @@
       return;
     }
     if (data.kind === "sse_message") {
+      // Drop the mirrored copy (same event on the other channel).
+      var signature =
+        data.subscriptionId + "|" + (data.eventType || "") + "|" +
+        (data.lastEventId || "") + "|" + data.data;
+      var now = Date.now();
+      if (signature === lastSseSignature && now - lastSseAt < 100) return;
+      lastSseSignature = signature;
+      lastSseAt = now;
       var handler = sseHandlers.get(data.subscriptionId);
       if (handler && typeof handler.onMessage === "function") {
         var parsed;
@@ -218,6 +259,11 @@
       return;
     }
     if (data.kind === "sse_state") {
+      var stateSignature = "state|" + data.subscriptionId + "|" + data.state;
+      var stateNow = Date.now();
+      if (stateSignature === lastSseSignature && stateNow - lastSseAt < 100) return;
+      lastSseSignature = stateSignature;
+      lastSseAt = stateNow;
       var stateHandler = sseHandlers.get(data.subscriptionId);
       if (stateHandler && typeof stateHandler.onState === "function") {
         try {
@@ -240,7 +286,9 @@
     if (typeof window.getComputedStyle === "function") {
       var computed = window.getComputedStyle(body);
       if (computed) {
-        height += (parseFloat(computed.marginTop) || 0) + (parseFloat(computed.marginBottom) || 0);
+        height +=
+          (parseFloat(computed.marginTop) || 0) +
+          (parseFloat(computed.marginBottom) || 0);
       }
     }
     height = Math.ceil(height);
@@ -254,7 +302,9 @@
     var body = document.body;
     if (!body) {
       if (typeof document.addEventListener === "function") {
-        document.addEventListener("DOMContentLoaded", startObserver, { once: true });
+        document.addEventListener("DOMContentLoaded", startObserver, {
+          once: true,
+        });
       }
       return;
     }
@@ -282,6 +332,48 @@
     }
     if (context.view) return Promise.reject(unsupported(capability));
     return send();
+  }
+
+  function upload(endpoint, file, fileName) {
+    return pluginApi("Plugin file upload", function () {
+      return Promise.resolve(file.arrayBuffer()).then(function (buffer) {
+        return request("files:upload", {
+          endpoint: endpoint,
+          fileBuffer: buffer,
+          fileName: fileName || file.name || "upload.bin",
+          fileType: file.type || "application/octet-stream",
+          fileLastModified: file.lastModified || Date.now(),
+        });
+      });
+    });
+  }
+
+  function subscribeSSE(endpoint, options) {
+    var opts = options || {};
+    return pluginApi("Plugin SSE access", function () {
+      var subscriptionId = uid();
+      sseHandlers.set(subscriptionId, opts);
+      return request("sse:subscribe", {
+        endpoint: endpoint,
+        params: opts.params || {},
+        subscriptionId: subscriptionId,
+      }).then(
+        function () {
+          return subscriptionId;
+        },
+        function (err) {
+          sseHandlers.delete(subscriptionId);
+          throw err;
+        },
+      );
+    });
+  }
+
+  function unsubscribeSSE(subscriptionId) {
+    sseHandlers.delete(subscriptionId);
+    return pluginApi("Plugin SSE access", function () {
+      return request("sse:unsubscribe", { subscriptionId: subscriptionId });
+    });
   }
 
   var bridge = {
@@ -316,18 +408,10 @@
       });
     },
     uploadFile: function (endpoint, file) {
-      return pluginApi("Plugin file upload", function () {
-        return Promise.resolve(file.arrayBuffer()).then(function (buffer) {
-          return request("files:upload", {
-            endpoint: endpoint,
-            fileBuffer: buffer,
-            fileName: file.name,
-            fileType: file.type,
-            fileLastModified: file.lastModified,
-          });
-        });
-      });
+      return upload(endpoint, file, file && file.name);
     },
+    // Alias with the minimal-SDK signature: upload(endpoint, file, fileName).
+    upload: upload,
     downloadFile: function (endpoint, params, filename) {
       return pluginApi("Plugin file download", function () {
         return request("files:download", {
@@ -337,30 +421,32 @@
         });
       });
     },
-    subscribeSSE: function (endpoint, options) {
-      var opts = options || {};
-      return pluginApi("Plugin SSE access", function () {
-        var subscriptionId = uid();
-        sseHandlers.set(subscriptionId, opts);
-        return request("sse:subscribe", {
+    // Alias with the minimal-SDK signature: download(endpoint, filename, params).
+    download: function (endpoint, filename, params) {
+      return pluginApi("Plugin file download", function () {
+        return request("files:download", {
           endpoint: endpoint,
-          params: opts.params || {},
-          subscriptionId: subscriptionId,
-        }).then(
-          function () {
-            return subscriptionId;
-          },
-          function (err) {
-            sseHandlers.delete(subscriptionId);
-            throw err;
-          },
-        );
+          params: params || {},
+          filename: filename,
+        });
       });
     },
-    unsubscribeSSE: function (subscriptionId) {
-      sseHandlers.delete(subscriptionId);
-      return pluginApi("Plugin SSE access", function () {
-        return request("sse:unsubscribe", { subscriptionId: subscriptionId });
+    subscribeSSE: subscribeSSE,
+    unsubscribeSSE: unsubscribeSSE,
+    // Alias with the minimal-SDK signature:
+    // subscribeSse(endpoint, params, handler) -> { subscriptionId, unsubscribe }.
+    subscribeSse: function (endpoint, params, handler) {
+      return subscribeSSE(endpoint, {
+        params: params || {},
+        onMessage: handler,
+        onState: handler,
+      }).then(function (subscriptionId) {
+        return {
+          subscriptionId: subscriptionId,
+          unsubscribe: function () {
+            return unsubscribeSSE(subscriptionId);
+          },
+        };
       });
     },
     view: {
@@ -430,6 +516,8 @@
 
   window.AstrBotPluginView = bridge;
   window.AstrBotPluginPage = bridge;
+  window.MoaPluginView = bridge;
+  window.MoaPluginPage = bridge;
   window.addEventListener("message", onMessage);
   startObserver();
   post({ kind: "ready" });

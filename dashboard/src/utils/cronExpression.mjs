@@ -2,8 +2,7 @@
  * Cron 表达式前端等价实现（Tasks/Cron 表达式 UI）。
  *
  * 语义与后端 src/tasks/cron-schedule.ts 的 nextCronRun 严格一致，
- * dashboard/tests/cronExpression.test.mjs 会把后端 TS 转译后与本模块
- * 在同一语料上逐条对照（接受/拒绝与下次运行时刻都必须相同）：
+ * tests/p7.test.mjs 锁定接受/拒绝与下次运行时刻：
  * - 恰好 5 个字段：分钟 小时 日期 月份 星期；仅数字、*、-、/、,
  *   （不支持 JAN/MON 名称、@daily、?、L、#，与后端一样拒绝）。
  * - 星期 0 与 7 都是周日；日期与星期同时限定时为 OR 语义
@@ -15,6 +14,9 @@
  * 字段解析刻意复刻后端 parseCronField 的算法（包括 `5/2` 只取 5、
  * 多余 `/` 段忽略等边角行为），只把错误信息细化到字段与原因，
  * 不改变接受/拒绝集合。
+ *
+ * 文案全部经调用方传入的 t(key, params) 本地化（key 在
+ * more.tasks.cron.* 域）；不传 t 时回退为 key 本身（可见，不空白）。
  */
 
 export class CronExpressionError extends Error {
@@ -25,27 +27,31 @@ export class CronExpressionError extends Error {
   }
 }
 
+const fallbackT = (key, params) =>
+  params ? `${key} ${JSON.stringify(params)}` : key;
+const tr = (t) => (typeof t === 'function' ? t : fallbackT);
+
 export const CRON_FIELD_DEFS = [
-  { key: 'minute', label: '分钟', min: 0, max: 59, hint: '0-59' },
-  { key: 'hour', label: '小时', min: 0, max: 23, hint: '0-23' },
-  { key: 'dayOfMonth', label: '日期', min: 1, max: 31, hint: '1-31' },
-  { key: 'month', label: '月份', min: 1, max: 12, hint: '1-12' },
-  { key: 'dayOfWeek', label: '星期', min: 0, max: 7, hint: '0-7（0/7=周日）' },
+  { key: 'minute', min: 0, max: 59, hint: '0-59' },
+  { key: 'hour', min: 0, max: 23, hint: '0-23' },
+  { key: 'dayOfMonth', min: 1, max: 31, hint: '1-31' },
+  { key: 'month', min: 1, max: 12, hint: '1-12' },
+  { key: 'dayOfWeek', min: 0, max: 7, hint: '0-7' },
 ];
 
 /** 常用预设：全部是后端可接受的 5 字段表达式（测试逐条校验）。 */
 export const CRON_PRESETS = [
-  { label: '每分钟', expression: '* * * * *' },
-  { label: '每 5 分钟', expression: '*/5 * * * *' },
-  { label: '每 15 分钟', expression: '*/15 * * * *' },
-  { label: '每 30 分钟', expression: '*/30 * * * *' },
-  { label: '每小时', expression: '0 * * * *' },
-  { label: '每 2 小时', expression: '0 */2 * * *' },
-  { label: '每天 09:00', expression: '0 9 * * *' },
-  { label: '每天 00:00', expression: '0 0 * * *' },
-  { label: '工作日 09:00', expression: '0 9 * * 1-5' },
-  { label: '每周一 09:00', expression: '0 9 * * 1' },
-  { label: '每月 1 日 09:00', expression: '0 9 1 * *' },
+  { key: 'everyMinute', expression: '* * * * *' },
+  { key: 'every5', expression: '*/5 * * * *' },
+  { key: 'every15', expression: '*/15 * * * *' },
+  { key: 'every30', expression: '*/30 * * * *' },
+  { key: 'hourly', expression: '0 * * * *' },
+  { key: 'every2Hours', expression: '0 */2 * * *' },
+  { key: 'daily9', expression: '0 9 * * *' },
+  { key: 'daily0', expression: '0 0 * * *' },
+  { key: 'weekday9', expression: '0 9 * * 1-5' },
+  { key: 'monday9', expression: '0 9 * * 1' },
+  { key: 'monthly1', expression: '0 9 1 * *' },
 ];
 
 /** UI 时区下拉的常用项；仍可手输任意 IANA 名称。 */
@@ -62,7 +68,8 @@ export const CRON_TIMEZONES = [
   'Australia/Sydney',
 ];
 
-function parseCronField(field, def, fieldIndex) {
+function parseCronField(field, def, fieldIndex, t) {
+  const label = t(`more.tasks.cron.field.${def.key}`);
   const out = new Set();
   for (const part of field.split(',')) {
     // 与后端一致：只取前两段，多余的 `/x` 段忽略。
@@ -70,7 +77,7 @@ function parseCronField(field, def, fieldIndex) {
     const step = stepPart === undefined ? 1 : Number(stepPart);
     if (!Number.isInteger(step) || step < 1) {
       throw new CronExpressionError(
-        `${def.label}字段「${field}」步长无效：步长必须是 ≥1 的整数（如 */5）`,
+        t('more.tasks.cron.err.step', { label, field }),
         fieldIndex,
       );
     }
@@ -82,22 +89,22 @@ function parseCronField(field, def, fieldIndex) {
       hi = range.length > 1 ? Number(range[1]) : lo;
       if (!Number.isInteger(lo) || !Number.isInteger(hi)) {
         const nameHint = /[A-Za-z@?#]/.test(field)
-          ? '；不支持 JAN/MON 等名称、@daily、?、L、#，请用数字'
+          ? t('more.tasks.cron.err.nameUnsupported')
           : '';
         throw new CronExpressionError(
-          `${def.label}字段「${field}」不是有效数字（可用 ${def.hint}，支持 *、-、/、,）${nameHint}`,
+          t('more.tasks.cron.err.notNumber', { label, field, hint: def.hint }) + nameHint,
           fieldIndex,
         );
       }
       if (lo < def.min || hi > def.max) {
         throw new CronExpressionError(
-          `${def.label}字段「${field}」超出范围：${def.label}只能是 ${def.hint}`,
+          t('more.tasks.cron.err.outOfRange', { label, field, hint: def.hint }),
           fieldIndex,
         );
       }
       if (lo > hi) {
         throw new CronExpressionError(
-          `${def.label}字段「${field}」范围起始大于结束（${lo} > ${hi}）`,
+          t('more.tasks.cron.err.rangeOrder', { label, field, lo, hi }),
           fieldIndex,
         );
       }
@@ -105,7 +112,10 @@ function parseCronField(field, def, fieldIndex) {
     for (let v = lo; v <= hi; v += step) out.add(v);
   }
   if (out.size === 0) {
-    throw new CronExpressionError(`${def.label}字段「${field}」没有可取的值`, fieldIndex);
+    throw new CronExpressionError(
+      t('more.tasks.cron.err.noValues', { label, field }),
+      fieldIndex,
+    );
   }
   return out;
 }
@@ -114,18 +124,19 @@ function parseCronField(field, def, fieldIndex) {
  * 解析表达式。成功返回 { fields, sets, domRestricted, dowRestricted }，
  * 失败抛 CronExpressionError（带 fieldIndex，-1 表示整体问题）。
  */
-export function parseCronExpression(expression) {
+export function parseCronExpression(expression, t = fallbackT) {
+  t = tr(t);
   const text = typeof expression === 'string' ? expression.trim() : '';
   if (!text) {
-    throw new CronExpressionError('请输入 cron 表达式（5 个字段：分钟 小时 日期 月份 星期）');
+    throw new CronExpressionError(t('more.tasks.cron.err.empty'));
   }
   const fields = text.split(/\s+/);
   if (fields.length !== 5) {
     throw new CronExpressionError(
-      `cron 表达式需要 5 个字段（分钟 小时 日期 月份 星期），当前 ${fields.length} 个`,
+      t('more.tasks.cron.err.fieldCount', { count: fields.length }),
     );
   }
-  const sets = fields.map((field, i) => parseCronField(field, CRON_FIELD_DEFS[i], i));
+  const sets = fields.map((field, i) => parseCronField(field, CRON_FIELD_DEFS[i], i, t));
   // 星期 7 与 0 同为周日（后端同样归一）。
   sets[4] = new Set([...sets[4]].map((d) => (d === 7 ? 0 : d)));
   return {
@@ -142,7 +153,7 @@ export function effectiveCronTimezone(timezone) {
   return tz || 'UTC';
 }
 
-function makeFormatter(timezone) {
+function makeFormatter(timezone, t = fallbackT) {
   if (timezone === 'UTC') return null;
   try {
     return new Intl.DateTimeFormat('en-US', {
@@ -157,7 +168,7 @@ function makeFormatter(timezone) {
     });
   } catch {
     throw new CronExpressionError(
-      `时区「${timezone}」无效：请使用 IANA 时区名（如 Asia/Shanghai）或 UTC`,
+      tr(t)('more.tasks.cron.err.badTimezone', { tz: timezone }),
     );
   }
 }
@@ -229,55 +240,55 @@ function nextLocalMidnightMs(formatter, parts, t) {
  * 日/时/分跳跃代替后端逐分钟扫描（跳跃跨越时区跳变时退回逐分钟，
  * 保证不跳过任何匹配分钟），结果由对照测试锁定一致。
  */
-export function nextCronRunMs(expression, timezone, fromMs) {
-  const parsed = parseCronExpression(expression);
+export function nextCronRunMs(expression, timezone, fromMs, t = fallbackT) {
+  const parsed = parseCronExpression(expression, t);
   const tz = effectiveCronTimezone(timezone);
-  const formatter = makeFormatter(tz);
+  const formatter = makeFormatter(tz, t);
   const [minutes, hours, doms, months, dows] = parsed.sets;
   const sortedMinutes = [...minutes].sort((a, b) => a - b);
   const start = Math.floor(fromMs / 60_000) * 60_000 + 60_000;
   const cap = start + 366 * 24 * 60 * 60_000;
-  let t = start;
+  let cursor = start;
   // 逐分钟兜底时最坏约一年的分钟数；跳跃正常时远小于此。
-  for (let guard = 0; t <= cap && guard < 600_000; guard += 1) {
-    const parts = localParts(formatter, t);
+  for (let guard = 0; cursor <= cap && guard < 600_000; guard += 1) {
+    const parts = localParts(formatter, cursor);
     const domOk = doms.has(parts.dom);
     const dowOk = dows.has(parts.dow);
     const dayOk =
       parsed.domRestricted && parsed.dowRestricted ? domOk || dowOk : domOk && dowOk;
     if (!months.has(parts.month) || !dayOk) {
-      const midnight = nextLocalMidnightMs(formatter, parts, t);
-      t = midnight !== null && midnight > t ? midnight : t + 60_000;
+      const midnight = nextLocalMidnightMs(formatter, parts, cursor);
+      cursor = midnight !== null && midnight > cursor ? midnight : cursor + 60_000;
       continue;
     }
     if (!hours.has(parts.hour)) {
-      const target = t + (60 - parts.minute) * 60_000;
-      t = offsetMs(formatter, target) === offsetMs(formatter, t, parts) ? target : t + 60_000;
+      const target = cursor + (60 - parts.minute) * 60_000;
+      cursor = offsetMs(formatter, target) === offsetMs(formatter, cursor, parts) ? target : cursor + 60_000;
       continue;
     }
     if (!minutes.has(parts.minute)) {
       const nextMinute = sortedMinutes.find((m) => m > parts.minute);
       const delta = nextMinute !== undefined ? nextMinute - parts.minute : 60 - parts.minute + sortedMinutes[0];
-      const target = t + delta * 60_000;
-      t = offsetMs(formatter, target) === offsetMs(formatter, t, parts) ? target : t + 60_000;
+      const target = cursor + delta * 60_000;
+      cursor = offsetMs(formatter, target) === offsetMs(formatter, cursor, parts) ? target : cursor + 60_000;
       continue;
     }
-    return t;
+    return cursor;
   }
-  throw new CronExpressionError('该表达式在未来一年内没有运行时刻（请检查日期/月份组合，如 2 月 30 日）');
+  throw new CronExpressionError(tr(cursor)('more.tasks.cron.err.noRunInYear'));
 }
 
 /**
  * 接下来 count 次运行时刻。后续 occurrence 超出后端 366 天窗口时
  * 截断并标记 truncated（与后端续排时算不出下一次的行为对应）。
  */
-export function nextCronRuns(expression, timezone, fromMs = Date.now(), count = 5) {
+export function nextCronRuns(expression, timezone, fromMs = Date.now(), count = 5, t = fallbackT) {
   const runs = [];
   let from = fromMs;
   let truncated = false;
   for (let i = 0; i < count; i += 1) {
     try {
-      const next = nextCronRunMs(expression, timezone, from);
+      const next = nextCronRunMs(expression, timezone, from, t);
       runs.push(next);
       from = next;
     } catch (error) {
@@ -289,18 +300,19 @@ export function nextCronRuns(expression, timezone, fromMs = Date.now(), count = 
   return { runs, truncated };
 }
 
-const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const pad2 = (n) => String(n).padStart(2, '0');
 
 function singleValue(set) {
   return set.size === 1 ? [...set][0] : null;
 }
 
-/** 人话描述（常见形态）；复杂表达式回退到逐字段说明。解析失败返回 ''。 */
-export function describeCronExpression(expression) {
+/** 人话描述（常见形态，文案经 t 本地化）；复杂表达式回退到逐字段说明。解析失败返回 ''。 */
+export function describeCronExpression(expression, t = fallbackT) {
+  t = tr(t);
   let parsed;
   try {
-    parsed = parseCronExpression(expression);
+    parsed = parseCronExpression(expression, t);
   } catch {
     return '';
   }
@@ -312,33 +324,33 @@ export function describeCronExpression(expression) {
   const time = minute !== null && hour !== null ? `${pad2(hour)}:${pad2(minute)}` : null;
 
   const stepMatch = /^\*\/(\d+)$/.exec(fields[0]);
-  if (stepMatch && fields[1] === '*' && restDaily) return `每 ${stepMatch[1]} 分钟运行一次`;
-  if (fields[0] === '*' && fields[1] === '*' && restDaily) return '每分钟运行一次';
+  if (stepMatch && fields[1] === '*' && restDaily) return t('more.tasks.cron.desc.everyMinutes', { n: stepMatch[1] });
+  if (fields[0] === '*' && fields[1] === '*' && restDaily) return t('more.tasks.cron.desc.everyMinute');
   const hourStep = /^\*\/(\d+)$/.exec(fields[1]);
   if (minute !== null && hourStep && restDaily) {
-    return `每 ${hourStep[1]} 小时运行一次（在第 ${minute} 分钟）`;
+    return t('more.tasks.cron.desc.everyHours', { n: hourStep[1], minute });
   }
   if (minute !== null && fields[1] === '*' && restDaily) {
-    return `每小时的第 ${minute} 分钟运行`;
+    return t('more.tasks.cron.desc.hourlyAt', { minute });
   }
-  if (time && restDaily) return `每天 ${time} 运行`;
+  if (time && restDaily) return t('more.tasks.cron.desc.daily', { time });
   if (time && fields[2] === '*' && fields[3] === '*' && fields[4] !== '*') {
-    const days = [...dows].sort((a, b) => a - b).map((d) => WEEKDAY_LABELS[d]);
-    return `每${days.join('、')} ${time} 运行`;
+    const days = [...dows].sort((a, b) => a - b).map((d) => t(`more.tasks.cron.weekday.${WEEKDAY_KEYS[d]}`));
+    return t('more.tasks.cron.desc.weekly', { days: days.join(', '), time });
   }
   if (time && fields[3] === '*' && fields[4] === '*' && doms.size > 0 && fields[2] !== '*') {
-    const days = [...doms].sort((a, b) => a - b).join('、');
-    return `每月 ${days} 日 ${time} 运行`;
+    const days = [...doms].sort((a, b) => a - b).join(', ');
+    return t('more.tasks.cron.desc.monthly', { days, time });
   }
   if (time && fields[4] === '*' && fields[2] !== '*' && fields[3] !== '*') {
-    const ms = [...months].sort((a, b) => a - b).join('、');
-    const ds = [...doms].sort((a, b) => a - b).join('、');
-    return `每年 ${ms} 月 ${ds} 日 ${time} 运行`;
+    const ms = [...months].sort((a, b) => a - b).join(', ');
+    const ds = [...doms].sort((a, b) => a - b).join(', ');
+    return t('more.tasks.cron.desc.yearly', { months: ms, days: ds, time });
   }
-  const summary = CRON_FIELD_DEFS.map((def, i) => `${def.label} ${fields[i]}`).join(' · ');
+  const summary = CRON_FIELD_DEFS.map((def, i) => `${t(`more.tasks.cron.field.${def.key}`)} ${fields[i]}`).join(' · ');
   const orNote =
     parsed.domRestricted && parsed.dowRestricted
-      ? '（日期与星期任一满足即触发）'
+      ? t('more.tasks.cron.desc.orNote')
       : '';
   return `${summary}${orNote}`;
 }
@@ -347,24 +359,25 @@ export function describeCronExpression(expression) {
  * 即时校验 + 预览：UI 输入时调用。永不抛错，
  * 返回 { valid, error, fieldIndex, timezone, description, nextRuns, truncated }。
  */
-export function validateCronExpression(expression, timezone, fromMs = Date.now(), count = 5) {
+export function validateCronExpression(expression, timezone, fromMs = Date.now(), count = 5, t = fallbackT) {
+  t = tr(t);
   const tz = effectiveCronTimezone(timezone);
   try {
-    parseCronExpression(expression);
-    const { runs, truncated } = nextCronRuns(expression, tz, fromMs, count);
+    parseCronExpression(expression, t);
+    const { runs, truncated } = nextCronRuns(expression, tz, fromMs, count, t);
     return {
       valid: true,
       error: '',
       fieldIndex: -1,
       timezone: tz,
-      description: describeCronExpression(expression),
+      description: describeCronExpression(expression, t),
       nextRuns: runs,
       truncated,
     };
   } catch (error) {
     return {
       valid: false,
-      error: error instanceof Error ? error.message : 'cron 表达式无效',
+      error: error instanceof Error ? error.message : t('more.tasks.cron.err.invalid'),
       fieldIndex: error instanceof CronExpressionError ? error.fieldIndex : -1,
       timezone: tz,
       description: '',
@@ -374,12 +387,12 @@ export function validateCronExpression(expression, timezone, fromMs = Date.now()
   }
 }
 
-/** 在表达式时区下格式化运行时刻，如「2026-12-14 周一 09:00」。 */
-export function formatCronRun(ms, timezone) {
+/** 在表达式时区下格式化运行时刻，如「2026-12-14 Mon 09:00」。 */
+export function formatCronRun(ms, timezone, locale = 'zh-CN') {
   const tz = effectiveCronTimezone(timezone);
   try {
     const parts = {};
-    const formatter = new Intl.DateTimeFormat('zh-CN', {
+    const formatter = new Intl.DateTimeFormat(locale, {
       timeZone: tz,
       hourCycle: 'h23',
       year: 'numeric',
@@ -396,12 +409,13 @@ export function formatCronRun(ms, timezone) {
   }
 }
 
-/** 相对时间粗描，如「约 5 分钟后」「约 3 天后」。 */
-export function formatCronRunRelative(ms, nowMs = Date.now()) {
+/** 相对时间粗描（文案经 t 本地化）。 */
+export function formatCronRunRelative(ms, nowMs = Date.now(), t = fallbackT) {
+  t = tr(t);
   const diffMin = Math.round((ms - nowMs) / 60_000);
-  if (diffMin <= 0) return '即将运行';
-  if (diffMin < 60) return `约 ${diffMin} 分钟后`;
+  if (diffMin <= 0) return t('more.tasks.cron.relative.soon');
+  if (diffMin < 60) return t('more.tasks.cron.relative.minutes', { n: diffMin });
   const diffHour = Math.round(diffMin / 60);
-  if (diffHour < 48) return `约 ${diffHour} 小时后`;
-  return `约 ${Math.round(diffHour / 24)} 天后`;
+  if (diffHour < 48) return t('more.tasks.cron.relative.hours', { n: diffHour });
+  return t('more.tasks.cron.relative.days', { n: Math.round(diffHour / 24) });
 }

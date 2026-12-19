@@ -9,27 +9,21 @@ import { v1RouteKey } from './registry.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-/** Extract method+path for every function in the AstrBot generated client. */
+/** Method+path set from the frozen /api/v1 operation inventory. */
 function sdkRoutes(): Set<string> {
-  const source = fs.readFileSync(
-    path.join(repoRoot, 'dashboard/src/api/generated/openapi-v1/sdk.gen.ts'),
-    'utf8',
-  );
-  const routes = new Set<string>();
-  const pattern = /export const (\w+)[\s\S]*?\)\.(get|post|put|delete|patch)<[\s\S]*?url:\s*'([^']+)'/g;
-  for (const match of source.matchAll(pattern)) {
-    routes.add(`${match[2]!.toUpperCase()} ${match[3]}`);
-  }
-  return routes;
+  const inventory = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, 'src/admin/v1/sdk-routes.json'), 'utf8'),
+  ) as { routes: { method: string; path: string }[] };
+  return new Set(inventory.routes.map((r) => `${r.method} ${r.path}`));
 }
 
 describe('v1 registry contract', () => {
-  it('registers every SDK method+path (diff is empty)', () => {
+  it('registers every inventory method+path (diff is empty)', () => {
     const sdk = sdkRoutes();
     const registered = new Set(v1Registry.routes.map(v1RouteKey));
     const missing = [...sdk].filter((key) => !registered.has(key)).sort();
     const extra = [...registered].filter((key) => !sdk.has(key)).sort();
-    // 334 SDK operations over 249 unique paths; registry-only routes
+    // 334 inventory operations over 249 unique paths; registry-only routes
     // are the account read/PUT alias, auth/me, bot restart, the two
     // remaining legacy providers aliases, providers set-default, and the
     // four knowledge search/bindings mirrors of the old /api surface.

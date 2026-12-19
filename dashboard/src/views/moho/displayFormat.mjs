@@ -1,13 +1,12 @@
 // moa 专属页（views/moho）的纯展示格式化：无 Vue / 无网络，
-// 供页面与 node --test 共用，风格同 utils/mohoPages.mjs。
+// 供页面与 node --test 共用。只回状态码/数值，文案由页面经 i18n
+// （moho.* 域）渲染，本模块不含用户可见文案。
 // 数据形状以后端投影为准，容忍信封（{ ok, ...payload }）与裸 payload 两种入参：
 // - 模型总览 / 供应商健康 / Bot 用量：src/ai/model-operations.ts
 // - 模型健康（按 botId 分组的 HealthSnapshot）：src/ai/health-coordinator.ts
 // - 模型目录（/api/v1/moho/models 的 catalog）：src/ai/model-catalog.ts
 // - 网关 GatewayControlView：src/admin/bot-control.ts
 // - Discord 清单 / 规划 GuildInventory / GuildPlan：src/platform/guild.ts
-// - 今日计划 DayPlan：src/admin/day-planner.ts
-// - 记忆 MemoryMetadata / MemoryDetail：src/memory/admin-service.ts
 
 function isRecord(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -33,26 +32,28 @@ function unwrap(raw, key) {
 
 /* ------------------------------------------------------------ 通用徽标/格式 */
 
-const AVAILABILITY_META = {
-  available: { label: '可用', color: 'success' },
-  stale: { label: '已过期', color: 'warning' },
-  unknown: { label: '未知', color: 'default' },
-  unavailable: { label: '不可用', color: 'error' },
-  open: { label: '熔断中', color: 'error' },
+const AVAILABILITY_TONES = {
+  available: 'success',
+  stale: 'warning',
+  unknown: 'default',
+  unavailable: 'error',
+  open: 'error',
 };
 
-export function availabilityMeta(state) {
-  return AVAILABILITY_META[state] || { label: asString(state) || '未知', color: 'default' };
+/** 可用性状态码 → 徽标色调；文案键 moho.models.availability.<code>。 */
+export function availabilityTone(state) {
+  return AVAILABILITY_TONES[state] || 'default';
 }
 
-const CIRCUIT_META = {
-  closed: { label: '闭合', color: 'success' },
-  'half-open': { label: '半开', color: 'warning' },
-  open: { label: '断开', color: 'error' },
+const CIRCUIT_TONES = {
+  closed: 'success',
+  'half-open': 'warning',
+  open: 'error',
 };
 
-export function circuitMeta(circuit) {
-  return CIRCUIT_META[circuit] || { label: asString(circuit) || '—', color: 'default' };
+/** 熔断器状态码 → 徽标色调；文案键 moho.models.circuit.<code>。 */
+export function circuitTone(circuit) {
+  return CIRCUIT_TONES[circuit] || 'default';
 }
 
 /** 延迟毫秒 → "123 ms"；缺失/负数（后端用 -1 表示未知）→ "—"。 */
@@ -72,14 +73,6 @@ export function formatEpoch(value) {
   const n = asNumber(value) ?? (typeof value === 'string' ? asNumber(Number(value)) : null);
   if (n === null || n <= 0) return '—';
   return new Date(n < 1e12 ? n * 1000 : n).toLocaleString();
-}
-
-/** 能量消耗等带符号小数：0.18 → "+0.18"，-0.25 → "-0.25"。 */
-export function formatSigned(value) {
-  const n = asNumber(value);
-  if (n === null) return '—';
-  const text = Number(n.toFixed(2)).toString();
-  return n > 0 ? `+${text}` : text;
 }
 
 /* ------------------------------------------------------------------ 模型页 */
@@ -147,19 +140,12 @@ export function normalizeModelDashboard(raw) {
       return {
         at: asNumber(event.at),
         kind: asString(event.kind),
-        kindLabel: modelEventKindLabel(event.kind),
         lane: asString(event.lane),
         model: asString(event.model),
         detail: asString(event.detail),
       };
     }),
   };
-}
-
-const MODEL_EVENT_KIND_LABELS = { lane: '路由', fallback: '回退', circuit: '熔断' };
-
-export function modelEventKindLabel(kind) {
-  return MODEL_EVENT_KIND_LABELS[kind] || asString(kind) || '事件';
 }
 
 /**
@@ -283,17 +269,6 @@ export function normalizeGateway(raw) {
   };
 }
 
-const CHANNEL_KIND_LABELS = {
-  category: '分类',
-  text: '文字频道',
-  voice: '语音频道',
-  other: '其他',
-};
-
-export function channelKindLabel(kind) {
-  return CHANNEL_KIND_LABELS[kind] || asString(kind) || '其他';
-}
-
 export function normalizeGuildInventory(raw) {
   const envelope = isRecord(raw) ? raw : {};
   const inventory = unwrap(raw, 'inventory');
@@ -309,7 +284,6 @@ export function normalizeGuildInventory(raw) {
         id: asString(channel.id),
         name: asString(channel.name),
         kind: asString(channel.kind) || 'other',
-        kindLabel: channelKindLabel(channel.kind),
         parentId: asString(channel.parentId),
         position: asCount(channel.position),
         topic: asString(channel.topic),
@@ -327,47 +301,42 @@ export function normalizeGuildInventory(raw) {
   };
 }
 
-/** GuildPlanAction → 中文动作名 + 细节描述。 */
+/** GuildPlanAction → { kind, detail }；动作名文案键 moho.bots.guildAction.<kind>。 */
 export function guildActionText(action) {
   const row = isRecord(action) ? action : {};
   const kind = asString(row.kind);
   switch (kind) {
     case 'create-category':
-      return { kind, kindLabel: '创建分类', detail: asString(row.name) };
+      return { kind, detail: asString(row.name) };
     case 'create-text': {
       const base = `${asString(row.category)} / #${asString(row.name)}`;
       return {
         kind,
-        kindLabel: '创建文字频道',
-        detail: asString(row.topic) ? `${base}（主题：${asString(row.topic)}）` : base,
+        detail: asString(row.topic) ? `${base} · ${asString(row.topic)}` : base,
       };
     }
     case 'create-voice':
       return {
         kind,
-        kindLabel: '创建语音频道',
         detail: `${asString(row.category)} / ${asString(row.name)}`,
       };
     case 'move-channel':
       return {
         kind,
-        kindLabel: '移动频道',
         detail: `${asString(row.channelId)} → ${asString(row.category)}`,
       };
     case 'rename-channel':
       return {
         kind,
-        kindLabel: '重命名频道',
         detail: `${asString(row.channelId)} → ${asString(row.name)}`,
       };
     case 'set-topic':
       return {
         kind,
-        kindLabel: '设置主题',
         detail: `${asString(row.channelId)}：${asString(row.topic)}`,
       };
     default:
-      return { kind, kindLabel: kind || '未知动作', detail: '' };
+      return { kind: kind || 'unknown', detail: '' };
   }
 }
 
@@ -387,68 +356,5 @@ export function normalizeGuildPlan(raw) {
     },
     preservedCount: asArray(plan.preservedChannelIds).length,
     actions: asArray(plan.actions).map(guildActionText),
-  };
-}
-
-/* ------------------------------------------------------------------ 世界页 */
-
-export function normalizeDayPlan(raw) {
-  const plan = unwrap(raw, 'plan');
-  const source = asString(plan.source);
-  return {
-    date: asString(plan.date),
-    source,
-    sourceLabel: source === 'model' ? '模型生成' : source === 'rules' ? '规则生成' : source,
-    items: asArray(plan.items).map((rawItem) => {
-      const item = isRecord(rawItem) ? rawItem : {};
-      return {
-        at: asString(item.at),
-        activity: asString(item.activity),
-        location: asString(item.location),
-        reason: asString(item.reason),
-        energyCost: asNumber(item.energyCost),
-      };
-    }),
-  };
-}
-
-/* ------------------------------------------------------------------ 记忆页 */
-
-const MEMORY_SCOPE_LABELS = {
-  private: '私有',
-  relationship: '关系',
-  shared: '共享',
-};
-
-export function memoryScopeLabel(scope) {
-  return MEMORY_SCOPE_LABELS[scope] || asString(scope) || '—';
-}
-
-function normalizeChatMessage(raw) {
-  const row = isRecord(raw) ? raw : {};
-  const content = asString(row.content);
-  if (!content && !asString(row.role)) return null;
-  return { role: asString(row.role), name: asString(row.name), content };
-}
-
-/** MemoryDetail（详情）或 MemoryMetadata（列表行兜底）→ 结构化详情。 */
-export function normalizeMemoryDetail(raw) {
-  const detail = unwrap(raw, 'memory');
-  return {
-    id: asString(detail.id),
-    key: asString(detail.key),
-    botId: asString(detail.botId),
-    channelId: asString(detail.channelId),
-    userId: asString(detail.userId),
-    scope: asString(detail.scope),
-    scopeLabel: memoryScopeLabel(detail.scope),
-    createdAt: asNumber(detail.createdAt),
-    textLength: asNumber(detail.textLength),
-    textHash: asString(detail.textHash),
-    hasEmbedding: detail.hasEmbedding === true,
-    embeddingModel: asString(detail.embeddingModel),
-    text: asString(detail.text),
-    user: normalizeChatMessage(detail.user),
-    assistant: normalizeChatMessage(detail.assistant),
   };
 }

@@ -1,4 +1,4 @@
-// 旧 /api 退场第二批（B 类）的纯形状适配：把 /api/v1/* 的 AstrBot
+// 旧 /api 退场第二批（B 类）的纯形状适配：把 /api/v1/* 的 v1
 // 形状翻回 Moho 专属页一直读的旧字段。只做纯函数，HTTP 在 moho-v1.ts；
 // 单测见 dashboard/tests/mohoV1Adapters.test.mjs。
 // 背景与逐条处置见 docs/OLD_API_RETIREMENT.md。

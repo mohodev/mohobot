@@ -1,0 +1,1675 @@
+{
+ "description": "Frozen inventory of the /api/v1 operation surface (method+path+operation name) that moa's registry must cover. Extracted 2026-12-19 from the former generated client when the AstrBot-ported dashboard was deleted; the API shape itself is retained for plugin/backup compatibility, the client code is not. Regenerate only by deliberate API-surface change.",
+ "routes": [
+  {
+   "name": "client",
+   "method": "POST",
+   "path": "/api/v1/auth/login"
+  },
+  {
+   "name": "logout",
+   "method": "POST",
+   "path": "/api/v1/auth/logout"
+  },
+  {
+   "name": "getAuthSetupStatus",
+   "method": "GET",
+   "path": "/api/v1/auth/setup-status"
+  },
+  {
+   "name": "setupAuth",
+   "method": "POST",
+   "path": "/api/v1/auth/setup"
+  },
+  {
+   "name": "setupTotp",
+   "method": "POST",
+   "path": "/api/v1/auth/totp/setup"
+  },
+  {
+   "name": "recoverTotp",
+   "method": "POST",
+   "path": "/api/v1/auth/totp/recovery"
+  },
+  {
+   "name": "updateAuthAccount",
+   "method": "PATCH",
+   "path": "/api/v1/auth/account"
+  },
+  {
+   "name": "listApiKeys",
+   "method": "GET",
+   "path": "/api/v1/api-keys"
+  },
+  {
+   "name": "createApiKey",
+   "method": "POST",
+   "path": "/api/v1/api-keys"
+  },
+  {
+   "name": "revokeApiKey",
+   "method": "POST",
+   "path": "/api/v1/api-keys/{key_id}/revoke"
+  },
+  {
+   "name": "deleteApiKey",
+   "method": "DELETE",
+   "path": "/api/v1/api-keys/{key_id}"
+  },
+  {
+   "name": "getSystemConfigSchema",
+   "method": "GET",
+   "path": "/api/v1/system-config/schema"
+  },
+  {
+   "name": "getSystemConfig",
+   "method": "GET",
+   "path": "/api/v1/system-config"
+  },
+  {
+   "name": "updateSystemConfig",
+   "method": "PUT",
+   "path": "/api/v1/system-config"
+  },
+  {
+   "name": "getSystemConfigRuntime",
+   "method": "GET",
+   "path": "/api/v1/system-config/runtime"
+  },
+  {
+   "name": "getConfigProfileSchema",
+   "method": "GET",
+   "path": "/api/v1/config-profiles/schema"
+  },
+  {
+   "name": "listConfigProfiles",
+   "method": "GET",
+   "path": "/api/v1/config-profiles"
+  },
+  {
+   "name": "createConfigProfile",
+   "method": "POST",
+   "path": "/api/v1/config-profiles"
+  },
+  {
+   "name": "getConfigProfile",
+   "method": "GET",
+   "path": "/api/v1/config-profiles/{config_id}"
+  },
+  {
+   "name": "updateConfigProfileContent",
+   "method": "PUT",
+   "path": "/api/v1/config-profiles/{config_id}"
+  },
+  {
+   "name": "renameConfigProfile",
+   "method": "PATCH",
+   "path": "/api/v1/config-profiles/{config_id}"
+  },
+  {
+   "name": "deleteConfigProfile",
+   "method": "DELETE",
+   "path": "/api/v1/config-profiles/{config_id}"
+  },
+  {
+   "name": "listConfigRoutes",
+   "method": "GET",
+   "path": "/api/v1/config-routes"
+  },
+  {
+   "name": "replaceConfigRoutes",
+   "method": "PUT",
+   "path": "/api/v1/config-routes"
+  },
+  {
+   "name": "upsertConfigRoute",
+   "method": "PUT",
+   "path": "/api/v1/config-routes/{umo}"
+  },
+  {
+   "name": "deleteConfigRoute",
+   "method": "DELETE",
+   "path": "/api/v1/config-routes/{umo}"
+  },
+  {
+   "name": "listBotTypes",
+   "method": "GET",
+   "path": "/api/v1/bot-types"
+  },
+  {
+   "name": "registerBotType",
+   "method": "POST",
+   "path": "/api/v1/bot-types/{bot_type}/registration"
+  },
+  {
+   "name": "listBots",
+   "method": "GET",
+   "path": "/api/v1/bots"
+  },
+  {
+   "name": "createBot",
+   "method": "POST",
+   "path": "/api/v1/bots"
+  },
+  {
+   "name": "listBotStats",
+   "method": "GET",
+   "path": "/api/v1/bots/stats"
+  },
+  {
+   "name": "getBotById",
+   "method": "GET",
+   "path": "/api/v1/bots/by-id"
+  },
+  {
+   "name": "updateBotById",
+   "method": "PUT",
+   "path": "/api/v1/bots/by-id"
+  },
+  {
+   "name": "deleteBotById",
+   "method": "DELETE",
+   "path": "/api/v1/bots/by-id"
+  },
+  {
+   "name": "setBotEnabledById",
+   "method": "PATCH",
+   "path": "/api/v1/bots/enabled"
+  },
+  {
+   "name": "testBotById",
+   "method": "POST",
+   "path": "/api/v1/bots/test"
+  },
+  {
+   "name": "getBot",
+   "method": "GET",
+   "path": "/api/v1/bots/{bot_id}"
+  },
+  {
+   "name": "updateBot",
+   "method": "PUT",
+   "path": "/api/v1/bots/{bot_id}"
+  },
+  {
+   "name": "deleteBot",
+   "method": "DELETE",
+   "path": "/api/v1/bots/{bot_id}"
+  },
+  {
+   "name": "setBotEnabled",
+   "method": "PATCH",
+   "path": "/api/v1/bots/{bot_id}/enabled"
+  },
+  {
+   "name": "testBot",
+   "method": "POST",
+   "path": "/api/v1/bots/{bot_id}/test"
+  },
+  {
+   "name": "getProviderSchema",
+   "method": "GET",
+   "path": "/api/v1/providers/schema"
+  },
+  {
+   "name": "listProviderSources",
+   "method": "GET",
+   "path": "/api/v1/provider-sources"
+  },
+  {
+   "name": "createProviderSource",
+   "method": "POST",
+   "path": "/api/v1/provider-sources"
+  },
+  {
+   "name": "getProviderSourceById",
+   "method": "GET",
+   "path": "/api/v1/provider-sources/by-id"
+  },
+  {
+   "name": "upsertProviderSourceById",
+   "method": "PUT",
+   "path": "/api/v1/provider-sources/by-id"
+  },
+  {
+   "name": "deleteProviderSourceById",
+   "method": "DELETE",
+   "path": "/api/v1/provider-sources/by-id"
+  },
+  {
+   "name": "listProviderSourceModelsById",
+   "method": "GET",
+   "path": "/api/v1/provider-sources/models"
+  },
+  {
+   "name": "listProvidersBySourceId",
+   "method": "GET",
+   "path": "/api/v1/provider-sources/providers"
+  },
+  {
+   "name": "createProviderInSourceById",
+   "method": "POST",
+   "path": "/api/v1/provider-sources/providers"
+  },
+  {
+   "name": "getProviderSource",
+   "method": "GET",
+   "path": "/api/v1/provider-sources/{source_id}"
+  },
+  {
+   "name": "upsertProviderSource",
+   "method": "PUT",
+   "path": "/api/v1/provider-sources/{source_id}"
+  },
+  {
+   "name": "deleteProviderSource",
+   "method": "DELETE",
+   "path": "/api/v1/provider-sources/{source_id}"
+  },
+  {
+   "name": "listProviderSourceModels",
+   "method": "GET",
+   "path": "/api/v1/provider-sources/{source_id}/models"
+  },
+  {
+   "name": "listProvidersBySource",
+   "method": "GET",
+   "path": "/api/v1/provider-sources/{source_id}/providers"
+  },
+  {
+   "name": "createProviderInSource",
+   "method": "POST",
+   "path": "/api/v1/provider-sources/{source_id}/providers"
+  },
+  {
+   "name": "listProviders",
+   "method": "GET",
+   "path": "/api/v1/providers"
+  },
+  {
+   "name": "createProvider",
+   "method": "POST",
+   "path": "/api/v1/providers"
+  },
+  {
+   "name": "getProviderById",
+   "method": "GET",
+   "path": "/api/v1/providers/by-id"
+  },
+  {
+   "name": "updateProviderById",
+   "method": "PUT",
+   "path": "/api/v1/providers/by-id"
+  },
+  {
+   "name": "deleteProviderById",
+   "method": "DELETE",
+   "path": "/api/v1/providers/by-id"
+  },
+  {
+   "name": "setProviderEnabledById",
+   "method": "PATCH",
+   "path": "/api/v1/providers/enabled"
+  },
+  {
+   "name": "testProviderById",
+   "method": "POST",
+   "path": "/api/v1/providers/test"
+  },
+  {
+   "name": "getProviderEmbeddingDimensionById",
+   "method": "POST",
+   "path": "/api/v1/providers/embedding-dimension"
+  },
+  {
+   "name": "getProvider",
+   "method": "GET",
+   "path": "/api/v1/providers/{provider_id}"
+  },
+  {
+   "name": "updateProvider",
+   "method": "PUT",
+   "path": "/api/v1/providers/{provider_id}"
+  },
+  {
+   "name": "deleteProvider",
+   "method": "DELETE",
+   "path": "/api/v1/providers/{provider_id}"
+  },
+  {
+   "name": "setProviderEnabled",
+   "method": "PATCH",
+   "path": "/api/v1/providers/{provider_id}/enabled"
+  },
+  {
+   "name": "testProvider",
+   "method": "POST",
+   "path": "/api/v1/providers/{provider_id}/test"
+  },
+  {
+   "name": "getProviderEmbeddingDimension",
+   "method": "POST",
+   "path": "/api/v1/providers/{provider_id}/embedding-dimension"
+  },
+  {
+   "name": "sendChatMessage",
+   "method": "POST",
+   "path": "/api/v1/chat"
+  },
+  {
+   "name": "transcribeChatAudio",
+   "method": "POST",
+   "path": "/api/v1/chat/transcriptions"
+  },
+  {
+   "name": "openChatWebSocket",
+   "method": "GET",
+   "path": "/api/v1/chat/ws"
+  },
+  {
+   "name": "openLiveChatWebSocket",
+   "method": "GET",
+   "path": "/api/v1/live-chat/ws"
+  },
+  {
+   "name": "openUnifiedChatWebSocket",
+   "method": "GET",
+   "path": "/api/v1/unified-chat/ws"
+  },
+  {
+   "name": "listChatSessions",
+   "method": "GET",
+   "path": "/api/v1/chat/sessions"
+  },
+  {
+   "name": "createChatSession",
+   "method": "GET",
+   "path": "/api/v1/chat/sessions/new"
+  },
+  {
+   "name": "batchDeleteChatSessions",
+   "method": "POST",
+   "path": "/api/v1/chat/sessions/batch-delete"
+  },
+  {
+   "name": "getChatSession",
+   "method": "GET",
+   "path": "/api/v1/chat/sessions/{session_id}"
+  },
+  {
+   "name": "updateChatSession",
+   "method": "PATCH",
+   "path": "/api/v1/chat/sessions/{session_id}"
+  },
+  {
+   "name": "deleteChatSession",
+   "method": "DELETE",
+   "path": "/api/v1/chat/sessions/{session_id}"
+  },
+  {
+   "name": "stopChatSession",
+   "method": "POST",
+   "path": "/api/v1/chat/sessions/{session_id}/stop"
+  },
+  {
+   "name": "resumeChatRun",
+   "method": "GET",
+   "path": "/api/v1/chat/runs/{run_id}/stream"
+  },
+  {
+   "name": "updateChatMessage",
+   "method": "PATCH",
+   "path": "/api/v1/chat/sessions/{session_id}/messages/{message_id}"
+  },
+  {
+   "name": "regenerateChatMessage",
+   "method": "POST",
+   "path": "/api/v1/chat/sessions/{session_id}/messages/{message_id}/regenerate"
+  },
+  {
+   "name": "listChatConfigs",
+   "method": "GET",
+   "path": "/api/v1/chat/configs"
+  },
+  {
+   "name": "createChatThread",
+   "method": "POST",
+   "path": "/api/v1/chat/threads"
+  },
+  {
+   "name": "getChatThread",
+   "method": "GET",
+   "path": "/api/v1/chat/threads/{thread_id}"
+  },
+  {
+   "name": "deleteChatThread",
+   "method": "DELETE",
+   "path": "/api/v1/chat/threads/{thread_id}"
+  },
+  {
+   "name": "sendChatThreadMessage",
+   "method": "POST",
+   "path": "/api/v1/chat/threads/{thread_id}/messages"
+  },
+  {
+   "name": "listChatProjects",
+   "method": "GET",
+   "path": "/api/v1/chat/projects"
+  },
+  {
+   "name": "createChatProject",
+   "method": "POST",
+   "path": "/api/v1/chat/projects"
+  },
+  {
+   "name": "getChatProject",
+   "method": "GET",
+   "path": "/api/v1/chat/projects/{project_id}"
+  },
+  {
+   "name": "updateChatProject",
+   "method": "PATCH",
+   "path": "/api/v1/chat/projects/{project_id}"
+  },
+  {
+   "name": "deleteChatProject",
+   "method": "DELETE",
+   "path": "/api/v1/chat/projects/{project_id}"
+  },
+  {
+   "name": "listChatProjectSessions",
+   "method": "GET",
+   "path": "/api/v1/chat/projects/{project_id}/sessions"
+  },
+  {
+   "name": "listChatProjectWorkspaceFiles",
+   "method": "GET",
+   "path": "/api/v1/chat/projects/{project_id}/workspace/files"
+  },
+  {
+   "name": "getChatProjectWorkspaceFile",
+   "method": "GET",
+   "path": "/api/v1/chat/projects/{project_id}/workspace/file"
+  },
+  {
+   "name": "downloadChatProjectWorkspaceFile",
+   "method": "GET",
+   "path": "/api/v1/chat/projects/{project_id}/workspace/file/download"
+  },
+  {
+   "name": "addChatProjectSession",
+   "method": "POST",
+   "path": "/api/v1/chat/projects/{project_id}/sessions/{session_id}"
+  },
+  {
+   "name": "removeChatProjectSession",
+   "method": "DELETE",
+   "path": "/api/v1/chat/projects/sessions/{session_id}"
+  },
+  {
+   "name": "sendImMessage",
+   "method": "POST",
+   "path": "/api/v1/im/messages"
+  },
+  {
+   "name": "listImBots",
+   "method": "GET",
+   "path": "/api/v1/im/bots"
+  },
+  {
+   "name": "uploadFile",
+   "method": "POST",
+   "path": "/api/v1/files"
+  },
+  {
+   "name": "initFileUpload",
+   "method": "POST",
+   "path": "/api/v1/files/upload/init"
+  },
+  {
+   "name": "uploadFileChunk",
+   "method": "POST",
+   "path": "/api/v1/files/upload/chunk"
+  },
+  {
+   "name": "completeFileUpload",
+   "method": "POST",
+   "path": "/api/v1/files/upload/complete"
+  },
+  {
+   "name": "abortFileUpload",
+   "method": "POST",
+   "path": "/api/v1/files/upload/abort"
+  },
+  {
+   "name": "statusFileUpload",
+   "method": "POST",
+   "path": "/api/v1/files/upload/status"
+  },
+  {
+   "name": "uploadOpenApiFile",
+   "method": "POST",
+   "path": "/api/v1/file"
+  },
+  {
+   "name": "downloadOpenApiFile",
+   "method": "GET",
+   "path": "/api/v1/file"
+  },
+  {
+   "name": "getFileByName",
+   "method": "GET",
+   "path": "/api/v1/files/content"
+  },
+  {
+   "name": "getTokenFile",
+   "method": "GET",
+   "path": "/api/v1/files/tokens/{file_token}"
+  },
+  {
+   "name": "getAttachment",
+   "method": "GET",
+   "path": "/api/v1/files/{attachment_id}"
+  },
+  {
+   "name": "deleteAttachment",
+   "method": "DELETE",
+   "path": "/api/v1/files/{attachment_id}"
+  },
+  {
+   "name": "downloadAttachment",
+   "method": "GET",
+   "path": "/api/v1/files/{attachment_id}/content"
+  },
+  {
+   "name": "listPlugins",
+   "method": "GET",
+   "path": "/api/v1/plugins"
+  },
+  {
+   "name": "getPluginById",
+   "method": "GET",
+   "path": "/api/v1/plugins/by-id"
+  },
+  {
+   "name": "uninstallPluginById",
+   "method": "DELETE",
+   "path": "/api/v1/plugins/by-id"
+  },
+  {
+   "name": "getPluginConfigById",
+   "method": "GET",
+   "path": "/api/v1/plugins/config"
+  },
+  {
+   "name": "updatePluginConfigById",
+   "method": "PUT",
+   "path": "/api/v1/plugins/config"
+  },
+  {
+   "name": "getPluginConfigSchemaById",
+   "method": "GET",
+   "path": "/api/v1/plugins/config/schema"
+  },
+  {
+   "name": "listPluginConfigFilesById",
+   "method": "GET",
+   "path": "/api/v1/plugins/config-files"
+  },
+  {
+   "name": "uploadPluginConfigFilesById",
+   "method": "POST",
+   "path": "/api/v1/plugins/config-files"
+  },
+  {
+   "name": "deletePluginConfigFileById",
+   "method": "DELETE",
+   "path": "/api/v1/plugins/config-files"
+  },
+  {
+   "name": "getPluginReadmeById",
+   "method": "GET",
+   "path": "/api/v1/plugins/readme"
+  },
+  {
+   "name": "getPluginChangelogById",
+   "method": "GET",
+   "path": "/api/v1/plugins/changelog"
+  },
+  {
+   "name": "reloadPluginById",
+   "method": "POST",
+   "path": "/api/v1/plugins/reload"
+  },
+  {
+   "name": "setPluginEnabledById",
+   "method": "PATCH",
+   "path": "/api/v1/plugins/enabled"
+  },
+  {
+   "name": "getPlugin",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}"
+  },
+  {
+   "name": "uninstallPlugin",
+   "method": "DELETE",
+   "path": "/api/v1/plugins/{plugin_id}"
+  },
+  {
+   "name": "getPluginConfig",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/config"
+  },
+  {
+   "name": "updatePluginConfig",
+   "method": "PUT",
+   "path": "/api/v1/plugins/{plugin_id}/config"
+  },
+  {
+   "name": "updatePluginLogLevel",
+   "method": "PUT",
+   "path": "/api/v1/plugins/{plugin_id}/log-level"
+  },
+  {
+   "name": "getPluginConfigSchema",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/config/schema"
+  },
+  {
+   "name": "listPluginConfigFiles",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/config-files/{config_key}"
+  },
+  {
+   "name": "uploadPluginConfigFiles",
+   "method": "POST",
+   "path": "/api/v1/plugins/{plugin_id}/config-files/{config_key}"
+  },
+  {
+   "name": "deletePluginConfigFile",
+   "method": "DELETE",
+   "path": "/api/v1/plugins/{plugin_id}/config-files"
+  },
+  {
+   "name": "getPluginReadme",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/readme"
+  },
+  {
+   "name": "getPluginChangelog",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/changelog"
+  },
+  {
+   "name": "reloadPlugin",
+   "method": "POST",
+   "path": "/api/v1/plugins/{plugin_id}/reload"
+  },
+  {
+   "name": "bindPluginSource",
+   "method": "POST",
+   "path": "/api/v1/plugins/{plugin_id}/source"
+  },
+  {
+   "name": "setPluginEnabled",
+   "method": "PATCH",
+   "path": "/api/v1/plugins/{plugin_id}/enabled"
+  },
+  {
+   "name": "updatePlugin",
+   "method": "POST",
+   "path": "/api/v1/plugins/{plugin_id}/update"
+  },
+  {
+   "name": "updatePlugins",
+   "method": "POST",
+   "path": "/api/v1/plugins/update"
+  },
+  {
+   "name": "checkPluginVersionSupport",
+   "method": "POST",
+   "path": "/api/v1/plugins/version-support/check"
+  },
+  {
+   "name": "validatePluginRepo",
+   "method": "POST",
+   "path": "/api/v1/plugins/validate/repo"
+  },
+  {
+   "name": "listFailedPlugins",
+   "method": "GET",
+   "path": "/api/v1/plugins/failed"
+  },
+  {
+   "name": "uninstallFailedPlugin",
+   "method": "DELETE",
+   "path": "/api/v1/plugins/failed/{plugin_id}"
+  },
+  {
+   "name": "reloadFailedPlugin",
+   "method": "POST",
+   "path": "/api/v1/plugins/failed/{plugin_id}/reload"
+  },
+  {
+   "name": "installPluginFromGithub",
+   "method": "POST",
+   "path": "/api/v1/plugins/install/github"
+  },
+  {
+   "name": "installPluginFromGit",
+   "method": "POST",
+   "path": "/api/v1/plugins/install/git"
+  },
+  {
+   "name": "installPluginFromUrl",
+   "method": "POST",
+   "path": "/api/v1/plugins/install/url"
+  },
+  {
+   "name": "installPluginFromUpload",
+   "method": "POST",
+   "path": "/api/v1/plugins/install/upload"
+  },
+  {
+   "name": "listPluginMarket",
+   "method": "GET",
+   "path": "/api/v1/plugins/market"
+  },
+  {
+   "name": "listPluginMarketCategories",
+   "method": "GET",
+   "path": "/api/v1/plugins/market/categories"
+  },
+  {
+   "name": "listPluginSources",
+   "method": "GET",
+   "path": "/api/v1/plugin-sources"
+  },
+  {
+   "name": "createPluginSource",
+   "method": "POST",
+   "path": "/api/v1/plugin-sources"
+  },
+  {
+   "name": "replacePluginSources",
+   "method": "PUT",
+   "path": "/api/v1/plugin-sources"
+  },
+  {
+   "name": "deletePluginSource",
+   "method": "DELETE",
+   "path": "/api/v1/plugin-sources/{source_id}"
+  },
+  {
+   "name": "deletePluginSourceById",
+   "method": "DELETE",
+   "path": "/api/v1/plugin-sources/by-id"
+  },
+  {
+   "name": "listPluginViewsById",
+   "method": "GET",
+   "path": "/api/v1/plugins/views"
+  },
+  {
+   "name": "listPluginPagesById",
+   "method": "GET",
+   "path": "/api/v1/plugins/pages"
+  },
+  {
+   "name": "getPluginViewById",
+   "method": "GET",
+   "path": "/api/v1/plugins/view"
+  },
+  {
+   "name": "getPluginPageById",
+   "method": "GET",
+   "path": "/api/v1/plugins/page"
+  },
+  {
+   "name": "listPluginViews",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/views"
+  },
+  {
+   "name": "listPluginPages",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/pages"
+  },
+  {
+   "name": "getPluginView",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/views/{view_name}"
+  },
+  {
+   "name": "getPluginPage",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/pages/{view_name}"
+  },
+  {
+   "name": "getPluginViewTokenAsset",
+   "method": "GET",
+   "path": "/api/v1/plugins/{plugin_id}/views/{view_name}/_t/{token}/{asset_path}"
+  },
+  {
+   "name": "getPluginPageBridgeSdk",
+   "method": "GET",
+   "path": "/api/v1/plugins/page-bridge-sdk.js"
+  },
+  {
+   "name": "getPluginExtensionRoute",
+   "method": "GET",
+   "path": "/api/v1/plugins/extensions/{plugin_path}"
+  },
+  {
+   "name": "postPluginExtensionRoute",
+   "method": "POST",
+   "path": "/api/v1/plugins/extensions/{plugin_path}"
+  },
+  {
+   "name": "putPluginExtensionRoute",
+   "method": "PUT",
+   "path": "/api/v1/plugins/extensions/{plugin_path}"
+  },
+  {
+   "name": "patchPluginExtensionRoute",
+   "method": "PATCH",
+   "path": "/api/v1/plugins/extensions/{plugin_path}"
+  },
+  {
+   "name": "deletePluginExtensionRoute",
+   "method": "DELETE",
+   "path": "/api/v1/plugins/extensions/{plugin_path}"
+  },
+  {
+   "name": "listCommands",
+   "method": "GET",
+   "path": "/api/v1/commands"
+  },
+  {
+   "name": "updateCommand",
+   "method": "PATCH",
+   "path": "/api/v1/commands/{command_id}"
+  },
+  {
+   "name": "listCommandConflicts",
+   "method": "GET",
+   "path": "/api/v1/commands/conflicts"
+  },
+  {
+   "name": "listTools",
+   "method": "GET",
+   "path": "/api/v1/tools"
+  },
+  {
+   "name": "setToolEnabled",
+   "method": "PATCH",
+   "path": "/api/v1/tools/{tool_id}/enabled"
+  },
+  {
+   "name": "setToolPermission",
+   "method": "PATCH",
+   "path": "/api/v1/tools/{tool_id}/permission"
+  },
+  {
+   "name": "listMcpServers",
+   "method": "GET",
+   "path": "/api/v1/mcp/servers"
+  },
+  {
+   "name": "createMcpServer",
+   "method": "POST",
+   "path": "/api/v1/mcp/servers"
+  },
+  {
+   "name": "updateMcpServerByName",
+   "method": "PUT",
+   "path": "/api/v1/mcp/servers/by-name"
+  },
+  {
+   "name": "deleteMcpServerByName",
+   "method": "DELETE",
+   "path": "/api/v1/mcp/servers/by-name"
+  },
+  {
+   "name": "setMcpServerEnabledByName",
+   "method": "PATCH",
+   "path": "/api/v1/mcp/servers/enabled"
+  },
+  {
+   "name": "testMcpServerByName",
+   "method": "POST",
+   "path": "/api/v1/mcp/servers/test"
+  },
+  {
+   "name": "updateMcpServer",
+   "method": "PUT",
+   "path": "/api/v1/mcp/servers/{server_name}"
+  },
+  {
+   "name": "deleteMcpServer",
+   "method": "DELETE",
+   "path": "/api/v1/mcp/servers/{server_name}"
+  },
+  {
+   "name": "setMcpServerEnabled",
+   "method": "PATCH",
+   "path": "/api/v1/mcp/servers/{server_name}/enabled"
+  },
+  {
+   "name": "testMcpServer",
+   "method": "POST",
+   "path": "/api/v1/mcp/servers/{server_name}/test"
+  },
+  {
+   "name": "syncModelScopeMcpServers",
+   "method": "POST",
+   "path": "/api/v1/mcp/providers/modelscope/sync"
+  },
+  {
+   "name": "listSkills",
+   "method": "GET",
+   "path": "/api/v1/skills"
+  },
+  {
+   "name": "uploadSkill",
+   "method": "POST",
+   "path": "/api/v1/skills"
+  },
+  {
+   "name": "uploadSkillsBatch",
+   "method": "POST",
+   "path": "/api/v1/skills/batch"
+  },
+  {
+   "name": "updateSkillByName",
+   "method": "PATCH",
+   "path": "/api/v1/skills/by-name"
+  },
+  {
+   "name": "deleteSkillByName",
+   "method": "DELETE",
+   "path": "/api/v1/skills/by-name"
+  },
+  {
+   "name": "downloadSkillByName",
+   "method": "GET",
+   "path": "/api/v1/skills/archive"
+  },
+  {
+   "name": "listSkillFilesByName",
+   "method": "GET",
+   "path": "/api/v1/skills/files"
+  },
+  {
+   "name": "getSkillFileByName",
+   "method": "GET",
+   "path": "/api/v1/skills/file"
+  },
+  {
+   "name": "updateSkillFileByName",
+   "method": "PUT",
+   "path": "/api/v1/skills/file"
+  },
+  {
+   "name": "updateSkill",
+   "method": "PATCH",
+   "path": "/api/v1/skills/{skill_name}"
+  },
+  {
+   "name": "deleteSkill",
+   "method": "DELETE",
+   "path": "/api/v1/skills/{skill_name}"
+  },
+  {
+   "name": "downloadSkill",
+   "method": "GET",
+   "path": "/api/v1/skills/{skill_name}/archive"
+  },
+  {
+   "name": "listSkillFiles",
+   "method": "GET",
+   "path": "/api/v1/skills/{skill_name}/files"
+  },
+  {
+   "name": "getSkillFile",
+   "method": "GET",
+   "path": "/api/v1/skills/{skill_name}/files/{file_path}"
+  },
+  {
+   "name": "updateSkillFile",
+   "method": "PUT",
+   "path": "/api/v1/skills/{skill_name}/files/{file_path}"
+  },
+  {
+   "name": "listNeoSkillCandidates",
+   "method": "GET",
+   "path": "/api/v1/skills/neo/candidates"
+  },
+  {
+   "name": "listNeoSkillReleases",
+   "method": "GET",
+   "path": "/api/v1/skills/neo/releases"
+  },
+  {
+   "name": "getNeoSkillPayload",
+   "method": "GET",
+   "path": "/api/v1/skills/neo/payload"
+  },
+  {
+   "name": "evaluateNeoSkillCandidate",
+   "method": "POST",
+   "path": "/api/v1/skills/neo/evaluate"
+  },
+  {
+   "name": "promoteNeoSkillCandidate",
+   "method": "POST",
+   "path": "/api/v1/skills/neo/promote"
+  },
+  {
+   "name": "rollbackNeoSkillRelease",
+   "method": "POST",
+   "path": "/api/v1/skills/neo/rollback"
+  },
+  {
+   "name": "syncNeoSkillRelease",
+   "method": "POST",
+   "path": "/api/v1/skills/neo/sync"
+  },
+  {
+   "name": "deleteNeoSkillCandidate",
+   "method": "POST",
+   "path": "/api/v1/skills/neo/candidates/delete"
+  },
+  {
+   "name": "deleteNeoSkillRelease",
+   "method": "POST",
+   "path": "/api/v1/skills/neo/releases/delete"
+  },
+  {
+   "name": "listKnowledgeBases",
+   "method": "GET",
+   "path": "/api/v1/knowledge-bases"
+  },
+  {
+   "name": "createKnowledgeBase",
+   "method": "POST",
+   "path": "/api/v1/knowledge-bases"
+  },
+  {
+   "name": "getKnowledgeBase",
+   "method": "GET",
+   "path": "/api/v1/knowledge-bases/{kb_id}"
+  },
+  {
+   "name": "updateKnowledgeBase",
+   "method": "PUT",
+   "path": "/api/v1/knowledge-bases/{kb_id}"
+  },
+  {
+   "name": "deleteKnowledgeBase",
+   "method": "DELETE",
+   "path": "/api/v1/knowledge-bases/{kb_id}"
+  },
+  {
+   "name": "getKnowledgeBaseStats",
+   "method": "GET",
+   "path": "/api/v1/knowledge-bases/{kb_id}/stats"
+  },
+  {
+   "name": "listKnowledgeDocuments",
+   "method": "GET",
+   "path": "/api/v1/knowledge-bases/{kb_id}/documents"
+  },
+  {
+   "name": "uploadKnowledgeDocument",
+   "method": "POST",
+   "path": "/api/v1/knowledge-bases/{kb_id}/documents"
+  },
+  {
+   "name": "importKnowledgeDocuments",
+   "method": "POST",
+   "path": "/api/v1/knowledge-bases/{kb_id}/documents/import"
+  },
+  {
+   "name": "importKnowledgeDocumentFromUrl",
+   "method": "POST",
+   "path": "/api/v1/knowledge-bases/{kb_id}/documents/import-url"
+  },
+  {
+   "name": "getKnowledgeDocument",
+   "method": "GET",
+   "path": "/api/v1/knowledge-bases/{kb_id}/documents/{document_id}"
+  },
+  {
+   "name": "deleteKnowledgeDocument",
+   "method": "DELETE",
+   "path": "/api/v1/knowledge-bases/{kb_id}/documents/{document_id}"
+  },
+  {
+   "name": "listKnowledgeChunks",
+   "method": "GET",
+   "path": "/api/v1/knowledge-bases/{kb_id}/chunks"
+  },
+  {
+   "name": "deleteKnowledgeChunk",
+   "method": "DELETE",
+   "path": "/api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}"
+  },
+  {
+   "name": "retrieveKnowledgeBase",
+   "method": "POST",
+   "path": "/api/v1/knowledge-bases/{kb_id}/retrieve"
+  },
+  {
+   "name": "getKnowledgeTask",
+   "method": "GET",
+   "path": "/api/v1/knowledge-bases/tasks/{task_id}"
+  },
+  {
+   "name": "getPersonaTree",
+   "method": "GET",
+   "path": "/api/v1/personas/tree"
+  },
+  {
+   "name": "listPersonas",
+   "method": "GET",
+   "path": "/api/v1/personas"
+  },
+  {
+   "name": "createPersona",
+   "method": "POST",
+   "path": "/api/v1/personas"
+  },
+  {
+   "name": "getPersonaById",
+   "method": "GET",
+   "path": "/api/v1/personas/by-id"
+  },
+  {
+   "name": "updatePersonaById",
+   "method": "PUT",
+   "path": "/api/v1/personas/by-id"
+  },
+  {
+   "name": "deletePersonaById",
+   "method": "DELETE",
+   "path": "/api/v1/personas/by-id"
+  },
+  {
+   "name": "getPersona",
+   "method": "GET",
+   "path": "/api/v1/personas/{persona_id}"
+  },
+  {
+   "name": "updatePersona",
+   "method": "PUT",
+   "path": "/api/v1/personas/{persona_id}"
+  },
+  {
+   "name": "deletePersona",
+   "method": "DELETE",
+   "path": "/api/v1/personas/{persona_id}"
+  },
+  {
+   "name": "listPersonaFolders",
+   "method": "GET",
+   "path": "/api/v1/persona-folders"
+  },
+  {
+   "name": "createPersonaFolder",
+   "method": "POST",
+   "path": "/api/v1/persona-folders"
+  },
+  {
+   "name": "updatePersonaFolder",
+   "method": "PUT",
+   "path": "/api/v1/persona-folders/{folder_id}"
+  },
+  {
+   "name": "deletePersonaFolder",
+   "method": "DELETE",
+   "path": "/api/v1/persona-folders/{folder_id}"
+  },
+  {
+   "name": "movePersonaItem",
+   "method": "POST",
+   "path": "/api/v1/personas/move"
+  },
+  {
+   "name": "reorderPersonaItems",
+   "method": "POST",
+   "path": "/api/v1/personas/reorder"
+  },
+  {
+   "name": "listActiveUmos",
+   "method": "GET",
+   "path": "/api/v1/sessions/active-umos"
+  },
+  {
+   "name": "listSessionSenders",
+   "method": "GET",
+   "path": "/api/v1/sessions/senders"
+  },
+  {
+   "name": "getSessionOverrides",
+   "method": "GET",
+   "path": "/api/v1/sessions/overrides"
+  },
+  {
+   "name": "listSessionRules",
+   "method": "GET",
+   "path": "/api/v1/sessions/rules"
+  },
+  {
+   "name": "upsertSessionRule",
+   "method": "POST",
+   "path": "/api/v1/sessions/rules"
+  },
+  {
+   "name": "deleteSessionRules",
+   "method": "POST",
+   "path": "/api/v1/sessions/rules/delete"
+  },
+  {
+   "name": "listSessionGroups",
+   "method": "GET",
+   "path": "/api/v1/session-groups"
+  },
+  {
+   "name": "createSessionGroup",
+   "method": "POST",
+   "path": "/api/v1/session-groups"
+  },
+  {
+   "name": "updateSessionGroup",
+   "method": "PUT",
+   "path": "/api/v1/session-groups/{group_id}"
+  },
+  {
+   "name": "deleteSessionGroup",
+   "method": "DELETE",
+   "path": "/api/v1/session-groups/{group_id}"
+  },
+  {
+   "name": "listConversations",
+   "method": "GET",
+   "path": "/api/v1/conversations"
+  },
+  {
+   "name": "getConversationFilterOptions",
+   "method": "GET",
+   "path": "/api/v1/conversations/filter-options"
+  },
+  {
+   "name": "batchDeleteConversations",
+   "method": "POST",
+   "path": "/api/v1/conversations/batch-delete"
+  },
+  {
+   "name": "getConversation",
+   "method": "GET",
+   "path": "/api/v1/conversations/{conversation_id}"
+  },
+  {
+   "name": "updateConversation",
+   "method": "PATCH",
+   "path": "/api/v1/conversations/{conversation_id}"
+  },
+  {
+   "name": "deleteConversation",
+   "method": "DELETE",
+   "path": "/api/v1/conversations/{conversation_id}"
+  },
+  {
+   "name": "replaceConversationMessages",
+   "method": "PUT",
+   "path": "/api/v1/conversations/{conversation_id}/messages"
+  },
+  {
+   "name": "exportConversations",
+   "method": "POST",
+   "path": "/api/v1/conversations/export"
+  },
+  {
+   "name": "getStats",
+   "method": "GET",
+   "path": "/api/v1/stats"
+  },
+  {
+   "name": "getProviderTokenStats",
+   "method": "GET",
+   "path": "/api/v1/stats/provider-tokens"
+  },
+  {
+   "name": "getVersion",
+   "method": "GET",
+   "path": "/api/v1/stats/version"
+  },
+  {
+   "name": "getPublicVersions",
+   "method": "GET",
+   "path": "/api/v1/stats/versions"
+  },
+  {
+   "name": "getFirstNotice",
+   "method": "GET",
+   "path": "/api/v1/stats/first-notice"
+  },
+  {
+   "name": "testGhproxyConnection",
+   "method": "POST",
+   "path": "/api/v1/stats/ghproxy/test"
+  },
+  {
+   "name": "testPypiIndexConnection",
+   "method": "POST",
+   "path": "/api/v1/stats/pypi-index/test"
+  },
+  {
+   "name": "measurePypiIndexSpeed",
+   "method": "POST",
+   "path": "/api/v1/stats/pypi-index/speed"
+  },
+  {
+   "name": "measureGhproxySpeed",
+   "method": "POST",
+   "path": "/api/v1/stats/ghproxy/speed"
+  },
+  {
+   "name": "listChangelogVersions",
+   "method": "GET",
+   "path": "/api/v1/changelogs"
+  },
+  {
+   "name": "getChangelog",
+   "method": "GET",
+   "path": "/api/v1/changelogs/{version}"
+  },
+  {
+   "name": "getStartTime",
+   "method": "GET",
+   "path": "/api/v1/stats/start-time"
+  },
+  {
+   "name": "getStorageStatus",
+   "method": "GET",
+   "path": "/api/v1/stats/storage"
+  },
+  {
+   "name": "cleanupStorage",
+   "method": "POST",
+   "path": "/api/v1/stats/storage/cleanup"
+  },
+  {
+   "name": "restartCore",
+   "method": "POST",
+   "path": "/api/v1/system/restart"
+  },
+  {
+   "name": "listBackups",
+   "method": "GET",
+   "path": "/api/v1/backups"
+  },
+  {
+   "name": "createBackup",
+   "method": "POST",
+   "path": "/api/v1/backups"
+  },
+  {
+   "name": "uploadBackup",
+   "method": "POST",
+   "path": "/api/v1/backups/upload"
+  },
+  {
+   "name": "initBackupUpload",
+   "method": "POST",
+   "path": "/api/v1/backups/upload/init"
+  },
+  {
+   "name": "uploadBackupChunk",
+   "method": "POST",
+   "path": "/api/v1/backups/upload/chunk"
+  },
+  {
+   "name": "completeBackupUpload",
+   "method": "POST",
+   "path": "/api/v1/backups/upload/complete"
+  },
+  {
+   "name": "abortBackupUpload",
+   "method": "POST",
+   "path": "/api/v1/backups/upload/abort"
+  },
+  {
+   "name": "statusBackupUpload",
+   "method": "POST",
+   "path": "/api/v1/backups/upload/status"
+  },
+  {
+   "name": "getBackupProgress",
+   "method": "GET",
+   "path": "/api/v1/backups/tasks/{task_id}"
+  },
+  {
+   "name": "downloadBackup",
+   "method": "GET",
+   "path": "/api/v1/backups/{filename}"
+  },
+  {
+   "name": "renameBackup",
+   "method": "PATCH",
+   "path": "/api/v1/backups/{filename}"
+  },
+  {
+   "name": "deleteBackup",
+   "method": "DELETE",
+   "path": "/api/v1/backups/{filename}"
+  },
+  {
+   "name": "checkBackup",
+   "method": "POST",
+   "path": "/api/v1/backups/{filename}/check"
+  },
+  {
+   "name": "importBackup",
+   "method": "POST",
+   "path": "/api/v1/backups/{filename}/import"
+  },
+  {
+   "name": "checkUpdate",
+   "method": "GET",
+   "path": "/api/v1/updates/check"
+  },
+  {
+   "name": "listReleases",
+   "method": "GET",
+   "path": "/api/v1/updates/releases"
+  },
+  {
+   "name": "updateCore",
+   "method": "POST",
+   "path": "/api/v1/updates/core"
+  },
+  {
+   "name": "updateDashboard",
+   "method": "POST",
+   "path": "/api/v1/updates/dashboard"
+  },
+  {
+   "name": "getUpdateProgress",
+   "method": "GET",
+   "path": "/api/v1/updates/progress/{task_id}"
+  },
+  {
+   "name": "installPipPackage",
+   "method": "POST",
+   "path": "/api/v1/pip/install"
+  },
+  {
+   "name": "listCronJobs",
+   "method": "GET",
+   "path": "/api/v1/cron/jobs"
+  },
+  {
+   "name": "createCronJob",
+   "method": "POST",
+   "path": "/api/v1/cron/jobs"
+  },
+  {
+   "name": "updateCronJob",
+   "method": "PATCH",
+   "path": "/api/v1/cron/jobs/{job_id}"
+  },
+  {
+   "name": "deleteCronJob",
+   "method": "DELETE",
+   "path": "/api/v1/cron/jobs/{job_id}"
+  },
+  {
+   "name": "runCronJob",
+   "method": "POST",
+   "path": "/api/v1/cron/jobs/{job_id}/run"
+  },
+  {
+   "name": "streamLiveLogs",
+   "method": "GET",
+   "path": "/api/v1/logs/live"
+  },
+  {
+   "name": "getLogHistory",
+   "method": "GET",
+   "path": "/api/v1/logs/history"
+  },
+  {
+   "name": "exportLogs",
+   "method": "GET",
+   "path": "/api/v1/logs/export"
+  },
+  {
+   "name": "listTraces",
+   "method": "GET",
+   "path": "/api/v1/trace/history"
+  },
+  {
+   "name": "getTraceDetail",
+   "method": "GET",
+   "path": "/api/v1/trace/{trace_id}"
+  },
+  {
+   "name": "getTraceSettings",
+   "method": "GET",
+   "path": "/api/v1/trace/settings"
+  },
+  {
+   "name": "updateTraceSettings",
+   "method": "PUT",
+   "path": "/api/v1/trace/settings"
+  },
+  {
+   "name": "listT2iTemplates",
+   "method": "GET",
+   "path": "/api/v1/t2i/templates"
+  },
+  {
+   "name": "createT2iTemplate",
+   "method": "POST",
+   "path": "/api/v1/t2i/templates"
+  },
+  {
+   "name": "getActiveT2iTemplate",
+   "method": "GET",
+   "path": "/api/v1/t2i/templates/active"
+  },
+  {
+   "name": "setActiveT2iTemplate",
+   "method": "PUT",
+   "path": "/api/v1/t2i/templates/active"
+  },
+  {
+   "name": "resetDefaultT2iTemplate",
+   "method": "POST",
+   "path": "/api/v1/t2i/templates/default/reset"
+  },
+  {
+   "name": "getT2iTemplate",
+   "method": "GET",
+   "path": "/api/v1/t2i/templates/{name}"
+  },
+  {
+   "name": "updateT2iTemplate",
+   "method": "PUT",
+   "path": "/api/v1/t2i/templates/{name}"
+  },
+  {
+   "name": "deleteT2iTemplate",
+   "method": "DELETE",
+   "path": "/api/v1/t2i/templates/{name}"
+  },
+  {
+   "name": "listAgentConfigs",
+   "method": "GET",
+   "path": "/api/v1/agent-configs"
+  },
+  {
+   "name": "createAgentConfig",
+   "method": "POST",
+   "path": "/api/v1/agent-configs"
+  },
+  {
+   "name": "getAgentConfig",
+   "method": "GET",
+   "path": "/api/v1/agent-configs/{config_id}"
+  },
+  {
+   "name": "updateAgentConfig",
+   "method": "PUT",
+   "path": "/api/v1/agent-configs/{config_id}"
+  },
+  {
+   "name": "deleteAgentConfig",
+   "method": "DELETE",
+   "path": "/api/v1/agent-configs/{config_id}"
+  },
+  {
+   "name": "listAgentRuntimes",
+   "method": "GET",
+   "path": "/api/v1/agent-runtimes"
+  },
+  {
+   "name": "verifyPlatformWebhook",
+   "method": "GET",
+   "path": "/api/v1/webhooks/platforms/{webhook_uuid}"
+  },
+  {
+   "name": "receivePlatformWebhook",
+   "method": "POST",
+   "path": "/api/v1/webhooks/platforms/{webhook_uuid}"
+  },
+  {
+   "name": "listWorkbenchViews",
+   "method": "GET",
+   "path": "/api/v1/chat/workbench/views"
+  },
+  {
+   "name": "getWorkbenchView",
+   "method": "GET",
+   "path": "/api/v1/chat/workbench/views/{plugin_name}/{view_name}"
+  },
+  {
+   "name": "getChatViewApiV1ChatViewsViewIdGet",
+   "method": "GET",
+   "path": "/api/v1/chat/views/{view_id}"
+  },
+  {
+   "name": "runChatViewActionApiV1ChatViewsViewIdActionsPost",
+   "method": "POST",
+   "path": "/api/v1/chat/views/{view_id}/actions"
+  },
+  {
+   "name": "getChatViewActionApiV1ChatViewsViewIdActionsInteractionIdGet",
+   "method": "GET",
+   "path": "/api/v1/chat/views/{view_id}/actions/{interaction_id}"
+  }
+ ]
+}
