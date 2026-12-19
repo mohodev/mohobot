@@ -56,5 +56,7 @@ RESIGN_UNCOMMITTED_TODO.md
 
 REPO_CLEAN_PUSH_TODO.md
 
-# generated React control-center bundle (the primary console, served at /)
+# generated dashboard bundles (webui = current console, webui-next =
+# dashboard-next parallel-run output; both recreated by build)
 /webui/
+/webui-next/
