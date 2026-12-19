@@ -60,6 +60,13 @@ const COMPONENTS: Record<string, () => Promise<unknown>> = {
   personaJargon: () => import('@/views/persona/JargonPage.vue'),
   chat: () => import('@/views/ChatPage.vue'),
   chatbox: () => import('@/views/ChatBoxPage.vue'),
+  // P7: moa-exclusive + more pages.
+  mohoHub: () => import('@/views/moho/MohoHubPage.vue'),
+  mohoBots: () => import('@/views/moho/BotsPage.vue'),
+  mohoModels: () => import('@/views/moho/ModelsPage.vue'),
+  sessionManagement: () => import('@/views/more/SessionManagementPage.vue'),
+  tasks: () => import('@/views/more/TasksPage.vue'),
+  subagents: () => import('@/views/more/SubagentPage.vue'),
 };
 
 type Redirect = RouteRecordRaw['redirect'];

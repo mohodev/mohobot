@@ -6,11 +6,12 @@ import type { IconName } from './icons';
 
 // Inline banner (notification-card language, SystemUI §3): tonal container
 // surface + leading icon; optional title, #actions trailing slot.
-// `tone` and `kind` are aliases (page packages used both spellings).
+// `tone`, `kind` and `variant` are aliases (page packages used both spellings).
 const props = withDefaults(
   defineProps<{
     tone?: 'info' | 'success' | 'warning' | 'error';
     kind?: 'info' | 'success' | 'warning' | 'error';
+    variant?: 'info' | 'success' | 'warning' | 'error';
     title?: string;
     icon?: IconName;
     closable?: boolean;
@@ -20,7 +21,7 @@ const props = withDefaults(
 );
 defineEmits<{ close: [] }>();
 
-const effectiveTone = computed(() => props.tone ?? props.kind ?? 'info');
+const effectiveTone = computed(() => props.tone ?? props.kind ?? props.variant ?? 'info');
 const TONE_ICONS: Record<string, IconName> = {
   info: 'info',
   success: 'check',

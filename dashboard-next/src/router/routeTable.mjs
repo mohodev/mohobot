@@ -9,6 +9,8 @@
 //   stub entries carry `phase` (which page package fills them, P3-P8)
 //   component: 'shell' | 'blank' | 'login' | 'setup' | 'notFound' | 'stub' |
 //             'chat' | 'chatbox' (P6)
+//              | page-package kinds (P7: 'mohoHub' | 'mohoBots' |
+//                'mohoModels' | 'sessionManagement' | 'tasks' | 'subagents')
 //   stub entries carry `phase` (which page package fills them, P2-P8)
 //   and `titleKey` (i18n key for the stub heading).
 //   redirect: string path | { name } | { path, query } |
@@ -80,7 +82,8 @@ export const mainRoutes = {
     {
       name: 'SessionManagement',
       path: '/session-management',
-      ...stub('P7', 'nav.sessionManagement'),
+      component: 'sessionManagement',
+      titleKey: 'nav.sessionManagement',
     },
     {
       name: 'Persona',
@@ -171,13 +174,38 @@ export const mainRoutes = {
     { path: '/affinity', redirect: { name: 'PersonaAffinity' } },
     { path: '/memory', redirect: { name: 'PersonaMemory' } },
     { path: '/jargon', redirect: { name: 'PersonaJargon' } },
-    { name: 'MohoTasks', path: '/tasks', ...stub('P7', 'nav.cron') },
+    {
+      name: 'MohoTasks',
+      path: '/tasks',
+      component: 'tasks',
+      titleKey: 'nav.cron',
+    },
     { path: '/sessions', redirect: { name: 'DataSessions' } },
     { path: '/users', redirect: '/settings#access' },
-    { name: 'Subagents', path: '/subagents', ...stub('P7', 'nav.subagent') },
-    { name: 'MohoHub', path: '/moho', ...stub('P7', 'nav.mohoHub') },
-    { name: 'MohoBots', path: '/bots', ...stub('P7', 'nav.mohoBots') },
-    { name: 'MohoModels', path: '/models', ...stub('P7', 'nav.models') },
+    {
+      name: 'Subagents',
+      path: '/subagents',
+      component: 'subagents',
+      titleKey: 'nav.subagent',
+    },
+    {
+      name: 'MohoHub',
+      path: '/moho',
+      component: 'mohoHub',
+      titleKey: 'nav.mohoHub',
+    },
+    {
+      name: 'MohoBots',
+      path: '/bots',
+      component: 'mohoBots',
+      titleKey: 'nav.mohoBots',
+    },
+    {
+      name: 'MohoModels',
+      path: '/models',
+      component: 'mohoModels',
+      titleKey: 'nav.models',
+    },
     { path: '/debug', redirect: '/chat' },
     { path: '/health', redirect: '/welcome' },
     {

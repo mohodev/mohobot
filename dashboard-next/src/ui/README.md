@@ -44,6 +44,8 @@ P6 新增图标：`image`、`reply`、`wrench`、`chevronUp`、`audio`、`branch
 | `Slider` | M3 滑杆（原生 range 换皮） | `v-model: number`, `min/max/step`, `disabled`, `label` |
 | `Alert` | 内联提示条（tonal 容器色） | `kind: info\|success\|warning\|error`, `icon`, `#actions` 槽 |
 | `Pagination` | 分页器 | `v-model: number`（当前页）, `totalPages`, `siblings=1` |
+| `Alert` | 内联提示卡 | `variant: info\|success\|warning\|error`, `closable`, `closeLabel`, `@close` |
+| `Combobox` | 可手填的建议输入（原生 datalist） | `v-model: string` 或 `multiple` 时 `string[]`（chip 多选）, `options: string[]`, `label/hint/error/placeholder` |
 
 ## 常用组合
 
