@@ -1,0 +1,275 @@
+/*
+ * moa design tokens — AOSP SystemUI 参数落地（唯一视觉参数来源）。
+ * 数值出处：~/workspace/moa-systemui/SYSTEMUI_PARAMS.md（调研自
+ * frameworks/base SystemUI/core dimens + Material 3 规范），1dp = 1px。
+ * 颜色角色由 design/palette.ts 按种子色 tonalSpot 生成后写入
+ * --moa-color-*（浅/深各一套）；下方 :root 静态值是默认种子 #6750A4
+ * 的生成结果（参数表 §5.4），保证 JS 未跑时也有完整主题、且与生成器一致。
+ * 组件只引用 --moa-* 变量，不写死 hex/圆角/时长。
+ */
+
+:root {
+  /* ---- 颜色角色（浅色，种子 #6750A4 tonalSpot，§5.4） ---- */
+  --moa-color-primary: #65558f;
+  --moa-color-on-primary: #ffffff;
+  --moa-color-primary-container: #e9ddff;
+  --moa-color-on-primary-container: #4d3d75;
+  --moa-color-secondary: #625b71;
+  --moa-color-on-secondary: #ffffff;
+  --moa-color-secondary-container: #e8def8;
+  --moa-color-on-secondary-container: #4a4458;
+  --moa-color-tertiary: #7e5260;
+  --moa-color-on-tertiary: #ffffff;
+  --moa-color-tertiary-container: #ffd9e3;
+  --moa-color-on-tertiary-container: #633b48;
+  --moa-color-error: #ba1a1a;
+  --moa-color-on-error: #ffffff;
+  --moa-color-error-container: #ffdad6;
+  --moa-color-on-error-container: #93000a;
+  --moa-color-surface: #fdf7ff;
+  --moa-color-on-surface: #1d1b20;
+  --moa-color-on-surface-variant: #49454e;
+  --moa-color-surface-variant: #e7e0eb;
+  --moa-color-outline: #7a757f;
+  --moa-color-outline-variant: #cac4cf;
+  --moa-color-surface-container-lowest: #ffffff;
+  --moa-color-surface-container-low: #f8f2fa;
+  --moa-color-surface-container: #f2ecf4;
+  --moa-color-surface-container-high: #ece6ee;
+  --moa-color-surface-container-highest: #e6e0e9;
+  --moa-color-surface-dim: #ded8e0;
+  --moa-color-surface-bright: #fdf7ff;
+  --moa-color-inverse-surface: #322f35;
+  --moa-color-inverse-on-surface: #f5eff7;
+  --moa-color-inverse-primary: #cfbdfe;
+  --moa-color-scrim: #000000;
+  --moa-color-shadow: #000000;
+
+  /* 语义色：M3 无 success/warning 角色（§10.4），固定种子独立生成，
+     不随用户种子色变化，避免与品牌色打架。 */
+  --moa-color-success: #386a20;
+  --moa-color-on-success: #ffffff;
+  --moa-color-success-container: #b8f397;
+  --moa-color-on-success-container: #0c2000;
+  --moa-color-warning: #7a5901;
+  --moa-color-on-warning: #ffffff;
+  --moa-color-warning-container: #ffdf9e;
+  --moa-color-on-warning-container: #261a00;
+
+  /* QS 磁贴开/关态（§2.2）：开=primary+on-primary，关=offStateColor
+     近似 surface-container-high + on-surface；不可用套 alpha。 */
+  --moa-tile-active-bg: var(--moa-color-primary);
+  --moa-tile-active-fg: var(--moa-color-on-primary);
+  --moa-tile-inactive-bg: var(--moa-color-surface-container-high);
+  --moa-tile-inactive-fg: var(--moa-color-on-surface);
+  --moa-tile-unavailable-opacity: 0.38;
+
+  /* ---- 圆角阶梯（M3 shape scale §4 + SystemUI 实例） ---- */
+  --moa-radius-none: 0px;
+  --moa-radius-xs: 4px; /* extra-small：菜单项、通知贴合角 */
+  --moa-radius-sm: 8px; /* small：chip、文本框 */
+  --moa-radius-md: 12px; /* medium：卡片、搜索栏、输入框 */
+  --moa-radius-lg: 16px; /* large：FAB、抽屉端部 */
+  --moa-radius-lg-increased: 20px;
+  --moa-radius-xl: 28px; /* extra-large：QS 磁贴、通知卡、对话框 */
+  --moa-radius-xl-increased: 32px; /* 通知 scrim */
+  --moa-radius-full: 999px;
+  /* 语义别名 */
+  --moa-radius-tile: var(--moa-radius-xl);
+  --moa-radius-notification: var(--moa-radius-xl);
+  --moa-radius-notification-inner: var(--moa-radius-xs);
+  --moa-radius-card: var(--moa-radius-lg);
+  --moa-radius-control: var(--moa-radius-md);
+  --moa-radius-dialog: var(--moa-radius-xl);
+  --moa-radius-menu: var(--moa-radius-lg);
+
+  /* ---- 间距（4px 基线网格 §0） ---- */
+  --moa-space-1: 4px;
+  --moa-space-2: 8px;
+  --moa-space-3: 12px;
+  --moa-space-4: 16px; /* notification_side_paddings / qs 面板边距 */
+  --moa-space-5: 20px;
+  --moa-space-6: 24px;
+  --moa-space-7: 28px;
+  --moa-space-8: 32px;
+
+  /* ---- 壳层尺寸（§1/§10.1/§10.2） ---- */
+  --moa-appbar-height: 56px; /* taskbar_frame_height */
+  --moa-appbar-padding-x: 16px;
+  --moa-sidebar-width: 272px; /* 桌面惯例 240–280，非 AOSP 参数 */
+  --moa-sidebar-rail-width: 72px;
+  --moa-nav-item-height: 52px; /* 导航项 48–56 档 */
+  --moa-touch-target: 48px; /* min_clickable_item_size */
+  --moa-icon-size: 20px; /* qs_icon_size */
+  --moa-icon-size-lg: 24px;
+  --moa-tile-height: 80px; /* qs_tile_height */
+  --moa-tile-gap: 8px; /* qs_tile_margin_* */
+  --moa-tile-padding: 12px; /* qs_tile_padding */
+  --moa-tile-padding-start: 16px; /* qs_tile_start_padding */
+  --moa-notification-padding: 16px;
+  --moa-notification-icon-circle: 40px; /* 2025 版 */
+  --moa-content-max-width: 1440px;
+
+  /* ---- 字体（§8：Roboto 优先的系统栈，不外链） ---- */
+  --moa-font-family: Roboto, "Noto Sans SC", "PingFang SC", "Microsoft YaHei",
+    system-ui, -apple-system, "Segoe UI", sans-serif;
+  --moa-font-family-mono: "Roboto Mono", ui-monospace, "SF Mono", Consolas,
+    monospace;
+  --moa-type-headline-small: 24px;
+  --moa-type-headline-small-line: 32px;
+  --moa-type-title-large: 22px;
+  --moa-type-title-large-line: 28px;
+  --moa-type-title-medium: 16px;
+  --moa-type-title-medium-line: 24px;
+  --moa-type-title-small: 14px;
+  --moa-type-title-small-line: 20px;
+  --moa-type-body-large: 16px;
+  --moa-type-body-large-line: 24px;
+  --moa-type-body-medium: 14px;
+  --moa-type-body-medium-line: 20px;
+  --moa-type-body-small: 12px;
+  --moa-type-body-small-line: 16px;
+  --moa-type-label-large: 14px;
+  --moa-type-label-large-line: 20px;
+  --moa-type-label-medium: 12px;
+  --moa-type-label-medium-line: 16px;
+  --moa-type-label-small: 11px;
+  --moa-type-label-small-line: 16px;
+  --moa-weight-regular: 400;
+  --moa-weight-medium: 500;
+  --moa-weight-semibold: 600;
+
+  /* ---- 动效（§7 曲线与时长阶梯） ---- */
+  --moa-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --moa-ease-standard-decelerate: cubic-bezier(0, 0, 0, 1);
+  --moa-ease-standard-accelerate: cubic-bezier(0.3, 0, 1, 1);
+  --moa-ease-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --moa-ease-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --moa-ease-legacy: cubic-bezier(0.4, 0, 0.2, 1);
+  --moa-duration-short1: 50ms;
+  --moa-duration-short2: 100ms;
+  --moa-duration-short3: 150ms;
+  --moa-duration-short4: 200ms; /* hover/开关/退场、QS 状态色过渡 */
+  --moa-duration-medium1: 250ms;
+  --moa-duration-medium2: 300ms; /* 页面/容器变换 standard、toast 入场 */
+  --moa-duration-medium3: 350ms;
+  --moa-duration-medium4: 400ms; /* 弹窗进场 emphasized */
+  --moa-duration-long2: 500ms; /* 容器变换 emphasized */
+  --moa-duration-scrim: 220ms; /* ScrimController.ANIMATION_DURATION */
+
+  /* ---- 模糊/scrim（§6 落地换算：顶栏 blur 20–24 + surface 75%） ---- */
+  --moa-blur-appbar: 20px;
+  --moa-appbar-bg: color-mix(in srgb, var(--moa-color-surface) 78%, transparent);
+  --moa-scrim-bg: rgb(0 0 0 / 0.5); /* biometric dim 50% */
+
+  /* ---- 阴影：层级靠 surface-container 色面（§5.3），仅浮层用极轻影 ---- */
+  --moa-shadow-menu: 0 4px 16px rgb(0 0 0 / 0.14), 0 1px 4px rgb(0 0 0 / 0.1);
+  --moa-shadow-dialog: 0 12px 40px rgb(0 0 0 / 0.22), 0 2px 8px rgb(0 0 0 / 0.12);
+
+  /* 状态层（M3 state layer 不透明度） */
+  --moa-state-hover: 0.08;
+  --moa-state-focus: 0.1;
+  --moa-state-pressed: 0.1;
+  --moa-disabled-opacity: 0.38;
+
+  color-scheme: light;
+}
+
+/* 深色静态值（同种子 §5.4）；JS 生成后以 inline 变量覆盖，两者一致。 */
+:root[data-moa-theme="dark"] {
+  --moa-color-primary: #cfbdfe;
+  --moa-color-on-primary: #36275d;
+  --moa-color-primary-container: #4d3d75;
+  --moa-color-on-primary-container: #e9ddff;
+  --moa-color-secondary: #cbc2db;
+  --moa-color-on-secondary: #332d41;
+  --moa-color-secondary-container: #4a4458;
+  --moa-color-on-secondary-container: #e8def8;
+  --moa-color-tertiary: #efb8c8;
+  --moa-color-on-tertiary: #4a2532;
+  --moa-color-tertiary-container: #633b48;
+  --moa-color-on-tertiary-container: #ffd9e3;
+  --moa-color-error: #ffb4ab;
+  --moa-color-on-error: #690005;
+  --moa-color-error-container: #93000a;
+  --moa-color-on-error-container: #ffdad6;
+  --moa-color-surface: #141218;
+  --moa-color-on-surface: #e6e0e9;
+  --moa-color-on-surface-variant: #cac4cf;
+  --moa-color-surface-variant: #49454e;
+  --moa-color-outline: #948f99;
+  --moa-color-outline-variant: #49454e;
+  --moa-color-surface-container-lowest: #0f0d13;
+  --moa-color-surface-container-low: #1d1b20;
+  --moa-color-surface-container: #211f24;
+  --moa-color-surface-container-high: #2b292f;
+  --moa-color-surface-container-highest: #36343a;
+  --moa-color-surface-dim: #141218;
+  --moa-color-surface-bright: #3b383e;
+  --moa-color-inverse-surface: #e6e0e9;
+  --moa-color-inverse-on-surface: #322f35;
+  --moa-color-inverse-primary: #65558f;
+
+  --moa-color-success: #9cd67d;
+  --moa-color-on-success: #143800;
+  --moa-color-success-container: #205107;
+  --moa-color-on-success-container: #b8f397;
+  --moa-color-warning: #eabd5f;
+  --moa-color-on-warning: #3f2e00;
+  --moa-color-warning-container: #5c4300;
+  --moa-color-on-warning-container: #ffdf9e;
+
+  --moa-shadow-menu: 0 4px 16px rgb(0 0 0 / 0.4), 0 1px 4px rgb(0 0 0 / 0.3);
+  --moa-shadow-dialog: 0 12px 40px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.35);
+
+  color-scheme: dark;
+}
+
+/* ---- 基础 ---- */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--moa-font-family);
+  font-size: var(--moa-type-body-medium);
+  line-height: var(--moa-type-body-medium-line);
+  background: var(--moa-color-surface);
+  color: var(--moa-color-on-surface);
+  -webkit-font-smoothing: antialiased;
+  transition:
+    background-color var(--moa-duration-medium2) var(--moa-ease-standard),
+    color var(--moa-duration-medium2) var(--moa-ease-standard);
+}
+
+a {
+  color: var(--moa-color-primary);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--moa-color-primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

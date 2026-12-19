@@ -1,0 +1,125 @@
+<script setup lang="ts">
+import { useToastStore, type ToastKind } from '@/stores/toast';
+import Icon from './Icon.vue';
+import type { IconName } from './icons';
+
+// Notification cards (SystemUI §3): 28px radius, 40px icon circle,
+// title/body 14px, secondary 12px, surface-container-high, no heavy shadow.
+// Enter like heads-up: translateY(-32px) -> 0 + fade, 300ms emphasized.
+const toast = useToastStore();
+const KIND_ICON: Record<ToastKind, IconName> = {
+  info: 'info',
+  success: 'check',
+  warning: 'alert',
+  error: 'alert',
+};
+</script>
+
+<template>
+  <Teleport to="body">
+    <div class="moa-toast-host" aria-live="polite">
+      <TransitionGroup name="moa-toast">
+        <article
+          v-for="item in toast.items"
+          :key="item.id"
+          class="moa-toast"
+          :class="`is-${item.kind}`"
+          role="status"
+        >
+          <span class="moa-toast-icon">
+            <Icon :name="KIND_ICON[item.kind]" :size="20" />
+          </span>
+          <div class="moa-toast-text">
+            <p class="moa-toast-title">{{ item.title }}</p>
+            <p v-if="item.message" class="moa-toast-message">{{ item.message }}</p>
+          </div>
+          <button
+            class="moa-toast-close"
+            type="button"
+            aria-label="dismiss"
+            @click="toast.dismiss(item.id)"
+          >
+            <Icon name="x" :size="16" />
+          </button>
+        </article>
+      </TransitionGroup>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.moa-toast-host {
+  position: fixed;
+  top: calc(var(--moa-appbar-height) + var(--moa-space-2));
+  inset-inline-end: var(--moa-space-4);
+  z-index: 1100;
+  display: flex; flex-direction: column; gap: var(--moa-space-2);
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.moa-toast {
+  pointer-events: auto;
+  display: flex; align-items: flex-start; gap: var(--moa-space-3);
+  padding: var(--moa-notification-padding);
+  border-radius: var(--moa-radius-notification);
+  background: var(--moa-color-surface-container-high);
+  color: var(--moa-color-on-surface);
+  box-shadow: var(--moa-shadow-menu);
+}
+.moa-toast-icon {
+  flex: none;
+  width: var(--moa-notification-icon-circle);
+  height: var(--moa-notification-icon-circle);
+  display: flex; align-items: center; justify-content: center;
+  border-radius: var(--moa-radius-full);
+  background: var(--moa-color-primary-container);
+  color: var(--moa-color-on-primary-container);
+}
+.moa-toast.is-success .moa-toast-icon {
+  background: var(--moa-color-success-container);
+  color: var(--moa-color-on-success-container);
+}
+.moa-toast.is-warning .moa-toast-icon {
+  background: var(--moa-color-warning-container);
+  color: var(--moa-color-on-warning-container);
+}
+.moa-toast.is-error .moa-toast-icon {
+  background: var(--moa-color-error-container);
+  color: var(--moa-color-on-error-container);
+}
+.moa-toast-text { flex: 1; min-width: 0; padding-top: 2px; }
+.moa-toast-title {
+  margin: 0;
+  font-size: var(--moa-type-body-medium);
+  line-height: var(--moa-type-body-medium-line);
+  font-weight: var(--moa-weight-semibold);
+}
+.moa-toast-message {
+  margin: 2px 0 0;
+  font-size: var(--moa-type-body-medium);
+  line-height: var(--moa-type-body-medium-line);
+  color: var(--moa-color-on-surface-variant);
+  word-break: break-word;
+}
+.moa-toast-close {
+  flex: none;
+  display: inline-flex;
+  border: 0; background: transparent; cursor: pointer;
+  padding: var(--moa-space-1);
+  border-radius: var(--moa-radius-full);
+  color: var(--moa-color-on-surface-variant);
+}
+.moa-toast-enter-active {
+  transition:
+    opacity var(--moa-duration-medium2) var(--moa-ease-emphasized-decelerate),
+    transform var(--moa-duration-medium2) var(--moa-ease-emphasized-decelerate);
+}
+.moa-toast-leave-active {
+  transition:
+    opacity var(--moa-duration-short4) var(--moa-ease-emphasized-accelerate),
+    transform var(--moa-duration-short4) var(--moa-ease-emphasized-accelerate);
+}
+.moa-toast-enter-from { opacity: 0; transform: translateY(-32px); }
+.moa-toast-leave-to { opacity: 0; transform: translateX(24px); }
+.moa-toast-move { transition: transform var(--moa-duration-medium2) var(--moa-ease-standard); }
+</style>

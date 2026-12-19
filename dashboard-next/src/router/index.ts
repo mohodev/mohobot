@@ -1,0 +1,159 @@
+import {
+  createRouter,
+  createWebHashHistory,
+  type LocationQuery,
+  type RouteRecordRaw,
+} from 'vue-router';
+import { useAuthStore } from '@/stores/auth';
+import {
+  LOGIN_ROUTE,
+  masterTokenGateBlocks,
+  POST_LOGIN_ROUTE,
+  setupRedirectFor,
+} from '@/utils/authFlow.mjs';
+import {
+  EXTENSION_DETAILS_ROUTE_NAME,
+  EXTENSION_ROUTE_NAME,
+  routeTable,
+  type RouteTableEntry,
+} from './routeTable.mjs';
+
+// Component kinds from the route table -> lazy page components.
+// Page packages (P2-P8) replace 'stub' entries with real components by
+// editing routeTable.mjs (component kind) + this map, nothing else.
+const COMPONENTS: Record<string, () => Promise<unknown>> = {
+  shell: () => import('@/layouts/AppShell.vue'),
+  blank: () => import('@/layouts/BlankLayout.vue'),
+  login: () => import('@/views/LoginPage.vue'),
+  setup: () => import('@/views/SetupPage.vue'),
+  notFound: () => import('@/views/NotFoundPage.vue'),
+  stub: () => import('@/views/StubPage.vue'),
+};
+
+type Redirect = RouteRecordRaw['redirect'];
+// Structural subset of the redirect target location we actually read.
+interface RedirectTarget {
+  hash: string;
+  query: LocationQuery;
+  params: Record<string, string | string[]>;
+}
+
+function buildRedirect(entry: RouteTableEntry): Redirect {
+  const redirect = entry.redirect as
+    | string
+    | { name?: string; path?: string; query?: Record<string, string>; kind?: string }
+    | undefined;
+  if (!redirect) return undefined;
+  if (typeof redirect === 'string') return redirect;
+  switch (redirect.kind) {
+    case 'extensionRoot':
+      // Legacy hash tabs: /extension#mcp|skills|components|plugin-components
+      return (to: RedirectTarget) => {
+        const legacyTab = String(to.hash || '').replace(/^#/, '');
+        const routeNames: Record<string, string> = {
+          mcp: 'ExtensionMcp',
+          skills: 'ExtensionSkills',
+          components: 'ExtensionComponents',
+          'plugin-components': 'ExtensionComponents',
+        };
+        return {
+          name: routeNames[legacyTab] || EXTENSION_ROUTE_NAME,
+          query: to.query,
+        };
+      };
+    case 'extensionDetails':
+      return (to: RedirectTarget) => ({
+        name: EXTENSION_DETAILS_ROUTE_NAME,
+        params: { pluginId: to.params.pluginId },
+        query: to.query,
+        hash: to.hash,
+      });
+    case 'dataRoot':
+      // Reopen the last visited data tab, falling back to Statistics.
+      return (to: RedirectTarget) => {
+        let lastTab: string | null = null;
+        try {
+          lastTab = localStorage.getItem('data_last_tab');
+        } catch {
+          lastTab = null;
+        }
+        const name =
+          lastTab &&
+          ['DataStatistics', 'Conversation', 'Console', 'DataSessions', 'DataTrace'].includes(
+            lastTab,
+          )
+            ? lastTab
+            : 'DataStatistics';
+        return { name, query: to.query, hash: to.hash };
+      };
+    case 'dataTab':
+      return (to: RedirectTarget) => ({
+        name: redirect.name as string,
+        query: to.query,
+        hash: to.hash,
+      });
+    default:
+      return redirect as Redirect;
+  }
+}
+
+function toRouteRecord(entry: RouteTableEntry): RouteRecordRaw {
+  const record: RouteRecordRaw = {
+    path: entry.path,
+    ...(entry.name ? { name: entry.name } : {}),
+    ...(entry.component
+      ? { component: COMPONENTS[entry.component] as RouteRecordRaw['component'] }
+      : {}),
+    ...(entry.redirect ? { redirect: buildRedirect(entry) } : {}),
+    ...(entry.props !== undefined
+      ? { props: entry.props as RouteRecordRaw['props'] }
+      : {}),
+    meta: {
+      ...(entry.meta ?? {}),
+      ...(entry.phase ? { phase: entry.phase } : {}),
+      ...(entry.titleKey ? { titleKey: entry.titleKey } : {}),
+    },
+    ...(entry.children ? { children: entry.children.map(toRouteRecord) } : {}),
+  } as RouteRecordRaw;
+  return record;
+}
+
+export const router = createRouter({
+  history: createWebHashHistory(import.meta.env.BASE_URL),
+  routes: routeTable.map(toRouteRecord),
+});
+
+router.beforeEach(async (to) => {
+  const publicPages = [LOGIN_ROUTE, '/auth/setup'];
+  const auth = useAuthStore();
+
+  // One-time master token gate: after first-run setup the token is shown
+  // once on the setup page and must be acknowledged before going anywhere
+  // else. Acknowledge/logout clear it first, so those navigations pass.
+  if (masterTokenGateBlocks(to.path, auth.masterToken)) {
+    return false;
+  }
+
+  // First-run gate: an uninitialized deployment goes to setup from any
+  // page; an initialized one may not sit on the setup page. Unknown
+  // status (endpoint unreachable) never redirects by itself.
+  const setupRedirect = setupRedirectFor(
+    to.path,
+    await auth.refreshSetupInitialized(),
+  );
+  if (setupRedirect) {
+    return setupRedirect;
+  }
+
+  if (to.path === LOGIN_ROUTE && auth.has_token()) {
+    return POST_LOGIN_ROUTE;
+  }
+
+  if (to.matched.some((record) => record.meta.requiresAuth)) {
+    if (!publicPages.includes(to.path) && !auth.has_token()) {
+      auth.returnUrl = to.fullPath;
+      return LOGIN_ROUTE;
+    }
+  }
+  return true;
+});
