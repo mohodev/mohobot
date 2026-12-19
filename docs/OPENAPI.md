@@ -1,4 +1,4 @@
-# MohoBot Admin API — OpenAPI 标准
+# moa Admin API — OpenAPI 标准
 
 定稿日期：2026-11-22。核对对象：`src/admin/route-policy.ts`、`src/admin/server.ts`、
 `src/admin/api-router.ts`、`src/admin/rbac.ts`、`docs/ADMIN_API.md`。

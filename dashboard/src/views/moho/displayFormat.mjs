@@ -1,4 +1,4 @@
-// MohoBot 专属页（views/moho）的纯展示格式化：无 Vue / 无网络，
+// moa 专属页（views/moho）的纯展示格式化：无 Vue / 无网络，
 // 供页面与 node --test 共用，风格同 utils/mohoPages.mjs。
 // 数据形状以后端投影为准，容忍信封（{ ok, ...payload }）与裸 payload 两种入参：
 // - 模型总览 / 供应商健康 / Bot 用量：src/ai/model-operations.ts

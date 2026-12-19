@@ -37,17 +37,17 @@
       "subtitle": "查看当前版本和历史版本的更新内容。"
     },
     "documentation": {
-      "subtitle": "打开 MohoBot 官方文档。"
+      "subtitle": "打开 moa 官方文档。"
     },
     "faq": {
       "subtitle": "查看常见问题与排障说明。"
     },
     "github": {
-      "subtitle": "访问 MohoBot GitHub 仓库。"
+      "subtitle": "访问 moa GitHub 仓库。"
     }
   },
   "systemConfig": {
-    "restartRequired": "系统配置已保存。部分配置需要重启 MohoBot 后才会生效。",
+    "restartRequired": "系统配置已保存。部分配置需要重启 moa 后才会生效。",
     "groups": {
       "runtime": {
         "title": "基础运行",
@@ -71,7 +71,7 @@
       }
     },
     "timePreview": {
-      "label": "MohoBot 当前时间"
+      "label": "moa 当前时间"
     },
     "messages": {
       "loadFailed": "加载系统配置失败",
@@ -84,12 +84,12 @@
     "title": "网络",
     "githubProxy": {
       "title": "GitHub 加速地址",
-      "subtitle": "设置下载插件或者更新 MohoBot 时所用的 GitHub 加速地址。这在中国大陆的网络环境有效。可以自定义，输入结果实时生效。所有地址均不保证稳定性，如果在更新插件/项目时出现报错，请首先检查加速地址是否能正常使用。",
+      "subtitle": "设置下载插件或者更新 moa 时所用的 GitHub 加速地址。这在中国大陆的网络环境有效。可以自定义，输入结果实时生效。所有地址均不保证稳定性，如果在更新插件/项目时出现报错，请首先检查加速地址是否能正常使用。",
       "label": "选择 GitHub 加速地址"
     },
     "pypiMirror": {
       "title": "PyPI 软件仓库地址",
-      "subtitle": "安装 MohoBot 的 Python 依赖时使用的 PyPI 源。可选择国内镜像加速或自定义地址；修改后需重启 MohoBot 生效。",
+      "subtitle": "安装 moa 的 Python 依赖时使用的 PyPI 源。可选择国内镜像加速或自定义地址；修改后需重启 moa 生效。",
       "label": "选择 PyPI 源",
       "custom": "自定义",
       "customPlaceholder": "https://example.com/pypi/simple",
@@ -136,8 +136,8 @@
     "title": "系统",
     "restart": {
       "title": "重启",
-      "subtitle": "重启 MohoBot 运行时（默认关闭，需宿主 opt-in）",
-      "confirm": "确定要重启 MohoBot 吗？进程会优雅退出（退出码 0），需要监督者（pm2/systemd/docker）把它拉起；没有监督者时进程会停下。重启期间 WebUI 会短暂不可用。",
+      "subtitle": "重启 moa 运行时（默认关闭，需宿主 opt-in）",
+      "confirm": "确定要重启 moa 吗？进程会优雅退出（退出码 0），需要监督者（pm2/systemd/docker）把它拉起；没有监督者时进程会停下。重启期间 WebUI 会短暂不可用。",
       "button": "重启",
       "statusEnabled": "已开启：宿主已设置 {env}=1",
       "statusDisabled": "未开启（安全默认）：点击不会重启",
@@ -148,7 +148,7 @@
     },
     "backup": {
       "title": "数据备份与恢复",
-      "subtitle": "导出/导入 MohoBot 数据备份；也可部分导入 AstrBot 备份包（人格、模型配置、技能等，逐项报告映射与丢弃）",
+      "subtitle": "导出/导入 moa 数据备份；也可部分导入 AstrBot 备份包（人格、模型配置、技能等，逐项报告映射与丢弃）",
       "button": "备份管理"
     },
     "cleanup": {
@@ -197,11 +197,11 @@
     },
     "diagnostics": {
       "title": "诊断",
-      "subtitle": "导出诊断包，帮助排查 MohoBot 运行问题。"
+      "subtitle": "导出诊断包，帮助排查 moa 运行问题。"
     },
     "update": {
       "title": "更新",
-      "subtitle": "检查并应用 MohoBot 更新（应用更新默认关闭，需宿主 opt-in）",
+      "subtitle": "检查并应用 moa 更新（应用更新默认关闭，需宿主 opt-in）",
       "check": "检查更新",
       "apply": "应用更新",
       "checking": "正在检查…",
@@ -234,7 +234,7 @@
     },
     "export": {
       "title": "创建备份",
-      "description": "将 MohoBot 数据导出为 ZIP 备份文件（带 manifest 与 SHA-256 校验）。",
+      "description": "将 moa 数据导出为 ZIP 备份文件（带 manifest 与 SHA-256 校验）。",
       "includes": "备份包含：data 目录白名单内容（config、prompts、characters、memory、world 等配置文件）。不包含：SQLite 数据库、密钥文件（.env、*.key 等）、缓存与日志。",
       "button": "开始导出",
       "processing": "正在导出...",
@@ -266,7 +266,7 @@
       "processing": "正在导入...",
       "wait": "请稍候，正在恢复数据...",
       "completed": "导入完成！",
-      "restartRequired": "数据已成功导入。建议立即重启 MohoBot 以使所有更改生效。",
+      "restartRequired": "数据已成功导入。建议立即重启 moa 以使所有更改生效。",
       "restartNow": "立即重启",
       "failed": "导入失败",
       "retry": "重试",
@@ -280,11 +280,11 @@
         "minorDiffTitle": "⚠️ 版本差异警告",
         "minorDiffMessage": "小版本差异通常是兼容的，但可能存在少量数据结构变化。\n导入将会清空并覆盖现有的所有数据！\n\n是否确认继续导入？",
         "majorDiffTitle": "⛔ 无法导入",
-        "majorDiffMessage": "主版本号不同，跨主版本导入可能导致数据损坏。\n请使用相同主版本的 MohoBot 进行导入。"
+        "majorDiffMessage": "主版本号不同，跨主版本导入可能导致数据损坏。\n请使用相同主版本的 moa 进行导入。"
       },
       "astrbot": {
         "title": "AstrBot 备份包（部分导入）",
-        "message": "这是 AstrBot 的备份包。MohoBot 只导入可映射的部分并合并进现有数据（不会清空现有数据），其余内容明确丢弃，见下方清单。导入前会自动生成一份当前数据的恢复前备份。",
+        "message": "这是 AstrBot 的备份包。moa 只导入可映射的部分并合并进现有数据（不会清空现有数据），其余内容明确丢弃，见下方清单。导入前会自动生成一份当前数据的恢复前备份。",
         "mapped": "将导入",
         "dropped": "将丢弃（不导入）",
         "restartDisabled": "面板内重启未开启（需宿主设置 {env}=1）；请在宿主机上重启运行时使导入生效。",

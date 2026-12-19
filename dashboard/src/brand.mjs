@@ -1,7 +1,7 @@
-// MohoBot 品牌单一来源：名称只在这里定义，版本号只来自后端
+// moa 品牌单一来源：名称只在这里定义，版本号只来自后端
 // GET /api/v1/stats/version（见 stores/common.js），前端不写死版本。
-export const APP_NAME = 'MohoBot';
-export const APP_DASHBOARD_TITLE = 'MohoBot Dashboard';
+export const APP_NAME = 'moa';
+export const APP_DASHBOARD_TITLE = 'moa Dashboard';
 
 /** 去掉 v 前缀并 trim；非字符串/空返回 ''。 */
 export function normalizeVersion(value) {

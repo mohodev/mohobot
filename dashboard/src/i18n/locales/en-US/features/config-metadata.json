@@ -8,10 +8,10 @@
           "subagents": {
             "enabled": {
               "description": "Enable Subagents",
-              "hint": "Allow MohoBot to create generic or specialized subagents when appropriate to complete tasks."
+              "hint": "Allow moa to create generic or specialized subagents when appropriate to complete tasks."
             },
             "config_ids": {
-              "hint": "Configure specialized subagents with their own personas, toolsets, and other settings. Even without configuring any, MohoBot dynamically creates generic subagents when needed to complete tasks.",
+              "hint": "Configure specialized subagents with their own personas, toolsets, and other settings. Even without configuring any, moa dynamically creates generic subagents when needed to complete tasks.",
               "description": "Specialized Agent Configurations"
             },
             "max_concurrent_agents": {
@@ -117,7 +117,7 @@
     },
     "knowledgebase": {
       "description": "Knowledge Base",
-      "hint": "MohoBot's \"external brain\".",
+      "hint": "moa's \"external brain\".",
       "kb_names": {
         "description": "Knowledge Base List",
         "hint": "Supports multiple selections"
@@ -137,7 +137,7 @@
     },
     "websearch": {
       "description": "Web Search",
-      "hint": "Enables MohoBot to access the internet and stay up to date.",
+      "hint": "Enables moa to access the internet and stay up to date.",
       "provider_settings": {
         "web_search": {
           "description": "Enable Web Search"
@@ -226,7 +226,7 @@
     },
     "agent_computer_use": {
       "description": "Agent Computer Use",
-      "hint": "Allows MohoBot to access and use your computer or a sandbox environment to perform more complex tasks. See: [Agent Sandbox Environment](https://docs.astrbot.app/en/use/astrbot-agent-sandbox.html). (link: upstream MohoBot documentation)",
+      "hint": "Allows moa to access and use your computer or a sandbox environment to perform more complex tasks. See: [Agent Sandbox Environment](https://docs.astrbot.app/en/use/astrbot-agent-sandbox.html). (link: upstream moa documentation)",
       "provider_settings": {
         "computer_use_runtime": {
           "description": "Computer Use Runtime",
@@ -238,7 +238,7 @@
         },
         "computer_use_require_admin": {
           "description": "Require Admin Permission for Sandbox",
-          "hint": "When enabled, MohoBot admin permission is required to use remote sandbox capabilities. Add admins under Config -> Access Control -> Administrators -> Administrator IDs. Send /sid to the bot to get the ID."
+          "hint": "When enabled, moa admin permission is required to use remote sandbox capabilities. Add admins under Config -> Access Control -> Administrators -> Administrator IDs. Send /sid to the bot to get the ID."
         },
         "sandbox": {
           "booter": {
@@ -270,7 +270,7 @@
           },
           "cua_idle_timeout": {
             "description": "CUA Idle Timeout",
-            "hint": "Idle timeout for CUA sandbox sessions in seconds. When greater than 0, MohoBot proactively shuts down an idle CUA sandbox after that amount of inactivity; 0 disables it."
+            "hint": "Idle timeout for CUA sandbox sessions in seconds. When greater than 0, moa proactively shuts down an idle CUA sandbox after that amount of inactivity; 0 disables it."
           },
           "cua_telemetry_enabled": {
             "description": "CUA Telemetry",
@@ -315,10 +315,10 @@
           "none": "No file access allowed",
           "workspace": "Restricted workspace, temporary directories, and skill files.",
           "workspaceUnsupported": "Restricted workspace file access is unavailable on this platform.",
-          "host": "All files in the environment where MohoBot runs."
+          "host": "All files in the environment where moa runs."
         },
         "scopeDetails": {
-          "account": "1. Access is limited to files permitted by the account running MohoBot.",
+          "account": "1. Access is limited to files permitted by the account running moa.",
           "docker": "2. If deployed through Docker, only files inside the container and mounted files are accessible, not all files on the Docker host."
         },
         "roles": {
@@ -340,11 +340,11 @@
           "arch": "Architecture",
           "sandbox": "Local isolation",
           "windowsUnavailable": "{backend} · Not ready",
-          "windowsSetupHint": "Save the configuration and restart MohoBot. If prompted for administrator approval, allow it to initialize the sandbox.",
+          "windowsSetupHint": "Save the configuration and restart moa. If prompted for administrator approval, allow it to initialize the sandbox.",
           "errorDetails": "View diagnostic details",
-          "unavailableHint": "Sandbox startup failed, affecting restricted Shell/Python execution and workspace file search. Use the error below to check system security policies (such as Linux AppArmor and user namespace restrictions) or container restrictions, then restart MohoBot to check again.",
+          "unavailableHint": "Sandbox startup failed, affecting restricted Shell/Python execution and workspace file search. Use the error below to check system security policies (such as Linux AppArmor and user namespace restrictions) or container restrictions, then restart moa to check again.",
           "dialog": {
-            "intro": "Using Seatbelt on macOS or bubblewrap (bwrap) on Linux, MohoBot provides security isolation for Agent execution, restricting file access scope and network permissions for different users of MohoBot Agent to improve security.",
+            "intro": "Using Seatbelt on macOS or bubblewrap (bwrap) on Linux, moa provides security isolation for Agent execution, restricting file access scope and network permissions for different users of moa Agent to improve security.",
             "startupError": "View startup error",
             "documentation": "View detailed setup documentation"
           },
@@ -375,18 +375,18 @@
     },
     "proactive_capability": {
       "description": "Proactive Agent",
-      "hint": "MohoBot will wake up, run your tasks, and deliver the results to you. See [Proactive Agent](https://docs.astrbot.app/en/use/proactive-agent.html) (link: upstream MohoBot documentation)",
+      "hint": "moa will wake up, run your tasks, and deliver the results to you. See [Proactive Agent](https://docs.astrbot.app/en/use/proactive-agent.html) (link: upstream moa documentation)",
       "provider_settings": {
         "proactive_capability": {
           "add_cron_tools": {
             "description": "Enable",
-            "hint": "When enabled, related tools will be passed to the Agent to implement proactive Agent capabilities. You can tell MohoBot what to do at a future time, and it will be triggered on schedule to execute the task, and report the result back to you."
+            "hint": "When enabled, related tools will be passed to the Agent to implement proactive Agent capabilities. You can tell moa what to do at a future time, and it will be triggered on schedule to execute the task, and report the result back to you."
           }
         }
       }
     },
     "truncate_and_compress": {
-      "hint": "[Context Management](https://docs.astrbot.app/en/use/context-compress.html) (link: upstream MohoBot documentation)",
+      "hint": "[Context Management](https://docs.astrbot.app/en/use/context-compress.html) (link: upstream moa documentation)",
       "description": "Context Management Strategy",
       "agent": { "config": { "compression": {
         "max_turns": {
@@ -624,11 +624,11 @@
       },
       "discord_allow_bot_messages": {
         "description": "Allow Bot Messages",
-        "hint": "When enabled, MohoBot will receive messages from other Discord bots. Useful for bot-to-bot communication scenarios (e.g., message forwarding). Disabled by default."
+        "hint": "When enabled, moa will receive messages from other Discord bots. Useful for bot-to-bot communication scenarios (e.g., message forwarding). Disabled by default."
       },
       "discord_command_register": {
         "description": "Register Discord slash commands",
-        "hint": "When enabled, MohoBot will automatically register plugin commands as Discord slash commands"
+        "hint": "When enabled, moa will automatically register plugin commands as Discord slash commands"
       },
       "discord_proxy": {
         "description": "Discord Proxy URL",
@@ -774,11 +774,11 @@
       },
       "telegram_command_auto_refresh": {
         "description": "Command Auto Refresh",
-        "hint": "When enabled, MohoBot automatically refreshes Telegram commands at runtime. (Setting this alone has no effect)"
+        "hint": "When enabled, moa automatically refreshes Telegram commands at runtime. (Setting this alone has no effect)"
       },
       "telegram_command_register": {
         "description": "Command Registration",
-        "hint": "When enabled, MohoBot automatically registers Telegram commands."
+        "hint": "When enabled, moa automatically registers Telegram commands."
       },
       "telegram_command_register_interval": {
         "description": "Command Auto Refresh Interval",
@@ -809,7 +809,7 @@
       },
       "unified_webhook_mode": {
         "description": "Unified Webhook Mode",
-        "hint": "When enabled, use MohoBot unified webhook entry without opening a separate port. Callback URL is /api/v1/webhooks/platforms/{webhook_uuid}."
+        "hint": "When enabled, use moa unified webhook entry without opening a separate port. Callback URL is /api/v1/webhooks/platforms/{webhook_uuid}."
       },
       "use_markdown": {
         "description": "Use Markdown for Proactive Messages",
@@ -861,7 +861,7 @@
       },
       "wpp_active_message_poll": {
         "description": "Enable Proactive Message Polling",
-        "hint": "Only enable if WeChat messages are not syncing to MohoBot on time. Disabled by default."
+        "hint": "Only enable if WeChat messages are not syncing to moa on time. Disabled by default."
       },
       "wpp_active_message_poll_interval": {
         "description": "Proactive Message Poll Interval",
@@ -869,7 +869,7 @@
       },
       "ws_reverse_host": {
         "description": "Reverse WebSocket Host",
-        "hint": "MohoBot acts as the server."
+        "hint": "moa acts as the server."
       },
       "ws_reverse_port": {
         "description": "Reverse WebSocket Port"
@@ -997,7 +997,7 @@
       },
       "disable_builtin_commands": {
         "description": "Disable Built-in Commands",
-        "hint": "Disable all built-in MohoBot commands such as help, sid, new, etc."
+        "hint": "Disable all built-in moa commands such as help, sid, new, etc."
       }
     },
     "rate_limit": {
@@ -1252,7 +1252,7 @@
       "description": "Text-to-Image",
       "t2i": {
         "description": "Text-to-Image Output",
-        "hint": "Convert model replies to images before sending to avoid flooding the chat.MohoBot currently only stores this switch and the word threshold in the config profile; replies are not yet converted to images automatically. Templates can be managed below."
+        "hint": "Convert model replies to images before sending to avoid flooding the chat.moa currently only stores this switch and the word threshold in the config profile; replies are not yet converted to images automatically. Templates can be managed below."
       },
       "t2i_word_threshold": {
         "description": "Text-to-Image Word Count Threshold"
@@ -1325,11 +1325,11 @@
       },
       "callback_api_base": {
         "description": "Externally Accessible Callback API Address",
-        "hint": "External services may access MohoBot's backend through callback links generated by MohoBot (such as file download links). Since MohoBot cannot automatically determine the externally accessible host address in the deployment environment, this configuration item is needed to explicitly specify how external services should access MohoBot's address. Examples: [http://localhost:6185](http://localhost:6185), [https://example.com](https://example.com), etc."
+        "hint": "External services may access moa's backend through callback links generated by moa (such as file download links). Since moa cannot automatically determine the externally accessible host address in the deployment environment, this configuration item is needed to explicitly specify how external services should access moa's address. Examples: [http://localhost:6185](http://localhost:6185), [https://example.com](https://example.com), etc."
       },
       "disable_metrics": {
         "description": "Disable Anonymous Usage Statistics",
-        "hint": "When disabled, MohoBot will not upload anonymous usage statistics."
+        "hint": "When disabled, moa will not upload anonymous usage statistics."
       },
       "dashboard": {
         "trust_proxy_headers": {
@@ -1524,7 +1524,7 @@
 
       "custom_headers": {
         "description": "Custom request headers",
-        "hint": "Key/value pairs added here are sent by MohoBot as custom HTTP headers to the provider. Values must be strings."
+        "hint": "Key/value pairs added here are sent by moa as custom HTTP headers to the provider. Values must be strings."
       },
       "ollama_disable_thinking": {
         "description": "Disable thinking mode",
@@ -1944,7 +1944,7 @@
       },
       "whisper_device": {
         "description": "Inference device",
-        "hint": "Whisper inference device. Apple Silicon can use mps; other environments should use cpu. If mps is selected but unavailable, MohoBot will fall back to cpu."
+        "hint": "Whisper inference device. Apple Silicon can use mps; other environments should use cpu. If mps is selected but unavailable, moa will fall back to cpu."
       },
       "id": {
         "description": "ID"
@@ -2057,7 +2057,7 @@
       },
       "auto_save_history": {
         "description": "Conversation history managed by Coze",
-        "hint": "When enabled, Coze manages conversation history. MohoBot's locally saved context will not take effect (read-only), and operations on MohoBot context will not apply. If disabled, MohoBot manages the context."
+        "hint": "When enabled, Coze manages conversation history. moa's locally saved context will not take effect (read-only), and operations on moa context will not apply. If disabled, moa manages the context."
       }
     }
   },

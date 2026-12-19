@@ -5,7 +5,7 @@
         <div class="d-flex align-center flex-wrap ga-2">
           <h2 class="text-h6">子代理配置（AstrBot subagents/config）</h2>
           <v-spacer />
-          <v-chip size="small" variant="tonal" color="warning">已存未运行：MohoBot 无子 Agent 执行器</v-chip>
+          <v-chip size="small" variant="tonal" color="warning">已存未运行：moa 无子 Agent 执行器</v-chip>
         </div>
         <p class="text-body-2 text-medium-emphasis mt-2">
           开关与 agents 列表会落盘并同步到下方 Agent 配置记录，但当前没有执行器消费它们；

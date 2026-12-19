@@ -151,7 +151,7 @@ nonce 本身的真实作用是绑定与防重放：服务端把 nonce 绑在
 principal + permission + method/path + payload 摘要上，单次消费、
 短 TTL（session 5 分钟、API key 60 秒），使一次签发不能被挪用到
 别的操作、别的主体或改过的请求体上，也不能重放。防误触只来自
-页面自身的确认对话框，以及 MohoBot 专属页/旧 `/api/*` 写操作
+页面自身的确认对话框，以及 moa 专属页/旧 `/api/*` 写操作
 `confirmed()` 的人工输入「确认」流程（`dashboard/src/api/moho.ts`，
 该路径带已有 header，拦截器跳过自动补齐）；AstrBot v1 页面没有
 这层人工环节。机制保留不变，变的只是文案不把它包装成安全确认。

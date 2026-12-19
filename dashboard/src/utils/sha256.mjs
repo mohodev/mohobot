@@ -1,4 +1,4 @@
-// MohoBot pure-JS SHA-256 fallback for non-secure contexts.
+// moa pure-JS SHA-256 fallback for non-secure contexts.
 //
 // crypto.subtle only exists in secure contexts (https / localhost).
 // The dashboard is commonly opened over a LAN IP via plain http

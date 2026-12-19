@@ -4,7 +4,7 @@
     "comingSoon": "Этот мир еще впереди, заходите позже!",
     "page": {
         "title": "Проект Alkaid.",
-        "subtitle": "MohoBot Alpha Project",
+        "subtitle": "moa Alpha Project",
         "navigation": {
             "knowledgeBase": "База знаний (Плагин)",
             "longTermMemory": "Долгосрочная память",
@@ -24,7 +24,7 @@
         "deprecated": "Устарело"
     },
     "sigma": {
-        "subtitle": "Экспериментальный проект MohoBot",
+        "subtitle": "Экспериментальный проект moa",
         "visualization": "Визуализация",
         "filterUserId": "Фильтр по User ID",
         "filter": "Фильтр",

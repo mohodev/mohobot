@@ -1,4 +1,4 @@
-# MohoBot 功能现状矩阵
+# moa 功能现状矩阵
 
 最后核对：2026-12-13（docs-final2 终刷，最终基线 `b7b5108`）
 核对对象：当前重建分支代码、API 路由策略、WebUI 导航与自动化测试。
@@ -81,11 +81,11 @@
 | Admin Auth / Setup | 已实现 | 首次部署、账号/口令、会话、临时令牌；TOTP setup/recovery real（RFC 6238 + 恢复码 + 登录第二因子） | 增加登录限流与 E2E |
 | RBAC / Route Policy | 已实现 | `src/admin/rbac.ts`、`route-policy.ts`、审计、确认 nonce | 建立从路由到前端权限的自动契约校验 |
 | Admin API | 已实现 | `server.ts` 统一处理 HTTP/auth/RBAC/Route Policy/nonce/audit；`api-router.ts` 协调；`api-routes/` 按 Models/Ops/Config-Users/Characters-MCP/Memory/Knowledge/World 拆分；OpenAPI 规范见 `docs/openapi.yaml`（全 spec 538 操作/433 路径，含 `/api/v1` 段 421 操作，由 `scripts/gen-openapi.mjs` 从注册表生成、CI `--check` 阻塞；旧 `/api` 段 117 操作逐字节保留），运行时经 `GET /api/openapi.json`（需登录）输出；v1 注册表 421 条（real 415/degraded 6/unsupported 0）、SDK 334 差集零、extra 87（moho 域 74 + 别名 13）、棘轮 6、degraded-all 兜底清零（最终基线 `b7b5108` 实测）；legacy `astrbot-v1.ts` 已删除、legacy 域清空 | 后续生成 TypeScript client、补逐个 response schema contract |
-| 经典管理 WebUI | 已退场（历史） | 原生经典控制台与旧 React 控制台均已退场，`/` 由 Vue Dashboard 托管（见 CONSOLE.md） | 无回退入口；MohoBot 专属页已迁 v1（残余旧调用 1 处 + confirmation 发行），旧后端路由未删，退场标准见 ASTRBOT_PARITY.md |
+| 经典管理 WebUI | 已退场（历史） | 原生经典控制台与旧 React 控制台均已退场，`/` 由 Vue Dashboard 托管（见 CONSOLE.md） | 无回退入口；moa 专属页已迁 v1（残余旧调用 1 处 + confirmation 发行），旧后端路由未删，退场标准见 ASTRBOT_PARITY.md |
 | Debug Chat | 已实现 | 单次模型调试、权限门控 | 不能当作面向用户的本地聊天产品 |
 | Model Operations UI | 已实现 | 模型健康、用量、fallback/circuit 事件等 | 增加筛选、时间区间和路由解释 |
 | 插件管理 UI | 已实现 | Vue Dashboard 显示本地插件状态，`/api/v1/plugins*` 55/55 real（上传/github/url/git 受控 clone 安装+加载真、市场空集明示、extensions `registerHttpRoute`、source 绑定、log-level 真生效）；重载由 `plugin.reload` + nonce + 审计保护 | 缺完整市场、签名与回滚；git clone 真实远程仓库未实测（见 ASTRBOT_PARITY 未验证清单） |
-| WebUI 新前端 | 已实现 | `dashboard/`：Vue 3 + Vuetify（AstrBot 移植版，2026-11-22 起取代旧 React 控制台——历史语境，React 版仅存于备份分支）；复用现有 Session Token（sessionStorage）、Admin API 与 RBAC；12 个 MohoBot 专属页面（世界、设备、记忆、表达/黑话、好感度、Bot、模型、会话、任务、用户、服务健康、调试聊天）+ AstrBot 基础页面；API client 由 OpenAPI 生成（`dashboard/src/api/generated/moho`）；确认流程经 `api/moho.ts` 的 `confirmed()`（输入“确认”→ 发 nonce → 带 `X-Admin-Confirmation` 头重放）；含首次部署向导；专属页已迁 v1（moho 域 74 条） | 补浏览器 E2E 与逐页 response schema；旧 `/api/*` 后端路由待外部调用方确认后分批删除 |
+| WebUI 新前端 | 已实现 | `dashboard/`：Vue 3 + Vuetify（AstrBot 移植版，2026-11-22 起取代旧 React 控制台——历史语境，React 版仅存于备份分支）；复用现有 Session Token（sessionStorage）、Admin API 与 RBAC；12 个 moa 专属页面（世界、设备、记忆、表达/黑话、好感度、Bot、模型、会话、任务、用户、服务健康、调试聊天）+ AstrBot 基础页面；API client 由 OpenAPI 生成（`dashboard/src/api/generated/moho`）；确认流程经 `api/moho.ts` 的 `confirmed()`（输入“确认”→ 发 nonce → 带 `X-Admin-Confirmation` 头重放）；含首次部署向导；专属页已迁 v1（moho 域 74 条） | 补浏览器 E2E 与逐页 response schema；旧 `/api/*` 后端路由待外部调用方确认后分批删除 |
 | 生成式 API Client | 已实现 | `dashboard/src/api/generated/moho` 由 `docs/openapi.yaml` 经 `@hey-api/openapi-ts` 生成并提交入库；`npm run generate:api` 可重生成 | 后续补逐个 response schema 与契约测试 |
 | Skills（本地包 + Neo） | 已实现 | `/api/v1/skills*` 24/24 real：SKILL.md/zip 包落 `<DATA_DIR>/skills/`、文件读写、启停、prompt 注入（`skills.enabled` 默认开、只注入已启用 skill、按不可信数据包裹，脚本不执行）；Neo 9 条为本地候选/发布流水线（手动提交/inbox sync、evaluate/promote/rollback 真落盘，无远程 Neo 源） | 无远程 Neo 市场/自动生成 |
 | Trace / Webhooks / Commands-Tools | 已实现 | trace 摘要历史（独立 SQLite、保留期设置、正文不落盘）；webhooks HMAC 签名回调；commands/tools 列表与 PATCH 真生效 | trace 仅摘要非 span 树；discord/admin 来源待接线 |

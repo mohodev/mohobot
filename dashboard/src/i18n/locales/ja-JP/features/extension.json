@@ -177,9 +177,9 @@
     "sourceExists": "このプラグインソースはすでに存在します",
     "sourceResolved": "プラグインソースを利用できます",
     "installPlugin": "プラグインをインストール",
-    "incompatibleTitle": "AstrBot プラグインマーケットは MohoBot と互換性がありません",
-    "incompatibleBody": "AstrBot マーケットのプラグインは Python プラグインであり、MohoBot は Node.js です。互換性がないため、マーケットのプラグインはここではインストールも実行もできず、マーケット一覧は表示しません。MohoBot が対応するのは Node プラグイン（plugin.json マニフェスト + JS/TS エントリ）のみで、Python プラグイン（main.py / AstrBot 構成）はインストール検証時に明確に拒否されます。",
-    "incompatibleHint": "MohoBot プラグインは、Node プラグイン ZIP のアップロード、または GitHub リポジトリ / ZIP URL / Git リポジトリリンクからインストールしてください。",
+    "incompatibleTitle": "AstrBot プラグインマーケットは moa と互換性がありません",
+    "incompatibleBody": "AstrBot マーケットのプラグインは Python プラグインであり、moa は Node.js です。互換性がないため、マーケットのプラグインはここではインストールも実行もできず、マーケット一覧は表示しません。moa が対応するのは Node プラグイン（plugin.json マニフェスト + JS/TS エントリ）のみで、Python プラグイン（main.py / AstrBot 構成）はインストール検証時に明確に拒否されます。",
+    "incompatibleHint": "moa プラグインは、Node プラグイン ZIP のアップロード、または GitHub リポジトリ / ZIP URL / Git リポジトリリンクからインストールしてください。",
     "loadFailed": "プラグインマーケットの読み込みに失敗しました",
     "randomPlugins": "🎲 ランダムプラグイン",
     "sourceSafetyWarning": "デフォルトのプラグインソースであっても、プラグインの安定性と安全性を完全には保証できません。使用前に十分確認してください。"
@@ -232,7 +232,7 @@
       "fromUrl": "URL からインストール",
       "urlLabel": "プラグイン URL または GitHub リポジトリ",
       "urlHint": "GitHub リポジトリ（owner/repo またはリポジトリ URL）、https の .zip 直リンク、https Git リポジトリ URL（クローンインストール）に対応しています。",
-      "nodeOnlyNotice": "対応するのは MohoBot Node プラグイン（plugin.json マニフェスト + JS/TS エントリ）のみです。AstrBot Python プラグインは MohoBot と互換性がなく、インストール時に拒否されます。",
+      "nodeOnlyNotice": "対応するのは moa Node プラグイン（plugin.json マニフェスト + JS/TS エントリ）のみです。AstrBot Python プラグインは moa と互換性がなく、インストール時に拒否されます。",
       "kindGithub": "GitHub リポジトリからインストール",
       "kindGit": "Git クローンでインストール",
       "kindZip": "ZIP URL からインストール",
@@ -240,7 +240,7 @@
       "supportPlatformsCount": "{count} 個のプラットフォームに対応",
       "sectionTitle": "インストール",
       "downloadSource": "次の場所からプラグインパッケージをインストールします：",
-      "repositorySecurityWarning": "MohoBot は、コードリポジトリからダウンロードしたプラグインの安全性を保証できません。信頼できる配布元であることを確認してからインストールしてください。"
+      "repositorySecurityWarning": "moa は、コードリポジトリからダウンロードしたプラグインの安全性を保証できません。信頼できる配布元であることを確認してからインストールしてください。"
     },
     "update": {
       "title": "プラグインを更新",
@@ -256,7 +256,7 @@
     },
     "versionSupport": {
       "title": "バージョン互換性の警告",
-      "message": "このプラグインが指定する AstrBot のバージョン範囲は、現在の MohoBot のバージョンと一致しません。警告を無視してインストールを続行できますが、正常に動作しない可能性があります。",
+      "message": "このプラグインが指定する AstrBot のバージョン範囲は、現在の moa のバージョンと一致しません。警告を無視してインストールを続行できますが、正常に動作しない可能性があります。",
       "confirm": "警告を無視してインストール",
       "cancel": "インストールをキャンセル"
     },
@@ -302,7 +302,7 @@
     "confirmDelete": "プラグインを削除しますか？",
     "fillUrlOrFile": "プラグインの URL を入力するか、プラグインファイルをアップロードしてください",
     "dontFillBoth": "プラグインの URL 入力とファイルのアップロードを同時に行わないでください",
-    "supportedFormats": "MohoBot Node プラグインの .zip ファイルのみ対応（plugin.json + JS/TS エントリ）",
+    "supportedFormats": "moa Node プラグインの .zip ファイルのみ対応（plugin.json + JS/TS エントリ）",
     "updateAllSuccess": "更新可能なプラグインをすべて更新しました",
     "updateAllFailed": "{total} 個中 {failed} 個のプラグインを更新できませんでした：",
     "noUpdatesAvailable": "現在、更新可能なプラグインはありません",
@@ -440,7 +440,7 @@
     "neoPayloadTitle": "Neo Payload の詳細",
     "neoPayloadFailed": "Payload の読み込みに失敗しました",
     "runtimeNoneWarning": "Computer Use の実行環境が「None」に設定されています。実行環境が有効になっていないため、エージェントがスキルを正しく実行できない可能性があります。",
-    "runtimeHint": "設定の「Computer Use」で実行環境を「local」または「sandbox」に設定すると、MohoBot が提供されたスキルを正常に使用できます。ワークスペーススキルは現在このページに表示されません。",
+    "runtimeHint": "設定の「Computer Use」で実行環境を「local」または「sandbox」に設定すると、moa が提供されたスキルを正常に使用できます。ワークスペーススキルは現在このページに表示されません。",
     "neoRuntimeRequired": "Neo スキルは、実行環境が sandbox で、サンドボックスドライバーが shipyard_neo の場合にのみ利用できます。",
     "sourceLocalOnly": "ローカルスキル",
     "sourceSandboxOnly": "サンドボックスのプリセットスキル",

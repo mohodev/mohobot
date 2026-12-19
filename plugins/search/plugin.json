@@ -2,7 +2,7 @@
   "name": "search",
   "version": "1.0.0",
   "description": "Web search (Anysearch MCP, then DuckDuckGo, then Wikipedia). Usage: 搜索 <关键词>. Silent on total outage.",
-  "author": "mohobot",
+  "author": "moa",
   "main": "index.ts",
   "enabled": true,
   "priority": 88,

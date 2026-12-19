@@ -1,6 +1,6 @@
 # Webhook 签名格式
 
-MohoBot 的平台 webhook 入口：`POST /api/v1/webhooks/platforms/{webhook_uuid}`
+moa 的平台 webhook 入口：`POST /api/v1/webhooks/platforms/{webhook_uuid}`
 （GET 同路径为 hub verify）。注册方式见 bot 配置的 `webhook:` 段
 （`uuid` + `secretEnv`，密钥只放环境变量，不落盘）。
 
@@ -80,7 +80,7 @@ X-Moho-Webhook-Id: <事件 id>                （可选）
 
 ## 出站投递（发送方同时带两种头）
 
-MohoBot 目前没有出站订阅/投递子系统（AstrBot v1 表面无订阅
+moa 目前没有出站订阅/投递子系统（AstrBot v1 表面无订阅
 管理路由）。将来接投递、或写外部发送方想同时兼容两种接收方时，
 用 `buildWebhookDeliveryHeaders(secret, body, { eventId })` 导出
 （`src/admin/v1/domains/webhooks.ts`）：一次产出应原样发送的

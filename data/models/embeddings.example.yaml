@@ -32,6 +32,6 @@ profiles:
     model: baai/bge-m3
     useFor: [multilingual-retrieval]
 
-# Recommended first choice for MohoBot Chinese/mixed-language memory:
+# Recommended first choice for moa Chinese/mixed-language memory:
 # nim-embed-multilingual. Embedding is asynchronous and never blocks replies.
 default: nim-embed-multilingual

@@ -18,7 +18,7 @@ import {
   totpLoginOutcome,
 } from '@/utils/authFlow.mjs';
 
-// MohoBot v1 auth (src/admin/v1/domains/auth.ts), AstrBot envelope
+// moa v1 auth (src/admin/v1/domains/auth.ts), AstrBot envelope
 // { status: 'ok' | 'error', message?, data }:
 //   POST /api/v1/auth/login        { username, password }
 //     -> 201 data { token, username, role, auth }
@@ -208,7 +208,7 @@ export const useAuthStore = defineStore("auth", {
       return this.setupInitialized;
     },
     async checkOnboardingCompleted(): Promise<boolean> {
-      // MohoBot has no AstrBot-style platform/provider onboarding; a
+      // moa has no AstrBot-style platform/provider onboarding; a
       // deployment counts as onboarded once first-run setup has run.
       return (await this.refreshSetupInitialized(true)) === true;
     },

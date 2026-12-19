@@ -24,7 +24,7 @@ const { pluginItems, pluginGroups } = usePluginSidebarItems();
 
 function buildSidebarMenu() {
   // Plugin pages are flattened into the 更多功能 group section, ahead of
-  // the MohoBot-only group that now sits at the tail of the sidebar.
+  // the moa-only group that now sits at the tail of the sidebar.
   const tail = groupByPlugin.value
     ? pluginGroups.value
     : (pluginItems.value?.children ?? []);

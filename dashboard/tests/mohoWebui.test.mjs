@@ -24,7 +24,7 @@ test('every /api/v1/moho route has a dashboard caller (docs/MOHO_WEBUI.md)', () 
   assert.deepEqual(missing, []);
 });
 
-test('MohoBot hub is routed and in the sidebar MohoBot group', () => {
+test('moa hub is routed and in the sidebar moa group', () => {
   const routes = fs.readFileSync(path.join(root, 'dashboard/src/router/MainRoutes.ts'), 'utf8');
   assert.match(routes, /name: 'MohoHub',\s+path: '\/moho'/);
   const sidebar = fs.readFileSync(

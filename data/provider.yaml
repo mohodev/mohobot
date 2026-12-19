@@ -1,4 +1,4 @@
-# MohoBot AI provider configuration (AstrBot-style).
+# moa AI provider configuration (AstrBot-style).
 # Provider-level AI settings live here instead of inside each bot config.
 # Secrets use ${ENV_VAR} placeholders resolved from the environment at load.
 # Priority: defaults < this file < data/config/global.yaml ai < per-bot ai < env vars.

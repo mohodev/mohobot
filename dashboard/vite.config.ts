@@ -98,7 +98,7 @@ export default defineConfig(({ command }) => ({
       scss: {}
     }
   },
-  // MohoBot: served from the webui root, assets resolve under `/assets/`
+  // moa: served from the webui root, assets resolve under `/assets/`
   // on the same origin; the admin server statically serves `webui/`.
   base: '/',
   build: {

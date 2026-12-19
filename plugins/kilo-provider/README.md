@@ -1,6 +1,6 @@
 # kilo-provider
 
-Adds the **`kilo`** AI provider to MohoBot: the Kilo gateway, an OpenAI-compatible
+Adds the **`kilo`** AI provider to moa: the Kilo gateway, an OpenAI-compatible
 endpoint that fronts ~349 models (10 of them free).
 
 This is a **plugin**. Nothing under `src/` was changed to make it work - it hooks

@@ -12,10 +12,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   const force = hasFlag(process.argv.slice(2), '--force');
   runSetup({ nonInteractive, force })
     .then((result) => {
-      console.log(`MohoBot setup complete: ${result.rootDir} (data: ${result.dataDir})`);
+      console.log(`moa setup complete: ${result.rootDir} (data: ${result.dataDir})`);
       console.log(`.env.local: ${result.envCreated ? 'created' : 'kept existing'}`);
       console.log(`SQLite: ${result.sqlitePath}`);
       if (result.envCreated) console.log('MOHO_ADMIN_TOKEN generated and stored in .env.local (not printed).');
     })
-    .catch((error: unknown) => { console.error(`MohoBot setup failed: ${error instanceof Error ? error.message : String(error)}`); process.exitCode = 1; });
+    .catch((error: unknown) => { console.error(`moa setup failed: ${error instanceof Error ? error.message : String(error)}`); process.exitCode = 1; });
 }

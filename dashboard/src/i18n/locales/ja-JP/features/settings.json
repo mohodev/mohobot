@@ -37,17 +37,17 @@
       "subtitle": "現在および過去のバージョンの変更内容を確認します。"
     },
     "documentation": {
-      "subtitle": "MohoBot の公式ドキュメントを開きます。"
+      "subtitle": "moa の公式ドキュメントを開きます。"
     },
     "faq": {
       "subtitle": "よくある質問とトラブルシューティングを確認します。"
     },
     "github": {
-      "subtitle": "MohoBot の GitHub リポジトリを開きます。"
+      "subtitle": "moa の GitHub リポジトリを開きます。"
     }
   },
   "systemConfig": {
-    "restartRequired": "システム設定を保存しました。一部の設定は MohoBot の再起動後に反映されます。",
+    "restartRequired": "システム設定を保存しました。一部の設定は moa の再起動後に反映されます。",
     "groups": {
       "runtime": {
         "title": "基本動作",
@@ -71,7 +71,7 @@
       }
     },
     "timePreview": {
-      "label": "MohoBot の現在時刻"
+      "label": "moa の現在時刻"
     },
     "messages": {
       "loadFailed": "システム設定の読み込みに失敗しました",
@@ -84,12 +84,12 @@
     "title": "ネットワーク",
     "githubProxy": {
       "title": "GitHub プロキシアドレス",
-      "subtitle": "プラグインのダウンロードや MohoBot の更新に使用する GitHub プロキシアドレスを設定します。中国本土のネットワーク環境で有効です。カスタム入力は即時反映されます。各アドレスの安定性は保証されません。プラグインやプロジェクトの更新時にエラーが発生した場合は、まずプロキシアドレスが正常に利用できるか確認してください。",
+      "subtitle": "プラグインのダウンロードや moa の更新に使用する GitHub プロキシアドレスを設定します。中国本土のネットワーク環境で有効です。カスタム入力は即時反映されます。各アドレスの安定性は保証されません。プラグインやプロジェクトの更新時にエラーが発生した場合は、まずプロキシアドレスが正常に利用できるか確認してください。",
       "label": "GitHub プロキシアドレスを選択"
     },
     "pypiMirror": {
       "title": "PyPI パッケージインデックス",
-      "subtitle": "MohoBot の Python 依存関係をインストールする際に使用する PyPI インデックスです。国内ミラーまたはカスタム URL を選択できます。変更は MohoBot の再起動後に反映されます。",
+      "subtitle": "moa の Python 依存関係をインストールする際に使用する PyPI インデックスです。国内ミラーまたはカスタム URL を選択できます。変更は moa の再起動後に反映されます。",
       "label": "PyPI ソースを選択",
       "custom": "カスタム",
       "customPlaceholder": "https://example.com/pypi/simple",
@@ -136,8 +136,8 @@
     "title": "システム",
     "restart": {
       "title": "再起動",
-      "subtitle": "Restart the MohoBot runtime (off by default; host opt-in required)",
-      "confirm": "Restart MohoBot now? The process exits gracefully (exit code 0) and a supervisor (pm2/systemd/docker) must relaunch it; with no supervisor it stays down. The WebUI will be briefly unavailable.",
+      "subtitle": "Restart the moa runtime (off by default; host opt-in required)",
+      "confirm": "Restart moa now? The process exits gracefully (exit code 0) and a supervisor (pm2/systemd/docker) must relaunch it; with no supervisor it stays down. The WebUI will be briefly unavailable.",
       "button": "再起動",
       "statusEnabled": "Enabled: the host set {env}=1",
       "statusDisabled": "Disabled (safe default): clicking will not restart anything",
@@ -148,7 +148,7 @@
     },
     "backup": {
       "title": "データのバックアップと復元",
-      "subtitle": "Export/import MohoBot data backups; AstrBot backup packages can also be partially imported (personas, provider config, skills, …) with a mapped/dropped report",
+      "subtitle": "Export/import moa data backups; AstrBot backup packages can also be partially imported (personas, provider config, skills, …) with a mapped/dropped report",
       "button": "バックアップ管理"
     },
     "cleanup": {
@@ -197,11 +197,11 @@
     },
     "diagnostics": {
       "title": "診断",
-      "subtitle": "診断パッケージを出力して MohoBot の問題を調査します。"
+      "subtitle": "診断パッケージを出力して moa の問題を調査します。"
     },
     "update": {
       "title": "Updates",
-      "subtitle": "Check for and apply MohoBot updates (applying is off by default; host opt-in required)",
+      "subtitle": "Check for and apply moa updates (applying is off by default; host opt-in required)",
       "check": "Check for updates",
       "apply": "Apply update",
       "checking": "Checking…",
@@ -234,7 +234,7 @@
     },
     "export": {
       "title": "バックアップを作成",
-      "description": "Export MohoBot data as a ZIP backup (with manifest and SHA-256 checksums).",
+      "description": "Export moa data as a ZIP backup (with manifest and SHA-256 checksums).",
       "includes": "Includes: allowlisted data-directory content (config, prompts, characters, memory, world, …). Excludes: the SQLite database, secret files (.env, *.key, …), caches and logs.",
       "button": "エクスポートを開始",
       "processing": "エクスポート中…",
@@ -266,7 +266,7 @@
       "processing": "インポート中…",
       "wait": "データを復元しています。しばらくお待ちください…",
       "completed": "インポートが完了しました",
-      "restartRequired": "データをインポートしました。すべての変更を反映するため、MohoBot をすぐに再起動することを推奨します。",
+      "restartRequired": "データをインポートしました。すべての変更を反映するため、moa をすぐに再起動することを推奨します。",
       "restartNow": "今すぐ再起動",
       "failed": "インポートに失敗しました",
       "retry": "再試行",
@@ -280,11 +280,11 @@
         "minorDiffTitle": "⚠️ バージョン差異の警告",
         "minorDiffMessage": "マイナーバージョンが異なっていても通常はインポートできますが、データ構造が一部異なる可能性があります。\nインポートすると既存のすべてのデータが削除され、バックアップの内容で上書きされます。\n\n続行しますか？",
         "majorDiffTitle": "⛔ インポートできません",
-        "majorDiffMessage": "メジャーバージョンが異なります。メジャーバージョンをまたぐインポートはデータ破損の原因となる可能性があります。\n同じメジャーバージョンの MohoBot を使用してください。"
+        "majorDiffMessage": "メジャーバージョンが異なります。メジャーバージョンをまたぐインポートはデータ破損の原因となる可能性があります。\n同じメジャーバージョンの moa を使用してください。"
       },
       "astrbot": {
         "title": "AstrBot backup package (partial import)",
-        "message": "This is an AstrBot backup. MohoBot imports only the mappable parts and merges them into existing data (nothing is wiped); everything else is explicitly dropped, see the list below. A pre-restore backup of current data is created first.",
+        "message": "This is an AstrBot backup. moa imports only the mappable parts and merges them into existing data (nothing is wiped); everything else is explicitly dropped, see the list below. A pre-restore backup of current data is created first.",
         "mapped": "Will import",
         "dropped": "Will drop (not imported)",
         "restartDisabled": "In-dashboard restart is disabled (host must set {env}=1); restart the runtime on the host to apply the import.",

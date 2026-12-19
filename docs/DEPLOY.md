@@ -1,6 +1,6 @@
-# MohoBot 部署
+# moa 部署
 
-MohoBot 本质是一个 Node.js 应用。**主部署形态是本地常驻机器**（Discord 网关需要
+moa 本质是一个 Node.js 应用。**主部署形态是本地常驻机器**（Discord 网关需要
 常驻连接）；Docker 镜像与 Maritime 只是兼容目标，用于可选/演示部署，不改变核心
 行为，也不要为了它们改核心逻辑。
 
@@ -30,7 +30,7 @@ npm start            # node app.js，加载 dist/
   `<DATA_DIR>/logs/`）或 systemd；进程内已有 Supervisor 与热重载，守护工具
   只做进程级拉起，不要开 watch。
 - 默认布局所有可变状态都在 `data/`，备份/迁移就是备份整个 `data/`。也可以把
-  状态拆到代码树外：进程环境设 `MOHO_DATA_DIR=/srv/mohobot-data`（必须是进程
+  状态拆到代码树外：进程环境设 `MOHO_DATA_DIR=/srv/moa-data`（必须是进程
   环境变量，写进 `.env.local` 不生效，因为解析发生在读 `.env*` 之前），首次
   启动会 seed 模板（fill-missing，永不覆盖已有文件）；已有部署迁移需手动把旧
   `data/` 内容拷过去，seed 只补模板、不搬用户文件。备份对象随之变成该目录。
@@ -82,14 +82,14 @@ Maritime 上进程退出把生命周期交给平台，拉起时机是平台语�
    `*.local.*` overlay、数据库、私人笔记不会被种子进镜像或数据卷。
 
 ```bash
-docker build -t mohobot .
-docker run -d --name mohobot \
+docker build -t moa .
+docker run -d --name moa \
   -p 127.0.0.1:3210:3210 \
   -e PORT=3210 \
   -e MOHO_ADMIN_TOKEN=<预置主密钥> \
   -e DISCORD_TOKEN=<bot token> \
   -v mohobot-data:/data \
-  mohobot
+  moa
 ```
 
 注意 `-p 127.0.0.1:3210:3210` 只把端口发布到宿主机 loopback；admin 控制台

@@ -2,7 +2,7 @@
   "name": "operator",
   "version": "0.1.0",
   "description": "Operator agent framework: scoped, audited tools for diagnosing and maintaining the runtime.",
-  "author": "mohobot",
+  "author": "moa",
   "main": "index.ts",
   "enabled": true,
   "priority": 50,

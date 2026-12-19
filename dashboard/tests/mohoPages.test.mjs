@@ -31,8 +31,8 @@ import {
   REDACTED_KEY,
 } from '../src/utils/mohoPages.mjs';
 
-test('brand is MohoBot and version comes from stats payload', () => {
-  assert.equal(APP_NAME, 'MohoBot');
+test('brand is moa and version comes from stats payload', () => {
+  assert.equal(APP_NAME, 'moa');
   assert.deepEqual(
     versionFromStatsPayload({
       status: 'ok',

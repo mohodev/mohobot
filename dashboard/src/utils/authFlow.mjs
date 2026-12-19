@@ -1,4 +1,4 @@
-// MohoBot auth flow constants + pure decision helpers.
+// moa auth flow constants + pure decision helpers.
 //
 // Single source for the v1 auth endpoints/routes the dashboard depends on,
 // shared by the auth store, router guard, login/setup pages and the http
@@ -41,7 +41,7 @@ export const AUTH_CHALLENGE_PATHS = [
   '/api/v1/auth/setup',
   '/api/v1/auth/setup-status',
   '/api/v1/auth/logout',
-  // Legacy MohoBot auth endpoints still used elsewhere (api/moho.ts).
+  // Legacy moa auth endpoints still used elsewhere (api/moho.ts).
   '/api/auth/login',
   '/api/auth/session',
   '/api/auth/bootstrap/session',

@@ -30,7 +30,7 @@ const props = withDefaults(defineProps<{
 
 // 智能格式化标题，在小屏幕上允许在合适位置换行
 const formatTitle = (title: string) => {
-  // 品牌名后允许换行（"MohoBot Dashboard" 等格式）
+  // 品牌名后允许换行（"moa Dashboard" 等格式）
   if (title.includes(APP_NAME)) {
     return title.replace(new RegExp(`(${APP_NAME})\\s+(.+)`), '$1<wbr> $2');
   }

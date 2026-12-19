@@ -134,7 +134,7 @@ const MainRoutes = {
           path: '',
           component: () => import('@/views/persona/PersonaManager.vue')
         },
-        // MohoBot persona-domain views live under the Persona workspace
+        // moa persona-domain views live under the Persona workspace
         // (AstrBot has one Persona entry; no separate top-level routes).
         {
           name: 'PersonaWorld',

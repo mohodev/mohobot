@@ -37,17 +37,17 @@
       "subtitle": "Просмотреть изменения текущей и предыдущих версий."
     },
     "documentation": {
-      "subtitle": "Открыть официальную документацию MohoBot."
+      "subtitle": "Открыть официальную документацию moa."
     },
     "faq": {
       "subtitle": "Посмотреть частые вопросы и советы по устранению проблем."
     },
     "github": {
-      "subtitle": "Открыть репозиторий MohoBot на GitHub."
+      "subtitle": "Открыть репозиторий moa на GitHub."
     }
   },
   "systemConfig": {
-    "restartRequired": "Системная конфигурация сохранена. Часть изменений вступит в силу после перезапуска MohoBot.",
+    "restartRequired": "Системная конфигурация сохранена. Часть изменений вступит в силу после перезапуска moa.",
     "groups": {
       "runtime": {
         "title": "Базовый запуск",
@@ -71,7 +71,7 @@
       }
     },
     "timePreview": {
-      "label": "Текущее время MohoBot"
+      "label": "Текущее время moa"
     },
     "messages": {
       "loadFailed": "Не удалось загрузить системную конфигурацию",
@@ -84,12 +84,12 @@
     "title": "Сеть",
     "githubProxy": {
       "title": "Зеркало GitHub",
-      "subtitle": "Адрес для ускорения загрузки плагинов и обновлений MohoBot. Особенно актуально для пользователей из Китая. Все адреса предоставляются как есть, если обновление не удается — проверьте доступность выбранного зеркала.",
+      "subtitle": "Адрес для ускорения загрузки плагинов и обновлений moa. Особенно актуально для пользователей из Китая. Все адреса предоставляются как есть, если обновление не удается — проверьте доступность выбранного зеркала.",
       "label": "Выбрать ускоритель GitHub"
     },
     "pypiMirror": {
       "title": "Индекс пакетов PyPI",
-      "subtitle": "Индекс PyPI, который pip использует при установке Python-зависимостей MohoBot. Можно выбрать зеркало или указать свой адрес. Изменения вступят в силу после перезапуска MohoBot.",
+      "subtitle": "Индекс PyPI, который pip использует при установке Python-зависимостей moa. Можно выбрать зеркало или указать свой адрес. Изменения вступят в силу после перезапуска moa.",
       "label": "Выбрать источник PyPI",
       "custom": "Свой вариант",
       "customPlaceholder": "https://example.com/pypi/simple",
@@ -136,8 +136,8 @@
     "title": "Система",
     "restart": {
       "title": "Перезапуск",
-      "subtitle": "Restart the MohoBot runtime (off by default; host opt-in required)",
-      "confirm": "Restart MohoBot now? The process exits gracefully (exit code 0) and a supervisor (pm2/systemd/docker) must relaunch it; with no supervisor it stays down. The WebUI will be briefly unavailable.",
+      "subtitle": "Restart the moa runtime (off by default; host opt-in required)",
+      "confirm": "Restart moa now? The process exits gracefully (exit code 0) and a supervisor (pm2/systemd/docker) must relaunch it; with no supervisor it stays down. The WebUI will be briefly unavailable.",
       "button": "Перезагрузить",
       "statusEnabled": "Enabled: the host set {env}=1",
       "statusDisabled": "Disabled (safe default): clicking will not restart anything",
@@ -148,7 +148,7 @@
     },
     "backup": {
       "title": "Резервное копирование",
-      "subtitle": "Export/import MohoBot data backups; AstrBot backup packages can also be partially imported (personas, provider config, skills, …) with a mapped/dropped report",
+      "subtitle": "Export/import moa data backups; AstrBot backup packages can also be partially imported (personas, provider config, skills, …) with a mapped/dropped report",
       "button": "Управление бэкапами"
     },
     "cleanup": {
@@ -197,11 +197,11 @@
     },
     "diagnostics": {
       "title": "Диагностика",
-      "subtitle": "Экспорт диагностического архива для поиска причин неполадок MohoBot."
+      "subtitle": "Экспорт диагностического архива для поиска причин неполадок moa."
     },
     "update": {
       "title": "Updates",
-      "subtitle": "Check for and apply MohoBot updates (applying is off by default; host opt-in required)",
+      "subtitle": "Check for and apply moa updates (applying is off by default; host opt-in required)",
       "check": "Check for updates",
       "apply": "Apply update",
       "checking": "Checking…",
@@ -234,7 +234,7 @@
     },
     "export": {
       "title": "Создать резервную копию",
-      "description": "Export MohoBot data as a ZIP backup (with manifest and SHA-256 checksums).",
+      "description": "Export moa data as a ZIP backup (with manifest and SHA-256 checksums).",
       "includes": "Includes: allowlisted data-directory content (config, prompts, characters, memory, world, …). Excludes: the SQLite database, secret files (.env, *.key, …), caches and logs.",
       "button": "Начать экспорт",
       "processing": "Экспорт...",
@@ -266,7 +266,7 @@
       "processing": "Восстановление...",
       "wait": "Идет процесс развертывания данных...",
       "completed": "Восстановление успешно завершено!",
-      "restartRequired": "Данные восстановлены. Необходимо немедленно перезапустить MohoBot для вступления изменений в силу.",
+      "restartRequired": "Данные восстановлены. Необходимо немедленно перезапустить moa для вступления изменений в силу.",
       "restartNow": "Перезапустить сейчас",
       "failed": "Ошибка импорта",
       "retry": "Повторить",
@@ -280,11 +280,11 @@
         "minorDiffTitle": "⚠️ Разница в минорной версии",
         "minorDiffMessage": "Разница в минорных версиях обычно допустима, но структура данных могла немного измениться. Все текущие данные будут удалены!\n\nПродолжить импорт?",
         "majorDiffTitle": "⛔ Импорт невозможен",
-        "majorDiffMessage": "Версии основного выпуска различаются. Импорт между мажорными версиями может привести к фатальному повреждению данных.\nИспользуйте MohoBot той же основной версии."
+        "majorDiffMessage": "Версии основного выпуска различаются. Импорт между мажорными версиями может привести к фатальному повреждению данных.\nИспользуйте moa той же основной версии."
       },
       "astrbot": {
         "title": "AstrBot backup package (partial import)",
-        "message": "This is an AstrBot backup. MohoBot imports only the mappable parts and merges them into existing data (nothing is wiped); everything else is explicitly dropped, see the list below. A pre-restore backup of current data is created first.",
+        "message": "This is an AstrBot backup. moa imports only the mappable parts and merges them into existing data (nothing is wiped); everything else is explicitly dropped, see the list below. A pre-restore backup of current data is created first.",
         "mapped": "Will import",
         "dropped": "Will drop (not imported)",
         "restartDisabled": "In-dashboard restart is disabled (host must set {env}=1); restart the runtime on the host to apply the import.",
@@ -310,7 +310,7 @@
   "apiKey": {
     "title": "API Keys",
     "manageTitle": "Ключи доступа разработчика",
-    "subtitle": "Управление токенами для доступа к открытому HTTP API MohoBot.",
+    "subtitle": "Управление токенами для доступа к открытому HTTP API moa.",
     "name": "Имя ключа",
     "expiresInDays": "Срок действия",
     "expiryOptions": {

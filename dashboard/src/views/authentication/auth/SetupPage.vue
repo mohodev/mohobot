@@ -44,7 +44,7 @@ onMounted(async () => {
   if (showMasterToken.value) {
     return;
   }
-  // MohoBot: setup is only available before first-run initialization
+  // moa: setup is only available before first-run initialization
   // (v1 setup-status via the auth store). Unknown status stays on the
   // setup page: the backend rejects setup once initialized, while
   // bouncing to login would strand a genuine first run.
@@ -64,7 +64,7 @@ onMounted(async () => {
       <v-card-title>
         <div class="setup-header">
           <div class="setup-brand">
-            <img width="80" src="/favicon.svg" alt="MohoBot Logo">
+            <img width="80" src="/favicon.svg" alt="moa Logo">
           </div>
           <div class="d-flex align-center gap-1">
             <LanguageSwitcher />

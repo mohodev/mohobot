@@ -110,7 +110,7 @@ const sidebarItem: menu[] = [
     icon: markRaw(Users),
     to: '/subagents'
   },
-  // MohoBot 独有组保留，位置后置于 AstrBot 主导航与更多功能之后。
+  // moa 独有组保留，位置后置于 AstrBot 主导航与更多功能之后。
   {
     header: MOHO_GROUP_KEY,
     collapsible: true,

@@ -30,7 +30,7 @@
     },
     "cpu": {
       "label": "CPU",
-      "note": "MohoBot CPU usage"
+      "note": "moa CPU usage"
     },
     "memory": {
       "label": "Process Memory",

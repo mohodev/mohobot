@@ -1,5 +1,5 @@
 {
-  "name": "mohobot",
+  "name": "moa",
   "version": "1.0.0",
   "private": true,
   "description": "Multi-Character-AI-Runtime - 拟人化多角色 Discord AI Runtime",
@@ -24,10 +24,10 @@
     "scan-secrets": "tsx scripts/scan-secrets.ts",
     "verify": "echo '== [1/5] typecheck ==' && npm run typecheck && echo '== [2/5] scan-secrets ==' && npm run scan-secrets && echo '== [3/5] dashboard:typecheck ==' && npm run dashboard:typecheck && echo '== [4/5] dashboard:test ==' && npm run dashboard:test && echo '== [5/5] vitest ==' && npx vitest run && echo 'verify: all blocking checks passed'",
     "acp": "tsx src/acp/index.ts",
-    "dashboard:dev": "npm run dev --workspace=@mohobot/dashboard",
-    "dashboard:typecheck": "npm run typecheck --workspace=@mohobot/dashboard",
-    "dashboard:build": "npm run build --workspace=@mohobot/dashboard",
-    "dashboard:test": "npm run test --workspace=@mohobot/dashboard"
+    "dashboard:dev": "npm run dev --workspace=@moa/dashboard",
+    "dashboard:typecheck": "npm run typecheck --workspace=@moa/dashboard",
+    "dashboard:build": "npm run build --workspace=@moa/dashboard",
+    "dashboard:test": "npm run test --workspace=@moa/dashboard"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

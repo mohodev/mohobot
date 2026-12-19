@@ -1,4 +1,4 @@
-# MohoBot global runtime configuration.
+# moa global runtime configuration.
 # Secrets belong in .env only. Provider defaults live in data/provider.yaml.
 
 logLevel: info

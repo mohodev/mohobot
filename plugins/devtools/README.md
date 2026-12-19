@@ -1,6 +1,6 @@
 # devtools - external AI debugging interface
 
-Debug the AI path of MohoBot **without starting Discord**: fire a single prompt,
+Debug the AI path of moa **without starting Discord**: fire a single prompt,
 compare providers, watch a stream arrive, measure latency, and see exactly what
 is registered in the runtime.
 

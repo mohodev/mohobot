@@ -238,7 +238,7 @@ function resetRestartFeedbackState() {
   restartWaiting.value = false;
 }
 
-// MohoBot has no start-time endpoint: restart detection probes liveness
+// moa has no start-time endpoint: restart detection probes liveness
 // (GET /api/v1/bots) instead. Returns true while the backend answers.
 async function fetchMohoBackendAlive() {
   try {

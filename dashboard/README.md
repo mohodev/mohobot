@@ -1,7 +1,7 @@
-# MohoBot Dashboard（AstrBot 前端移植）
+# moa Dashboard（AstrBot 前端移植）
 
 `dashboard/` 是移植自 AstrBot 的 Vue 3 + Vuetify 管理面板（来源与许可见
-[`NOTICE`](NOTICE)，AGPL-3.0），后端对接 MohoBot 的 Admin API
+[`NOTICE`](NOTICE)，AGPL-3.0），后端对接 moa 的 Admin API
 （旧 `/api/*` + AstrBot 形状的 `/api/v1/*`），不是 AstrBot 的 Python 后端。
 parity 现状见 [`../docs/ASTRBOT_PARITY.md`](../docs/ASTRBOT_PARITY.md)。
 
@@ -49,6 +49,6 @@ API 客户端有两份生成代码：
 
 WebUI 顶部的更新入口会打开更新对话框，通过后端 API 获取版本信息。
 `VITE_ASTRBOT_RELEASE_BASE_URL` 当前没有被前端代码读取，设置此变量不会改变更新入口。
-MohoBot 不实现 AstrBot 的联网自更新流：`/api/v1/updates/check`、
+moa 不实现 AstrBot 的联网自更新流：`/api/v1/updates/check`、
 `releases`、`progress` 为 real（本地版本/git 检查），`core`/`dashboard`
 自更新为 degraded，走宿主机更新流（见根 README「生产更新」）。

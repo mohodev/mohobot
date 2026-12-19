@@ -2,7 +2,7 @@
   "name": "model-catalog",
   "version": "1.0.0",
   "description": "Kilo gateway model directory: free-model listing, per-model metadata and a catalog metadata linter.",
-  "author": "mohobot",
+  "author": "moa",
   "main": "index.ts",
   "enabled": true,
   "priority": 120,

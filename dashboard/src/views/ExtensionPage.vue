@@ -197,7 +197,7 @@ const selectedPluginId = computed(() => {
   return Array.isArray(pluginId) ? pluginId[0] : pluginId || "";
 });
 
-// MohoBot has no plugin market: the detail view is always the installed tab.
+// moa has no plugin market: the detail view is always the installed tab.
 const selectedDetailTab = computed(() => "installed");
 
 const selectedInstalledPlugin = computed(() => {

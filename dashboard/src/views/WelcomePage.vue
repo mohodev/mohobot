@@ -219,7 +219,7 @@ const metrics = computed(() => [
   },
 ]);
 
-// MohoBot resources: only the project's own repository (no AstrBot links).
+// moa resources: only the project's own repository (no AstrBot links).
 const resources = [
   { key: 'github', icon: 'mdi-github', href: 'https://github.com/mohodev/mohobot' },
   { key: 'docs', icon: 'mdi-book-open-outline', href: 'https://github.com/mohodev/mohobot/tree/master/docs' },

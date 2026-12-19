@@ -1,7 +1,7 @@
 /**
  * Browser-side SVG -> PNG rasterization for t2i.
  *
- * The MohoBot server renders SVG only (no rasterizer/CJK font in its
+ * The moa server renders SVG only (no rasterizer/CJK font in its
  * dependency tree; POST /api/v1/t2i/render format=png is a structured
  * 422). A real PNG is produced here instead: the browser draws the
  * server SVG onto a canvas with local fonts and encodes PNG.

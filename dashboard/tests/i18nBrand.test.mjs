@@ -1,7 +1,7 @@
-// i18n 品牌守卫：用户可见文案不得把 MohoBot 写成 AstrBot。
+// i18n 品牌守卫：用户可见文案不得把 moa 写成 AstrBot。
 // 仅允许 AstrBot 出现在说明兼容/不兼容/上游来源/插件声明的语境中：
 // 插件市场不兼容说明、插件声明的 astrbot_version 要求、上游赞助商目录、
-// 上游文档链接注释、About 许可来源。其余一律 MohoBot。
+// 上游文档链接注释、About 许可来源。其余一律 moa。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,7 +77,7 @@ test('i18n: AstrBot only in compat/source/declared contexts, all locales', () =>
   }
 });
 
-test('i18n: restart/update copy names MohoBot, not AstrBot', () => {
+test('i18n: restart/update copy names moa, not AstrBot', () => {
   for (const locale of LOCALES) {
     const byKey = new Map(localeEntries(locale));
     for (const key of [
@@ -86,7 +86,7 @@ test('i18n: restart/update copy names MohoBot, not AstrBot', () => {
       'features/settings.json/system/restart/subtitle',
       'features/auth.json/versions/astrbotRuntime',
     ]) {
-      assert.match(byKey.get(key) ?? '', /MohoBot/, `${locale} ${key}`);
+      assert.match(byKey.get(key) ?? '', /\bmoa\b/, `${locale} ${key}`);
       assert.doesNotMatch(byKey.get(key) ?? '', /AstrBot/, `${locale} ${key}`);
     }
   }
@@ -100,13 +100,13 @@ test('i18n: no fake default astrbot username', () => {
   }
 });
 
-test('extension version-support message names MohoBot as current version', () => {
+test('extension version-support message names moa as current version', () => {
   const source = fs.readFileSync(
     path.join(dashboardRoot, 'src/views/extension/useExtensionPage.js'),
     'utf8',
   );
   assert.doesNotMatch(source, /AstrBot \$\{currentVersion\} does not satisfy/);
-  assert.match(source, /MohoBot \$\{currentVersion\} does not satisfy the plugin's declared astrbot_version range/);
+  assert.match(source, /moa \$\{currentVersion\} does not satisfy the plugin's declared astrbot_version range/);
 });
 
 test('i18n: internal keys containing AstrBot keep their names (consumer contract)', () => {

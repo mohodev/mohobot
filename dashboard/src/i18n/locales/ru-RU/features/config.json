@@ -49,7 +49,7 @@
     "title": "ИИ",
     "enable": "Включить ИИ",
     "more": "Другие действия",
-    "localSettingsTitle": "Встроенный ИИ MohoBot",
+    "localSettingsTitle": "Встроенный ИИ moa",
     "settingsSuffix": "Настройки",
     "tabs": {
       "model": "Модель",
@@ -81,7 +81,7 @@
       "astrbot": {
         "title": "Встроенный ИИ",
         "summary": "Включение встроенного AI и политика сессий; модель выбирается в настройках Provider.",
-        "description": "Отвечает встроенный AI MohoBot. Внешнего agent runtime для переключения нет."
+        "description": "Отвечает встроенный AI moa. Внешнего agent runtime для переключения нет."
       }
     },
     "unsupportedRunner": "В этом профиле сохранён неподдерживаемый agent runtime «{runtime}». Он никогда не применялся; отвечает встроенный AI. Вернитесь к нему перед сохранением.",
@@ -121,7 +121,7 @@
   },
   "configManagement": {
     "title": "Управление конфигурациями",
-    "description": "MohoBot поддерживает несколько конфигураций для разных ботов. Если конфигурация не указана, используется конфигурация по умолчанию.",
+    "description": "moa поддерживает несколько конфигураций для разных ботов. Если конфигурация не указана, используется конфигурация по умолчанию.",
     "newConfig": "Новая конфигурация",
     "copyConfig": "Копировать конфигурацию",
     "editConfig": "Изменить конфигурацию",
@@ -258,7 +258,7 @@
     "save": "Save changes",
     "emptyTitle": "A different setup for one session",
     "emptyHint": "Choose a chat to adjust its model, persona or plugins. Other settings follow its configuration profile.",
-    "aliasHint": "This alias is shared across MohoBot. Save changes in the editor to apply it.",
+    "aliasHint": "This alias is shared across moa. Save changes in the editor to apply it.",
     "done": "Done",
     "groupHint": "Groups organize sessions for filtering and batch updates. Membership does not create configuration inheritance.",
     "members": "{count} sessions",

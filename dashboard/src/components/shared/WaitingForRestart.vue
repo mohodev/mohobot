@@ -42,7 +42,7 @@ export default {
             this.cnt = 0
             this.visible = true
             this.status = ""
-            // MohoBot has no start-time endpoint: restart is detected by
+            // moa has no start-time endpoint: restart is detected by
             // liveness (backend goes down, then answers again).
             this.startTime = -1
             this.sawDown = false
@@ -75,7 +75,7 @@ export default {
             }
         },
         async checkStartTime() {
-            // MohoBot restart detection: the backend briefly stops answering
+            // moa restart detection: the backend briefly stops answering
             // GET /api/v1/bots while it restarts. Reload once it answers again
             // after having been down (or after 10s of steady uptime, for
             // restarts too fast to observe any downtime).

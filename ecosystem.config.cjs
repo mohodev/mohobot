@@ -1,5 +1,5 @@
 /**
- * PM2 process definition for MohoBot (resident Discord gateway).
+ * PM2 process definition for moa (resident Discord gateway).
  *
  * Paths are derived, never hardcoded to one machine: APP_ROOT is this
  * file's own directory (`__dirname`), so `pm2 start ecosystem.config.cjs`
@@ -11,7 +11,7 @@
  *  - script points straight at tsx's ESM CLI entry (node_modules/tsx/dist/cli.mjs)
  *    and passes src/index.ts as an argument. node runs .mjs natively, so there is
  *    no "unknown file extension" / shebang guessing involved.
- *  - watch is DISABLED on purpose. MohoBot ships its own HotReloader
+ *  - watch is DISABLED on purpose. moa ships its own HotReloader
  *    (data/config/global.yaml -> hotReload, paths: data/config + plugins, debounceMs: 300).
  *    Letting pm2 also watch would kill/respawn the process on every edit and drop
  *    the Discord gateway connection. pm2 here is only an OS-level process guard.
@@ -24,7 +24,7 @@
  *    on the pm2 daemon's cwd (which can differ from this app's cwd after a daemon
  *    restart and would otherwise break bot config loading).
  *  - MOHO_DATA_DIR (process env at `pm2 start` time, e.g.
- *    `MOHO_DATA_DIR=/srv/mohobot-data pm2 start ecosystem.config.cjs`) moves all
+ *    `MOHO_DATA_DIR=/srv/moa-data pm2 start ecosystem.config.cjs`) moves all
  *    mutable state - including the pm2 log files below - onto that volume
  *    (`<DATA_DIR>/logs/`). Relative values resolve against APP_ROOT, mirroring
  *    resolveDataDir in src/core/data-dir.ts. Unset (or pointing at the in-tree
@@ -43,7 +43,7 @@ const LOG_DIR = DATA_DIR === path.join(APP_ROOT, 'data') ? path.join(APP_ROOT, '
 module.exports = {
   apps: [
     {
-      name: 'mohobot',
+      name: 'moa',
       cwd: APP_ROOT,
       script: path.join(APP_ROOT, 'node_modules/tsx/dist/cli.mjs'),
       args: 'src/index.ts',
@@ -74,8 +74,8 @@ module.exports = {
 
       time: true,
       merge_logs: true,
-      out_file: `${LOG_DIR}/mohobot-out.log`,
-      error_file: `${LOG_DIR}/mohobot-err.log`,
+      out_file: `${LOG_DIR}/moa-out.log`,
+      error_file: `${LOG_DIR}/moa-err.log`,
     },
   ],
 };

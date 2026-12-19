@@ -2,7 +2,7 @@
   "name": "welcome",
   "version": "1.0.0",
   "description": "Greets first-seen speakers per guild/channel/DM without consuming their message.",
-  "author": "mohobot",
+  "author": "moa",
   "main": "index.ts",
   "enabled": true,
   "priority": 80

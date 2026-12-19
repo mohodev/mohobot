@@ -1,5 +1,5 @@
 #!/bin/sh
-# MohoBot container entrypoint.
+# moa container entrypoint.
 #
 # Persistence is native now: the app resolves every mutable path through
 # MOHO_DATA_DIR (src/core/data-dir.ts), so this script no longer symlinks

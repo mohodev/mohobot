@@ -20,7 +20,7 @@ import { createRequire } from "module";
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = resolve(__dirname, "..");
 const SRC = join(ROOT, "src");
-// MohoBot is an npm workspace: dependencies may be hoisted to the repo-root
+// moa is an npm workspace: dependencies may be hoisted to the repo-root
 // node_modules instead of dashboard/node_modules, so resolve @mdi/font
 // through Node's module resolution (which walks up) rather than a fixed path.
 const MDI_DIR = (() => {

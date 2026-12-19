@@ -53,7 +53,7 @@ export function chatPreferences(
       update?.(preferences);
       return preferences;
     }
-    // MohoBot keeps the signed-in username in sessionStorage (see
+    // moa keeps the signed-in username in sessionStorage (see
     // getSessionUsername in @/api/http); fall back to the injected storage's
     // legacy "user" key only when a caller supplies custom storage in tests.
     const sessionUsername = (() => {

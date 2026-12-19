@@ -1,4 +1,4 @@
-# MohoBot CI
+# moa CI
 #
 # 全部阻塞（必须绿，无 continue-on-error）：
 #   - backend：typecheck + scan-secrets + vitest 全量

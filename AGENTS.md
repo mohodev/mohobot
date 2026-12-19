@@ -1,6 +1,6 @@
-# MohoBot Agent Notes
+# moa Agent Notes
 
-MohoBot is a TypeScript ESM, Node.js >= 22.12 Discord AI runtime. It has no application framework.
+moa is a TypeScript ESM, Node.js >= 22.12 Discord AI runtime. It has no application framework.
 
 ## Commands
 

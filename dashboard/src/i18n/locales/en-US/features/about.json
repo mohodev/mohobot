@@ -1,6 +1,6 @@
 {
   "hero": {
-    "title": "MohoBot",
+    "title": "moa",
     "subtitle": "A project out of interests and loves ❤️",
     "starButton": "Star this project! 🌟",
     "issueButton": "Submit Issue"
@@ -8,10 +8,10 @@
   "contributors": {
     "title": "Contributors",
     "description": "This project is maintained by many open source community members. Thanks to every contributor for their dedication!",
-    "viewLink": "View MohoBot Contributors"
+    "viewLink": "View moa Contributors"
   },
   "stats": {
     "title": "Global Deployment",
-    "license": "MohoBot is open source under the MIT license; the dashboard is derived from AstrBot and remains under AGPL v3"
+    "license": "moa is open source under the MIT license; the dashboard is derived from AstrBot and remains under AGPL v3"
   }
 } 

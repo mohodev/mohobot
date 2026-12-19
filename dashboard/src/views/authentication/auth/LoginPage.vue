@@ -43,7 +43,7 @@ onMounted(async () => {
     return;
   }
 
-  // MohoBot: an uninitialized deployment must go through first-run
+  // moa: an uninitialized deployment must go through first-run
   // setup (v1 setup-status via the auth store; unknown status keeps
   // the normal login flow).
   const redirect = setupRedirectFor(
@@ -67,7 +67,7 @@ onMounted(async () => {
     <v-card class="login-card" elevation="1">
       <v-card-title>
         <div class="d-flex justify-space-between align-center w-100">
-          <img width="80" src="/favicon.svg" alt="MohoBot Logo">
+          <img width="80" src="/favicon.svg" alt="moa Logo">
           <div class="d-flex align-center gap-1">
             <LanguageSwitcher />
             <v-divider vertical class="mx-1"

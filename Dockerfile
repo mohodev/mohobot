@@ -1,4 +1,4 @@
-# MohoBot container image.
+# moa container image.
 #
 # Primary deployment is a resident local Node.js process (see docs/DEPLOY.md);
 # this image is the optional Docker / Maritime-compatible packaging of the

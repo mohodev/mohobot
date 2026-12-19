@@ -9,6 +9,6 @@ process.env.MOHO_COMPILED = '1';
 const { Runtime } = await import('./dist/src/index.js');
 const runtime = new Runtime();
 runtime.boot().catch((error) => {
-  console.error('[mohobot] fatal boot error:', error instanceof Error ? error.stack : error);
+  console.error('[moa] fatal boot error:', error instanceof Error ? error.stack : error);
   process.exit(1);
 });

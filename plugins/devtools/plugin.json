@@ -2,7 +2,7 @@
   "name": "devtools",
   "version": "1.0.0",
   "description": "External AI debugging interface: !ai / !models / !diag / !bench plus a standalone CLI.",
-  "author": "mohobot",
+  "author": "moa",
   "main": "index.ts",
   "enabled": false,
   "priority": 50,

@@ -1,10 +1,10 @@
 <template>
   <v-container fluid class="pa-4">
     <div class="d-flex align-center mb-1">
-      <h1 class="text-h5">MohoBot 功能总览</h1>
+      <h1 class="text-h5">moa 功能总览</h1>
     </div>
     <p class="text-body-2 text-medium-emphasis mb-4">
-      MohoBot 独有功能（AstrBot 前端没有对应概念的部分）集中在这里：开关状态看得见、点得动；
+      moa 独有功能（AstrBot 前端没有对应概念的部分）集中在这里：开关状态看得见、点得动；
       已有专页的功能给入口卡片，未暴露后端的明确标注。对照表见仓库 docs/MOHO_WEBUI.md。
     </p>
 

@@ -2058,7 +2058,7 @@ export const useExtensionPage = (initialTab = "installed") => {
         return {
           checked: true,
           supported: false,
-          message: `MohoBot ${currentVersion} does not satisfy the plugin's declared astrbot_version range: ${normalizedSpec}`,
+          message: `moa ${currentVersion} does not satisfy the plugin's declared astrbot_version range: ${normalizedSpec}`,
         };
       }
     }
@@ -2349,7 +2349,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   // Fetch the real market catalogue. Today the backend returns a real
-  // empty set with an explanatory message (no MohoBot market/index;
+  // empty set with an explanatory message (no moa market/index;
   // AstrBot market plugins are Python); surface that reason as-is.
   const refreshPluginMarket = async () => {
     if (marketState.loading) return;

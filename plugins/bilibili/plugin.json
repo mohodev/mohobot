@@ -2,7 +2,7 @@
   "name": "bilibili",
   "version": "1.0.0",
   "description": "Unfurls Bilibili video links (title/author/duration) via the public view API; silent on failure.",
-  "author": "mohobot",
+  "author": "moa",
   "main": "index.ts",
   "enabled": true,
   "priority": 85,

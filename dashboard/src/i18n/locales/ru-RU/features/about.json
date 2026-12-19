@@ -1,6 +1,6 @@
 ﻿{
     "hero": {
-        "title": "MohoBot",
+        "title": "moa",
         "subtitle": "Проект, рожденный из интереса и любви ❤️",
         "starButton": "Star этот проект! 🌟",
         "issueButton": "Сообщить об ошибке"
@@ -12,6 +12,6 @@
     },
     "stats": {
         "title": "Глобальное развертывание",
-        "license": "MohoBot распространяется по лицензии MIT; интерфейс dashboard основан на AstrBot и распространяется по лицензии AGPL v3"
+        "license": "moa распространяется по лицензии MIT; интерфейс dashboard основан на AstrBot и распространяется по лицензии AGPL v3"
     }
 }

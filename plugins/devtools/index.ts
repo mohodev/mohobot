@@ -1,5 +1,5 @@
 /**
- * devtools - an external AI debugging interface for MohoBot.
+ * devtools - an external AI debugging interface for moa.
  *
  * Registers four commands on the running bot (`!ai`, `!models`, `!diag`,
  * `!bench`) so a developer can poke the AI path from any gateway - including

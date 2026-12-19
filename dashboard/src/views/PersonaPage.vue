@@ -41,7 +41,7 @@ import { useI18n } from "@/i18n/composables";
 const { t } = useI18n();
 const route = useRoute();
 
-// AstrBot has a single Persona entry. MohoBot's persona-domain views
+// AstrBot has a single Persona entry. moa's persona-domain views
 // (world/device/affinity/memory/jargon) are tabs of this workspace,
 // not separate top-level pages.
 const tabs = computed(() => [

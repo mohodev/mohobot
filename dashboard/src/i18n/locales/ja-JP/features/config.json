@@ -69,7 +69,7 @@
     "title": "AI",
     "enable": "AI を有効化",
     "more": "その他の操作",
-    "localSettingsTitle": "MohoBot 組み込み AI",
+    "localSettingsTitle": "moa 組み込み AI",
     "settingsSuffix": "設定",
     "tabs": {
       "model": "モデル",
@@ -101,7 +101,7 @@
       "astrbot": {
         "title": "組み込み AI",
         "summary": "内蔵 AI の有効化とセッションポリシーを設定します。モデルは Provider 設定で選びます。",
-        "description": "MohoBot 内蔵 AI が回答します。切り替え可能な外部 Agent Runtime はありません。"
+        "description": "moa 内蔵 AI が回答します。切り替え可能な外部 Agent Runtime はありません。"
       }
     },
     "unsupportedRunner": "このプロファイルには未対応の Agent Runtime「{runtime}」が保存されています。実際には有効化されておらず、内蔵 AI が回答しています。保存前に内蔵 AI に戻してください。",
@@ -121,7 +121,7 @@
   },
   "configManagement": {
     "title": "設定ファイル管理",
-    "description": "MohoBot では、ボットごとに個別の設定ファイルを使用できます。デフォルトでは `default` 設定が使用されます。",
+    "description": "moa では、ボットごとに個別の設定ファイルを使用できます。デフォルトでは `default` 設定が使用されます。",
     "newConfig": "設定ファイルを新規作成",
     "copyConfig": "設定ファイルをコピー",
     "editConfig": "設定ファイルを編集",
@@ -258,7 +258,7 @@
     "save": "Save changes",
     "emptyTitle": "A different setup for one session",
     "emptyHint": "Choose a chat to adjust its model, persona or plugins. Other settings follow its configuration profile.",
-    "aliasHint": "This alias is shared across MohoBot. Save changes in the editor to apply it.",
+    "aliasHint": "This alias is shared across moa. Save changes in the editor to apply it.",
     "done": "Done",
     "groupHint": "Groups organize sessions for filtering and batch updates. Membership does not create configuration inheritance.",
     "members": "{count} sessions",

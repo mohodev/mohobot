@@ -98,7 +98,7 @@ test('validate payload exists for zip-based sources only', () => {
 test('market response parsing keeps the backend empty-set reason', () => {
   const parsed = parsePluginMarketResponse({
     status: 'ok',
-    message: 'MohoBot has no compatible plugin market: ...',
+    message: 'moa has no compatible plugin market: ...',
     data: [],
   });
   assert.deepEqual(parsed.items, []);
@@ -164,7 +164,7 @@ test('market tab explains AstrBot Python incompatibility, no fake catalogue', ()
       ),
     );
     assert.match(messages.market.incompatibleTitle, /AstrBot/);
-    assert.match(messages.market.incompatibleTitle, /MohoBot/);
+    assert.match(messages.market.incompatibleTitle, /\bmoa\b/);
     assert.match(messages.market.incompatibleBody, /Python/);
     assert.match(messages.market.incompatibleBody, /Node/);
     assert.match(messages.market.incompatibleBody, /plugin\.json/);

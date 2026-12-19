@@ -17,13 +17,13 @@ let originalFetch: typeof window.fetch | null = null;
 export const httpClient = axios;
 export const apiV1Client = axios.create({ baseURL: '/api/v1' });
 
-// MohoBot: session token lives in sessionStorage under 'moho-admin-session',
+// moa: session token lives in sessionStorage under 'moho-admin-session',
 // matching the previous React dashboard (see dashboard/src/lib/api.ts there).
 // It is session-scoped on purpose: closing the tab logs the admin out.
 export const MOHO_SESSION_KEY = 'moho-admin-session';
 export const MOHO_SESSION_USER_KEY = 'moho-admin-user';
 
-/** Current MohoBot session token, or null when logged out / storage unavailable. */
+/** Current moa session token, or null when logged out / storage unavailable. */
 export function getSessionToken(): string | null {
   try {
     return sessionStorage.getItem(MOHO_SESSION_KEY);
@@ -115,7 +115,7 @@ function attachAxiosHeaders(config: InternalAxiosRequestConfig) {
 }
 
 // ---------------------------------------------------------------------------
-// MohoBot confirmation nonce 自动补齐（仅 /api/v1 写请求）
+// moa confirmation nonce 自动补齐（仅 /api/v1 写请求）
 //
 // 语义：这是自动补齐，不是人工确认/安全审批——没有人批过这次操作。
 // nonce 的作用是绑定 principal+permission+method/path+payload、
@@ -509,7 +509,7 @@ function normalizeAxiosError(error: AxiosError) {
     const isAuthChallenge = AUTH_CHALLENGE_PATHS.includes(requestPath);
 
     if (requestPath.startsWith('/api/') && !isAuthChallenge) {
-      // Clear the MohoBot session; also drop any stale AstrBot-era keys.
+      // Clear the moa session; also drop any stale AstrBot-era keys.
       try {
         sessionStorage.removeItem(MOHO_SESSION_KEY);
         sessionStorage.removeItem(MOHO_SESSION_USER_KEY);

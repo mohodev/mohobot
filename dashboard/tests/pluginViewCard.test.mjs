@@ -20,7 +20,7 @@ for (const authorized of [true, false]) {
       localStorage: {
         getItem: () => null,
       },
-      // MohoBot keeps the session token in sessionStorage (see src/api/http.ts).
+      // moa keeps the session token in sessionStorage (see src/api/http.ts).
       sessionStorage: {
         getItem: (key) =>
           key === "moho-admin-session" ? "test-dashboard-token" : null,

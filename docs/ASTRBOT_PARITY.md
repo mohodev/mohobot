@@ -55,7 +55,7 @@ commands/tools 有面无门就此清零；插件 tab 顺序对齐
 厂商预设菜单（只填 id/provider/base_url 模板，不含 key）；
 ⑤导航对齐 AstrBot 单列顺序（欢迎→机器人→模型提供商→插件→
 配置文件→知识库→人格设定→数据与日志→更多功能折叠组
-[自定义规则/未来任务/子代理编排]→MohoBot 独有组后置，独有
+[自定义规则/未来任务/子代理编排]→moa 独有组后置，独有
 功能不删；文案欢迎/设置/Chat）；⑥欢迎页快速引导置顶（模型/
 机器人完成态读真实 API，电脑访问权限只给入口不假装完成）、
 指标降次区、资源区补齐（GitHub/文档/Issues）、首次提示弹窗接
@@ -69,7 +69,7 @@ UMO tab）记录见上一段。剩余页面偏离均为 P1/P2 或有意偏离：
 风格（Lucide 线性 vs AstrBot 手绘填充）；详见下文「有意偏离」
 与导航节。
 
-目标：MohoBot 控制台与 AstrBot **外观、交互、导航、路由、API 形状**尽量无差别；
+目标：moa 控制台与 AstrBot **外观、交互、导航、路由、API 形状**尽量无差别；
 后端只支持 Discord 平台（不做 QQ/OneBot/WebChat 平台适配）。
 受控拒绝/degraded 现 20 条（棘轮，构成见文末与
 `degraded-ratchet.json`）：plugin-sources×5、agent-configs×5 +
@@ -78,7 +78,7 @@ plugins/market×2（恒空目录）、updates/core+dashboard 与
 system/restart（opt-in 默认关）、bot-types registration、pip 安装
 ——前端保留 AstrBot 入口，后端以 degraded 形式诚实降级
 （明确错误或 degraded/applied 标记，不假装成功）。
-ghproxy/pypi 测速已做真（只测量不落配置，MohoBot 无 pip/ghproxy 消费者）。
+ghproxy/pypi 测速已做真（只测量不落配置，moa 无 pip/ghproxy 消费者）。
 主部署为本地常驻 Node 进程，Maritime 仅为兼容目标（Dockerfile/health/
 chat/schedules 契约、DATA_DIR/SEED_DIR，见 DEPLOY.md）；confirmation 链保留，
 前端对 v1 写请求自动补 nonce（见 ADMIN_API.md）。
@@ -120,7 +120,7 @@ chat/schedules 契约、DATA_DIR/SEED_DIR，见 DEPLOY.md）；confirmation 链�
   的脚本（`dashboard/package.json` 的 `generate:api` 只生成
   `generated/moho`，输入是本仓库 `docs/openapi.yaml`），即生成它
   的 AstrBot OpenAPI 原件未入库。
-- `dashboard/package.json` 的 `version: 0.1.0` 是 MohoBot 自己的
+- `dashboard/package.json` 的 `version: 0.1.0` 是 moa 自己的
   包版本；全仓 grep `astrbot.*version` 只有运行时版本接口字段
   （`astrbot_version` 等形状字段），无参考版本记录。
 - 唯一可锚定的时间界：移植发生在 2026-11-22 或之前。仅凭日期
@@ -132,10 +132,10 @@ chat/schedules 契约、DATA_DIR/SEED_DIR，见 DEPLOY.md）；confirmation 链�
   （welcome、platforms、providers、extension、config、
   knowledge-base、persona、data），其后「更多功能」折叠组
   （session-management、cron→/tasks?tab=cron、subagent→
-  `/subagents`，插件页也落此组），MohoBot 独有组后置
+  `/subagents`，插件页也落此组），moa 独有组后置
   （mohoHub `/moho`、mohoBots `/bots`、models `/models`）；
   设置固定底部，Chat 在顶栏/侧栏入口。
-- MohoBot 专属页并入 AstrBot 入口：世界/设备/好感度/记忆/黑话在
+- moa 专属页并入 AstrBot 入口：世界/设备/好感度/记忆/黑话在
   `/persona/{world,device,affinity,memory,jargon}`（旧 `/world` 等路径重定向）；
   会话在 `/data/sessions`（含 UMO 会话 tab：统一会话列表 + 批量
   provider/service），日志在 `/data/logs`，trace 在 `/data/trace`，
@@ -145,7 +145,7 @@ chat/schedules 契约、DATA_DIR/SEED_DIR，见 DEPLOY.md）；confirmation 链�
   `/extension/components`（指令/函数工具表 + 权限/启停），
   有面无门清零。
 - 版本接口：`GET /api/v1/stats/version` 与 `/stats/versions` 为 real
-  （返回 MohoBot 自身版本）。
+  （返回 moa 自身版本）。
 
 ## 有意偏离（不改，勿当 bug 修）
 
@@ -153,12 +153,12 @@ chat/schedules 契约、DATA_DIR/SEED_DIR，见 DEPLOY.md）；confirmation 链�
 
 - **confirmation nonce**：impact/dangerous 写需先 409 拿 nonce 再带
   `x-admin-confirmation` 头重试（前端自动补）；AstrBot 无此链。
-- **错误码体系**：MohoBot 用 HTTP 状态 + `{status:"error",message,data}`
+- **错误码体系**：moa 用 HTTP 状态 + `{status:"error",message,data}`
   envelope 表达 400/401/403/404/409/422 等，AstrBot 多为 200 +
   `status:"error"`；不为对齐而吞状态码。
-- **TOTP 形状**：setup/recovery/登录第二因子为 MohoBot 形状
+- **TOTP 形状**：setup/recovery/登录第二因子为 moa 形状
   （RFC 6238 + 恢复码），与 AstrBot 字段不完全一致。
-- **Python 插件市场不兼容**：AstrBot 插件为 Python，MohoBot 是 Node，
+- **Python 插件市场不兼容**：AstrBot 插件为 Python，moa 是 Node，
   只有 Node 插件可安装；market 面恒空目录（degraded），不假装有市场。
 - **201 创建码**：创建类操作可回 201 + 同 envelope，AstrBot 多回 200。
 - **subagents/config degraded**：配置落盘并同步 agent-configs 记录，
@@ -176,7 +176,7 @@ chat/schedules 契约、DATA_DIR/SEED_DIR，见 DEPLOY.md）；confirmation 链�
 域文件；`degraded-all.ts` 兜底已清零（生成文件只剩空清单，0 条）。
 legacy 形状兜底 `src/admin/astrbot-v1.ts` 已删除、legacy 域已清空
 （`domains/legacy.ts` 注册 0 条；只剩域文件注释引用），旧 `/api`
-迁移的 v1 侧已完成：MohoBot 专属域 `/api/v1/moho/*` 74 条全 real
+迁移的 v1 侧已完成：moa 专属域 `/api/v1/moho/*` 74 条全 real
 （旧后端路由本身一条未删，见下文退场标准）。最终基线 `b7b5108`
 实测（gen 脚本静态提取逐域实算 + acceptance 爬虫 registry 段一致）：
 
@@ -186,7 +186,7 @@ legacy 形状兜底 `src/admin/astrbot-v1.ts` 已删除、legacy 域已清空
   327 条唯一 `/api/v1/*` 路径）。
 - **SDK 差集零**：生成 client 334 个操作（249 条唯一路径）全部已登记
   （334/334，acceptance 爬虫 `sdk.missing=0`）；注册表比 SDK 多
-  87 条 extra = moho/* 74 条 + 其余 13 条 MohoBot 自有/别名路由
+  87 条 extra = moho/* 74 条 + 其余 13 条 moa 自有/别名路由
   （auth/me、auth/account×2、bots restart、chat/tts、
   knowledge-bases search/bindings×4、providers/enabled（real 别名，
   与 PATCH 共用启停 handler）、providers/default、
@@ -211,7 +211,7 @@ legacy 形状兜底 `src/admin/astrbot-v1.ts` 已删除、legacy 域已清空
 | skills | 24 | 24 | 0 | 0 | 本地 skill 包（SKILL.md/zip 上传、文件、启停、opt-in prompt 注入）+ Neo 9 条本地候选/发布流水线（手动提交/inbox sync、evaluate/promote/rollback 真落盘，无远程 Neo 源），全 real |
 | knowledge-bases | 20 | 20 | 0 | 0 | CRUD/文档/chunks/import/retrieve/bindings 全 real；embedding chunk 向量索引+混合检索已 runtime 消费 |
 | providers | 18 | 18 | 0 | 0 | 全 real；旧别名 `POST providers/enabled` 已翻 real（与 PATCH 共用启停 handler）。provider 类型 runtime 消费：chat/embedding/tts/stt/rerank/decision 均已接线（decision 为 opt-in message planner，probe 真发最小 decision 请求），无 stored-only 类型 |
-| moho | 74 | 74 | 0 | 0 | MohoBot 专属域（world/device/affinity/memory/jargon/models/users/sessions/tokens/audit/guild/tasks/config 发布/mcp policy·audit·call/extensions/debug capabilities 等），registry-only extra，旧 `/api` 对应面已全补齐（旧路由未删） |
+| moho | 74 | 74 | 0 | 0 | moa 专属域（world/device/affinity/memory/jargon/models/users/sessions/tokens/audit/guild/tasks/config 发布/mcp policy·audit·call/extensions/debug capabilities 等），registry-only extra，旧 `/api` 对应面已全补齐（旧路由未删） |
 | bots | 14 | 14 | 0 | 0 | Discord-only 平台/网关，写路径真落盘（停用单 bot 无 stop 能力，明确 409） |
 | backups | 14 | 14 | 0 | 0 | 含分片上传/自动备份 |
 | provider-sources | 14 | 14 | 0 | 0 | |
@@ -278,7 +278,7 @@ chunk 向量索引+混合检索、embedding-dimension 真测）、decision
 |---|---|
 | `POST /api/v1/plugin-sources`、`PUT /api/v1/plugin-sources`、`DELETE /api/v1/plugin-sources/by-id`、`DELETE /api/v1/plugin-sources/{source_id}`（4，plugin-sources 写面） | 无插件市场/index 消费者，来源存了也不会被 fetch/check，不存假状态（读面为 real 空集）；单插件更新源走 `POST /api/v1/plugins/{plugin_id}/source` 绑定（real）、update 真消费 |
 | `POST /api/v1/bot-types/{bot_type}/registration`（1） | Discord 无扫码/设备码注册流；start/poll 409 带结构化指引（Developer Portal 建应用、token 走 env、创建走 `POST /api/v1/bots`），明文 token 400 拒绝不回显 |
-| `POST /api/v1/pip/install`（1） | MohoBot 是 Node 运行时，无 Python/pip 消费者；依赖走 npm，明确错误说明 |
+| `POST /api/v1/pip/install`（1） | moa 是 Node 运行时，无 Python/pip 消费者；依赖走 npm，明确错误说明 |
 
 ## 旧 /api（非 v1）退场标准
 
@@ -287,7 +287,7 @@ chunk 向量索引+混合检索、embedding-dimension 真测）、decision
 加不进 policy 的 bootstrap 5 条，旧面共 117 操作 / 106 路径，与
 openapi.yaml 旧段一致；与从 v1 注册表派生的 421 条策略拼接；
 逐条处置与前端调用面计数见 `docs/OLD_API_RETIREMENT.md`）。
-v1 侧迁移已完成：MohoBot 专属域 `/api/v1/moho/*` 74 条全 real，
+v1 侧迁移已完成：moa 专属域 `/api/v1/moho/*` 74 条全 real，
 C 类补面清零；前端残余旧调用只剩 SessionsPage `opsChatLogRead` 1 处
 真调用（B 类）+ confirmation 发行（D 类保留例外），专属页其余已迁 v1
 （grep `mohoApi.` 实测，见 OLD_API_RETIREMENT）。
@@ -300,7 +300,7 @@ C 类补面清零；前端残余旧调用只剩 SessionsPage `opsChatLogRead` 1 
 退场标准（满足前不删旧接口）：
 
 1. **冻结**：旧 `/api/*` 不再新增功能/字段；新功能一律进 `/api/v1` 注册表
-   （或 MohoBot 专属 v1 路径），旧接口只做 bugfix 与安全修复。
+   （或 moa 专属 v1 路径），旧接口只做 bugfix 与安全修复。
 2. **专属页迁 v1**：每个 `views/moho/` 页面改走 v1（AstrBot 形状或
    `/api/v1/moho/*` 专属域）后，其旧接口才可进入删除候选；页面与接口同批迁移，
    不留双写。

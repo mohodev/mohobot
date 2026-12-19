@@ -49,7 +49,7 @@
     "title": "AI",
     "enable": "Enable AI",
     "more": "More actions",
-    "localSettingsTitle": "MohoBot Built-in AI",
+    "localSettingsTitle": "moa Built-in AI",
     "settingsSuffix": "Settings",
     "tabs": {
       "model": "Model",
@@ -81,7 +81,7 @@
       "astrbot": {
         "title": "Built-in AI",
         "summary": "Configure the built-in AI enable switch and session policy; choose models in Provider settings.",
-        "description": "Answered by the MohoBot built-in AI. There is no external agent runtime to switch to."
+        "description": "Answered by the moa built-in AI. There is no external agent runtime to switch to."
       }
     },
     "unsupportedRunner": "This profile saved an unsupported agent runtime \"{runtime}\". It never took effect; the built-in AI has been answering. Switch back before saving.",
@@ -121,7 +121,7 @@
   },
   "configManagement": {
     "title": "Configuration Management",
-    "description": "MohoBot supports separate configuration files for different bots. The default configuration is used when none is specified.",
+    "description": "moa supports separate configuration files for different bots. The default configuration is used when none is specified.",
     "newConfig": "New Configuration",
     "copyConfig": "Copy Configuration",
     "editConfig": "Edit Configuration",
@@ -258,7 +258,7 @@
     "save": "Save changes",
     "emptyTitle": "A different setup for one session",
     "emptyHint": "Choose a chat to adjust its model, persona or plugins. Other settings follow its configuration profile.",
-    "aliasHint": "This alias is shared across MohoBot. Save changes in the editor to apply it.",
+    "aliasHint": "This alias is shared across moa. Save changes in the editor to apply it.",
     "done": "Done",
     "groupHint": "Groups organize sessions for filtering and batch updates. Membership does not create configuration inheritance.",
     "members": "{count} sessions",

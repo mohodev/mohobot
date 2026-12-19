@@ -1,4 +1,4 @@
-# 验收矩阵（AstrBot 前端 × MohoBot 后端）
+# 验收矩阵（AstrBot 前端 × moa 后端）
 
 方案 §3.6 的页面级验收清单：9 个侧边栏入口 + chat / settings / auth，
 逐页列出**可点动作**、前端实际调用与期望状态。API 层自动验收见
@@ -37,7 +37,7 @@ payload fixture，再爬全部 v1 路由）；本文是它的人工对照表，�
   degraded 空态/明确错误，而不是死按钮。registry 比 SDK 多出的部分为
   registry-only 路由（moho 域 74 + 别名 13 = extra 87，含 t2i
   render、chat/tts、providers/enabled 等前端尚无调用面）。
-- MohoBot 专属页已迁 v1（moho 域 74 条），前端残余 legacy 调用只剩
+- moa 专属页已迁 v1（moho 域 74 条），前端残余 legacy 调用只剩
   SessionsPage `opsChatLogRead` 1 处 + confirmation 发行；下表
   `real (legacy)` 标注指页面仍走旧 `/api` 面（旧路由未删）。
   验收脚本只爬
@@ -47,7 +47,7 @@ payload fixture，再爬全部 v1 路由）；本文是它的人工对照表，�
 
 | 期望 | 含义 | 验收判据 |
 | --- | --- | --- |
-| `real` | 真实现，数据落 MohoBot 后端 | 读 200 + ok envelope；写成功且可回读 |
+| `real` | 真实现，数据落 moa 后端 | 读 200 + ok envelope；写成功且可回读 |
 | `real (legacy)` | 走 `/api/*` 既有实现 | 同上（envelope 为 `{ok,...}`） |
 | `degraded` | 未实现但已登记 | 读：200 空态，或明确错误（404/409/501 带说明，如 plugin-sources 写面无市场消费者）；写/流：409/501 + error envelope，或持久化真但响应明示 `degraded:true`/`applied:false`（运行时未消费），页面显式报错，**绝不假成功** |
 | `unsupported` | 明确不支持 | 写：409/501 + error envelope，页面显式报错 |
@@ -80,7 +80,7 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 | 动作 | 前端调用 | 期望 | 验收要点 |
 | --- | --- | --- | --- |
 | 打开总览看运行状态/指标 | `GET /api/status`、`GET /api/metrics`（mohoApi） | real (legacy) | 状态卡有真实 bot/指标数据，不报错 |
-| 侧边栏页脚版本号 | `commonStore.fetchAstrBotVersion()` → `GET /api/v1/stats/version` | real | 已接真接口，侧边栏挂载时拉一次并缓存，页脚显示 MohoBot 版本 |
+| 侧边栏页脚版本号 | `commonStore.fetchAstrBotVersion()` → `GET /api/v1/stats/version` | real | 已接真接口，侧边栏挂载时拉一次并缓存，页脚显示 moa 版本 |
 | 总览统计区（AstrBot 形状） | `GET /api/v1/stats` | real | bots/online/sessions/metrics 有值 |
 | 启动时长/存储/token 统计 | `GET /api/v1/stats/start-time`、`/stats/storage`、`/stats/provider-tokens` | real | 真实进程启动时间、data 目录占用、UsageRecorder 聚合 |
 | 更新日志/首启提示 | `GET /api/v1/changelogs`、`GET /api/v1/changelogs/{version}`、`GET /api/v1/stats/first-notice` | real | changelogs 真读 CHANGELOG/git tag 分段，查不到版本明确 404；first-notice 真状态 |
@@ -259,7 +259,7 @@ confirmation 路由经 `POST /api/confirmations` nonce 链
 
 ---
 
-## 13. MohoBot 专属 C 类面 `/api/v1/moho/*`（74 条，全 real）
+## 13. moa 专属 C 类面 `/api/v1/moho/*`（74 条，全 real）
 
 旧 legacy `/api/*` 专属面（world/device/affinity/memory/users/ops/guild/
 tasks/config 发布/mcp policy·audit·call/extensions/debug capabilities

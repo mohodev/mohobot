@@ -29,7 +29,7 @@ export const DEFAULT_REPLY_LIMIT = 1500;
 
 export const REDACTED = '[REDACTED]';
 
-/** MohoBot brand color for rich embed cards (hex 0x6a5acd). */
+/** moa brand color for rich embed cards (hex 0x6a5acd). */
 const CARD_COLOR = 0x6a5acd;
 const CARD_FOOTER = 'devtools';
 

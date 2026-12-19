@@ -1,6 +1,6 @@
 # MCP 工具权限与审计
 
-MohoBot 内置一个最小的 MCP（Model Context Protocol, JSON-RPC 2.0）客户端层，
+moa 内置一个最小的 MCP（Model Context Protocol, JSON-RPC 2.0）客户端层，
 **默认关闭**、config 驱动、依赖零 SDK。它回答一个问题：*MCP 工具被调用时，
 凭什么允许、以及谁调用过*。
 
@@ -37,7 +37,7 @@ mcp:
     - id: remote
       transport: http
       url: https://mcp.example.com/mcp
-      headers: { "x-tenant": "mohobot" }
+      headers: { "x-tenant": "moa" }
       policy:
         - { pattern: "search.web", minRole: viewer }
         - { pattern: "system.*", minRole: admin }

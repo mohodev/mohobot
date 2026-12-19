@@ -157,7 +157,7 @@ const aiEnabled = computed({
   }
 });
 
-// MohoBot only has the built-in runtime; there is no runner selector.
+// moa only has the built-in runtime; there is no runner selector.
 // A legacy profile may still carry an unsupported agent.runtime (saved
 // before the backend started rejecting it): surface that honestly
 // instead of pretending that runtime is answering.

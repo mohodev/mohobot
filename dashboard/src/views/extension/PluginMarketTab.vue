@@ -11,7 +11,7 @@ const { tm, openInstallDialog } = props.state;
 
 <template>
   <div class="market-tab">
-    <!-- AstrBot's plugin market ships Python plugins; MohoBot runs Node
+    <!-- AstrBot's plugin market ships Python plugins; moa runs Node
          plugins, so those packages cannot be installed or run here.
          This tab says so plainly instead of presenting a catalogue
          that pretends to be installable (or an empty list implying

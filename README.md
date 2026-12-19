@@ -1,8 +1,12 @@
-# MohoBot
+# moa
+
+> 原名 MohoBot，2026-12-19 改名 moa。GitHub 仓库名 `mohodev/mohobot` 未改；
+> 内部标识（`MOHO_*` 环境变量、`/api/v1/moho/*`、`mohobot.db`、配置键等）
+> 为兼容保留，见下文各节。
 
 > 可长期运行、可扩展、故障隔离的 Discord AI Runtime。
 
-MohoBot 当前已经具备：Discord/Console 网关、OpenAI-compatible 多供应商路由、SQLite 会话持久化（唯一存储驱动）、Embedding/Rerank 语义记忆、世界/设备/关系状态、插件热加载、多 Bot、运行监督、管理 WebUI 和首次启动向导。
+moa 当前已经具备：Discord/Console 网关、OpenAI-compatible 多供应商路由、SQLite 会话持久化（唯一存储驱动）、Embedding/Rerank 语义记忆、世界/设备/关系状态、插件热加载、多 Bot、运行监督、管理 WebUI 和首次启动向导。
 
 > **状态说明：** 存储只保留 SQLite——MySQL/Redis/Kafka 镜像与 Outbox 已整体移除（需要时可由插件注册新的存储驱动）。模型目录是动态参考快照，不把 NVIDIA Free Endpoint 数量写死。详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`docs/IMMERSION.md`](docs/IMMERSION.md) 与 [`docs/AUDIT.md`](docs/AUDIT.md)。
 
@@ -49,7 +53,7 @@ printf 'hello\n' | MOHO_ADAPTER=console AI_API_KEY= npx tsx src/index.ts
 
 ## 本地常驻部署
 
-MohoBot 是本地常驻的 Node.js 应用（Discord 网关需要长连接），
+moa 是本地常驻的 Node.js 应用（Discord 网关需要长连接），
 设计上跑在自己一直开机的机器上，不依赖云端常驻托管。要求 Node.js ≥ 22.12。
 
 ```bash
@@ -165,11 +169,11 @@ restart command 必须是 **JSON argv 数组**，不会经过 shell：
 
 ```bash
 npm run update -- \
-  --restart-command='["systemctl","restart","mohobot"]' \
+  --restart-command='["systemctl","restart","moa"]' \
   --health-url='http://127.0.0.1:3210/api/status'
 ```
 
-不要传 `systemctl restart mohobot` 这类 shell 字符串；更新器会拒绝。复杂流程请先写成受审计的独立脚本，再以 `['/absolute/path/to/script','arg']` 的 argv 形式调用。health URL 只接受 HTTP/HTTPS，默认最多等待 90 秒，可用 `--health-timeout-ms=120000` 调整。
+不要传 `systemctl restart moa` 这类 shell 字符串；更新器会拒绝。复杂流程请先写成受审计的独立脚本，再以 `['/absolute/path/to/script','arg']` 的 argv 形式调用。health URL 只接受 HTTP/HTTPS，默认最多等待 90 秒，可用 `--health-timeout-ms=120000` 调整。
 
 锁目录不会在崩溃后被自动强行接管。确认没有更新进程后，才能人工删除 `.mohobot-update.lock/`。更新命令本身会访问配置的 Git upstream；只有用户实际运行 `npm run update` 时才会发生外部 fetch。
 
@@ -224,7 +228,7 @@ Extension registries: Provider / Gateway / Storage / Memory
 
 ## ACP (Agent Client Protocol)
 
-MohoBot 内置 ACP v1 server，可让任何 ACP 兼容编辑器（Zed、VS Code、JetBrains、Avante.nvim 等）把 MohoBot 作为 AI agent 后端使用。
+moa 内置 ACP v1 server，可让任何 ACP 兼容编辑器（Zed、VS Code、JetBrains、Avante.nvim 等）把 moa 作为 AI agent 后端使用。
 
 ```bash
 npm run acp
@@ -237,7 +241,7 @@ npx tsx src/acp/index.ts
 ```json
 {
   "agent_servers": {
-    "MohoBot": {
+    "moa": {
       "command": "npx",
       "args": ["tsx", "src/acp/index.ts"]
     }
@@ -251,7 +255,7 @@ ACP server 同时把 operator 运维工具暴露给编辑器（`tools/list` / `t
 
 ## OpenCode CLI Provider
 
-MohoBot 内置 `opencode-cli` provider，通过子进程调用 `opencode run`，复用当前 OpenCode 登录态，无需 API key。
+moa 内置 `opencode-cli` provider，通过子进程调用 `opencode run`，复用当前 OpenCode 登录态，无需 API key。
 
 ```yaml
 # data/provider.yaml
@@ -444,7 +448,7 @@ export default plugin;
 - **许可**：AstrBot 整体为 **AGPL-3.0**，`dashboard/` 内源自
   AstrBot 的代码遵循上游 AGPL-3.0 条款；`dashboard/LICENSE` 是
   其底层 CodedThemes 模板的 MIT 许可，不替代 AGPL-3.0。
-  完整说明见 [`dashboard/NOTICE`](dashboard/NOTICE)；MohoBot
+  完整说明见 [`dashboard/NOTICE`](dashboard/NOTICE)；moa
   本体为 MIT（根目录 [`LICENSE`](LICENSE)）。
 - **人格 prompt 许可（待确认）**：种子人格 prompt 两份来源
   （CarefreeSongs712/vc-character-prompt、hvnstd/moho-bot-prompt）

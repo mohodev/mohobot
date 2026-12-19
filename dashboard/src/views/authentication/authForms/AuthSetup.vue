@@ -13,7 +13,7 @@ const showPassword = ref(false);
 const showConfirmPassword = ref(false);
 const loading = ref(false);
 
-// MohoBot POST /api/v1/auth/setup rules (src/admin/v1/domains/auth.ts):
+// moa POST /api/v1/auth/setup rules (src/admin/v1/domains/auth.ts):
 // username 1-64 chars, password at least 10 chars (max 1024 bytes).
 // No character-class requirement, unlike AstrBot's old rules.
 const usernameRules = [

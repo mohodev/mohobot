@@ -5,22 +5,22 @@
     "evening": "Good evening",
     "newYear": "Happy New Year!"
   },
-  "subtitle": "Welcome to MohoBot. See how things are running today.",
+  "subtitle": "Welcome to moa. See how things are running today.",
   "announcement": {
     "title": "Announcement"
   },
   "onboard": {
     "title": "Quick Onboarding",
-    "subtitle": "Complete the basics and start using MohoBot.",
+    "subtitle": "Complete the basics and start using moa.",
     "step1Title": "Configure AI Model",
-    "step1Desc": "Configure AI models for MohoBot.",
+    "step1Desc": "Configure AI models for moa.",
     "step2Title": "Configure Platform Bot",
-    "step2Desc": "Connect MohoBot to IM platforms like QQ, Lark, Slack, Telegram, etc.",
+    "step2Desc": "Connect moa to IM platforms like QQ, Lark, Slack, Telegram, etc.",
     "step3Title": "Allow Agent to Use the Computer",
     "step3Desc": "Set whether the Agent can access and use this computer.",
     "step3HelpTitle": "Access Details",
     "step3HelpItem1": "The Agent can access and use the workspace directory, which is isolated for each user, as well as Skills to handle more complex tasks.",
-    "step3HelpItem2": "For MohoBot administrators, the Agent is additionally allowed to execute shell commands, run Python code, and access all local directories on this machine.",
+    "step3HelpItem2": "For moa administrators, the Agent is additionally allowed to execute shell commands, run Python code, and access all local directories on this machine.",
     "step3HelpClose": "Close",
     "step3SelectLabel": "Computer Access",
     "step3Allow": "Allow",
@@ -44,12 +44,12 @@
   },
   "resources": {
     "title": "Resources",
-    "githubDesc": "Give MohoBot a Star!",
+    "githubDesc": "Give moa a Star!",
     "docsTitle": "Documentation",
-    "docsDesc": "Read the official MohoBot documentation.",
+    "docsDesc": "Read the official moa documentation.",
     "afdianTitle": "Afdian",
-    "afdianDesc": "Support the MohoBot team on Afdian.",
-    "subtitle": "Documentation, community, and resources for getting more from MohoBot.",
+    "afdianDesc": "Support the moa team on Afdian.",
+    "subtitle": "Documentation, community, and resources for getting more from moa.",
     "issuesTitle": "Issues",
     "issuesDesc": "Report problems or suggest features on GitHub Issues."
   },
@@ -97,7 +97,7 @@
     "disk": "Disk",
     "daysHours": "{days}d {hours}h",
     "hoursMinutes": "{hours}h {minutes}m",
-    "scope": "Uptime measures the MohoBot process. CPU and memory show host usage; disk shows the filesystem containing the MohoBot data directory.",
+    "scope": "Uptime measures the moa process. CPU and memory show host usage; disk shows the filesystem containing the moa data directory.",
     "unavailable": "Resource usage is unavailable. Refresh the page to try again."
   },
   "bots": {

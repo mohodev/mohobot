@@ -1,4 +1,4 @@
-// MohoBot 专属页的 v1 客户端（旧 /api 退场第一、二、三批，见
+// moa 专属页的 v1 客户端（旧 /api 退场第一、二、三批，见
 // docs/OLD_API_RETIREMENT.md）：第一批 /api/v1/moho/* 专属域，
 // 第二批 B 类已有 v1 等价（logs/bots/plugins/cron/conversations），
 // 第三批 C 类补域 /api/v1/moho/*（models/users/sessions/audit/guild/tasks）。
@@ -272,7 +272,7 @@ export const mohoV1 = {
   futureTasksReconcile: (options: MohoV1CallOptions) =>
     call('POST', `/api/v1/moho/tasks/future/${enc(options.path?.taskId ?? '')}/reconcile`, options),
 
-  // ---- MohoBot 功能总览（docs/MOHO_WEBUI.md）：此前无 UI 的 moho 域端点 ----
+  // ---- moa 功能总览（docs/MOHO_WEBUI.md）：此前无 UI 的 moho 域端点 ----
   featuresRead: (options?: MohoV1CallOptions) => call('GET', '/api/v1/moho/features', options),
   // 开关写入走已有 bots 更新（深合并 bot 配置文件，热重载生效，confirmation）
   botConfigPatch: (options: MohoV1CallOptions) =>

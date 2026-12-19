@@ -150,7 +150,7 @@ function exportLogs() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `mohobot-logs-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.ndjson`;
+  a.download = `moa-logs-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.ndjson`;
   a.click();
   URL.revokeObjectURL(url);
 }

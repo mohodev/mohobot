@@ -127,12 +127,12 @@ export interface VersionData {
 
 export interface PublicVersionData {
   webui_version?: string | null;
-  /** 主字段：MohoBot 版本。 */
+  /** 主字段：moa 版本。 */
   mohobot_version?: string | null;
   mohobot_code_version?: string | null;
   /**
    * 兼容别名（AstrBot 前端形状）：值与 mohobot_version 相同，
-   * 是 MohoBot 版本，不是 AstrBot 上游版本。新代码读 mohobot_*。
+   * 是 moa 版本，不是 AstrBot 上游版本。新代码读 mohobot_*。
    */
   astrbot_version?: string | null;
   astrbot_code_version?: string | null;
@@ -558,7 +558,7 @@ export const providerApi = {
       }),
     );
   },
-  // 设默认：generated client 无 PUT /api/v1/providers/default（MohoBot
+  // 设默认：generated client 无 PUT /api/v1/providers/default（moa
   // 新增端点，AstrBot OpenAPI 无此路径），直接走 httpClient，
   // confirmation nonce 由 http 拦截器自动补齐（同 bot restart）。
   // providerId=null 清除默认（回退 bot/env 配置）。

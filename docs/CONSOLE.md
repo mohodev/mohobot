@@ -1,10 +1,10 @@
-# MohoBot 控制台状态与交付范围
+# moa 控制台状态与交付范围
 
 最后核对：2026-12-12（终刷，基线 `8bfaeb9`；注册表 363 条 = real 319 / degraded 43 / unsupported 1、棘轮 44，见 ASTRBOT_PARITY.md）。
 
 ## 当前入口
 
-MohoBot 只有一套管理界面：**移植自 AstrBot 的 Vue 3 + Vuetify Dashboard**
+moa 只有一套管理界面：**移植自 AstrBot 的 Vue 3 + Vuetify Dashboard**
 （`dashboard/`，来源与 AGPL-3.0 许可见 `dashboard/NOTICE`），取代了旧的
 React 控制中心与原生经典控制台（均为历史，已退场）。
 
@@ -22,7 +22,7 @@ React 控制中心与原生经典控制台（均为历史，已退场）。
 - AstrBot 基础页面走 `/api/v1/*`（生成 client
   `dashboard/src/api/generated/openapi-v1/`，334 操作 / 249 路径；
   统一 envelope、degraded 降级与棘轮见 [`ADMIN_API.md`](ADMIN_API.md)）。
-- MohoBot 专属页（`dashboard/src/views/moho/`，并入 Persona/Data/Settings
+- moa 专属页（`dashboard/src/views/moho/`，并入 Persona/Data/Settings
   等 AstrBot 入口）走 `/api/v1/moho/*` 专属域；旧 `/api/*` 101 操作已
   退役，dashboard 仅剩 confirmation 发行与 ops/chat-log 两个 deprecated
   调用，见 [`OLD_API_RETIREMENT.md`](OLD_API_RETIREMENT.md)。

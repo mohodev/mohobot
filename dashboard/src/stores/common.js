@@ -6,7 +6,7 @@ import { normalizeVersion, versionFromStatsPayload } from "@/brand.mjs";
 export const useCommonStore = defineStore("common", {
   state: () => ({
     startTime: -1,
-    // MohoBot 真实版本（GET /api/v1/stats/version）。
+    // moa 真实版本（GET /api/v1/stats/version）。
     // astrbotVersion 是历史字段名（插件版本兼容检查在用），与 version 同步；
     // 新代码请读 version。
     version: "",
@@ -17,12 +17,12 @@ export const useCommonStore = defineStore("common", {
     pluginMarketDataBySource: {},
   }),
   actions: {
-    // MohoBot exposes no process start-time endpoint, so restart detection is
+    // moa exposes no process start-time endpoint, so restart detection is
     // done by probing liveness instead: see probeBackend().
     async fetchStartTime() {
       return 0;
     },
-    // True when the MohoBot backend answers GET /api/v1/bots, false otherwise.
+    // True when the moa backend answers GET /api/v1/bots, false otherwise.
     async probeBackend() {
       try {
         await mohoV1.runtimeStatus();
@@ -61,7 +61,7 @@ export const useCommonStore = defineStore("common", {
       this.fetchStartTime().catch(() => {});
       return this.startTime;
     },
-    // MohoBot has no plugin market: this never hits the network and always
+    // moa has no plugin market: this never hits the network and always
     // returns an empty collection. Callers (update checks, source binding)
     // treat an empty market as "no updates available".
     async getPluginCollections() {

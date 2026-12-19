@@ -25,7 +25,7 @@ copy was taken from (the generated client contains operations the
 4.28.0-beta.1 OpenAPI does not), and it must not be cited as the
 import baseline.
 
-This copy has been adapted to run against the MohoBot Admin API
+This copy has been adapted to run against the moa Admin API
 (see `../docs/openapi.yaml`) instead of the AstrBot Python backend.
-MohoBot itself remains MIT licensed; the dashboard code in this
+moa itself remains MIT licensed; the dashboard code in this
 directory is subject to the AGPL-3.0 terms of its AstrBot origin.

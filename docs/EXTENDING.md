@@ -1,6 +1,6 @@
-# Extending MohoBot without touching `src/`
+# Extending moa without touching `src/`
 
-MohoBot has exactly **four extension points**. Everything the runtime picks at
+moa has exactly **four extension points**. Everything the runtime picks at
 boot is resolved through a registry, never through an `if/else` in runtime code.
 
 | Registry | Adds | Selected by |

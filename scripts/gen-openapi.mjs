@@ -146,7 +146,7 @@ function operationLines(route) {
         '        required: false',
         '        description: >-',
         '          Confirmation nonce for impact/dangerous writes (intentional',
-        '          MohoBot deviation): first call without it answers 409 with',
+        '          moa deviation): first call without it answers 409 with',
         '          a nonce in data.confirmation; retry with the nonce here.',
         '        schema:',
         '          type: string',

@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: MohoBot Admin API
+  title: moa Admin API
   version: 1.0.0
-  description: MohoBot Admin API. /api/v1 is the current surface; the retained non-v1 /api operations are deprecated compatibility endpoints (see docs/OLD_API_RETIREMENT.md). See docs/OPENAPI.md for the standard. Paths,
+  description: moa Admin API. /api/v1 is the current surface; the retained non-v1 /api operations are deprecated compatibility endpoints (see docs/OLD_API_RETIREMENT.md). See docs/OPENAPI.md for the standard. Paths,
     methods, permissions, risk and confirmation are copied from src/admin/route-policy.ts and src/admin/server.ts, not invented.
 servers:
 - url: http://127.0.0.1:3210
@@ -701,7 +701,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -781,7 +781,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -908,7 +908,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -1074,7 +1074,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -1154,7 +1154,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -1228,7 +1228,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -1942,7 +1942,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -2022,7 +2022,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -2150,7 +2150,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -2295,7 +2295,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -2425,7 +2425,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -2501,7 +2501,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -2576,7 +2576,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -2652,7 +2652,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -2727,7 +2727,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -2921,7 +2921,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -3065,7 +3065,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -3145,7 +3145,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -3272,7 +3272,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -3346,7 +3346,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -3420,7 +3420,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -3571,7 +3571,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -3698,7 +3698,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -3767,7 +3767,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -4286,7 +4286,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -4955,7 +4955,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -5152,7 +5152,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -5368,7 +5368,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -5562,7 +5562,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -5947,7 +5947,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -6305,7 +6305,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -6471,7 +6471,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -6551,7 +6551,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -6678,7 +6678,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -6751,7 +6751,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -6917,7 +6917,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -6991,7 +6991,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -7064,7 +7064,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -7187,7 +7187,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -7379,7 +7379,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -7448,7 +7448,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -7687,7 +7687,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -7767,7 +7767,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -7840,7 +7840,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -7914,7 +7914,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -8175,7 +8175,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -8836,7 +8836,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -8959,7 +8959,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -9039,7 +9039,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -9166,7 +9166,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -9294,7 +9294,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -9384,7 +9384,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -9538,7 +9538,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -9696,7 +9696,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -9782,7 +9782,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -9915,7 +9915,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -9995,7 +9995,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -10523,7 +10523,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -10646,7 +10646,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -10726,7 +10726,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -10799,7 +10799,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -10873,7 +10873,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -10947,7 +10947,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -11022,7 +11022,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -11090,7 +11090,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -11159,7 +11159,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -11228,7 +11228,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -11450,7 +11450,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -11687,7 +11687,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -11767,7 +11767,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -12076,7 +12076,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -12151,7 +12151,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -12226,7 +12226,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -12399,7 +12399,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -12474,7 +12474,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -12810,7 +12810,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -13048,7 +13048,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -13226,7 +13226,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -13398,7 +13398,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -13473,7 +13473,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -13646,7 +13646,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -13721,7 +13721,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -13845,7 +13845,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -13920,7 +13920,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -13995,7 +13995,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -14233,7 +14233,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -14815,7 +14815,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -14895,7 +14895,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -14975,7 +14975,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -15098,7 +15098,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -15178,7 +15178,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -15252,7 +15252,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -15608,7 +15608,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -15910,7 +15910,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -15990,7 +15990,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16063,7 +16063,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16180,7 +16180,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16260,7 +16260,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16387,7 +16387,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16461,7 +16461,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16588,7 +16588,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16657,7 +16657,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16732,7 +16732,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16856,7 +16856,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -16979,7 +16979,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -17053,7 +17053,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -17127,7 +17127,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -17201,7 +17201,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -17324,7 +17324,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -17561,7 +17561,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -17635,7 +17635,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -17773,7 +17773,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -17909,7 +17909,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -17983,7 +17983,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -18293,7 +18293,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -18373,7 +18373,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -18453,7 +18453,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -18720,7 +18720,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -18940,7 +18940,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19009,7 +19009,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19125,7 +19125,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19250,7 +19250,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19324,7 +19324,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19451,7 +19451,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19524,7 +19524,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19603,7 +19603,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19726,7 +19726,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19800,7 +19800,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19875,7 +19875,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -19950,7 +19950,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -20025,7 +20025,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -20101,7 +20101,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -20555,7 +20555,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -20630,7 +20630,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -20705,7 +20705,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -20780,7 +20780,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -21012,7 +21012,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -21092,7 +21092,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -21219,7 +21219,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -21402,7 +21402,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -21482,7 +21482,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -21609,7 +21609,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -21775,7 +21775,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -21898,7 +21898,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -21978,7 +21978,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -22105,7 +22105,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -22250,7 +22250,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -22395,7 +22395,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -22522,7 +22522,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -22591,7 +22591,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -22773,7 +22773,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -22841,7 +22841,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -23078,7 +23078,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -23158,7 +23158,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -23231,7 +23231,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -23473,7 +23473,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -23590,7 +23590,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -23665,7 +23665,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -23789,7 +23789,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -23906,7 +23906,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -23987,7 +23987,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -24060,7 +24060,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -24309,7 +24309,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -24428,7 +24428,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -24504,7 +24504,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -24572,7 +24572,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -24689,7 +24689,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -24856,7 +24856,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -24931,7 +24931,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -25055,7 +25055,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -25179,7 +25179,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -25254,7 +25254,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -25329,7 +25329,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -25909,7 +25909,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -26179,7 +26179,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -26296,7 +26296,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -26463,7 +26463,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -26651,7 +26651,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -26731,7 +26731,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -26858,7 +26858,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -26975,7 +26975,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -27044,7 +27044,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -27184,7 +27184,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -27258,7 +27258,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -27485,7 +27485,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -27652,7 +27652,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
@@ -27727,7 +27727,7 @@ paths:
         required: false
         description: >-
           Confirmation nonce for impact/dangerous writes (intentional
-          MohoBot deviation): first call without it answers 409 with
+          moa deviation): first call without it answers 409 with
           a nonce in data.confirmation; retry with the nonce here.
         schema:
           type: string
