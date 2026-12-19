@@ -77,6 +77,17 @@ dashboard/
 - **主题模式** 浅 / 深 / 系统，存 `moa-theme-mode`（同步写旧
   `themeMode` 兼容键）。
   深浅只换 `<html data-moa-theme>` + 变量集，组件不写深浅分支色。
+- **全尺寸自适应**：M3 window size classes 三档（compact <600 /
+  medium 600–839 / expanded ≥840，large 1200 / extra-large 1600
+  只调密度），断点 token 在 tokens.css（`--moa-breakpoint-*`，
+  `@media` 里写字面值）；目标导航形态为手机底栏+列表钻取 /
+  平板 navigation rail / Pad 双栏，边距 16→24、靶区 ≥48px、
+  转场/ripple 参数与出处见 `docs/SYSTEMUI_DESIGN.md`「全尺寸
+  自适应」章节（目标规格措辞，不虚报已实现项）。`index.html`
+  viewport 带 `viewport-fit=cover`（组件用 `env(safe-area-inset-*)`
+  避让）、不禁用缩放，`theme-color` 浅/深双 meta 与默认种子
+  surface 一致；无 PWA manifest。断点与 meta 由
+  `tests/responsive.test.mjs` 静态锁定。
 - **字体** 系统栈：`Roboto, "Noto Sans SC", "PingFang SC", system-ui…`，
   不外链 Google Fonts（大陆可达性）。图标是 Material Symbols Rounded
   （Google，Apache-2.0）path 数据内联在 `ui/icons.ts`，无图标字体；

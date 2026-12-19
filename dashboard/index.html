@@ -3,7 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover 让页面延伸到刘海/手势条区域，组件用
+         env(safe-area-inset-*) 自行避让；不禁用缩放，保留双指
+         缩放（无障碍，responsive.test.mjs 静态锁定）。 -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <!-- 浏览器/PWA chrome 色 = 默认种子 surface 角色（浅 #fdf7ff /
+         深 #141218，与 tokens.css 静态值一致）；JS 启动后 palette.ts
+         会按当前种子色/主题覆写 theme-color，此处保证首帧与无 JS 时
+         chrome 不闪白/闪黑。无 manifest：暂不做可安装 PWA，不擅自加。 -->
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#fdf7ff"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#141218"
+    />
     <meta name="keywords" content="moa" />
     <meta name="description" content="moa Dashboard" />
     <meta name="robots" content="noindex, nofollow" />
