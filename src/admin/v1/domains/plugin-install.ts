@@ -1471,6 +1471,9 @@ async function serveViewAsset(ctx: V1Context, id: string, viewName: string, asse
       // Plugin-supplied HTML must never execute in the dashboard origin
       // on direct navigation; the dashboard iframe is sandboxed as well.
       'content-security-policy': 'sandbox allow-scripts allow-forms allow-downloads',
+      // The dashboard embeds this in a same-origin sandboxed iframe; the
+      // global DENY would block it, so scope framing to same-origin.
+      'x-frame-options': 'SAMEORIGIN',
       'cache-control': 'private, no-store',
     },
   };

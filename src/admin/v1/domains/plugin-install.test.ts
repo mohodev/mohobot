@@ -364,6 +364,8 @@ describe('v1 plugin-install domain', () => {
     expect(asset.status).toBe(200);
     expect(Buffer.from(asset.body).toString()).toContain('<h1>demo</h1>');
     expect(asset.headers['content-security-policy']).toContain('sandbox');
+    // Same-origin dashboard iframe must be allowed to frame the page.
+    expect(asset.headers['x-frame-options']).toBe('SAMEORIGIN');
     expect(asset.headers['content-type']).toContain('text/html');
 
     const css = await call('GET', '/api/v1/plugins/{plugin_id}/views/{view_name}/_t/{token}/{asset_path}', {
