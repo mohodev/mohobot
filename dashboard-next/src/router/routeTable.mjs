@@ -5,7 +5,8 @@
 // Pure data (no Vue imports) so tests can assert coverage under node --test.
 // router/index.ts turns entries into RouteRecordRaw:
 //   component: 'shell' | 'blank' | 'login' | 'setup' | 'notFound' | 'stub'
-//   stub entries carry `phase` (which page package fills them, P2-P8)
+//              | page kinds filled by P2-P8 (welcome, dataLayout, ...)
+//   stub entries carry `phase` (which page package fills them, P3-P8)
 //   and `titleKey` (i18n key for the stub heading).
 //   redirect: string path | { name } | { path, query } |
 //             { kind: 'extensionRoot' | 'extensionDetails' | 'dataRoot' |
@@ -26,8 +27,8 @@ export const mainRoutes = {
   redirect: '/welcome',
   component: 'shell',
   children: [
-    { name: 'MainPage', path: '/', ...stub('P2', 'nav.welcome') },
-    { name: 'Welcome', path: '/welcome', ...stub('P2', 'nav.welcome') },
+    { name: 'MainPage', path: '/', component: 'welcome' },
+    { name: 'Welcome', path: '/welcome', component: 'welcome' },
     {
       path: '/extension',
       ...stub('P4', 'nav.extension'),
@@ -120,37 +121,37 @@ export const mainRoutes = {
     {
       name: 'Data',
       path: '/data',
-      ...stub('P2', 'nav.data'),
+      component: 'dataLayout',
       redirect: { kind: 'dataRoot' },
       children: [
         {
           name: 'DataStatistics',
           path: 'statistics',
-          ...stub('P2', 'nav.data'),
+          component: 'dataStatistics',
           meta: { dataTab: 'statistics' },
         },
         {
           name: 'Conversation',
           path: 'conversations',
-          ...stub('P2', 'nav.data'),
+          component: 'dataConversations',
           meta: { dataTab: 'conversations' },
         },
         {
           name: 'Console',
           path: 'logs',
-          ...stub('P2', 'nav.data'),
+          component: 'dataLogs',
           meta: { dataTab: 'logs' },
         },
         {
           name: 'DataSessions',
           path: 'sessions',
-          ...stub('P2', 'nav.data'),
+          component: 'dataSessions',
           meta: { dataTab: 'sessions' },
         },
         {
           name: 'DataTrace',
           path: 'trace',
-          ...stub('P2', 'nav.data'),
+          component: 'dataTrace',
           meta: { dataTab: 'trace' },
         },
       ],

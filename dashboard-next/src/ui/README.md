@@ -32,10 +32,12 @@ icons.ts 加简单几何路径，24×24、2px 描边，不要贴第三方图标 
 | `Table` | 数据表 | `columns: {key,label,align?,width?}[]`, `rows`, `rowKey='id'`, `emptyText`, `clickable`, `@row-click`, 单元格槽 `#cell-<key>="{ row, value }"`, `#empty` |
 | `ToastHost` | 通知卡宿主（已挂 App.vue，勿重复挂） | 配合 `useToastStore()`：`info/success/warning/error(title, message?)`，队列上限 4 |
 | `ConfirmDialog` | 确认框宿主（已挂 App.vue） | 配合 `useConfirmStore().confirm({ title, message?, confirmText?, cancelText?, danger? }): Promise<boolean>` |
-| `Chip` | 标签/筛选片 | `variant: assist\|filter\|input\|suggestion`, `icon`, `selected`, `closable` + `@close`, `disabled` |
+| `Chip` | 标签/筛选片/状态片 | `variant: assist\|filter\|input\|suggestion`, `icon`, `selected`, `closable` + `@close`, `disabled`, `tone: neutral\|primary\|success\|warning\|error`（状态容器色） |
 | `Progress` | 进度条/环 | `value?: 0-100`（不传=不定式）, `variant: linear\|circular`, `size` |
 | `EmptyState` | 空状态 | `icon`, `title`, `description`, 默认槽放动作按钮 |
 | `FormField` | 表单字段外壳（label/hint/error） | `label`, `hint`, `error`, `required`, `htmlFor`；TextField/Select 已内含，自定义控件时用 |
+| `Alert` | 内联横幅（通知卡语言） | `tone: info\|success\|warning\|error`, `icon`, `closable` + `@close`, `#actions` 槽 |
+| `StatCard` | 指标卡（概览/统计网格） | `icon`, `label`, `value`, `sub`, `tone: primary\|success\|warning\|error\|tertiary`（只染图标圆）, `title`, 默认槽 |
 | `Pagination` | 分页器 | `v-model: number`（当前页）, `totalPages`, `siblings=1` |
 
 ## 常用组合
