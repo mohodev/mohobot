@@ -21,4 +21,5 @@ export { default as Progress } from './Progress.vue';
 export { default as EmptyState } from './EmptyState.vue';
 export { default as Pagination } from './Pagination.vue';
 export { default as FormField } from './FormField.vue';
+export { default as Slider } from './Slider.vue';
 export { ICONS, type IconName } from './icons';

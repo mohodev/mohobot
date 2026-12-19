@@ -28,6 +28,13 @@ const COMPONENTS: Record<string, () => Promise<unknown>> = {
   setup: () => import('@/views/SetupPage.vue'),
   notFound: () => import('@/views/NotFoundPage.vue'),
   stub: () => import('@/views/StubPage.vue'),
+  extensionWorkspace: () => import('@/views/extension/ExtensionWorkspacePage.vue'),
+  extensionPlugins: () => import('@/views/extension/PluginsPage.vue'),
+  extensionMcp: () => import('@/views/extension/McpPage.vue'),
+  extensionSkills: () => import('@/views/extension/SkillsPage.vue'),
+  extensionComponents: () => import('@/views/extension/BehaviorPage.vue'),
+  extensionPluginDetail: () => import('@/views/extension/PluginDetailPage.vue'),
+  pluginView: () => import('@/views/extension/PluginViewPage.vue'),
 };
 
 type Redirect = RouteRecordRaw['redirect'];

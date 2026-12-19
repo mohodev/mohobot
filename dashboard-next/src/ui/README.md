@@ -36,6 +36,7 @@ icons.ts 加简单几何路径，24×24、2px 描边，不要贴第三方图标 
 | `Progress` | 进度条/环 | `value?: 0-100`（不传=不定式）, `variant: linear\|circular`, `size` |
 | `EmptyState` | 空状态 | `icon`, `title`, `description`, 默认槽放动作按钮 |
 | `FormField` | 表单字段外壳（label/hint/error） | `label`, `hint`, `error`, `required`, `htmlFor`；TextField/Select 已内含，自定义控件时用 |
+| `Slider` | M3 滑杆（原生 range 换皮） | `v-model: number`, `min/max/step`, `disabled`, `label` |
 | `Pagination` | 分页器 | `v-model: number`（当前页）, `totalPages`, `siblings=1` |
 
 ## 常用组合

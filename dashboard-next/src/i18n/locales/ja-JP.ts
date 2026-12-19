@@ -1,4 +1,5 @@
 // ja-JP
+import extension from './extension/ja-JP.ts';
 export default {
   common: {
     appName: 'moa',
@@ -135,4 +136,5 @@ export default {
     body: 'このアドレスに対応するページはありません。',
     backHome: 'ようこそページへ戻る',
   },
+  extension,
 } as const;

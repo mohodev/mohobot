@@ -1,4 +1,5 @@
 // ru-RU
+import extension from './extension/ru-RU.ts';
 export default {
   common: {
     appName: 'moa',
@@ -135,4 +136,5 @@ export default {
     body: 'По этому адресу страницы нет.',
     backHome: 'На главную',
   },
+  extension,
 } as const;

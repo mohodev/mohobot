@@ -1,4 +1,5 @@
 // en-US
+import extension from './extension/en-US.ts';
 export default {
   common: {
     appName: 'moa',
@@ -135,4 +136,5 @@ export default {
     body: 'There is no page at this address.',
     backHome: 'Back to welcome',
   },
+  extension,
 } as const;

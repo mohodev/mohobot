@@ -30,38 +30,38 @@ export const mainRoutes = {
     { name: 'Welcome', path: '/welcome', ...stub('P2', 'nav.welcome') },
     {
       path: '/extension',
-      ...stub('P4', 'nav.extension'),
+      component: 'extensionWorkspace',
       children: [
         { path: '', redirect: { kind: 'extensionRoot' } },
         {
           name: EXTENSION_ROUTE_NAME,
           path: 'plugins',
-          ...stub('P4', 'nav.extension'),
+          component: 'extensionPlugins',
           props: { initialTab: 'installed' },
           meta: { extensionTab: 'installed', pluginView: 'installed' },
         },
         {
           name: 'ExtensionMcp',
           path: 'mcp',
-          ...stub('P4', 'nav.extension'),
+          component: 'extensionMcp',
           meta: { extensionTab: 'mcp' },
         },
         {
           name: 'ExtensionSkills',
           path: 'skills',
-          ...stub('P4', 'nav.extension'),
+          component: 'extensionSkills',
           meta: { extensionTab: 'skills' },
         },
         {
           name: 'ExtensionComponents',
           path: 'components',
-          ...stub('P4', 'nav.extension'),
+          component: 'extensionComponents',
           meta: { extensionTab: 'components' },
         },
         {
           name: EXTENSION_DETAILS_ROUTE_NAME,
           path: 'plugins/:pluginId',
-          ...stub('P4', 'nav.extension'),
+          component: 'extensionPluginDetail',
           props: { initialTab: 'installed' },
           meta: { extensionTab: 'installed', pluginView: 'installed' },
         },
@@ -213,7 +213,7 @@ export const mainRoutes = {
     {
       name: PLUGIN_VIEW_ROUTE_NAME,
       path: PLUGIN_VIEW_ROUTE_PATH,
-      ...stub('P4', 'nav.pluginViews'),
+      component: 'pluginView',
       props: true,
     },
     {

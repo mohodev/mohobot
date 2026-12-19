@@ -1,4 +1,5 @@
 // zh-CN — 主文案（key 规范见 dashboard-next/README.md「i18n」节）。
+import extension from './extension/zh-CN.ts';
 export default {
   common: {
     appName: 'moa',
@@ -131,4 +132,5 @@ export default {
     body: '这个地址没有对应的页面。',
     backHome: '回到欢迎页',
   },
+  extension,
 } as const;
