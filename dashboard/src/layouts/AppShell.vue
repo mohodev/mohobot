@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppBar from './AppBar.vue';
+import BottomNav from './BottomNav.vue';
 import Sidebar from './Sidebar.vue';
 </script>
 
@@ -8,33 +9,51 @@ import Sidebar from './Sidebar.vue';
     <AppBar />
     <div class="moa-shell-body">
       <Sidebar />
+      <!-- No :key by breakpoint: the same RouterView (and scroll
+           container) survives size-class changes, so page state and
+           scroll position are kept when resizing across breakpoints. -->
       <main class="moa-shell-main">
         <RouterView />
       </main>
     </div>
+    <BottomNav />
   </div>
 </template>
 
 <style scoped>
 /*
- * Pad 双栏（list-detail）布局，参数出处：
- * - AOSP com.android.settings res/values/config.xml：
- *   config_activity_embed_split_ratio = 0.3636（左栏占窗宽比）、
- *   config_activity_embed_split_min_sw_dp = 600、
- *   config_activity_embed_split_min_cur_dp = 720；
+ * Three-tier adaptive shell, M3 window size classes (width):
+ * compact <600 / medium 600–839 / expanded 840–1199 / large 1200–1599 /
+ * extra-large ≥1600; page margin compact 16dp, medium and up 24dp,
+ * pane spacer 24dp, expanded fixed pane 360dp.
+ * https://m3.material.io/foundations/layout/applying-layout/window-size-classes
+ *
+ * - Compact: single pane + M3 navigation bar (BottomNav); the sidebar
+ *   becomes a full-screen navigation sheet opened from "more".
+ * - Medium: M3 navigation rail (80dp, Sidebar restyles itself). A rail
+ *   was chosen over a narrow list-detail split because a 272dp list at
+ *   600dp wide would leave ~328dp of detail — too cramped for the
+ *   admin forms/tables — while the rail keeps every destination one
+ *   tap away and hands the rest of the width to the content.
+ * - Expanded: Pad list-detail split. AOSP com.android.settings
+ *   res/values/config.xml: config_activity_embed_split_ratio = 0.3636
+ *   (list pane share of window width),
+ *   config_activity_embed_split_min_sw_dp = 600,
+ *   config_activity_embed_split_min_cur_dp = 720;
  *   ActivityEmbeddingUtils.MIN_REGULAR_HOMEPAGE_LAYOUT_WIDTH_DP = 380
- *   （左栏完整主页布局的最小宽，此处用作左栏宽上限）。
- * - M3 breakpoints：compact <600 / medium 600–839 / expanded 840–1199 /
- *   large 1200–1599 / extra-large ≥1600；页边距 compact 16dp、medium 起
- *   24dp，pane 间 spacer 24dp，expanded 固定栏默认 360dp。
- * 适配说明：moa 左栏是纯导航（无 Settings 主页的搜索/账户卡），故左栏
- * 按 0.3636 比例生长但封顶 360/380px，不照搬比例无限变宽；详情栏内容
- * 封顶既有 token --moa-content-max-width(1440px) 并在栏内居中。
- * 窄屏单栏折叠（侧栏转抽屉）由 Sidebar/AppBar 的既有 960px 断点负责，
- * 本文件只在其之上叠加双栏比例与边距分档，不改其行为。
+ *   (minimum width for the full homepage layout, used here as the list
+ *   pane cap at large widths). moa's list pane is pure navigation (no
+ *   Settings search/account cards), so it grows by the 0.3636 ratio
+ *   but caps at 360/380px instead of widening without bound; the
+ *   detail content caps at --moa-content-max-width (1440px), centred.
+ *
+ * JS mirrors these breakpoints in utils/windowSize.ts for the chrome
+ * CSS cannot express; geometry itself is CSS-only so a resize never
+ * remounts anything. Width/padding transitions smooth the crossing;
+ * tokens.css already collapses them under prefers-reduced-motion.
  */
 .moa-shell {
-  /* 当前档位的详情栏页边距（M3 margin），各断点覆写 */
+  /* Current tier's detail-pane page margin (M3 margin). */
   --moa-shell-margin: var(--moa-space-6); /* 24px */
   display: flex; flex-direction: column;
   height: 100dvh;
@@ -46,41 +65,58 @@ import Sidebar from './Sidebar.vue';
 .moa-shell-main {
   flex: 1; min-width: 0;
   overflow-y: auto;
-  /* 预留滚动条槽，双栏比例不因滚动条出现而抖动 */
+  /* Reserve the scrollbar gutter so the split ratio does not jitter
+     when the scrollbar appears. */
   scrollbar-gutter: stable;
   padding-block: var(--moa-shell-margin);
-  /* 内容最大宽 + 栏内居中：栏宽超过上限时多余空间转为两侧边距；
-     起始侧最小 24px 即 M3 pane spacer，栏间不再叠加 gap
-     （ActivityEmbedding 双栏本就是相邻贴合、无间隙）。 */
+  /* Content max width + centred in the pane: spare width becomes side
+     margin. The 24px floor is the M3 pane spacer, so no extra gap is
+     added between panes (ActivityEmbedding panes abut, gapless). */
   padding-inline: max(
     var(--moa-shell-margin),
     calc((100% - var(--moa-content-max-width)) / 2)
   );
+  transition: padding-bottom var(--moa-duration-medium2) var(--moa-ease-standard);
 }
 
-/* compact（<600，M3）：单栏，页边距 16dp */
+/* Compact (<600): single pane, 16dp margin. The fixed navigation bar
+   (80dp + safe-area inset) overlays the bottom, so the scroll pane
+   reserves that much bottom padding — content can always scroll clear
+   of the bar and the gesture area. */
 @media (max-width: 599px) {
   .moa-shell { --moa-shell-margin: var(--moa-space-4); }
+  .moa-shell-main {
+    padding-bottom: calc(
+      80px + env(safe-area-inset-bottom, 0px) + var(--moa-shell-margin)
+    );
+    scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
 }
 
-/* medium（600–839，M3）：仍单栏（抽屉），页边距升 24dp（默认值） */
+/* Medium (600–839): navigation rail (Sidebar), 24dp margin (default).
+   No pane divider — the rail is chrome, not a list pane. */
 
-/* 双栏生效区：expanded 起且侧栏已脱离抽屉形态（既有 960px 断点之上）。
-   左栏宽 = clamp(既有 272px, 0.3636×窗宽, M3 expanded 固定栏 360px)，
-   经 CSS 变量覆写传入 Sidebar，不改其组件；rail 折叠宽不受影响。 */
-@media (min-width: 961px) {
+/* Expanded (≥840): list-detail split takes effect here (previously
+   gated behind the old 960px drawer breakpoint). List pane width =
+   clamp(272px, 0.3636 × window width, M3 expanded fixed pane 360px):
+   at 840px that is ~305px, leaving ~535px of detail — the ratio, not
+   the floor, governs, so the detail pane is never squeezed below the
+   AOSP split proportion. The collapsed-rail width is unaffected. */
+@media (min-width: 840px) {
   .moa-shell {
     --moa-sidebar-width: clamp(272px, 36.36vw, 360px);
   }
-  /* 双栏分割线：1px outline-variant（M3 divider），与左栏 tonal 色面叠加 */
+  /* Split divider: 1px outline-variant (M3 divider) over the list
+     pane's tonal surface. */
   .moa-shell-main {
     border-inline-start: 1px solid var(--moa-color-outline-variant);
   }
 }
 
-/* large（≥1200，M3）：左栏上限放宽到 AOSP 主页完整布局宽 380px；
-   extra-large（≥1600）左栏保持 380px 封顶，多余宽度全给详情栏，
-   详情内容由上面的 max-width 公式居中，不再无限拉伸。 */
+/* Large (≥1200): list pane cap rises to the AOSP full-homepage width
+   380px; extra-large (≥1600) keeps the 380px cap and gives all extra
+   width to the detail pane, whose content is centred by the
+   max-width formula above instead of stretching. */
 @media (min-width: 1200px) {
   .moa-shell {
     --moa-sidebar-width: clamp(320px, 36.36vw, 380px);

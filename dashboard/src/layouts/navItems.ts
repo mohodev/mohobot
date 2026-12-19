@@ -90,6 +90,38 @@ export function pluginNavItems(
   );
 }
 
+/**
+ * Root (top-level) destinations: every sidebar entry plus the section
+ * tab roots reachable without drilling into a record. On compact these
+ * show the brand in the app bar; anything else is a drill-in page and
+ * gets a back arrow instead. Plugin pages count as roots — they are
+ * destinations in the navigation list, not records under a section.
+ */
+export const ROOT_PATHS: ReadonlySet<string> = new Set([
+  '/',
+  '/chat',
+  '/settings',
+  ...[...MAIN_NAV, ...MORE_NAV, ...MOA_NAV].map((item) => item.to.split('?')[0]),
+  '/extension/plugins',
+  '/extension/mcp',
+  '/extension/skills',
+  '/extension/components',
+  '/persona/world',
+  '/persona/device',
+  '/persona/affinity',
+  '/persona/memory',
+  '/persona/jargon',
+  '/data/statistics',
+  '/data/conversations',
+  '/data/logs',
+  '/data/sessions',
+  '/data/trace',
+]);
+
+export function isRootPath(path: string): boolean {
+  return ROOT_PATHS.has(path) || path.startsWith('/plugin-view/');
+}
+
 /** Active-state test for a nav target against the current route path. */
 export function isNavActive(to: string, routePath: string): boolean {
   const target = to.split('?')[0];

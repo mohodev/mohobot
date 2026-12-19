@@ -60,6 +60,8 @@ export const useShellStore = defineStore('shell', {
         return false;
       }
     })(),
+    // Compact only: full-screen navigation sheet (Sidebar) open state,
+    // toggled from BottomNav's "more". Name kept from the drawer era.
     mobileOpen: false,
     collapsedGroups: loadStringArray(COLLAPSED_GROUPS_KEY),
     pinnedItems: loadStringArray(PINNED_ITEMS_KEY),

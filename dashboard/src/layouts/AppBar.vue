@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router';
 import { LOCALES, LOCALE_LABELS, useI18n, type Locale } from '@/i18n';
 import { useAppearanceStore, type ThemeMode } from '@/stores/appearance';
 import { useAuthStore } from '@/stores/auth';
-import { useShellStore } from '@/stores/shell';
 import { useToastStore } from '@/stores/toast';
 import { getSessionUsername } from '@/api/http';
 import { authApi } from '@/api/v1';
@@ -20,14 +19,14 @@ import {
   type MenuItem,
 } from '@/ui';
 import { DEFAULT_SEED } from '@/design/palette';
-import { MAIN_NAV, MOA_NAV, MORE_NAV } from './navItems';
+import { useWindowSizeClass } from '@/utils/windowSize';
+import { isRootPath, MAIN_NAV, MOA_NAV, MORE_NAV } from './navItems';
 
 // Status-bar style top bar (SystemUI §10.1): 56px, translucent surface +
 // backdrop blur, compact icon cluster on the trailing side.
 const { t, locale, setLocale } = useI18n();
 const appearance = useAppearanceStore();
 const auth = useAuthStore();
-const shell = useShellStore();
 const toast = useToastStore();
 const route = useRoute();
 const router = useRouter();
@@ -52,7 +51,14 @@ const appbarStyle = computed(
 const pageTitle = computed(() => {
   const path = route.path === '/' ? '/welcome' : route.path;
   let best: { to: string; titleKey?: string } | undefined;
-  for (const item of [...MAIN_NAV, ...MORE_NAV, ...MOA_NAV]) {
+  const titled = [
+    ...MAIN_NAV,
+    ...MORE_NAV,
+    ...MOA_NAV,
+    { titleKey: 'nav.chat', to: '/chat' },
+    { titleKey: 'nav.settings', to: '/settings' },
+  ];
+  for (const item of titled) {
     const to = item.to.split('?')[0];
     if ((path === to || path.startsWith(`${to}/`)) && (!best || to.length > best.to.length)) {
       best = { to, titleKey: item.titleKey };
@@ -60,6 +66,26 @@ const pageTitle = computed(() => {
   }
   return best?.titleKey ? t(best.titleKey) : '';
 });
+// ---- Compact top bar: brand on root pages, back + title below them ----
+// There is no hamburger in any tier any more: compact navigates via the
+// bottom bar + full-screen sheet, medium via the rail, expanded via the
+// list pane. Drill-in pages (non-root, see navItems.isRootPath) get the
+// M3 small-top-app-bar pattern: 48dp back target, title-large title.
+const { isCompact } = useWindowSizeClass();
+const isRoot = computed(() => isRootPath(route.path));
+const showBack = computed(() => isCompact.value && !isRoot.value);
+function goBack() {
+  // Prefer real history; a deep-linked drill-in page has no in-app
+  // back entry, so fall back to its section root instead of leaving.
+  const back = (window.history.state as { back?: unknown } | null)?.back;
+  if (back) {
+    router.back();
+    return;
+  }
+  const section = `/${route.path.split('/').filter(Boolean)[0] ?? ''}`;
+  router.push(isRootPath(section) ? section : '/welcome');
+}
+
 let scroller: Element | null = null;
 let collapseFrame = 0;
 function syncCollapse() {
@@ -243,18 +269,25 @@ onMounted(() => {
   <header class="moa-appbar" :style="appbarStyle">
     <div class="moa-appbar-row">
     <IconButton
-      class="moa-appbar-menu-btn"
-      icon="menu"
-      :label="t('shell.menu')"
-      @click="shell.setMobileOpen(true)"
+      v-if="showBack"
+      class="moa-appbar-back-btn"
+      icon="arrowLeft"
+      size="lg"
+      :label="t('nav.backToNavigation')"
+      @click="goBack"
     />
-    <div class="moa-appbar-brand" @click="router.push('/welcome')">
+    <div v-if="!showBack" class="moa-appbar-brand" @click="router.push('/welcome')">
       <span class="moa-appbar-logo" aria-hidden="true">
         <Icon name="sparkles" filled :size="20" />
       </span>
       <span class="moa-appbar-title">moa</span>
     </div>
-    <span v-if="pageTitle" class="moa-appbar-page-title" aria-hidden="true">{{ pageTitle }}</span>
+    <span
+      v-if="pageTitle && !(isCompact && isRoot)"
+      class="moa-appbar-page-title"
+      aria-hidden="true"
+    >{{ pageTitle }}</span>
+    <span v-else-if="showBack" class="moa-appbar-page-title" aria-hidden="true">moa</span>
 
     <Tabs
       v-model="mode"
@@ -312,7 +345,7 @@ onMounted(() => {
     </div>
 
     </div>
-    <div v-if="pageTitle" class="moa-appbar-headline" aria-hidden="true">
+    <div v-if="pageTitle && !isCompact" class="moa-appbar-headline" aria-hidden="true">
       <span class="moa-appbar-headline-text">{{ pageTitle }}</span>
     </div>
 
@@ -451,7 +484,8 @@ onMounted(() => {
   transform: translateY(calc(-8px * var(--moa-appbar-collapse)));
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-.moa-appbar-menu-btn { display: none; }
+/* Compact drill-in back target: IconButton lg = 48×48 (M3 minimum). */
+.moa-appbar-back-btn { flex: none; margin-inline-start: calc(var(--moa-space-2) * -1); }
 /* Brand / account header, modelled on the AOSP Settings homepage account
    entry (SettingsHomepageActivity + AvatarViewMixin, android.googlesource.com
    platform/packages/apps/Settings) condensed into the 56px app bar, using
@@ -570,14 +604,49 @@ onMounted(() => {
   border-radius: var(--moa-radius-md);
   background: transparent; cursor: pointer;
 }
-@media (max-width: 960px) {
-  .moa-appbar-menu-btn { display: inline-flex; }
-  /* Avatar-only account trigger, like the Settings homepage avatar. */
+/* Until the bar is wide enough for brand + title + mode switch +
+   cluster, the account trigger is avatar-only, like the Settings
+   homepage avatar. (The split now starts at 840, so this gate is
+   about app-bar fit, not the old drawer breakpoint.) */
+@media (max-width: 1023px) {
   .moa-appbar-account-text,
   .moa-appbar-account-chevron { display: none; }
   .moa-appbar-account { padding-inline-end: var(--moa-space-1); }
 }
-@media (max-width: 640px) {
+
+/* Medium (600–839): logo-only brand and a capped collapsed title keep
+   brand + title + Bot/Chat switch + cluster inside 600px. */
+@media (min-width: 600px) and (max-width: 839px) {
+  .moa-appbar-row { gap: var(--moa-space-2); }
   .moa-appbar-title { display: none; }
+  .moa-appbar-page-title {
+    min-width: 0;
+    max-width: calc(120px * var(--moa-appbar-collapse));
+  }
+}
+
+/* Compact (<600): small top app bar. The Bot/Chat segmented switch is
+   redundant with the bottom bar's welcome/chat destinations, and the
+   collapsing headline gives way to a plain title-large title next to
+   the back arrow (root pages keep the brand instead). Trailing icon
+   buttons grow to the 48px minimum touch target. */
+@media (max-width: 599px) {
+  .moa-appbar-row {
+    gap: var(--moa-space-1);
+    padding-inline: var(--moa-space-2);
+  }
+  .moa-appbar-mode { display: none; }
+  .moa-appbar-page-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: none;
+    margin-left: var(--moa-space-1);
+    opacity: 1;
+  }
+  .moa-appbar-cluster { gap: 0; }
+  .moa-appbar-cluster :deep(.moa-icon-btn) {
+    width: 48px;
+    height: 48px;
+  }
 }
 </style>
