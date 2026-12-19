@@ -186,8 +186,8 @@ onBeforeUnmount(() => {
       <template v-if="persona.begin_dialogs?.length">
         <h3 class="preview-section">{{ t('persona.form.presetDialogs') }}</h3>
         <div v-for="(dialog, index) in persona.begin_dialogs" :key="index" class="preview-dialog">
-          <Chip variant="filter" :selected="index % 2 === 0">
-            {{ index % 2 === 0 ? t('persona.form.userMessage') : t('persona.form.assistantMessage') }}
+          <Chip variant="filter" :selected="Number(index) % 2 === 0">
+            {{ Number(index) % 2 === 0 ? t('persona.form.userMessage') : t('persona.form.assistantMessage') }}
           </Chip>
           <div class="preview-dialog-text">{{ dialog }}</div>
         </div>

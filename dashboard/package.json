@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@material/material-color-utilities": "^0.3.0",
-    "axios": "1.13.5",
+    "axios": "1.22.0",
     "dompurify": "^3.5.1",
     "highlight.js": "^11.13.0",
     "marked": "^18.4.2",
@@ -26,7 +26,7 @@
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-vue": "5.2.4",
     "typescript": "^5.7.2",
-    "vite": "6.4.1",
-    "vue-tsc": "2.2.12"
+    "vite": "6.4.6",
+    "vue-tsc": "3.4.3"
   }
 }
