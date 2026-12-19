@@ -24,6 +24,7 @@ P6 新增图标：`image`、`reply`、`wrench`、`chevronUp`、`audio`、`branch
 | `SearchInput` | 全圆搜索框 | `v-model`, `placeholder`, `disabled`, `@submit` |
 | `Select` | 原生 select 换皮 | `v-model`, `options: {value,label,disabled?}[]`, `label/hint/error/placeholder` |
 | `Switch` | M3 开关 52×32 | `v-model: boolean`, `label` 或默认槽, `hideLabel`（label 只作 aria-label，表格行内用）, `disabled` |
+| `Switch` | M3 开关 52×32 | `v-model: boolean`, `label` 或默认槽, `hideLabel`（label 只作 aria-label）, `disabled` |
 | `Checkbox` | 复选框（含半选） | `v-model: boolean`, `label`, `indeterminate`, `disabled` |
 | `Card` | 卡片（色面层级，无重阴影） | `variant: filled\|elevated\|outlined`, `padding: none\|md\|lg`, `#header` / `#footer` 槽 |
 | `Tile` | QS 磁贴式入口/开关卡（80 高、28 圆角） | `icon`, `label`, `sublabel`, `active`（primary 实心）, `unavailable`（套 alpha）, `disabled`, `#trailing` 槽 |

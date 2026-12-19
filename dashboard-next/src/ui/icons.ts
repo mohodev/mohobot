@@ -91,7 +91,6 @@ export const ICONS = {
     '<rect x="3" y="8" width="15" height="8" rx="2.5"/><path d="M21 11v2"/><rect x="5.5" y="10.5" width="8" height="3" rx="1" fill="currentColor" stroke="none"/>',
   rocket:
     '<path d="M12 15c5-3.5 7-8.5 7-12-3.5 0-8.5 2-12 7l-2.5 5.5z"/><circle cx="14.5" cy="9.5" r="2"/><path d="M5 15c-1.2.5-2 2-2 4 2 0 3.5-.8 4-2M9 19c.5 1.2 2 2 4 2 0-2-.8-3.5-2-4"/>',
-  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="10" y="10" width="4" height="4"/><path d="M9 6V3M15 6V3M9 21v-3M15 21v-3M6 9H3M6 15H3M21 9h-3M21 15h-3"/>',
   hardDrive:
     '<path d="M4 13l2.2-6.5A2 2 0 0 1 8.1 5h7.8a2 2 0 0 1 1.9 1.5L20 13v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"/><path d="M4 13h16"/><circle cx="17.5" cy="16.5" r="0.8" fill="currentColor" stroke="none"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>',
@@ -126,6 +125,9 @@ export const ICONS = {
     '<path d="M4 10v4M8 7v10M12 4.5v15M16 7v10M20 10v4"/>',
   branch:
     '<circle cx="6" cy="5.5" r="2.5"/><circle cx="6" cy="18.5" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8v8M18 10.5c0 4-6 3.5-9.5 5"/>',
+  palette:
+    '<circle cx="12" cy="12" r="8.5"/><circle cx="8.5" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="7.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="15.5" r="1.6"/>',
+    '<rect x="3.5" y="4.5" width="17" height="4.5" rx="1.5"/><path d="M5.5 9v9.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;

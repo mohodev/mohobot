@@ -7,6 +7,7 @@ withDefaults(
   defineProps<{
     modelValue?: boolean;
     label?: string;
+    /** Keep label as aria-label only (row already shows the text). */
     hideLabel?: boolean;
     disabled?: boolean;
   }>(),

@@ -1,0 +1,260 @@
+/* Settings page shared styles (P8). Only --moa-* tokens; class prefix
+   set- to stay out of the UI kit namespace. Imported once by
+   SettingsPage.vue; panels/dialogs rendered under it share these. */
+
+.set-page {
+  max-width: 1080px;
+  margin: 0 auto;
+}
+.set-title {
+  margin: 0 0 var(--moa-space-5);
+  font-size: var(--moa-type-headline-small);
+  line-height: var(--moa-type-headline-small-line);
+  font-weight: 600;
+  color: var(--moa-color-on-surface);
+}
+.set-layout {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: var(--moa-space-6);
+  align-items: start;
+}
+.set-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--moa-space-1);
+  position: sticky;
+  top: 0;
+}
+.set-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--moa-space-3);
+  min-height: var(--moa-touch-target, 48px);
+  padding: var(--moa-space-2) var(--moa-space-4);
+  border: 0;
+  border-radius: var(--moa-radius-full);
+  background: transparent;
+  color: var(--moa-color-on-surface-variant);
+  font: inherit;
+  font-size: var(--moa-type-label-large);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.set-nav-item:hover {
+  background: var(--moa-color-surface-container-high);
+  color: var(--moa-color-on-surface);
+}
+.set-nav-item.is-active {
+  background: var(--moa-color-secondary-container);
+  color: var(--moa-color-on-secondary-container);
+}
+.set-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--moa-space-5);
+}
+.set-section-head h2 {
+  margin: 0;
+  font-size: var(--moa-type-title-large);
+  line-height: var(--moa-type-title-large-line);
+  font-weight: 600;
+  color: var(--moa-color-on-surface);
+}
+.set-section-head p {
+  margin: var(--moa-space-1) 0 0;
+  font-size: var(--moa-type-body-medium);
+  color: var(--moa-color-on-surface-variant);
+}
+.set-card-title {
+  margin: 0 0 var(--moa-space-1);
+  font-size: var(--moa-type-title-medium);
+  line-height: var(--moa-type-title-medium-line);
+  font-weight: 600;
+  color: var(--moa-color-on-surface);
+}
+.set-card-hint {
+  margin: 0 0 var(--moa-space-4);
+  font-size: var(--moa-type-body-medium);
+  line-height: var(--moa-type-body-medium-line);
+  color: var(--moa-color-on-surface-variant);
+}
+.set-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 320px);
+  gap: var(--moa-space-4);
+  align-items: center;
+  padding: var(--moa-space-3) 0;
+}
+.set-row + .set-row {
+  border-top: 1px solid var(--moa-color-outline-variant);
+}
+.set-row-label {
+  min-width: 0;
+}
+.set-row-title {
+  font-size: var(--moa-type-body-large);
+  font-weight: 600;
+  color: var(--moa-color-on-surface);
+}
+.set-row-hint {
+  margin-top: var(--moa-space-1);
+  font-size: var(--moa-type-body-medium);
+  line-height: var(--moa-type-body-medium-line);
+  color: var(--moa-color-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+.set-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--moa-space-2);
+  min-width: 0;
+}
+.set-row-control > * {
+  min-width: 0;
+}
+.set-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--moa-space-3);
+}
+.set-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--moa-space-2);
+  align-items: center;
+}
+.set-alert {
+  padding: var(--moa-space-3) var(--moa-space-4);
+  border-radius: var(--moa-radius-md);
+  font-size: var(--moa-type-body-medium);
+  line-height: var(--moa-type-body-medium-line);
+  overflow-wrap: anywhere;
+}
+.set-alert.is-info {
+  background: var(--moa-color-secondary-container);
+  color: var(--moa-color-on-secondary-container);
+}
+.set-alert.is-warning {
+  background: var(--moa-color-warning-container);
+  color: var(--moa-color-on-warning-container);
+}
+.set-alert.is-error {
+  background: var(--moa-color-error-container);
+  color: var(--moa-color-on-error-container);
+}
+.set-alert.is-success {
+  background: var(--moa-color-success-container);
+  color: var(--moa-color-on-success-container);
+}
+.set-mono {
+  font-family: var(--moa-font-family-mono);
+  font-size: var(--moa-type-body-medium);
+  overflow-wrap: anywhere;
+}
+.set-muted {
+  color: var(--moa-color-on-surface-variant);
+  font-size: var(--moa-type-body-medium);
+}
+.set-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--moa-space-2);
+  align-items: center;
+}
+.set-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--moa-space-3);
+  align-items: end;
+}
+.set-table-wrap {
+  overflow-x: auto;
+}
+.set-table-wrap .moa-chip {
+  white-space: nowrap;
+}
+.set-secret {
+  display: flex;
+  align-items: center;
+  gap: var(--moa-space-2);
+  flex-wrap: wrap;
+}
+.set-secret code {
+  font-family: var(--moa-font-family-mono);
+  font-size: var(--moa-type-body-medium);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.set-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--moa-space-3);
+  padding: var(--moa-space-6) var(--moa-space-4);
+  text-align: center;
+}
+.set-center h3 {
+  margin: 0;
+  font-size: var(--moa-type-title-medium);
+  color: var(--moa-color-on-surface);
+}
+.set-center p {
+  margin: 0;
+  color: var(--moa-color-on-surface-variant);
+  font-size: var(--moa-type-body-medium);
+  overflow-wrap: anywhere;
+}
+.set-progress-block {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--moa-space-2);
+}
+.set-list {
+  display: flex;
+  flex-direction: column;
+}
+.set-list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--moa-space-3);
+  padding: var(--moa-space-3) 0;
+  min-width: 0;
+}
+.set-list-item + .set-list-item {
+  border-top: 1px solid var(--moa-color-outline-variant);
+}
+.set-list-main {
+  flex: 1;
+  min-width: 0;
+}
+.set-list-title {
+  font-weight: 600;
+  color: var(--moa-color-on-surface);
+  overflow-wrap: anywhere;
+}
+.set-list-sub {
+  font-size: var(--moa-type-body-small);
+  color: var(--moa-color-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .set-layout {
+    grid-template-columns: 1fr;
+  }
+  .set-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    position: static;
+  }
+  .set-row {
+    grid-template-columns: 1fr;
+  }
+  .set-row-control {
+    justify-content: flex-start;
+  }
+}

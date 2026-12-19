@@ -67,6 +67,7 @@ const COMPONENTS: Record<string, () => Promise<unknown>> = {
   sessionManagement: () => import('@/views/more/SessionManagementPage.vue'),
   tasks: () => import('@/views/more/TasksPage.vue'),
   subagents: () => import('@/views/more/SubagentPage.vue'),
+  settings: () => import('@/views/settings/SettingsPage.vue'),
 };
 
 type Redirect = RouteRecordRaw['redirect'];
