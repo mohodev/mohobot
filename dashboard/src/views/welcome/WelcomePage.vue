@@ -550,8 +550,10 @@ onUnmounted(() => clearInterval(timer));
   font-weight: var(--moa-weight-semibold);
 }
 .guide-grid {
-  /* 内容卡：compact 单列 / medium 双列 / expanded 三列 */
-  display: grid; grid-template-columns: repeat(var(--moa-card-columns), minmax(0, 1fr));
+  /* 内容卡按容器宽度排列（非视口档位）：expanded 双栏下内容区
+     可能只有 ~600px，硬三列会把标题挤成三行、chip 顶出卡片；
+     minmax(260px) 保证每卡可读，窄了自动降列。 */
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: var(--moa-tile-gap);
 }
 .guide-card {
@@ -561,7 +563,7 @@ onUnmounted(() => clearInterval(timer));
 }
 .guide-card-head { display: flex; align-items: center; gap: var(--moa-space-2); }
 .guide-card-head h3 {
-  flex: 1; margin: 0; font-size: var(--moa-type-title-small);
+  flex: 1; min-width: 0; margin: 0; font-size: var(--moa-type-title-small);
   font-weight: var(--moa-weight-semibold);
 }
 .guide-card p {

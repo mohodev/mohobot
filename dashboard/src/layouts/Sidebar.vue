@@ -524,7 +524,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
        the item simply grows past its 64px minimum. */
     white-space: normal;
     overflow: visible;
-    overflow-wrap: break-word;
+    /* Never break mid-word ("Knowled/ge"): 11px lets the longest
+       destination words fit the 72px inner width whole. */
+    overflow-wrap: normal;
+    word-break: keep-all;
+    font-size: 11px;
   }
   .moa-sidebar .moa-nav-title { white-space: normal; }
   /* Plugin summary captions do not fit a rail; the title remains. */

@@ -106,6 +106,10 @@
   color: var(--moa-color-on-surface);
 }
 .set-row-hint {
+  /* Chip + explanation: flex-wrap so at 320px the chip takes its own
+     line instead of squeezing the text into a ragged column. */
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--moa-space-1) var(--moa-space-2);
   margin-top: var(--moa-space-1);
   font-size: var(--moa-type-body-medium);
   line-height: var(--moa-type-body-medium-line);

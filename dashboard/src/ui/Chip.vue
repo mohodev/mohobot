@@ -63,6 +63,7 @@ defineEmits<{ close: [] }>();
  */
 .moa-chip {
   position: relative;
+  flex-shrink: 0; max-width: 100%;
   display: inline-flex;
   align-items: center;
   white-space: nowrap;

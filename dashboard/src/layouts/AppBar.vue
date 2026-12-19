@@ -345,9 +345,10 @@ onMounted(() => {
     </div>
 
     </div>
-    <div v-if="pageTitle && !isCompact" class="moa-appbar-headline" aria-hidden="true">
-      <span class="moa-appbar-headline-text">{{ pageTitle }}</span>
-    </div>
+    <!-- No expanded headline row: every page carries its own H1, so
+         the M3 medium 112dp headline duplicated it and ate 56px.
+         The page title lives in the bar row (Settings detail-pane
+         pattern); scroll collapse only deepens the container. -->
 
     <Dialog v-model="accountDialogOpen" :title="t('shell.changePassword')" :width="460">
       <form class="moa-account-form" @submit.prevent="submitAccount">
@@ -452,36 +453,13 @@ onMounted(() => {
   padding: 0 var(--moa-appbar-padding-x);
   flex: none;
 }
-/* Collapsed title (title-large 22/28): crossfades in as the headline
-   row collapses; max-width + negative margin keep the row gap honest. */
+/* Page title in the bar row (title-large 22/28), ellipsised. */
 .moa-appbar-page-title {
   font-size: var(--moa-type-title-large);
   line-height: var(--moa-type-title-large-line);
   font-weight: var(--moa-weight-medium);
   color: var(--moa-color-on-surface);
-  max-width: calc(240px * var(--moa-appbar-collapse));
-  margin-left: calc(var(--moa-space-3) * (var(--moa-appbar-collapse) - 1));
-  opacity: var(--moa-appbar-collapse);
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-}
-/* Expanded headline row: 56px toolbar + 56px row = M3 medium 112dp.
-   Headline-small 24/32, bottom-aligned, shrinking toward title-large
-   as it collapses into the toolbar row. */
-.moa-appbar-headline {
-  display: flex; align-items: flex-end;
-  height: calc(56px * (1 - var(--moa-appbar-collapse)));
-  padding: 0 var(--moa-appbar-padding-x);
-  overflow: hidden;
-  flex: none;
-}
-.moa-appbar-headline-text {
-  font-size: calc(var(--moa-type-headline-small) - 2px * var(--moa-appbar-collapse));
-  line-height: var(--moa-type-headline-small-line);
-  font-weight: var(--moa-weight-medium);
-  color: var(--moa-color-on-surface);
-  padding-bottom: calc(var(--moa-space-4) * (1 - var(--moa-appbar-collapse)));
-  opacity: calc(1 - var(--moa-appbar-collapse));
-  transform: translateY(calc(-8px * var(--moa-appbar-collapse)));
+  max-width: 240px;
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 /* Compact drill-in back target: IconButton lg = 48×48 (M3 minimum). */
