@@ -114,7 +114,8 @@ function onKeydown(event: KeyboardEvent, index: number) {
   color: var(--moa-color-on-surface-variant);
   font-size: var(--moa-type-label-large);
   line-height: var(--moa-type-label-large-line);
-  font-weight: var(--moa-weight-medium);
+  /* 未选中 regular、选中 medium（同侧栏导航）：全 500 时子菜单字重过重。 */
+  font-weight: var(--moa-weight-regular);
   cursor: pointer; white-space: nowrap;
   -webkit-tap-highlight-color: transparent;
   transition:
@@ -144,7 +145,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
   transform: scaleX(0);
   transition: transform var(--moa-duration-medium1) var(--moa-ease-standard);
 }
-.moa-tabs.is-primary .moa-tab.is-active { color: var(--moa-color-primary); }
+.moa-tabs.is-primary .moa-tab.is-active { color: var(--moa-color-primary); font-weight: var(--moa-weight-medium); }
 .moa-tabs.is-primary .moa-tab.is-active::after { transform: scaleX(1); }
 .moa-tabs.is-segmented {
   padding: var(--moa-space-1);
@@ -171,6 +172,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
 .moa-tabs.is-segmented .moa-tab.is-active {
   background: var(--moa-color-secondary-container);
   color: var(--moa-color-on-secondary-container);
+  font-weight: var(--moa-weight-medium);
 }
 .moa-tabs.is-segmented .moa-tab.is-active:not(:disabled):hover {
   background: color-mix(

@@ -75,7 +75,7 @@ defineEmits<{ close: [] }>();
   background: transparent;
   color: var(--moa-color-on-surface-variant);
   font-size: var(--moa-type-label-large);
-  font-weight: var(--moa-weight-medium);
+  font-weight: var(--moa-weight-regular);
   white-space: nowrap;
   -webkit-tap-highlight-color: transparent;
   transition:
@@ -130,6 +130,11 @@ defineEmits<{ close: [] }>();
   background: var(--moa-color-secondary-container);
   color: var(--moa-color-on-secondary-container);
   border-color: transparent;
+  font-weight: var(--moa-weight-medium);
+}
+/* tone 状态标签保持 medium（状态可读性），不随未选中降重。 */
+.moa-chip:where(.tone-primary, .tone-success, .tone-warning, .tone-error) {
+  font-weight: var(--moa-weight-medium);
 }
 .moa-chip.tone-primary {
   background: var(--moa-color-primary-container);

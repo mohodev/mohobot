@@ -173,6 +173,9 @@ function go(item: NavItem) {
 .moa-bottom-nav-item.is-active {
   color: var(--moa-color-on-surface);
 }
+.moa-bottom-nav-item.is-active .moa-bottom-nav-label {
+  font-weight: var(--moa-weight-medium);
+}
 .moa-bottom-nav-item.is-active .moa-bottom-nav-pill {
   background: var(--moa-color-secondary-container);
   color: var(--moa-color-on-secondary-container);
@@ -189,7 +192,7 @@ function go(item: NavItem) {
   max-width: 100%;
   font-size: var(--moa-type-label-medium);
   line-height: var(--moa-type-label-medium-line);
-  font-weight: var(--moa-weight-medium);
+  font-weight: var(--moa-weight-regular);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

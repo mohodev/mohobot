@@ -519,7 +519,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
     width: 100%;
     font-size: var(--moa-type-label-medium);
     line-height: var(--moa-type-label-medium-line);
-    font-weight: var(--moa-weight-medium);
+    font-weight: var(--moa-weight-regular);
     /* Wrap to two lines rather than ellipsising a destination name;
        the item simply grows past its 64px minimum. */
     white-space: normal;
@@ -589,6 +589,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
     color: var(--moa-color-on-surface);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+  }
+  .moa-sidebar .moa-nav-item.is-active .moa-nav-label {
+    font-weight: var(--moa-weight-medium);
   }
   .moa-sheet-back:hover {
     background: color-mix(in srgb, var(--moa-color-on-surface) calc(var(--moa-state-hover) * 100%), transparent);

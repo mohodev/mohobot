@@ -168,10 +168,10 @@ defineExpose({ open, toggle, close });
   border: 0; border-radius: var(--moa-radius-md);
   background: transparent;
   color: var(--moa-color-on-surface);
-  /* M3 菜单标签 label-large：14/20 medium */
+  /* 菜单标签 label-large 14/20，未选中 regular、选中 medium（同 tab/导航） */
   font-size: var(--moa-type-label-large);
   line-height: var(--moa-type-label-large-line);
-  font-weight: var(--moa-weight-medium);
+  font-weight: var(--moa-weight-regular);
   text-align: start; cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background-color var(--moa-duration-short4) var(--moa-ease-standard);
@@ -195,6 +195,7 @@ defineExpose({ open, toggle, close });
 .moa-menu-item.is-selected {
   background: var(--moa-color-secondary-container);
   color: var(--moa-color-on-secondary-container);
+  font-weight: var(--moa-weight-medium);
 }
 .moa-menu-item.is-selected .moa-menu-item-icon { color: var(--moa-color-on-secondary-container); }
 .moa-menu-item.is-selected:not(:disabled):hover {

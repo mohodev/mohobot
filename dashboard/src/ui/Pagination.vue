@@ -111,7 +111,7 @@ function go(page: number) {
   color: var(--moa-color-on-surface-variant);
   font-size: var(--moa-type-label-large);
   line-height: var(--moa-type-label-large-line);
-  font-weight: var(--moa-weight-medium);
+  font-weight: var(--moa-weight-regular);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: color var(--moa-duration-short4) var(--moa-ease-standard);
@@ -137,6 +137,7 @@ function go(page: number) {
 }
 .moa-pagination-page.is-active {
   color: var(--moa-color-on-secondary-container);
+  font-weight: var(--moa-weight-medium);
 }
 .moa-pagination-page.is-active::before {
   background: var(--moa-color-secondary-container);
