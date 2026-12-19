@@ -11,6 +11,7 @@ import { Button, Card, TextField, Tile } from '@/ui';
 规则：页面包缺组件先在这里扩（并更新本清单），不要在页面里复制一份；
 不要写死颜色/圆角/时长；图标只用 `Icon` + `icons.ts`（新增图标往
 icons.ts 加简单几何路径，24×24、2px 描边，不要贴第三方图标 path 数据）。
+P6 新增图标：`image`、`reply`、`wrench`、`chevronUp`、`audio`、`branch`。
 
 ## 组件清单
 

@@ -58,6 +58,8 @@ const COMPONENTS: Record<string, () => Promise<unknown>> = {
   personaAffinity: () => import('@/views/persona/AffinityPage.vue'),
   personaMemory: () => import('@/views/persona/MemoryPage.vue'),
   personaJargon: () => import('@/views/persona/JargonPage.vue'),
+  chat: () => import('@/views/ChatPage.vue'),
+  chatbox: () => import('@/views/ChatBoxPage.vue'),
 };
 
 type Redirect = RouteRecordRaw['redirect'];

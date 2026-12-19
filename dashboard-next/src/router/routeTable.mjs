@@ -7,6 +7,9 @@
 //   component: 'shell' | 'blank' | 'login' | 'setup' | 'notFound' | 'stub'
 //              | page kinds filled by P2-P8 (welcome, dataLayout, ...)
 //   stub entries carry `phase` (which page package fills them, P3-P8)
+//   component: 'shell' | 'blank' | 'login' | 'setup' | 'notFound' | 'stub' |
+//             'chat' | 'chatbox' (P6)
+//   stub entries carry `phase` (which page package fills them, P2-P8)
 //   and `titleKey` (i18n key for the stub heading).
 //   redirect: string path | { name } | { path, query } |
 //             { kind: 'extensionRoot' | 'extensionDetails' | 'dataRoot' |
@@ -197,18 +200,12 @@ export const mainRoutes = {
         },
       ],
     },
+    { name: 'Chat', path: '/chat', component: 'chat' },
     {
-      name: 'Chat',
-      path: '/chat',
-      ...stub('P6', 'nav.chat'),
-      children: [
-        {
-          path: ':conversationId',
-          name: 'ChatDetail',
-          ...stub('P6', 'nav.chat'),
-          props: true,
-        },
-      ],
+      name: 'ChatDetail',
+      path: '/chat/:conversationId',
+      component: 'chat',
+      props: true,
     },
     { name: 'Settings', path: '/settings', ...stub('P8', 'nav.settings') },
     {
@@ -239,18 +236,12 @@ export const chatBoxRoutes = {
   path: '/chatbox',
   component: 'blank',
   children: [
+    { name: 'ChatBox', path: '/chatbox', component: 'chatbox' },
     {
-      name: 'ChatBox',
-      path: '/chatbox',
-      ...stub('P6', 'nav.chat'),
-      children: [
-        {
-          path: ':conversationId',
-          name: 'ChatBoxDetail',
-          ...stub('P6', 'nav.chat'),
-          props: true,
-        },
-      ],
+      name: 'ChatBoxDetail',
+      path: '/chatbox/:conversationId',
+      component: 'chatbox',
+      props: true,
     },
   ],
 };

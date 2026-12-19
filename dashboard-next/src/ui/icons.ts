@@ -117,6 +117,14 @@ export const ICONS = {
   move: '<path d="M12 3v18M3 12h18"/><path d="M8.5 6.5L12 3l3.5 3.5M8.5 17.5L12 21l3.5-3.5M6.5 8.5L3 12l3.5 3.5M17.5 8.5L21 12l-3.5 3.5"/>',
   zap: '<path d="M13 2.5L4.5 13.5H11L9.5 21.5 19 10h-6.5z"/>',
   wrench: '<path d="M14.5 6.5a4.5 4.5 0 0 1 5.7-4.3l-3 3 1.8 1.8 3-3a4.5 4.5 0 0 1-5.8 5.5L7 19a2.1 2.1 0 0 1-3-3l9.3-9.2a4.5 4.5 0 0 1 1.2-.3z"/>',
+  image:
+    '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M4 17.5l5-5 3.5 3.5 3-3 4.5 4.5"/>',
+  reply: '<path d="M9.5 6L5 10.5 9.5 15"/><path d="M5 10.5h8a6 6 0 0 1 6 6V20"/>',
+  chevronUp: '<path d="M6 14.5l6-6 6 6"/>',
+  audio:
+    '<path d="M4 10v4M8 7v10M12 4.5v15M16 7v10M20 10v4"/>',
+  branch:
+    '<circle cx="6" cy="5.5" r="2.5"/><circle cx="6" cy="18.5" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8v8M18 10.5c0 4-6 3.5-9.5 5"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;
