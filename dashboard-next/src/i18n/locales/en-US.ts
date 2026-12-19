@@ -1,4 +1,5 @@
 // en-US
+import extension from './extension/en-US.ts';
 export default {
   common: {
     appName: 'moa',
@@ -1009,4 +1010,5 @@ export default {
       previewFailed: "Preview render failed",
     },
   },
+  extension,
 } as const;

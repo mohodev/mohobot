@@ -1238,6 +1238,15 @@ export const mcpApi = {
       }),
     );
   },
+  // ModelScope hosted-server sync: the token is sent once for this call
+  // and never stored client-side; imported servers land disabled.
+  syncModelScope(accessToken: string) {
+    return typed<OpenConfig>(
+      v1Call('POST', '/api/v1/mcp/providers/modelscope/sync', {
+        body: { access_token: accessToken },
+      }),
+    );
+  },
 };
 
 export const t2iApi = {
@@ -1502,6 +1511,11 @@ export const pluginApi = {
       }) as any,
     );
   },
+  views(pluginId: string) {
+    return typed<any[]>(
+      v1Call('GET', '/api/v1/plugins/views', { query: { plugin_id: pluginId } }),
+    );
+  },
 };
 
 export const pluginExtensionApi = {
@@ -1670,9 +1684,16 @@ export const skillApi = {
   list(params?: SkillListParams) {
     return typed<any>(v1Call('GET', '/api/v1/skills', { query: params }));
   },
-  uploadBatch(files: File[]) {
+  uploadBatch(files: File[], overwrite = false) {
     return typed<any>(
-      v1Call('POST', '/api/v1/skills/batch', { body: { files } }),
+      v1Call('POST', '/api/v1/skills/batch', { body: { files, overwrite } }),
+    );
+  },
+  updateMeta(skillName: string, patch: { display_name?: string; description?: string }) {
+    return typed<OpenConfig>(
+      v1Call('PATCH', '/api/v1/skills/by-name', {
+        body: { skill_name: skillName, ...patch },
+      }),
     );
   },
   setEnabled(skillName: string, enabled: boolean) {

@@ -1,4 +1,5 @@
 // ja-JP
+import extension from './extension/ja-JP.ts';
 export default {
   common: {
     appName: 'moa',
@@ -1009,4 +1010,5 @@ export default {
       previewFailed: "プレビュー描画に失敗",
     },
   },
+  extension,
 } as const;

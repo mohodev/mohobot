@@ -40,6 +40,13 @@ const COMPONENTS: Record<string, () => Promise<unknown>> = {
   platforms: () => import('@/views/platforms/PlatformsPage.vue'),
   providers: () => import('@/views/providers/ProvidersPage.vue'),
   config: () => import('@/views/config/ConfigPage.vue'),
+  extensionWorkspace: () => import('@/views/extension/ExtensionWorkspacePage.vue'),
+  extensionPlugins: () => import('@/views/extension/PluginsPage.vue'),
+  extensionMcp: () => import('@/views/extension/McpPage.vue'),
+  extensionSkills: () => import('@/views/extension/SkillsPage.vue'),
+  extensionComponents: () => import('@/views/extension/BehaviorPage.vue'),
+  extensionPluginDetail: () => import('@/views/extension/PluginDetailPage.vue'),
+  pluginView: () => import('@/views/extension/PluginViewPage.vue'),
 };
 
 type Redirect = RouteRecordRaw['redirect'];

@@ -23,6 +23,7 @@ export { default as Pagination } from './Pagination.vue';
 export { default as Alert } from './Alert.vue';
 export { default as StatCard } from './StatCard.vue';
 export { default as FormField } from './FormField.vue';
+export { default as Slider } from './Slider.vue';
 export { ICONS, type IconName } from './icons';
 export { default as Alert } from './Alert.vue';
 export { default as Slider } from './Slider.vue';

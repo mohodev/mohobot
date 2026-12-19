@@ -1,4 +1,5 @@
 // ru-RU
+import extension from './extension/ru-RU.ts';
 export default {
   common: {
     appName: 'moa',
@@ -1009,4 +1010,5 @@ export default {
       previewFailed: "Не удалось отрисовать предпросмотр",
     },
   },
+  extension,
 } as const;

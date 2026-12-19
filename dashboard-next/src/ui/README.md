@@ -40,6 +40,7 @@ icons.ts 加简单几何路径，24×24、2px 描边，不要贴第三方图标 
 | `StatCard` | 指标卡（概览/统计网格） | `icon`, `label`, `value`, `sub`, `tone: primary\|success\|warning\|error\|tertiary`（只染图标圆）, `title`, 默认槽 |
 | `Alert` | 页内提示条（tonal 容器色面） | `kind: info\|success\|warning\|error`, `title`, `icon`, `closable` + `@close`, `closeLabel` |
 | `Slider` | 滑杆（原生 range，键盘可达） | `v-model: number`, `min/max/step`, `disabled`, `label` |
+| `Slider` | M3 滑杆（原生 range 换皮） | `v-model: number`, `min/max/step`, `disabled`, `label` |
 | `Pagination` | 分页器 | `v-model: number`（当前页）, `totalPages`, `siblings=1` |
 
 ## 常用组合
