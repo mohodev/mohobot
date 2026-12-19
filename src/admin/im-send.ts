@@ -113,7 +113,7 @@ function failure(
 const MESSAGES: Record<ImSendErrorCode, string> = {
   bot_not_found: 'bot not found',
   bot_offline: 'bot is offline or its Discord gateway is not connected',
-  platform_unsupported: 'only Discord bots can send IM messages from MohoBot',
+  platform_unsupported: 'only Discord bots can send IM messages from moa',
   channel_not_found: 'Discord channel not found or not visible to this bot',
   user_not_found: 'Discord user not found',
   permission_denied: 'Discord refused the send: missing access or permissions',

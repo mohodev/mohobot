@@ -42,28 +42,28 @@ printf '!diag\n!models\n!ai hello from the runtime\n!bench 3 latency probe\n' \
 ```
 
 ```
-[MohoBot] [diag] registries
+[moa] [diag] registries
   providers: echo-upper[extension:demo], kilo[plugin:kilo-provider], mock[builtin], openai-compatible[builtin]
   gateways : console[builtin], discord[builtin], webhook[extension:demo]
   storages : jsonl[extension:demo], memory[builtin], sqlite[builtin]
   memories : keyword[extension:demo], null[builtin]
 [diag] bot
-  id=main name=MohoBot adapter=console enabled=true
+  id=main name=moa adapter=console enabled=true
   ai.provider=openai-compatible ai.model=deepseek-chat baseUrl=https://api.deepseek.com/v1
   temperature=0.8 maxTokens=1024 timeoutMs=60000 retries=2
   apiKey=not set mockMode=yes
   memory.adapter=null session.scope=user disabledPlugins=[]
 [diag] request headers (redacted)
   Content-Type: application/json | Authorization: Bearer [REDACTED] | User-Agent: mohobot-devtools
-[MohoBot] [models] 4 registered, bot model=deepseek-chat
+[moa] [models] 4 registered, bot model=deepseek-chat
   echo-upper (source: extension:demo) - Shouts the user message back
   kilo (source: plugin:kilo-provider) - Kilo AI gateway (OpenAI-compatible, ...)
   mock (source: builtin) - Offline canned responses; used when no credentials are set <- active
   openai-compatible (source: builtin) - Any OpenAI-compatible /chat/completions endpoint
   note: running in MOCK mode (no API key)
-[MohoBot] [ai] provider=mock model=mock:deepseek-chat 0ms (provider 0ms) finish=stop tokens prompt=6 completion=10 total=16
+[moa] [ai] provider=mock model=mock:deepseek-chat 0ms (provider 0ms) finish=stop tokens prompt=6 completion=10 total=16
 [mock] you said: hello from the runtime
-[MohoBot] [bench] runs=3 ok=3 failed=0 success=100%
+[moa] [bench] runs=3 ok=3 failed=0 success=100%
   latency min=0ms max=0ms avg=0.0ms
 ```
 

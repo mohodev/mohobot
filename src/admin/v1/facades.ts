@@ -19,7 +19,7 @@ import { HttpError } from '../api-errors.js';
 /** 409-shaped "facade not implemented yet" error (error envelope upstream). */
 export class V1FacadeUnavailableError extends HttpError {
   constructor(facade: string, method: string) {
-    super(409, `${facade}.${method} is not implemented in MohoBot yet`);
+    super(409, `${facade}.${method} is not implemented in moa yet`);
     this.name = 'V1FacadeUnavailableError';
   }
 }

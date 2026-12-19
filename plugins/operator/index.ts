@@ -224,7 +224,7 @@ export async function runAgent(
 
   const toolLines = tools.map((t) => `- ${t.name} [${t.risk}] ${t.usage} — ${t.description}`).join('\n');
   const system = [
-    '你是 MohoBot 的运维 agent。你只能通过调用已列出的工具完成目标。',
+    '你是 moa 的运维 agent。你只能通过调用已列出的工具完成目标。',
     '可用工具：',
     toolLines,
     '每一轮你必须只输出一个 JSON 对象，不要输出其它文本：',

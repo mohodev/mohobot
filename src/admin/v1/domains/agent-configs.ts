@@ -12,7 +12,7 @@
  * 用独立前缀 `v1-agent-config:` 存记录，不建第二份存储、不新增 JSON
  * 文件。
  *
- * 运行时消费者说明（2026-12-13 诚实化）：MohoBot 目前没有子 Agent
+ * 运行时消费者说明（2026-12-13 诚实化）：moa 目前没有子 Agent
  * 执行器，所以本域 6 条路由全部 `degraded`，不是 `real`。持久化与
  * 引用完整性（删除时查 config-profiles / system-config 引用）是真
  * 的，但存下的配置没有任何运行时消费：create/update 的响应带
@@ -134,7 +134,7 @@ async function listRecords(kv: ConfigKv): Promise<AgentConfigRecord[]> {
 }
 
 export const NO_EXECUTOR_REASON =
-  'no subagent executor is registered in MohoBot; agent configs are '
+  'no subagent executor is registered in moa; agent configs are '
   + 'persisted for compatibility but nothing runs them (applied:false)';
 
 function view(record: AgentConfigRecord): Rec {
@@ -174,7 +174,7 @@ function validateInput(body: Rec): ValidatedInput | Result {
   const runtime = str(body['runtime']);
   if (!runtime) return err(400, 'runtime is required');
   if (runtime !== NATIVE_RUNTIME) {
-    return err(409, `agent runtime '${runtime}' is not registered in MohoBot; `
+    return err(409, `agent runtime '${runtime}' is not registered in moa; `
       + `no subagent runtime is available ('${NATIVE_RUNTIME}' is only a stored compatibility label)`, {
       degraded: true,
       available_runtimes: [],

@@ -73,7 +73,7 @@ export type { UsageBridge, SongBridge, BroadcastBridge, EmotionBridge, PersonaAb
 export { buildContextAnchor, buildHistorySummaryBlock } from './context-prompts.js';
 export { ADMIN_COMMAND_ALIASES, normalizeAbVote } from './command-tokens.js';
 
-/** MohoBot brand color for rich embed cards (hex 0x6a5acd). */
+/** moa brand color for rich embed cards (hex 0x6a5acd). */
 const EMBED_THEME_COLOR = 0x6a5acd;
 
 export interface PipelineDeps {

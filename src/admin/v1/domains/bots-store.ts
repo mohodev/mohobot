@@ -1,7 +1,7 @@
 /**
  * Bot config-file store for the AstrBot `/api/v1/bots*` write paths.
  *
- * MohoBot bots are config-file driven: one YAML file per bot under
+ * moa bots are config-file driven: one YAML file per bot under
  * `<dataDir>/config/bots/<id>.yaml` (the default dataDir is
  * `<rootDir>/data`, so the in-tree layout is unchanged; an optional
  * `<id>.local.yaml` deep-merges over it in the loader and is never a bot
@@ -178,7 +178,7 @@ function validateConfig(config: Rec): void {
 }
 
 /**
- * Normalize an AstrBot-shaped or MohoBot-shaped write body into a MohoBot
+ * Normalize an AstrBot-shaped or moa-shaped write body into a moa
  * bot-config patch. Unknown top-level fields are a 400 (never silently
  * stored or dropped); gateway-specific extras belong under `extra`.
  */
@@ -215,7 +215,7 @@ function normalizeInput(raw: unknown, targetId?: string): Rec {
   if (unknown.length > 0) {
     throw new BotsConfigError(
       400,
-      `unsupported bot config field(s): ${unknown.sort().join(', ')} (MohoBot bot config fields are: ${[...KNOWN_TOP_LEVEL].sort().join(', ')}; gateway-specific options belong under extra)`,
+      `unsupported bot config field(s): ${unknown.sort().join(', ')} (moa bot config fields are: ${[...KNOWN_TOP_LEVEL].sort().join(', ')}; gateway-specific options belong under extra)`,
     );
   }
   if (patch['id'] !== undefined) {
@@ -324,7 +324,7 @@ export class BotsConfigStore {
       assertValidBotId(id);
       const adapter = typeof patch['adapter'] === 'string' ? patch['adapter'] : 'discord';
       if (adapter !== 'discord') {
-        throw new BotsConfigError(400, `unsupported bot type: ${adapter} (MohoBot only supports discord via this API)`);
+        throw new BotsConfigError(400, `unsupported bot type: ${adapter} (moa only supports discord via this API)`);
       }
       const existing = await this.list();
       const clash = existing.find((record) => record.id === id || record.stem === id);
@@ -365,7 +365,7 @@ export class BotsConfigStore {
         throw new BotsConfigError(409, `existing bot config data/config/bots/${record.file} is not parseable (${record.invalid}); fix or delete it first`);
       }
       if (typeof patch['adapter'] === 'string' && patch['adapter'] !== record.adapter && patch['adapter'] !== 'discord') {
-        throw new BotsConfigError(400, `unsupported bot type: ${patch['adapter']} (MohoBot only supports discord via this API)`);
+        throw new BotsConfigError(400, `unsupported bot type: ${patch['adapter']} (moa only supports discord via this API)`);
       }
       const stripped: string[] = [];
       const cleanPatch = stripSecrets(patch, '', stripped) as Rec;

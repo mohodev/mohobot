@@ -293,7 +293,7 @@ interface ResolvedChatView {
  * Parse a chat view_id. Only the page address shape the dashboard already
  * uses for page tabs (`page:{plugin}:{view}`, useChatWorkbench) names a
  * real declared view; anything else would be a view *instance* id, and
- * MohoBot has no instance store that could have minted one.
+ * moa has no instance store that could have minted one.
  */
 function parseChatViewId(
   viewId: string,

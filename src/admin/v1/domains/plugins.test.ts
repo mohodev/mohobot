@@ -298,7 +298,7 @@ describe('v1 plugins domain', () => {
     });
     // Exactly these seven stay degraded, each with an explicit
     // blocker: market/categories + plugin-sources list are the
-    // always-empty catalogue (no MohoBot market/index; AstrBot market
+    // always-empty catalogue (no moa market/index; AstrBot market
     // plugins are Python-incompatible), and source writes would store
     // state nothing fetches. Labelling the empty reads `real` was
     // inflated (2026-12-13 honesty reclassification).

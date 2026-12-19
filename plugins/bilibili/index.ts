@@ -69,7 +69,7 @@ export async function fetchVideo(
   try {
     const response = await fetch(`${apiUrl}?${params}`, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MohoBot/1.0)', Referer: 'https://www.bilibili.com/' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; moa/1.0; formerly MohoBot)', Referer: 'https://www.bilibili.com/' },
     });
     if (!response.ok) return null;
     const data = (await response.json()) as { code?: number; data?: { bvid?: string; aid?: number; title?: string; owner?: { name?: string }; duration?: number } };

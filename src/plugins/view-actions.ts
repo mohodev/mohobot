@@ -23,7 +23,7 @@
  * SQLite-backed KV storage when one is attached (`attachStorage`, wired
  * by BotRuntime/AdminServer deps); without storage the service is
  * process-local memory only. Actions on one instance are serialized by
- * an in-process mutex; MohoBot is a single-process app, so no
+ * an in-process mutex; moa is a single-process app, so no
  * cross-process locking is attempted.
  */
 

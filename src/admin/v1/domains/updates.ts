@@ -33,7 +33,7 @@
  *   running/completed/failed。Docker/Maritime 镜像内无 git 树与
  *   scripts/，apply 明示需重建镜像/平台重新部署。dashboard 与 core
  *   同一仓库同一流程（build 步骤重建 dashboard 资产）。
- * - pip/install 保持拒绝：MohoBot 是 Node 运行时，代码库无任何 Python
+ * - pip/install 保持拒绝：moa 是 Node 运行时，代码库无任何 Python
  *   消费者（插件是 JS/TS、依赖走 npm），装了也无人用；响应明示理由。
  *
  * 运维配置（env，非请求参数）：
@@ -460,7 +460,7 @@ export async function listReleases(rootDir: string, deps: UpdatesDeps = {}): Pro
     source: 'git-tags', degraded: false,
     note: items.length
       ? 'local git tags only; remote state is reported by GET /api/v1/updates/check'
-      : 'no git tags in this checkout; MohoBot does not publish a release list — '
+      : 'no git tags in this checkout; moa does not publish a release list — '
         + 'remote state is reported by GET /api/v1/updates/check',
   });
 }
@@ -983,16 +983,16 @@ export async function applyUpdate(
 /* --------------------------------------------------------------------- pip */
 
 /**
- * pip/install 保持拒绝并论证：MohoBot 是 Node 运行时，插件是 JS/TS、
+ * pip/install 保持拒绝并论证：moa 是 Node 运行时，插件是 JS/TS、
  * 依赖走 npm，代码库无任何 Python 消费者，装包无人使用只添攻击面。
  */
 export function pipInstallRefusal(): Result {
   return err(409,
-    'degraded: MohoBot is a Node.js runtime; pip package installation is not supported',
+    'degraded: moa is a Node.js runtime; pip package installation is not supported',
     {
       degraded: true,
       reason: 'no_python_consumer',
-      note: 'there is no Python runtime or consumer in MohoBot (plugins are JS/TS, '
+      note: 'there is no Python runtime or consumer in moa (plugins are JS/TS, '
         + 'dependencies install via npm); installing pip packages would change nothing '
         + 'the app can load',
       alternatives: [

@@ -274,7 +274,7 @@ async function mutateState<T>(
 }
 
 // ---------------------------------------------------------------------------
-// 投影（AstrBot 形状 + MohoBot 兼容字段）
+// 投影（AstrBot 形状 + moa 兼容字段）
 // ---------------------------------------------------------------------------
 
 function systemPromptOf(record: CharacterRecord): string {
@@ -298,7 +298,7 @@ function projectPersona(record: CharacterRecord, entry: PersonaMetaEntry) {
     stored_only_fields: [...PERSONA_STORED_ONLY_FIELDS],
     created_at: entry.created_at ?? record.updatedAt,
     updated_at: record.updatedAt,
-    // MohoBot 兼容字段（旧 v1 形状曾返回这些）
+    // moa 兼容字段（旧 v1 形状曾返回这些）
     id: record.id,
     name: record.name,
     prompt: record.prompt,

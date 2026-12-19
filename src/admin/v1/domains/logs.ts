@@ -202,7 +202,7 @@ async function exportLogs(ctx: V1Context): Promise<Result> {
 
   const generatedAt = new Date().toISOString();
   const lines = [
-    '# MohoBot diagnostic log export',
+    '# moa diagnostic log export',
     `# generated_at: ${generatedAt}`,
     `# entries: ${entries.length} (buffer latest_seq=${page.latestSeq}, gap=${page.gap})`,
     `# redact: requested=${redact}; note: the in-memory log buffer is pre-redacted, unredacted originals are not retained`,

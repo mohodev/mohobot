@@ -1,5 +1,5 @@
 /**
- * The four extension points of MohoBot.
+ * The four extension points of moa.
  *
  * Everything the runtime chooses at boot goes through one of these registries.
  * Adding a capability = registering a factory (from a plugin, or from an

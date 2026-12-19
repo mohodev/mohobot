@@ -11,7 +11,7 @@
  *   projection the loader collapses to the single selected provider, and the
  *   config-publication machine is a revision/ack ledger whose payload the
  *   runtime does not apply (activation just reloads the loader from files).
- * - The MohoBot global config section of system-config is written back to
+ * - The moa global config section of system-config is written back to
  *   `<DATA_DIR>/config/global.local.yaml` (the loader's existing local-override
  *   file, deep-merged over `global.yaml` and hot-reloaded), then published
  *   through the existing config-publication adapter when one is wired, so
@@ -117,7 +117,7 @@ const PROFILE_PREFIX = 'v1-config:profile:';
 const SYSTEM_KEY = 'v1-config:system';
 export const DEFAULT_PROFILE_ID = 'default';
 
-/** The only agent runtime MohoBot can actually run (see agent-configs). */
+/** The only agent runtime moa can actually run (see agent-configs). */
 export const SUPPORTED_AGENT_RUNTIME = 'astrbot';
 
 /**
@@ -219,7 +219,7 @@ export function profileStoredOnlyFields(config: ConfigRecord): string[] {
 }
 
 /**
- * Reject a profile that selects an agent runtime MohoBot does not have.
+ * Reject a profile that selects an agent runtime moa does not have.
  * Storing it would report success while the built-in pipeline keeps
  * answering; agent-configs already 409s the same way.
  */
@@ -233,7 +233,7 @@ export function assertSupportedProfileRuntime(config: ConfigRecord): void {
   if (runtime !== SUPPORTED_AGENT_RUNTIME) {
     throw new HttpError(
       409,
-      `agent runtime '${runtime}' is not registered in MohoBot; only '${SUPPORTED_AGENT_RUNTIME}' is available`,
+      `agent runtime '${runtime}' is not registered in moa; only '${SUPPORTED_AGENT_RUNTIME}' is available`,
     );
   }
 }
@@ -288,10 +288,10 @@ function section(description: string, items: Record<string, MetadataItem>, hint 
 /**
  * Profile metadata in the shape AstrBotCoreConfigWrapper renders:
  * `{ <group>: { name, metadata: { <section>: { type:'object', items } } } }`.
- * Only fields MohoBot actually honours are listed; unknown profile keys are
+ * Only fields moa actually honours are listed; unknown profile keys are
  * still stored verbatim (forward compatibility with AstrBot profiles).
  * Exception, labelled in its hint: ext_group `t2i` / `t2i_word_threshold`
- * are stored in the profile only — MohoBot does not yet convert replies
+ * are stored in the profile only — moa does not yet convert replies
  * to images automatically. The `t2i_template` item is real: it renders
  * the template editor backed by /api/v1/t2i/templates.
  */
@@ -377,10 +377,10 @@ export function systemConfigMetadata(): Record<string, MetadataGroup> {
       metadata: {
         system: section('System', {
           timezone: item('string', 'Timezone', STORED_ONLY_HINT + '不会改变进程、日志或定时任务的时区；定时任务在各自的计划里设置时区。'),
-          callback_api_base: item('string', 'Callback API base URL', STORED_ONLY_HINT + 'MohoBot 不生成使用此地址的回调链接。'),
+          callback_api_base: item('string', 'Callback API base URL', STORED_ONLY_HINT + 'moa 不生成使用此地址的回调链接。'),
           http_proxy: item('string', 'HTTP proxy', STORED_ONLY_HINT + '出站请求不会走此代理。'),
           no_proxy: item('string', 'No-proxy hosts', STORED_ONLY_HINT + '出站请求不会走代理，此列表无消费者。'),
-          pip_install_arg: item('string', 'pip install arguments', STORED_ONLY_HINT + 'MohoBot 不使用 pip 安装依赖。'),
+          pip_install_arg: item('string', 'pip install arguments', STORED_ONLY_HINT + 'moa 不使用 pip 安装依赖。'),
           'dashboard.trust_proxy_headers': item('bool', 'Trust proxy headers', STORED_ONLY_HINT + '客户端 IP 不取自代理请求头。'),
           'dashboard.ssl.enable': item('bool', 'Enable dashboard SSL', STORED_ONLY_HINT + 'WebUI 只提供 HTTP（默认仅本机），HTTPS 请用反向代理。'),
           'dashboard.ssl.cert_file': item('string', 'SSL certificate file', STORED_ONLY_HINT + 'WebUI 不直接提供 HTTPS。'),
@@ -403,7 +403,7 @@ export function systemConfigMetadata(): Record<string, MetadataGroup> {
   };
 }
 
-/** AstrBot system-config defaults, with MohoBot global config nested under `mohobot`. */
+/** AstrBot system-config defaults, with moa global config nested under `mohobot`. */
 export function defaultSystemConfig(global: ConfigRecord = {}): ConfigRecord {
   const logLevel = typeof global['logLevel'] === 'string' ? global['logLevel'] : 'info';
   return {
@@ -668,7 +668,7 @@ export class ConfigDomainStore {
     const appliedChanged = changedTopLevel.some((key) => key === 'log_level' || key === 'mohobot'
       || (Boolean(this.#dataDir) && (key === 'trace_enable' || key === 'trace_retention_days')));
 
-    // Keep the AstrBot log_level and MohoBot global logLevel in sync; the
+    // Keep the AstrBot log_level and moa global logLevel in sync; the
     // explicitly patched side wins.
     const mohobot = isRecord(merged['mohobot']) ? (merged['mohobot'] as ConfigRecord) : {};
     if (typeof patch['log_level'] === 'string') mohobot['logLevel'] = patch['log_level'];

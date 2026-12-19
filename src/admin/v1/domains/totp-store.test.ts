@@ -88,9 +88,9 @@ describe('RFC 4226 / 6238 primitives', () => {
 
   it('builds an otpauth URI with issuer, SHA1, 6 digits, 30s period', () => {
     const uri = otpauthUri('alice', 'GEZDGNBVGY3TQOJQ');
-    expect(uri).toContain('otpauth://totp/MohoBot%3Aalice?');
+    expect(uri).toContain('otpauth://totp/moa%3Aalice?');
     expect(uri).toContain('secret=GEZDGNBVGY3TQOJQ');
-    expect(uri).toContain('issuer=MohoBot');
+    expect(uri).toContain('issuer=moa');
     expect(uri).toContain('algorithm=SHA1');
     expect(uri).toContain('digits=6');
     expect(uri).toContain('period=30');

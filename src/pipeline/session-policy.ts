@@ -15,7 +15,7 @@
  * config < group overrides < session overrides (deep merge; overrides may
  * be nested objects or flat dotted keys, both shapes the dashboard emits).
  *
- * Only fields MohoBot can honestly enforce per session are consumed:
+ * Only fields moa can honestly enforce per session are consumed:
  * - provider_settings.enable=false  -> no AI reply for the session
  * - platform_settings.id_blacklist  -> author ignored before merge/queue
  * - platform_settings.rate_limit    -> per author+umo sliding window

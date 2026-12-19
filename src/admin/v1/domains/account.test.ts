@@ -366,7 +366,7 @@ describe('totp setup / recovery / disable', () => {
     });
     expect(begin.status).toBe(200);
     expect(begin.body.data).toMatchObject({
-      pending: true, totp_enabled: false, issuer: 'MohoBot', digits: 6, period: 30,
+      pending: true, totp_enabled: false, issuer: 'moa', digits: 6, period: 30,
     });
     expect(begin.body.data.secret).toMatch(/^[A-Z2-7]{32}$/);
     expect(begin.body.data.otpauth_uri).toContain('otpauth://totp/');

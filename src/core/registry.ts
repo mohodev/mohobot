@@ -1,7 +1,7 @@
 /**
  * Typed extension registry.
  *
- * This is the mechanism that keeps MohoBot open for extension and closed for
+ * This is the mechanism that keeps moa open for extension and closed for
  * modification: new AI providers, gateways, storage drivers and memory
  * adapters are REGISTERED, never added to an if/else inside the runtime.
  *

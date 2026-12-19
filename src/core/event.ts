@@ -1,5 +1,5 @@
 /**
- * MohoBot event system.
+ * moa event system.
  *
  * Discord events are translated into Moho events by the gateway adapter.
  * No module outside src/discord/ may import discord.js.

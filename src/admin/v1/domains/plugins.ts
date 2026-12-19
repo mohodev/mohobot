@@ -73,8 +73,8 @@
  *   clone-size caps, then the checkout lands through the exact zip
  *   manifest/limit/conflict rules — disabled by default via a persisted
  *   deny-list entry written before landing.
- * - There is no MohoBot plugin market/index, and AstrBot market plugins
- *   are Python (incompatible with MohoBot Node plugins), so market and
+ * - There is no moa plugin market/index, and AstrBot market plugins
+ *   are Python (incompatible with moa Node plugins), so market and
  *   market/categories return the empty set with that reason, and
  *   plugin-sources list is an empty list. All three reads are
  *   `degraded`, not `real`: an always-empty catalogue is not a working
@@ -103,7 +103,7 @@
  * - Version-support check is real: a constraint from the request
  *   (`astrbot_version`/`mohobot_version`) or the plugin manifest
  *   (`engines.mohobot`, `mohobot_version`, `astrbot_version`) is judged
- *   against the running MohoBot version (package.json); `engines.node`
+ *   against the running moa version (package.json); `engines.node`
  *   is judged against the Node runtime when present.
  * - Per-plugin log level is real: the override persists in config
  *   `mohobot.plugins.logLevels` (null = follow global) through the
@@ -118,7 +118,7 @@
  *   plugin update, removed on uninstall): list/upload/delete with the
  *   files domain's filename/type validation (plus text-config
  *   extensions), a per-file size cap, symlink refusal, and atomic
- *   writes. MohoBot manifest config generates no `file`-typed items and
+ *   writes. moa manifest config generates no `file`-typed items and
  *   plugin code does not auto-consume these files; they are the
  *   dashboard file-config surface, stored truthfully.
  *
@@ -175,7 +175,7 @@ export interface PluginsDeps {
     pluginUrlFetch?: ImportUrlDeps;
     /** Controlled git-clone seams (tests); see plugin-git-install.ts. */
     pluginGitInstall?: PluginGitInstallSeams;
-    /** Running MohoBot version override (tests); default package.json. */
+    /** Running moa version override (tests); default package.json. */
     mohobotVersion?: string;
   };
   rootDir?: string;
@@ -212,7 +212,7 @@ export interface PluginsDeps {
   pluginUrlFetch?: ImportUrlDeps;
   /** Controlled git-clone seams (tests); see plugin-git-install.ts. */
   pluginGitInstall?: PluginGitInstallSeams;
-  /** Running MohoBot version override (tests); default package.json. */
+  /** Running moa version override (tests); default package.json. */
   mohobotVersion?: string;
 }
 
@@ -781,7 +781,7 @@ function configMetadata(pluginId: string, config: Rec): Rec {
   return {
     [pluginId]: {
       type: 'object',
-      description: `MohoBot plugin config (plugin.json "config", exposed to the plugin as ctx.config)`,
+      description: `moa plugin config (plugin.json "config", exposed to the plugin as ctx.config)`,
       items,
     },
   };
@@ -903,7 +903,7 @@ async function pluginDocument(ctx: V1Context, id: string, kind: 'readme' | 'chan
 }
 
 const BUNDLED =
-  'MohoBot plugins are bundled with the repository (reserved); remove or update them in the repo and restart';
+  'moa plugins are bundled with the repository (reserved); remove or update them in the repo and restart';
 
 /**
  * Uninstall an uploaded plugin: unload live (when wired), then delete
@@ -1015,12 +1015,12 @@ async function uninstallPlugin(ctx: V1Context, id: string): Promise<Result> {
 
 
 const MARKET_EMPTY =
-  'MohoBot has no compatible plugin market: there is no MohoBot plugin index, and AstrBot market '
-  + 'plugins are Python packages that cannot run in MohoBot (Node plugins with plugin.json). '
-  + 'Install a MohoBot plugin zip via upload, POST /api/v1/plugins/install/url, or '
+  'moa has no compatible plugin market: there is no moa plugin index, and AstrBot market '
+  + 'plugins are Python packages that cannot run in moa (Node plugins with plugin.json). '
+  + 'Install a moa plugin zip via upload, POST /api/v1/plugins/install/url, or '
   + 'POST /api/v1/plugins/install/github instead';
 const SOURCES_DISABLED =
-  'plugin registry sources are not supported: there is no MohoBot plugin market/index for a source '
+  'plugin registry sources are not supported: there is no moa plugin market/index for a source '
   + 'to feed, so a stored source would never be fetched and would be fake state. Per-plugin update '
   + 'sources are real instead: bind one with POST /api/v1/plugins/{plugin_id}/source '
   + '(registry_url = https zip URL or GitHub repository) and POST /api/v1/plugins/{plugin_id}/update '
@@ -1118,7 +1118,7 @@ function pinnedHttpsRequest(
         headers: {
           accept: 'application/zip, application/octet-stream;q=0.9',
           'accept-encoding': 'identity',
-          'user-agent': 'MohoBot plugin install',
+          'user-agent': 'moa/1.0 plugin install (formerly MohoBot)',
         },
         lookup: (_hostname, options, callback) => {
           const wanted = typeof options === 'object' && options !== null ? options.family : undefined;
@@ -1470,7 +1470,7 @@ async function updatePlugin(ctx: V1Context, id: string): Promise<Result> {
   if (!str(body['url']) && !str(body['download_url']) && !str(body['repository'])) {
     const stored = boundSource || receiptSource;
     if (!stored) {
-      return err(409, `no update source for plugin '${id}': MohoBot has no plugin market to fetch updates from, `
+      return err(409, `no update source for plugin '${id}': moa has no plugin market to fetch updates from, `
         + 'and no update source is bound. Pass url/download_url (https zip) or repository (GitHub owner/repo) '
         + 'with a newer version, bind one first via POST /api/v1/plugins/{plugin_id}/source, '
         + 'or re-upload the zip with update=true');
@@ -1567,7 +1567,7 @@ async function updatePluginsBatch(ctx: V1Context): Promise<Result> {
 /**
  * Bind (or, with `registry_url: null`, unbind) the update source of one
  * installed plugin. AstrBot's shape is
- * `{ install_method?, registry_url?, market_plugin_id? }`; MohoBot has
+ * `{ install_method?, registry_url?, market_plugin_id? }`; moa has
  * no market, so `registry_url` must itself be a fetchable locator — an
  * https zip URL or a GitHub repository (page/shorthand/ssh form) —
  * and `market_plugin_id` alone binds nothing (400, not fake state).
@@ -1638,7 +1638,7 @@ async function bindPluginSource(ctx: V1Context, id: string): Promise<Result> {
       );
     }
     return err(400, 'registry_url (https zip URL or GitHub repository) is required to bind an update source; '
-      + 'market_plugin_id/source_id alone bind nothing because MohoBot has no plugin market. '
+      + 'market_plugin_id/source_id alone bind nothing because moa has no plugin market. '
       + 'Pass registry_url: null to unbind');
   }
   if (/^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(locator)) {
@@ -1810,7 +1810,7 @@ async function checkVersionSupport(ctx: V1Context): Promise<Result> {
       current_version: currentVersion,
       constraint: null,
       ...(nodeCheck ? { node: nodeCheck } : {}),
-    }, `plugin '${pluginId}' declares no MohoBot engine version constraint`);
+    }, `plugin '${pluginId}' declares no moa engine version constraint`);
   }
   const supported = satisfiesConstraint(currentVersion, constraint);
   if (supported === undefined) {
@@ -1835,8 +1835,8 @@ async function checkVersionSupport(ctx: V1Context): Promise<Result> {
     constraint_source: constraintSource,
     ...(nodeCheck ? { node: nodeCheck } : {}),
   }, overall
-    ? `MohoBot ${currentVersion} satisfies ${constraint}`
-    : `MohoBot ${currentVersion} does not satisfy ${constraint}`);
+    ? `moa ${currentVersion} satisfies ${constraint}`
+    : `moa ${currentVersion} does not satisfy ${constraint}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1851,7 +1851,7 @@ const CONFIG_FILE_MAX_COUNT = 64;
  * Filename safety still comes from `validateUploadName` (it rejects
  * traversal/control names with 400 before the 415 type check, so a 415
  * here means the name itself was clean); these files are stored, never
- * executed or served by MohoBot.
+ * executed or served by moa.
  */
 const CONFIG_TEXT_EXTENSIONS = new Set(['yaml', 'yml', 'toml', 'ini', 'conf', 'cfg', 'properties', 'xml']);
 
@@ -2226,7 +2226,7 @@ export const routes: V1Route[] = [
     method: 'POST', path: '/api/v1/plugins/install/url', action: 'v1.plugins.install.url', ...writeDangerous, status: 'real',
     handler: (ctx: V1Context) => installRemote(ctx, 'url'),
   }),
-  // Degraded empty set: no MohoBot market/index exists and AstrBot
+  // Degraded empty set: no moa market/index exists and AstrBot
   // market plugins are Python, so the compatible catalogue is empty.
   // Labelled degraded (not real): there is no market to browse.
   defineRoute({

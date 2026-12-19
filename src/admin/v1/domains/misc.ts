@@ -1002,7 +1002,7 @@ function validateCronPayload(ctx: V1Context, body: Rec): Record<string, unknown>
   if ((!type || type === 'cron') && session && (str(body['note']) || str(payload['prompt']))) type = 'cron.prompt';
   if (!(SUPPORTED_CRON_PAYLOADS as readonly string[]).includes(type)) {
     throw degraded(
-      `cron job payload type "${type || '(none)'}" has no executor in MohoBot; `
+      `cron job payload type "${type || '(none)'}" has no executor in moa; `
       + `supported payload types: ${SUPPORTED_CRON_PAYLOADS.join(', ')}`,
     );
   }
@@ -1036,7 +1036,7 @@ function validateCronPayload(ctx: V1Context, body: Rec): Record<string, unknown>
     if (kind === 'FriendMessage') {
       throw degraded(
         'cron prompt jobs to a FriendMessage session are not supported: '
-        + 'MohoBot has no DM channel resolution for a user id; use a GroupMessage session or payload.channelId',
+        + 'moa has no DM channel resolution for a user id; use a GroupMessage session or payload.channelId',
       );
     }
     if (kind !== 'GroupMessage' || !target) throw bad('session must be a umo like <botId>:GroupMessage:<channelId>');
@@ -1592,11 +1592,11 @@ interface BackupManifest {
   format: string;
   version: number;
   created_at: string;
-  /** 主字段：创建备份时的 MohoBot 版本。旧备份可能只有 astrbot_version。 */
+  /** 主字段：创建备份时的 moa 版本。旧备份可能只有 astrbot_version。 */
   mohobot_version?: string;
   /**
    * 兼容别名（AstrBot 前端形状）：值与 mohobot_version 相同，
-   * 是 MohoBot 版本，不是 AstrBot 上游版本。新代码读 mohobot_version。
+   * 是 moa 版本，不是 AstrBot 上游版本。新代码读 mohobot_version。
    */
   astrbot_version?: string;
   source: string;
@@ -1616,7 +1616,7 @@ function readManifest(data: Buffer, entries: ZipEntry[]): BackupManifest | undef
  * 只读 zip 尾部中央目录 + manifest 条目本身（有界 IO），不把整个
  * 备份读进内存：大包（>32MiB）也要能判定归属，保留清理与列表
  * type 都靠它。任何解析失败返回 undefined（= 不是可信的
- * MohoBot 备份，保留清理绝不碰）。
+ * moa 备份，保留清理绝不碰）。
  */
 function readManifestFromFile(abs: string, size: number): BackupManifest | undefined {
   let fd: number | undefined;
@@ -1816,7 +1816,7 @@ function createBackupFile(
     version: 1,
     created_at: new Date().toISOString(),
     mohobot_version: backupVersion,
-    // 兼容别名：与 mohobot_version 同值（MohoBot 版本），供旧读取方使用。
+    // 兼容别名：与 mohobot_version 同值（moa 版本），供旧读取方使用。
     astrbot_version: backupVersion,
     source,
     files: [],
@@ -1870,7 +1870,7 @@ async function createBackup(ctx: V1Context): Promise<Result> {
     filename: created.filename, size: created.size, file_count: created.fileCount,
     type: 'export', source: 'export',
     mohobot_version: backupVersion,
-    // 兼容别名（AstrBot 前端形状），值是 MohoBot 版本。
+    // 兼容别名（AstrBot 前端形状），值是 moa 版本。
     astrbot_version: backupVersion,
   };
   const taskId = recordBackupTask(result);
@@ -1893,7 +1893,7 @@ function backupItem(deps: MiscDeps, filename: string): Rec | undefined {
   return {
     filename, size: stat.size, created_at: stat.mtime.toISOString(),
     mohobot_version: version,
-    // 兼容别名（AstrBot 前端形状），值是创建备份时的 MohoBot 版本。
+    // 兼容别名（AstrBot 前端形状），值是创建备份时的 moa 版本。
     astrbot_version: version, type: source, source, auto: source === 'auto',
   };
 }
@@ -1988,7 +1988,7 @@ async function deleteBackup(ctx: V1Context): Promise<Result> {
  * 可映射（真接通）：personas/persona_folders -> characters/*.md +
  * persona-meta KV；cmd_config 的 provider/provider_sources/
  * provider_settings/platform_settings(已消费字段) -> <dataDir>/config.json
- * （MohoBot 的 AstrBot 形状 canonical store，loader 真读；明文密钥
+ * （moa 的 AstrBot 形状 canonical store，loader 真读；明文密钥
  * env 化进 <dataDir>/.env.local，config.json 只留 ${VAR} 占位）；
  * mcp_server.json -> mohobot.mcp.servers（导入为禁用，密钥字段剔除）；
  * directories/skills -> <dataDir>/skills（同名跳过）；t2i_templates ->
@@ -1997,7 +1997,7 @@ async function deleteBackup(ctx: V1Context): Promise<Result> {
  * 其余（对话/知识库 FAISS/附件/Python 插件/平台适配器与 token/
  * api_keys/preferences/统计等）明确丢弃并在 check/import 报告中逐项
  * 列出，绝不假装整包恢复。导入是合并语义（不清空现有数据），
- * 与 MohoBot 自有备份的覆盖恢复不同，UI 文案必须区分。
+ * 与 moa 自有备份的覆盖恢复不同，UI 文案必须区分。
  */
 interface AstrbotPlanItem { kind: string; count: number; reason?: string }
 interface AstrbotSkillPlan { name: string; files: Array<{ rel: string; entry: ZipEntry }> }
@@ -2021,20 +2021,20 @@ interface AstrbotPlan {
 }
 
 const ASTRBOT_DROPPED_TABLE_REASONS: Record<string, string> = {
-  conversations_v3: 'conversation history has no MohoBot import target (different session model)',
-  conversation_events: 'conversation history has no MohoBot import target (different session model)',
+  conversations_v3: 'conversation history has no moa import target (different session model)',
+  conversation_events: 'conversation history has no moa import target (different session model)',
   platform_message_history: 'platform message history is not imported',
   webchat_threads: 'WebChat threads are not imported',
   chatui_projects: 'ChatUI projects are not imported',
   session_project_relations: 'ChatUI project relations are not imported',
   attachments: 'attachment records/files are not imported (paths point at the AstrBot host)',
-  api_keys: 'API keys are never imported from a backup (re-issue them in MohoBot)',
-  preferences: 'AstrBot preferences (per-umo/plugin KV) have no MohoBot mapping',
-  command_configs: 'AstrBot command configs have no MohoBot mapping',
-  command_conflicts: 'AstrBot command conflicts have no MohoBot mapping',
-  umo_aliases: 'UMO aliases have no MohoBot mapping',
-  umo_senders: 'UMO sender records have no MohoBot mapping',
-  agent_configs: 'AstrBot agent config profiles are not imported (recreate config profiles in MohoBot)',
+  api_keys: 'API keys are never imported from a backup (re-issue them in moa)',
+  preferences: 'AstrBot preferences (per-umo/plugin KV) have no moa mapping',
+  command_configs: 'AstrBot command configs have no moa mapping',
+  command_conflicts: 'AstrBot command conflicts have no moa mapping',
+  umo_aliases: 'UMO aliases have no moa mapping',
+  umo_senders: 'UMO sender records have no moa mapping',
+  agent_configs: 'AstrBot agent config profiles are not imported (recreate config profiles in moa)',
   interactive_views: 'interactive view records are not imported',
   interactive_view_actions: 'interactive view records are not imported',
   platform_sessions: 'platform session records are not imported',
@@ -2043,8 +2043,8 @@ const ASTRBOT_DROPPED_TABLE_REASONS: Record<string, string> = {
   chat_request_stats: 'statistics are not imported',
 };
 const ASTRBOT_DROPPED_DIR_REASONS: Record<string, string> = {
-  plugins: 'AstrBot plugins are Python; MohoBot is a Node.js runtime and cannot load them',
-  plugin_data: 'Python plugin data has no consumer in MohoBot',
+  plugins: 'AstrBot plugins are Python; moa is a Node.js runtime and cannot load them',
+  plugin_data: 'Python plugin data has no consumer in moa',
   config: 'AstrBot config profiles (abconf_*.json) are not imported; only the main cmd_config provider section is mapped',
   webchat: 'WebChat files are not imported',
   temp: 'temporary files are not imported',
@@ -2073,7 +2073,7 @@ function zipJsonEntry(
   }
 }
 
-/** AstrBot cron job -> MohoBot cron.prompt 映射判定（与 cron 域同一口径）。 */
+/** AstrBot cron job -> moa cron.prompt 映射判定（与 cron 域同一口径）。 */
 function astrbotCronMapping(job: Rec): { session: string; note: string; botId: string; channelId: string } | null {
   const payload = rec(job['payload']);
   const session = str(payload['session']) || str(payload['umo']) || str(job['session']);
@@ -2164,13 +2164,13 @@ function buildAstrbotPlan(
   const mappableCron = cronJobs.filter((job) => astrbotCronMapping(job) !== null);
   planAdd(mapped, 'cron_jobs', mappableCron.length);
   planAdd(dropped, 'cron_jobs_unmappable', cronJobs.length - mappableCron.length,
-    'only jobs with a <bot>:GroupMessage:<numeric channel> session and a note map to MohoBot cron.prompt');
+    'only jobs with a <bot>:GroupMessage:<numeric channel> session and a note map to moa cron.prompt');
 
   for (const [table, rows] of Object.entries(mainDb)) {
     if (['personas', 'persona_folders', 'cron_jobs'].includes(table)) continue;
     const count = Array.isArray(rows) ? rows.length : 0;
     planAdd(dropped, `table:${table}`, count,
-      ASTRBOT_DROPPED_TABLE_REASONS[table] ?? 'no MohoBot import target for this AstrBot table');
+      ASTRBOT_DROPPED_TABLE_REASONS[table] ?? 'no moa import target for this AstrBot table');
   }
 
   if (cmdConfig) {
@@ -2184,7 +2184,7 @@ function buildAstrbotPlan(
       'provider entries without an id cannot be merged into config.json');
     if (Array.isArray(cmdConfig['platform']) && cmdConfig['platform'].length > 0) {
       planAdd(dropped, 'platform_adapters', cmdConfig['platform'].length,
-        'AstrBot platform adapters (QQ/Telegram/…) and their tokens are not imported; configure MohoBot bots separately');
+        'AstrBot platform adapters (QQ/Telegram/…) and their tokens are not imported; configure moa bots separately');
     }
     const handled = new Set(['provider', 'provider_sources', 'provider_settings', 'platform_settings', 'platform']);
     for (const key of Object.keys(cmdConfig)) {
@@ -2192,7 +2192,7 @@ function buildAstrbotPlan(
       planAdd(dropped, `cmd_config:${key}`, 1,
         key === 'dashboard'
           ? 'AstrBot dashboard credentials/settings are not imported'
-          : 'no MohoBot consumer for this cmd_config section');
+          : 'no moa consumer for this cmd_config section');
     }
   }
 
@@ -2236,7 +2236,7 @@ function buildAstrbotPlan(
     }
     if (parts[0] === 'databases' && parts[1] !== 'main_db.json') {
       planAdd(dropped, 'knowledge_bases', 1,
-        'knowledge bases (metadata/documents/FAISS index) are not imported: embedding model and index format differ; re-index documents in MohoBot');
+        'knowledge bases (metadata/documents/FAISS index) are not imported: embedding model and index format differ; re-index documents in moa');
     }
   }
   const skills: AstrbotSkillPlan[] = [];
@@ -2271,7 +2271,7 @@ function buildAstrbotPlan(
   for (const [dir, count] of dirFileCounts) {
     if (dir === 'skills' || dir === 't2i_templates') continue;
     planAdd(dropped, `directories:${dir}`, count,
-      ASTRBOT_DROPPED_DIR_REASONS[dir] ?? 'no MohoBot import target for this directory');
+      ASTRBOT_DROPPED_DIR_REASONS[dir] ?? 'no moa import target for this directory');
   }
 
   const tables = Array.isArray(rec(manifest['tables'])['main_db'])
@@ -2534,7 +2534,7 @@ async function applyAstrbotPlan(
     const otherPlatformKeys = Object.keys(platformSettings)
       .filter((key) => !['id_blacklist', 'rate_limit', 'unique_session'].includes(key));
     if (otherPlatformKeys.length > 0) {
-      notes.push(`platform_settings keys not imported (no MohoBot consumer): ${otherPlatformKeys.join(', ')}`);
+      notes.push(`platform_settings keys not imported (no moa consumer): ${otherPlatformKeys.join(', ')}`);
     }
     fs.mkdirSync(dataDir, { recursive: true });
     const tmp = `${configFile}.tmp-${randomUUID()}`;
@@ -2677,7 +2677,7 @@ async function applyAstrbotPlan(
         imported['cron_jobs'] = (imported['cron_jobs'] ?? 0) + 1;
       }
       if ((imported['cron_jobs'] ?? 0) > 0) {
-        notes.push('cron jobs imported disabled; verify bot/channel ids exist in MohoBot before enabling');
+        notes.push('cron jobs imported disabled; verify bot/channel ids exist in moa before enabling');
       }
     }
   }
@@ -2733,14 +2733,14 @@ function checkBackupData(deps: MiscDeps, data: Buffer): BackupCheck {
         warnings: [...warnings, ...astrbot.warnings],
         astrbot, entries, data,
         ...(mappedCount > 0 ? {} : {
-          error: 'AstrBot backup recognized, but nothing in it maps to MohoBot '
+          error: 'AstrBot backup recognized, but nothing in it maps to moa '
             + '(see dropped list); refusing a no-op import',
         }),
       };
     }
     return {
       valid: false, can_import: false, warnings, entries, data,
-      error: 'not a recognized backup: expected a MohoBot backup (mohobot-backup.json manifest) '
+      error: 'not a recognized backup: expected a moa backup (mohobot-backup.json manifest) '
         + 'or an AstrBot backup (manifest.json + databases/main_db.json / config/cmd_config.json)',
     };
   }
@@ -2774,7 +2774,7 @@ function checkBackupData(deps: MiscDeps, data: Buffer): BackupCheck {
   const current = miscVersion(rootDirOf(deps));
   const manifestVersion = manifest.mohobot_version || manifest.astrbot_version;
   if (manifestVersion !== current) {
-    warnings.push(`backup MohoBot version ${manifestVersion} differs from current ${current}`);
+    warnings.push(`backup moa version ${manifestVersion} differs from current ${current}`);
   }
   return { valid: true, can_import: true, warnings, manifest, entries, data };
 }
@@ -3370,7 +3370,7 @@ function commandItems(ctx: V1Context, policy: ToolCommandPolicy): Rec[] {
       handler_full_name: `operator.${tool.name}`,
       handler_name: tool.name,
       plugin: 'mohobot.operator',
-      plugin_display_name: 'MohoBot Operator',
+      plugin_display_name: 'moa Operator',
       module_path: 'src/operator/tools.ts',
       description: `${tool.description} (${tool.usage})`,
       original_command: `?op ${tool.name}`,
@@ -3395,7 +3395,7 @@ function commandItems(ctx: V1Context, policy: ToolCommandPolicy): Rec[] {
       handler_full_name: `admin.${command}`,
       handler_name: command,
       plugin: 'mohobot.admin',
-      plugin_display_name: 'MohoBot Admin Commands',
+      plugin_display_name: 'moa Admin Commands',
       module_path: 'src/pipeline/command-tokens.ts',
       description: '',
       original_command: command,
@@ -3538,7 +3538,7 @@ async function updateCommand(ctx: V1Context): Promise<Result> {
     restart_required: false,
     note: 'applied live: trigger/enabled/permission checked at dispatch; '
       + 'group_admin/shared_group_admin enforce as bot-manager-only '
-      + '(MohoBot has no group-admin identity)',
+      + '(moa has no group-admin identity)',
   });
 }
 
@@ -3561,26 +3561,26 @@ function toolItems(ctx: V1Context, policy: ToolCommandPolicy): ToolItem[] {
   };
   for (const tool of listOperatorToolDescriptors()) {
     push({
-      id: toolPolicyKey('operator', 'MohoBot Operator', tool.name),
+      id: toolPolicyKey('operator', 'moa Operator', tool.name),
       name: tool.name,
       description: `${tool.description} (${tool.usage})`,
       active: true,
       readonly: tool.risk === 'read',
       origin: 'operator',
-      origin_name: 'MohoBot Operator',
+      origin_name: 'moa Operator',
       permission: 'admin',
       permission_configured: true,
       parameters: { properties: {} },
     });
   }
   push({
-    id: toolPolicyKey('builtin', 'MohoBot Builtin', 'search_song'),
+    id: toolPolicyKey('builtin', 'moa Builtin', 'search_song'),
     name: 'search_song',
     description: '查询虚拟歌手歌曲库，按歌名或关键词返回歌曲信息（chat tool，歌曲库启用时注册）',
     active: true,
     readonly: true,
     origin: 'builtin',
-    origin_name: 'MohoBot Builtin',
+    origin_name: 'moa Builtin',
     permission: 'member',
     permission_configured: false,
     parameters: {
@@ -3598,13 +3598,13 @@ function toolItems(ctx: V1Context, policy: ToolCommandPolicy): ToolItem[] {
       { path: { type: 'string' } }, []],
   ] as const) {
     push({
-      id: toolPolicyKey('builtin', 'MohoBot Builtin', name),
+      id: toolPolicyKey('builtin', 'moa Builtin', name),
       name,
       description,
       active: true,
       readonly,
       origin: 'builtin',
-      origin_name: 'MohoBot Builtin',
+      origin_name: 'moa Builtin',
       permission: 'member',
       permission_configured: false,
       parameters: { type: 'object', properties, required },
@@ -3957,7 +3957,7 @@ async function renderT2i(ctx: V1Context): Promise<Result> {
   if (format === 'png') {
     throw new MiscError(422,
       't2i PNG rendering is not available server-side (SVG-only): '
-      + 'MohoBot has no rasterizer/font dependency '
+      + 'moa has no rasterizer/font dependency '
       + '(sharp/canvas/resvg/headless browser); use format=svg, or export '
       + 'PNG from the dashboard editor (browser canvas rasterization)',
       { capabilities: T2I_CAPABILITIES });

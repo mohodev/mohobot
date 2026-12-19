@@ -996,7 +996,7 @@ export class AdminServer {
       }
       if (!route.wsHandler) {
         await this.#auditSafely(authenticated, 'GET', pathname, 501, 'denied', `${route.action} websocket not implemented`);
-        return refuse(501, `${route.action} websocket is not supported by MohoBot yet`);
+        return refuse(501, `${route.action} websocket is not supported by moa yet`);
       }
       const wsController = new AbortController();
       socket.once('close', () => wsController.abort());

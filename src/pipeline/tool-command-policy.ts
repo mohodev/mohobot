@@ -12,7 +12,7 @@
  *   `operator.<tool>`, `<pluginId>.<command>`). The pipeline `?` dispatch
  *   resolves triggers through this record on every command message.
  *
- * Identity model: MohoBot has exactly one privileged chat identity,
+ * Identity model: moa has exactly one privileged chat identity,
  * `author.isBotManager` (gateway-verified bot manager). `admin`,
  * `group_admin` and `shared_group_admin` therefore all enforce as
  * bot-manager-only (fail-closed; there is no group-admin identity to

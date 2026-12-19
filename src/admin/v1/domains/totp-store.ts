@@ -49,7 +49,7 @@ import { resolveDataDir, resolveSecretsDir } from '../../../core/data-dir.js';
 export const TOTP_PERIOD_SECONDS = 30;
 export const TOTP_DIGITS = 6;
 export const TOTP_WINDOW_STEPS = 1;
-export const TOTP_ISSUER = 'MohoBot';
+export const TOTP_ISSUER = 'moa';
 const SECRET_BYTES = 20; // 160-bit secret, RFC 4226 recommended minimum.
 const PENDING_TTL_MS = 10 * 60_000;
 const MAX_FAILED_ATTEMPTS = 5;

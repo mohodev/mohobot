@@ -3,14 +3,14 @@
  *
  * AstrBot 的子代理模型是「一份 config 文档」：`main_enable` / `enable` /
  * `remove_main_duplicate_tools` / `agents[]`，外加 available-tools 工具
- * 目录。MohoBot 此前只有自有 agent-configs CRUD（多份记录），没有这组
+ * 目录。moa 此前只有自有 agent-configs CRUD（多份记录），没有这组
  * 契约。本域把单文档持久化到与 agent-configs 相同的 SQLite KV
  * （`v1-subagents:config`），并把 `agents[]` 同步成 agent-configs 记录
  * （config_id `subagent-<name>`、config.source='subagents-config'），
  * 使既有子代理管理 UI 与 config 表单选择器能看到同一批子代理；反之
  * GET 时若单文档不存在，则从存量 agent-configs 记录派生 agents[]。
  *
- * 诚实性：MohoBot 没有子 Agent 执行器（见 agent-configs.ts），所以
+ * 诚实性：moa 没有子 Agent 执行器（见 agent-configs.ts），所以
  * config 两条路由标 `degraded`：落盘与同步是真的，响应带
  * `degraded:true, applied:false` 明示「已存、未运行」；available-tools
  * 返回真实工具目录（operator/builtin/MCP + 启停 policy），标 `real`。

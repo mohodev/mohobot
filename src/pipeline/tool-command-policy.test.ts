@@ -56,8 +56,8 @@ describe('tool-command-policy', () => {
   });
 
   it('tool keys are source-qualified', () => {
-    expect(toolPolicyKey('operator', 'MohoBot Operator', 'diag')).toBe('operator:diag');
-    expect(toolPolicyKey('builtin', 'MohoBot Builtin', 'search_song')).toBe('builtin:search_song');
+    expect(toolPolicyKey('operator', 'moa Operator', 'diag')).toBe('operator:diag');
+    expect(toolPolicyKey('builtin', 'moa Builtin', 'search_song')).toBe('builtin:search_song');
     expect(toolPolicyKey('mcp', 'srv', 'search')).toBe('mcp:srv:search');
   });
 

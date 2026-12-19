@@ -830,7 +830,7 @@ export class ConfigLoader {
 
   /**
    * Private AstrBot-compatible provider control plane. Only the explicitly
-   * selected default_provider_id is projected into MohoBot's AI config, and
+   * selected default_provider_id is projected into moa's AI config, and
    * only the fields it declares: callers deep-merge the returned override
    * over global/bot ai so multi-provider routing (options.profiles /
    * taskRoutes / budget / defaultProfile) survives the projection.

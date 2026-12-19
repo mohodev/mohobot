@@ -401,7 +401,7 @@ describe('ConfigLoader', () => {
 
     expect(cfg.bots).toHaveLength(1);
     expect(cfg.bots[0]?.id).toBe('main');
-    expect(cfg.bots[0]?.name).toBe('MohoBot');
+    expect(cfg.bots[0]?.name).toBe('moa');
     expect(cfg.bots[0]?.ai.model).toBe('gpt-4o-mini');
   });
 

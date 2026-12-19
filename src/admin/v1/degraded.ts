@@ -1,5 +1,5 @@
 /**
- * Degraded-route factory for AstrBot features MohoBot does not implement
+ * Degraded-route factory for AstrBot features moa does not implement
  * (yet). Rules from the rewrite plan:
  * - Read operations return a shape-correct empty state so AstrBot pages
  *   render instead of erroring (no 403/dead buttons).
@@ -99,7 +99,7 @@ export function degradedEmptyData(path: string): unknown {
 }
 
 export function degradedMessage(route: Pick<V1Route, 'action' | 'method' | 'path'>): string {
-  return `${route.action} (${route.method} ${route.path}) is not supported by MohoBot yet`;
+  return `${route.action} (${route.method} ${route.path}) is not supported by moa yet`;
 }
 
 /** Explicit error result for a degraded write/stream route (never fake success). */

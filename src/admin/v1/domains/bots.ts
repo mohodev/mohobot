@@ -23,7 +23,7 @@
  *   .env.local 均在 watch 内，loader 重读 env 快照、配置 diff 含 token
  *   故 bot 重启）生效；热重载关时需重启进程，note 明示。process env
  *   同名变量会覆盖文件值，响应以 overridden_by_process_env 明示。
- * - 平台注册流在 MohoBot 无对应物，保持 degraded 明确 409。
+ * - 平台注册流在 moa 无对应物，保持 degraded 明确 409。
  *
  * deps 形状：与现有 AdminApiRouterDeps 对齐（`deps.opts.snapshots` /
  * `deps.opts.botControl` / `deps.rootDir`），同时容忍扁平形状
@@ -596,7 +596,7 @@ async function setEnabled(ctx: V1Context, botId: string, enabled: unknown): Prom
       } else {
         return err(
           409,
-          'stopping an individual bot is not supported by the MohoBot backend yet (no stop capability in bot-control facade); disable it in config and restart the process',
+          'stopping an individual bot is not supported by the moa backend yet (no stop capability in bot-control facade); disable it in config and restart the process',
         );
       }
     } else {
@@ -660,7 +660,7 @@ async function createBot(ctx: V1Context): Promise<Result> {
   const deps = depsOf(ctx);
   const body = bodyOf(ctx);
   const type = str(body.type) || str(rec(body.config).type);
-  if (type && type !== 'discord') return err(400, `unsupported bot type: ${type} (MohoBot only supports discord)`);
+  if (type && type !== 'discord') return err(400, `unsupported bot type: ${type} (moa only supports discord)`);
   const store = storeOf(deps);
   if (!store) return err(409, STORE_UNAVAILABLE);
   const requestedId = str(body.id) || str(rec(body.config).id);
@@ -842,7 +842,7 @@ async function deleteBot(ctx: V1Context, botId: string): Promise<Result> {
           cleanup: {
             requested: cleanup,
             performed: false,
-            note: 'only the bot config file was removed; session/data cleanup is not supported by the MohoBot backend',
+            note: 'only the bot config file was removed; session/data cleanup is not supported by the moa backend',
           },
         }
       : {}),
@@ -853,7 +853,7 @@ async function deleteBot(ctx: V1Context, botId: string): Promise<Result> {
  * AstrBot platform registration is a QR/device-code flow
  * (`action: 'start' | 'poll'`, registration_code/device_code/qrcode)
  * for platforms that pair by scanning. Discord has no such flow: a bot
- * is created in the Discord Developer Portal and MohoBot only ever
+ * is created in the Discord Developer Portal and moa only ever
  * reads its token from the environment, so there is no registration
  * session to start or poll and this route stays degraded. What it can
  * do truthfully: refuse plaintext tokens outright (never echoed or
@@ -920,7 +920,7 @@ async function registration(ctx: V1Context): Promise<Result> {
   if (action === 'poll') {
     return err(
       409,
-      'no Discord registration session exists to poll: Discord has no QR/device-code registration flow in MohoBot; '
+      'no Discord registration session exists to poll: Discord has no QR/device-code registration flow in moa; '
         + 'create the bot in the Discord Developer Portal, set DISCORD_TOKEN in the environment, '
         + 'then create the config via POST /api/v1/bots',
       REGISTRATION_GUIDANCE,
@@ -928,7 +928,7 @@ async function registration(ctx: V1Context): Promise<Result> {
   }
   return err(
     409,
-    'discord has no registration flow in MohoBot; create the bot in the Discord Developer Portal, '
+    'discord has no registration flow in moa; create the bot in the Discord Developer Portal, '
       + 'then create the config via POST /api/v1/bots with discord_token (or fill the token in the dashboard platform form)',
     REGISTRATION_GUIDANCE,
   );
@@ -1011,7 +1011,7 @@ export const routes: V1Route[] = [
           type: 'discord',
           name: 'Discord',
           adapter: 'discord',
-          description: 'Discord gateway (only platform supported by MohoBot)',
+          description: 'Discord gateway (only platform supported by moa)',
         },
       ],
     }),

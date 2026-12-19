@@ -36,7 +36,7 @@ describe('ACP server', () => {
     // Access private method for testing
     const result = (server as any).handleInitialize({});
     expect(result.protocolVersion).toBe(1);
-    expect(result.agentInfo.name).toBe('MohoBot');
+    expect(result.agentInfo.name).toBe('moa');
     expect(result.agentCapabilities.promptCapabilities.embeddedContext).toBe(true);
     expect(result.agentCapabilities.loadSession).toBe(true);
   });

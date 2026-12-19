@@ -23,7 +23,7 @@ export interface VcpediaSyncConfig {
 export const DEFAULT_VCPEDIA_CONFIG: VcpediaSyncConfig = {
   baseUrl: 'https://vcpedia.cn',
   category: 'Category:洛天依歌曲',
-  userAgent: 'Mozilla/5.0 (compatible; MohoBot/1.0)',
+  userAgent: 'Mozilla/5.0 (compatible; moa/1.0; formerly MohoBot)',
   concurrency: 4,
   listDelayMs: 300,
   requestTimeoutMs: 25000,

@@ -1,7 +1,7 @@
 /**
  * AstrBot `/api/v1/mcp/servers*` domain (second wave, package 23).
  *
- * MohoBot MCP is config-driven and default-off: `mohobot.mcp.{enabled,servers}`
+ * moa MCP is config-driven and default-off: `mohobot.mcp.{enabled,servers}`
  * in the global config, one `McpManager` built at boot when enabled
  * (`deps.opts.mcp`, absent when `mcp.enabled` is false). This domain is the
  * admin surface over exactly that:
@@ -48,10 +48,10 @@
  *   persisted, logged, or echoed (upstream errors are token-scrubbed).
  *   Upstream failure is an honest 502 with no partial import.
  *
- * AstrBot <-> MohoBot config mapping:
+ * AstrBot <-> moa config mapping:
  * - `name` <-> `id`, `active`/`enabled` <-> `enabled`.
- * - `transport: 'streamable_http' | 'sse'` -> MohoBot `http` (url+headers).
- *   MohoBot's HTTP transport is plain JSON-RPC POST; SSE-only servers may
+ * - `transport: 'streamable_http' | 'sse'` -> moa `http` (url+headers).
+ *   moa's HTTP transport is plain JSON-RPC POST; SSE-only servers may
  *   fail the probe/startup, which surfaces as a real error.
  * - No transport + `command` -> `stdio`. `timeout` (seconds, AstrBot) is
  *   honoured for the probe only; the boot manager uses its own default and
@@ -191,7 +191,7 @@ async function storedMcp(deps: McpDeps): Promise<StoredMcp> {
   }
 }
 
-/** MohoBot stored config -> AstrBot dashboard server object (flat). */
+/** moa stored config -> AstrBot dashboard server object (flat). */
 function serverView(
   config: McpServerConfig,
   live: { connected: boolean; tools: string[]; error?: string; liveOnly?: boolean } | undefined,
@@ -274,7 +274,7 @@ function isResult(value: unknown): value is Result {
 }
 
 /**
- * AstrBot flat config -> MohoBot McpServerConfig. Returns a Result on
+ * AstrBot flat config -> moa McpServerConfig. Returns a Result on
  * validation failure. `nameOverride` is the path/body server name for
  * updates (rename via `oldName` in the flat body is handled by callers).
  */
@@ -289,7 +289,7 @@ function parseServerConfig(input: Rec, nameOverride?: string): McpServerConfig |
   let transport: 'stdio' | 'http';
   if (rawTransport === 'stdio') transport = 'stdio';
   else if (rawTransport === 'http' || rawTransport === 'streamable_http' || rawTransport === 'sse') transport = 'http';
-  else if (rawTransport) return err(400, `unsupported transport: ${rawTransport} (MohoBot supports stdio and http/streamable_http)`);
+  else if (rawTransport) return err(400, `unsupported transport: ${rawTransport} (moa supports stdio and http/streamable_http)`);
   else if (command) transport = 'stdio';
   else if (url) transport = 'http';
   else return err(400, 'server config requires a command (stdio) or a url (http)');
@@ -769,7 +769,7 @@ async function fetchModelScopeOperational(token: string, seams: ModelScopeSyncDe
     authorization: `Bearer ${token}`,
     accept: 'application/json',
     'accept-encoding': 'identity',
-    'user-agent': 'MohoBot ModelScope MCP sync',
+    'user-agent': 'moa/1.0 ModelScope MCP sync (formerly MohoBot)',
   };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs);
@@ -917,7 +917,7 @@ function parseModelScopeCandidate(entry: unknown): ModelScopeCandidate | { skip:
         else if (/\/mcp\/?$/.test(parsed.pathname)) hint = 'streamable_http';
       }
     } catch { /* validated below */ }
-    // MohoBot's HTTP transport is plain JSON-RPC POST: prefer the
+    // moa's HTTP transport is plain JSON-RPC POST: prefer the
     // streamable_http endpoint, keep SSE as a flagged fallback.
     const score = hint === 'streamable_http' ? 0 : hint === 'unknown' ? 1 : 2;
     choices.push({ url, hint, score });
@@ -1045,7 +1045,7 @@ async function syncModelScope(ctx: V1Context): Promise<Result> {
     note = outcome.note;
   }
   const sseNote = candidates.some((c) => c['transport_hint'] === 'sse' && c['action'] !== 'skipped')
-    ? '; note: SSE-only endpoints may not work with MohoBot HTTP transport (plain JSON-RPC POST)'
+    ? '; note: SSE-only endpoints may not work with moa HTTP transport (plain JSON-RPC POST)'
     : '';
   return ok(
     {

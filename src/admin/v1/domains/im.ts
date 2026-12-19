@@ -1,7 +1,7 @@
 /**
  * AstrBot `/api/v1/im/*` 域。
  *
- * - GET im/bots 做真：列真实运行中的 bot（MohoBot 平台为 discord，
+ * - GET im/bots 做真：列真实运行中的 bot（moa 平台为 discord，
  *   adapter 原样报告），数据来自 bot snapshots / botControl facade，
  *   无运行中 bot 时真实空数组。前端 dashboard 目前没有页面调用它
  *   （只有 generated client），data 给裸数组、每项带 id/bot_id，
@@ -227,7 +227,7 @@ async function sendImMessage(ctx: V1Context): Promise<Result> {
       });
     }
     if (bot && bot.adapter !== 'discord') {
-      return err(409, `only Discord bots can send IM messages from MohoBot (bot ${bot.id} is ${bot.adapter})`, {
+      return err(409, `only Discord bots can send IM messages from moa (bot ${bot.id} is ${bot.adapter})`, {
         code: 'platform_unsupported', applied: false, delivered: false, platform: bot.adapter, bot_id: bot.id, umo,
       });
     }

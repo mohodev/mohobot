@@ -480,7 +480,7 @@ async function statsOverview(ctx: V1Context): Promise<Result> {
 // ghproxy/pypi test/speed 做真探测。摸底结论：generated client 契约是
 // 单候选 {proxy_url}/{index_url}，dashboard 非 generated 代码无调用方、
 // 无镜像候选列表、无 ghproxy/pypi 配置字段（只有 config 域
-// pip_install_arg，标注 unused）；MohoBot 无 pip/ghproxy 消费者。故
+// pip_install_arg，标注 unused）；moa 无 pip/ghproxy 消费者。故
 // 本包只做测量：结果不缓存、不持久化、不 applied（响应明示
 // cached/applied/persisted=false），不假装选了镜像就生效。另接受可选
 // proxy_urls/index_urls 数组（<=8）做批量对比，逐个如实报
@@ -707,7 +707,7 @@ function pinnedProbeRequest(
         headers: {
           accept: '*/*',
           'accept-encoding': 'identity',
-          'user-agent': 'MohoBot mirror probe',
+          'user-agent': 'moa/1.0 mirror probe (formerly MohoBot)',
         },
         lookup: (_hostname, options, callback) => {
           const wanted = typeof options === 'object' && options !== null ? options.family : undefined;
@@ -1025,7 +1025,7 @@ async function probeMirror(
     cached: false,
     applied: false,
     persisted: false,
-    note: 'measurement only: MohoBot has no pip/ghproxy consumer, so the result is not stored or applied',
+    note: 'measurement only: moa has no pip/ghproxy consumer, so the result is not stored or applied',
     candidate_count: results.length,
     ok_count: okCount,
     ok: okCount === results.length,
@@ -1151,7 +1151,7 @@ export const routes: V1Route[] = [
       const version = mohobotVersion(rootDir);
       // 只报本地真实版本，不联网核查上游（联网功能优雅降级）。
       // mohobot_* 是主字段；astrbot_* 仅为 AstrBot 前端兼容形状保留的
-      // 别名，值始终是 MohoBot 版本，不是 AstrBot 上游版本。
+      // 别名，值始终是 moa 版本，不是 AstrBot 上游版本。
       return ok({
         webui_version: dashboardVersion(rootDir),
         mohobot_version: version,

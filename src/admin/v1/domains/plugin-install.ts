@@ -60,7 +60,7 @@
  * response surfaces these facts as warnings instead of pretending the
  * plugin is already live.
  *
- * VIEWS/PAGES: MohoBot plugins have no page registry, but a plugin may
+ * VIEWS/PAGES: moa plugins have no page registry, but a plugin may
  * ship static pages as `pages/<view>/index.html` (or `views/<view>/…`)
  * inside its plugin directory (bundled or installed). Listing/entry are
  * real filesystem reads; no plugin code runs. The entry endpoint (session
@@ -692,7 +692,7 @@ function parsePluginPackage(zip: Buffer, limits: PluginInstallLimits): ParsedPac
       .filter((name): name is string => Boolean(name));
     if (wrappers.length !== 1 || !entries.every((e) => e.name.startsWith(`${wrappers[0]}/`))) {
       reject(400, 'plugin.json must be at the zip root or inside a single top-level folder '
-        + '(MohoBot plugins are Node packages with a plugin.json manifest; '
+        + '(moa plugins are Node packages with a plugin.json manifest; '
         + 'AstrBot Python plugins are not compatible)');
     }
     prefix = `${wrappers[0]}/`;
@@ -803,7 +803,7 @@ export async function inspectPluginZip(deps: PluginInstallDeps, zip: Buffer): Pr
       relative.size,
       [...relative.values()].reduce((sum, e) => sum + e.uncompressedSize, 0),
       { zip_sha256: crypto.createHash('sha256').update(zip).digest('hex') },
-      `plugin package '${validated.id}' ${validated.version} is a valid MohoBot plugin zip (not installed)`,
+      `plugin package '${validated.id}' ${validated.version} is a valid moa plugin zip (not installed)`,
     );
   } catch (error) {
     if (error instanceof InstallError) return err(error.status, error.message);
@@ -842,7 +842,7 @@ function validateTreeFiles(files: Map<string, Buffer>, limits: PluginInstallLimi
   const manifestRaw = files.get('plugin.json');
   if (!manifestRaw) {
     reject(400, 'plugin.json must be at the repository root '
-      + '(MohoBot plugins are Node packages with a plugin.json manifest; '
+      + '(moa plugins are Node packages with a plugin.json manifest; '
       + 'AstrBot Python plugins are not compatible)');
   }
   return validateManifest(manifestRaw, limits, new Set(files.keys()));
@@ -861,7 +861,7 @@ export async function inspectPluginTree(
       files.size,
       [...files.values()].reduce((sum, data) => sum + data.length, 0),
       {},
-      `plugin package '${validated.id}' ${validated.version} is a valid MohoBot plugin (not installed)`,
+      `plugin package '${validated.id}' ${validated.version} is a valid moa plugin (not installed)`,
     );
   } catch (error) {
     if (error instanceof InstallError) return err(error.status, error.message);

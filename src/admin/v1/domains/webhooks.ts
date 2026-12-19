@@ -1,7 +1,7 @@
 /**
  * AstrBot `/api/v1/webhooks/platforms/{webhook_uuid}` 域（真实现）。
  *
- * MohoBot 没有 AstrBot 式平台适配器注册流（bots 域只支持 discord 网关），
+ * moa 没有 AstrBot 式平台适配器注册流（bots 域只支持 discord 网关），
  * 因此 webhook 注册表以 bot 配置文件为准：某个 bot 的 YAML 里声明
  *
  *   webhook:
@@ -162,8 +162,8 @@ export interface WebhookDelivery {
  * `x-moho-webhook-signature` pair (over `<timestamp>.<canonical-json>`),
  * plus `x-moho-webhook-id` when an event id is given. Send `body`
  * verbatim — re-serializing it would break the standard signature.
- * MohoBot has no outbound delivery subsystem yet; this is the signing
- * surface any future sender (or an external sender targeting MohoBot)
+ * moa has no outbound delivery subsystem yet; this is the signing
+ * surface any future sender (or an external sender targeting moa)
  * should use instead of inventing a third scheme.
  */
 export function buildWebhookDeliveryHeaders(
@@ -282,7 +282,7 @@ interface ExtractedEvent {
  * Generic platform-event extraction. Accepts flat
  * `{type, content|text, author_id, channel_id}` and nested
  * `{type, message:{content|text, author:{id,name|username}, channel:{id}}}`.
- * Platform-specific adapters (QQ official etc.) do not exist in MohoBot;
+ * Platform-specific adapters (QQ official etc.) do not exist in moa;
  * senders adapt to this shape, anything else is recorded event-only.
  */
 function extractEvent(body: Rec): ExtractedEvent {

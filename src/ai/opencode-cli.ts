@@ -2,14 +2,14 @@
  * OpenCode CLI provider.
  *
  * Drives the local `opencode` binary through `opencode run --format json`, so
- * MohoBot can use any model the signed-in OpenCode installation can reach -
+ * moa can use any model the signed-in OpenCode installation can reach -
  * including free models such as `opencode/ling-3.1-flash-free` - WITHOUT an
  * API key. Authentication stays entirely inside OpenCode's own credential
  * store; this provider never reads, logs or forwards it.
  *
  * Why a subprocess instead of the Zen HTTP API: the Zen endpoint needs an API
  * key, while the CLI already carries the session. Transport is one-shot:
- * every MohoBot call is one `opencode run` invocation that receives the whole
+ * every moa call is one `opencode run` invocation that receives the whole
  * conversation as a single prompt and prints a JSON event stream back.
  *
  * Each one-shot run leaves a server-side session behind, so the provider
@@ -26,7 +26,7 @@
  * `options.agent` swaps the model for a named OpenCode agent
  * (`opencode run --agent <name>`): the agent's own model/tools config applies
  * and the configured `model` is no longer passed on the command line. This is
- * how MohoBot can run an agent persona (e.g. a maintenance agent) "as the
+ * how moa can run an agent persona (e.g. a maintenance agent) "as the
  * model" while keeping the provider contract.
  *
  * Hard rules honoured here (same contract as every provider):

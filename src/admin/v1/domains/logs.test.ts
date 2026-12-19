@@ -100,7 +100,7 @@ describe('v1 logs domain', () => {
     expect(res.headers['content-type']).toContain('text/plain');
     expect(res.headers['content-disposition']).toMatch(/attachment; filename="mohobot-logs-.*\.log"/);
     expect(typeof res.body).toBe('string');
-    expect(res.body).toContain('# MohoBot diagnostic log export');
+    expect(res.body).toContain('# moa diagnostic log export');
     expect(res.body).toContain('connected');
     expect(res.body).toContain('provider failed');
     expect(res.body).not.toContain('"url":null');

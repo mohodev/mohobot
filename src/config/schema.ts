@@ -191,7 +191,7 @@ export const BotConfigSchema = z.object({
   /** Optional format marker for forward-compatible tooling; not required at runtime. */
   version: ConfigVersionSchema,
   id: z.string().min(1),
-  name: z.string().default('MohoBot'),
+  name: z.string().default('moa'),
   enabled: z.boolean().default(true),
   /**
    * Registered gateway name. Open string, NOT an enum: registering a
@@ -199,7 +199,7 @@ export const BotConfigSchema = z.object({
    * without touching this schema.
    */
   adapter: z.string().default('discord'),
-  systemPrompt: z.string().default('You are MohoBot, a helpful Discord assistant. Answer concisely.'),
+  systemPrompt: z.string().default('You are moa, a helpful Discord assistant. Answer concisely.'),
   /**
    * Alternative to systemPrompt: load the system prompt from a file relative
    * to the project root (e.g. 'prompts/moho-system.md'). Enables large prompts

@@ -71,7 +71,7 @@ export class SqliteMigrationError extends Error {
   }
 }
 export class WrongApplicationIdError extends SqliteMigrationError {
-  constructor(actual: number) { super('wrong_application_id', `SQLite application_id ${actual} does not belong to MohoBot`); this.name = 'WrongApplicationIdError'; }
+  constructor(actual: number) { super('wrong_application_id', `SQLite application_id ${actual} does not belong to moa`); this.name = 'WrongApplicationIdError'; }
 }
 export class FutureSchemaVersionError extends SqliteMigrationError {
   constructor(actual: number) { super('future_schema_version', `SQLite schema version ${actual} is newer than supported version ${CURRENT_SCHEMA_VERSION}`); this.name = 'FutureSchemaVersionError'; }
@@ -122,13 +122,13 @@ export async function migrateSqlite(db: DatabaseHandle, options: SqliteMigration
   if (version > CURRENT_SCHEMA_VERSION) throw new FutureSchemaVersionError(version);
 
   if (version === CURRENT_SCHEMA_VERSION) {
-    if (applicationId !== MOHO_APPLICATION_ID) throw new SchemaMismatchError('current schema is missing the MohoBot application_id');
+    if (applicationId !== MOHO_APPLICATION_ID) throw new SchemaMismatchError('current schema is missing the moa application_id');
     validateV1(db);
     quickCheck(db);
     return { fromVersion: version, toVersion: version, migrated: false };
   }
   if (version !== 0) throw new SchemaMismatchError(`unsupported SQLite schema version ${version}`);
-  if (applicationId === MOHO_APPLICATION_ID) throw new SchemaMismatchError('MohoBot application_id is set but schema version is zero');
+  if (applicationId === MOHO_APPLICATION_ID) throw new SchemaMismatchError('moa application_id is set but schema version is zero');
 
   const legacy = inspectLegacyV0(db);
   quickCheck(db);

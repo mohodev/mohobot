@@ -1,9 +1,9 @@
 /**
- * ACP (Agent Client Protocol) v1 server for MohoBot.
+ * ACP (Agent Client Protocol) v1 server for moa.
  *
- * Exposes MohoBot's AI provider over stdio using JSON-RPC 2.0, so any
+ * Exposes moa's AI provider over stdio using JSON-RPC 2.0, so any
  * ACP-compatible editor (Zed, VS Code, JetBrains, Avante.nvim, etc.) can
- * use MohoBot as a coding agent backend.
+ * use moa as a coding agent backend.
  *
  * Supported methods:
  *   - initialize: negotiate protocol version and capabilities
@@ -22,7 +22,7 @@
  *   node dist/src/acp/server.js
  *
  * Editor configuration example (Zed):
- *   { "agent_servers": { "MohoBot": { "command": "npx", "args": ["tsx", "src/acp/server.ts"] } } }
+ *   { "agent_servers": { "moa": { "command": "npx", "args": ["tsx", "src/acp/server.ts"] } } }
  */
 
 import type { AIProvider, AIResponse, ChatOptions } from '../ai/types.js';
@@ -118,7 +118,7 @@ export class AcpServer {
     this.provider = opts.provider;
     this.logger = opts.logger.child({ component: 'acp' });
     this.protocolVersion = opts.protocolVersion ?? 1;
-    this.agentName = opts.agentName ?? 'MohoBot';
+    this.agentName = opts.agentName ?? 'moa';
     this.agentVersion = opts.agentVersion ?? '1.0.0';
     this.operatorTools = opts.operatorTools ?? [];
     this.operatorContext = opts.operatorContext;

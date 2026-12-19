@@ -89,7 +89,7 @@ async function getText(url: string, timeoutMs: number, headers: Record<string, s
   try {
     const response = await fetch(url, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MohoBot/1.0)', ...headers },
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; moa/1.0; formerly MohoBot)', ...headers },
     });
     if (!response.ok) return null;
     return await response.text();

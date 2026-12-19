@@ -1,5 +1,5 @@
 /**
- * MohoBot core domain model.
+ * moa core domain model.
  *
  * Nothing in here may import discord.js, better-sqlite3, or any provider SDK.
  * This file is the shared contract every module compiles against.

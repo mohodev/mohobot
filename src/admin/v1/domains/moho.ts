@@ -1,5 +1,5 @@
 /**
- * MohoBot 专属 `/api/v1/moho/*` 域（旧 /api 退场第一批，见
+ * moa 专属 `/api/v1/moho/*` 域（旧 /api 退场第一批，见
  * docs/OLD_API_RETIREMENT.md）。
  *
  * AstrBot 没有世界/设备/好感度/记忆/黑话这些概念，所以专属页不硬套
@@ -275,7 +275,7 @@ function configPublicationOf(ctx: V1Context): ConfigPublicationLike | undefined 
 }
 
 /**
- * MohoBot 独有功能开关投影（WebUI 功能总览用，docs/MOHO_WEBUI.md）。
+ * moa 独有功能开关投影（WebUI 功能总览用，docs/MOHO_WEBUI.md）。
  * 只暴露布尔/计数/非敏感标量，绝不回吐原始配置（admin.userIds 只给计数，
  * webhook uuid 只给是否已配置）。开关真值来自 bot 配置文件（含
  * `<id>.local.yaml` 深合并，与 loader 一致）经 BotConfigSchema 补默认值；
@@ -435,7 +435,7 @@ export const routes: V1Route[] = [
       const world = await new WorldStore(rootDirOf(ctx), botId).get();
       const plan = await new RuleDayPlanner().plan({
         date: new Date().toISOString().slice(0, 10),
-        character: 'MohoBot',
+        character: 'moa',
         world,
       });
       return ok({ plan });
@@ -1506,7 +1506,7 @@ export const routes: V1Route[] = [
     },
   }),
 
-  // MohoBot 独有功能开关状态（WebUI 功能总览；无旧路由对应物，
+  // moa 独有功能开关状态（WebUI 功能总览；无旧路由对应物，
   // 薄适配：只读投影 bot 配置文件 + snapshots，见 botFeatures）。
   defineRoute({
     method: 'GET', path: '/api/v1/moho/features', action: 'v1.moho.features.read',

@@ -2,7 +2,7 @@
  * Shipyard Neo skill pipeline — minimal real local implementation.
  *
  * AstrBot's Neo surface is a candidate -> evaluate -> promote/release ->
- * rollback/sync pipeline for self-evolving skills. MohoBot has no agent
+ * rollback/sync pipeline for self-evolving skills. moa has no agent
  * that auto-generates candidates and no remote Neo source, so this
  * implementation is explicit about provenance instead of pretending:
  *

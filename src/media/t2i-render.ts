@@ -3,7 +3,7 @@
  *
  * 背景与选型：
  * - AstrBot 的 t2i 是把 HTML 模板 + 文本用无头浏览器截图成 PNG。
- *   MohoBot 是本地常驻 Node 应用，仓库依赖里没有 sharp/canvas/resvg
+ *   moa 是本地常驻 Node 应用，仓库依赖里没有 sharp/canvas/resvg
  *   等光栅化库，也没有浏览器渲染子系统；为此引入 headless Chrome
  *   与本地常驻/磁盘紧张的定位冲突。
  * - 因此这里做诚实的最小真路径：从模板中提取可验证的呈现提示
@@ -26,7 +26,7 @@
  *   外部 http(s) 资源引用与 CSS @import/url(外部)。
  *   变量替换中文本始终转义，即使模板写 `{{ text | safe }}`——
  *   服务端不把调用方文本当 HTML 信任；`{{ shiki_runtime | safe }}`
- *   替换为空（MohoBot 不提供该运行时，不引用仓库外脚本）。
+ *   替换为空（moa 不提供该运行时，不引用仓库外脚本）。
  */
 
 /** Built-in base template (AstrBot `{{ text | safe }}` contract). */

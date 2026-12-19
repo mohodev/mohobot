@@ -9,7 +9,7 @@
  *   AI_API_KEY      - Provider API key
  *   AI_BASE_URL     - Provider base URL
  *   AI_MODEL        - Provider model name
- *   ACP_AGENT_NAME  - Agent name shown in editors (default: MohoBot)
+ *   ACP_AGENT_NAME  - Agent name shown in editors (default: moa)
  *   ACP_AGENT_VERSION - Agent version (default: 1.0.0)
  *   ACP_OPERATOR_TOOLS - '0'/'false'/'off' hides the operator tools (default: on)
  */
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
   const server = new AcpServer({
     provider,
     logger,
-    agentName: process.env.ACP_AGENT_NAME ?? 'MohoBot',
+    agentName: process.env.ACP_AGENT_NAME ?? 'moa',
     agentVersion: process.env.ACP_AGENT_VERSION ?? '1.0.0',
     ...(toolsEnabled
       ? { operatorTools, operatorContext: { rootDir, logger, exec: createSpawnExec() } }

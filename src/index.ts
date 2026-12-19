@@ -1,5 +1,5 @@
 /**
- * MohoBot entry point.
+ * moa entry point.
  *
  * Responsibilities:
  *  1. resolve config (yaml + env)
@@ -143,7 +143,7 @@ export class Runtime {
     discordChatLog.configure(this.#config.global.chatLog);
     this.#logger.info(
       { root: ROOT_DIR, dataDir: DATA_DIR, bots: this.#config.bots.length, storage: this.#config.global.storage.driver },
-      'MohoBot booting',
+      'moa booting',
     );
 
     this.#tasks = new TaskManager({ logger: this.#logger, events: this.#events });
@@ -562,10 +562,10 @@ export class Runtime {
       ];
       this.#logger.warn(
         { running, total, failed },
-        'MohoBot is up (degraded: some bots failed to start; fix config in the admin console and restart them)',
+        'moa is up (degraded: some bots failed to start; fix config in the admin console and restart them)',
       );
     } else {
-      this.#logger.info({ running, total }, 'MohoBot is up');
+      this.#logger.info({ running, total }, 'moa is up');
     }
   }
 

@@ -312,7 +312,7 @@ function pinnedRequest(url: URL, addresses: ResolvedAddress[], signal: AbortSign
       {
         method: 'GET',
         signal,
-        headers: { accept: 'text/*, application/json, application/xml;q=0.9', 'user-agent': 'MohoBot knowledge import' },
+        headers: { accept: 'text/*, application/json, application/xml;q=0.9', 'user-agent': 'moa/1.0 knowledge import (formerly MohoBot)' },
         lookup: (_hostname, options, callback) => {
           const wanted = typeof options === 'object' && options !== null ? options.family : undefined;
           const usable = wanted ? addresses.filter((a) => a.family === wanted) : addresses;

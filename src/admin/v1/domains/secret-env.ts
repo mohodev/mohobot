@@ -182,7 +182,7 @@ async function upsertEnvLocal(
     }
     if (!replaced && value !== undefined) {
       if (out.length === 0) {
-        out.push('# MohoBot local secrets. Never commit this file.');
+        out.push('# moa local secrets. Never commit this file.');
       }
       out.push(`${name}=${value}`);
     }

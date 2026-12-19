@@ -1,7 +1,7 @@
 /**
  * Open/closed principle regression tests.
  *
- * These guard the promise that extending MohoBot never requires editing src/.
+ * These guard the promise that extending moa never requires editing src/.
  * If someone reintroduces a hard-coded if/else for providers, gateways,
  * storage drivers or memory adapters, these tests fail.
  */

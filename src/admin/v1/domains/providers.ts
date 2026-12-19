@@ -570,7 +570,7 @@ function adaptEntry(entry: JsonRecord): string | undefined {
     if (!known.has(providerNow.toLowerCase())) {
       throw new HttpError(
         422,
-        `unsupported provider "${providerNow}": MohoBot runtime speaks OpenAI-compatible endpoints (registered: ${[...known].join(', ')}). ` +
+        `unsupported provider "${providerNow}": moa runtime speaks OpenAI-compatible endpoints (registered: ${[...known].join(', ')}). ` +
           `If "${providerNow}" offers an OpenAI-compatible /chat/completions endpoint, retry with provider "openai-compatible" and that api_base; ` +
           'otherwise register a plugin provider first. ' + SUPPORTED_TYPES_HINT,
       );
@@ -599,7 +599,7 @@ function assertSupportedSourceType(config: JsonRecord): void {
   if (provider && !knownProviders.has(provider.toLowerCase())) {
     throw new HttpError(
       422,
-      `unsupported provider "${provider}": MohoBot runtime speaks OpenAI-compatible endpoints (registered: ${[...knownProviders].join(', ')}). ` +
+      `unsupported provider "${provider}": moa runtime speaks OpenAI-compatible endpoints (registered: ${[...knownProviders].join(', ')}). ` +
         `If "${provider}" offers an OpenAI-compatible /chat/completions endpoint, retry with provider "openai-compatible" and that api_base; ` +
         'otherwise register a plugin provider first. ' + SUPPORTED_TYPES_HINT,
     );
@@ -884,7 +884,7 @@ function buildConfigSchema(): JsonRecord {
       options: Object.keys(PROVIDER_TYPE_TO_CAPABILITY),
       default: 'chat_completion',
     },
-    provider: { type: 'string', description: 'Registered MohoBot provider', options: names, default: 'openai-compatible' },
+    provider: { type: 'string', description: 'Registered moa provider', options: names, default: 'openai-compatible' },
     api_base: { type: 'string', description: 'API base URL', hint: 'OpenAI-compatible base, e.g. https://api.openai.com/v1', default: aiDefaults.baseUrl },
     key: {
       type: 'list',
@@ -909,7 +909,7 @@ function buildConfigSchema(): JsonRecord {
   return {
     provider: {
       type: 'object',
-      description: 'Model providers (MohoBot: OpenAI-compatible runtime; dashboard keys stored in <DATA_DIR>/.env.local, config keeps ${ENV_NAME} placeholders, API returns masks only)',
+      description: 'Model providers (moa: OpenAI-compatible runtime; dashboard keys stored in <DATA_DIR>/.env.local, config keeps ${ENV_NAME} placeholders, API returns masks only)',
       items,
       config_template: templates,
     },
