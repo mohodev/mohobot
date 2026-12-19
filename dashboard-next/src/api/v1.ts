@@ -1911,6 +1911,22 @@ export const statsApi = {
       }),
     );
   },
+  // Mirror probes (settings page): measurement only — the backend
+  // reports cached/applied/persisted=false and never stores a choice.
+  probeGhproxy(mode: 'test' | 'speed', proxyUrl: string) {
+    return typed<OpenConfig>(
+      v1Call('POST', `/api/v1/stats/ghproxy/${mode}`, {
+        body: { proxy_url: proxyUrl } as any,
+      }),
+    );
+  },
+  probePypiIndex(mode: 'test' | 'speed', indexUrl: string) {
+    return typed<OpenConfig>(
+      v1Call('POST', `/api/v1/stats/pypi-index/${mode}`, {
+        body: { index_url: indexUrl } as any,
+      }),
+    );
+  },
 };
 
 export const updatesApi = {

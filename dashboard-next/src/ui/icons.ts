@@ -88,6 +88,14 @@ export const ICONS = {
   wifi: '<path d="M3 10a13 13 0 0 1 18 0M6 13.5a8.5 8.5 0 0 1 12 0M9 17a4 4 0 0 1 6 0"/><circle cx="12" cy="19.8" r="1" fill="currentColor" stroke="none"/>',
   battery:
     '<rect x="3" y="8" width="15" height="8" rx="2.5"/><path d="M21 11v2"/><rect x="5.5" y="10.5" width="8" height="3" rx="1" fill="currentColor" stroke="none"/>',
+  palette:
+    '<circle cx="12" cy="12" r="8.5"/><circle cx="8.5" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="7.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="15.5" r="1.6"/>',
+  wrench:
+    '<path d="M14.5 6.5a4.2 4.2 0 0 1 5.6-4L17.5 5l1.5 2.5 2.8-.6a4.2 4.2 0 0 1-5.5 3.9L8 19a2.1 2.1 0 0 1-3-3z"/>',
+  archive:
+    '<rect x="3.5" y="4.5" width="17" height="4.5" rx="1.5"/><path d="M5.5 9v9.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
+  gauge:
+    '<path d="M4 15a8.5 8.5 0 1 1 16 0"/><path d="M12 15l4.5-5.5"/><path d="M3.5 19.5h17"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;

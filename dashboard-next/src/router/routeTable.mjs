@@ -209,7 +209,7 @@ export const mainRoutes = {
         },
       ],
     },
-    { name: 'Settings', path: '/settings', ...stub('P8', 'nav.settings') },
+    { name: 'Settings', path: '/settings', component: 'settings' },
     {
       name: PLUGIN_VIEW_ROUTE_NAME,
       path: PLUGIN_VIEW_ROUTE_PATH,
