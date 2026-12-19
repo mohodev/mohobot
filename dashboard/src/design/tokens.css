@@ -6,6 +6,18 @@
  * --moa-color-*（浅/深各一套）；下方 :root 静态值是默认种子 #6750A4
  * 的生成结果（参数表 §5.4），保证 JS 未跑时也有完整主题、且与生成器一致。
  * 组件只引用 --moa-* 变量，不写死 hex/圆角/时长。
+ *
+ * pad-19 密度与字阶（Pad 大屏）：关键结论是「字号不随屏变大」——
+ * AOSP Settings 在 sw600dp+ 只切双栏布局（Activity Embedding），
+ * preference 标题/摘要仍走同一 sp 阶梯；M3 同理，window size class
+ * 变的是边距/栏数/导航形态，不是 type scale。故本包不放大任何现有
+ * 字号，只补全 15 档字阶 + tracking/字重、间距与圆角阶梯的缺档，
+ * 并用断点 token 表达 Pad 密度（边距 16→24、栏间距 24、行高档）。
+ * 出处：m3.material.io/styles/typography/type-scale-tokens、
+ * m3.material.io/styles/shape/corner-radius-scale、
+ * m3.material.io/foundations/layout/breakpoints/expanded、
+ * m3.material.io/components/lists；AOSP Settings 双栏见
+ * packages/apps/Settings activityembedding（sw600dp 限定符）。
  */
 
 :root {
@@ -73,6 +85,7 @@
   --moa-radius-lg-increased: 20px;
   --moa-radius-xl: 28px; /* extra-large：QS 磁贴、通知卡、对话框 */
   --moa-radius-xl-increased: 32px; /* 通知 scrim */
+  --moa-radius-xxl: 48px; /* extra-extra-large：M3E 大容器/整页 pane 外框，慎用于信息密集卡 */
   --moa-radius-full: 999px;
   /* 语义别名 */
   --moa-radius-tile: var(--moa-radius-xl);
@@ -82,8 +95,11 @@
   --moa-radius-control: var(--moa-radius-md);
   --moa-radius-dialog: var(--moa-radius-xl);
   --moa-radius-menu: var(--moa-radius-lg);
+  --moa-radius-sheet: var(--moa-radius-xl); /* bottom/side sheet 顶部角 = extra-large */
+  --moa-radius-pane: var(--moa-radius-lg-increased); /* 双栏 pane 容器（moa 映射：介于卡与 sheet 之间） */
 
-  /* ---- 间距（4px 基线网格 §0） ---- */
+  /* ---- 间距（4px 基线网格 §0；M3 spacing 为 8dp 阶梯、4dp 为子档） ---- */
+  --moa-space-0: 0px;
   --moa-space-1: 4px;
   --moa-space-2: 8px;
   --moa-space-3: 12px;
@@ -92,6 +108,25 @@
   --moa-space-6: 24px;
   --moa-space-7: 28px;
   --moa-space-8: 32px;
+  --moa-space-10: 40px;
+  --moa-space-12: 48px; /* = 触摸目标档，整页上下留白 */
+  --moa-space-16: 64px;
+  --moa-space-18: 72px;
+  /* 语义密度：compact 页边距 16，medium(≥600) 起 24（M3 breakpoints）；
+     expanded(≥840) 双栏栏间距 24、固定栏默认 360（M3 expanded 布局）。
+     下方 @media 只调这组语义值，space 阶梯本身恒定。 */
+  --moa-page-margin: var(--moa-space-4);
+  --moa-pane-gap: var(--moa-space-4);
+  --moa-pane-fixed-width: 360px;
+  --moa-section-gap: var(--moa-space-6);
+  --moa-card-padding: var(--moa-space-4);
+  --moa-list-item-height: 56px; /* M3 list 单行；双行 72 / 三行 88 */
+  --moa-list-item-height-2line: 72px;
+  --moa-list-item-height-3line: 88px;
+  --moa-breakpoint-medium: 600px; /* 仅供 JS/文档引用，@media 不能用 var() */
+  --moa-breakpoint-expanded: 840px;
+  --moa-breakpoint-large: 1200px;
+  --moa-breakpoint-xlarge: 1600px;
 
   /* ---- 壳层尺寸（§1/§10.1/§10.2） ---- */
   --moa-appbar-height: 56px; /* taskbar_frame_height */
@@ -100,6 +135,7 @@
   --moa-sidebar-rail-width: 72px;
   --moa-nav-item-height: 52px; /* 导航项 48–56 档 */
   --moa-touch-target: 48px; /* min_clickable_item_size */
+  --moa-icon-size-sm: 18px; /* chip/按钮内图标（M3 chip icon 18dp） */
   --moa-icon-size: 20px; /* qs_icon_size */
   --moa-icon-size-lg: 24px;
   --moa-tile-height: 80px; /* qs_tile_height */
@@ -115,29 +151,70 @@
     system-ui, -apple-system, "Segoe UI", sans-serif;
   --moa-font-family-mono: "Roboto Mono", ui-monospace, "SF Mono", Consolas,
     monospace;
+  /* M3 baseline type scale 全 15 档（§8；字号/行高/tracking/字重）。
+     Pad/桌面不放大：Settings 双栏与手机同 sp，层级靠角色选择而非缩放
+     （页标题 headline-small/title-large、行标题 title-medium 16、
+     摘要 body-medium 14、次级 body-small 12——与 preference
+     title/summary 的 16/14 关系一致）。display 档仅供空状态/大数字，
+     不做后台页标题（§8 建议）。tracking 为拉丁字距，中文正文慎用，
+     故不设到 body 全局，只作 token 供拉丁/数字/全大写标签引用。 */
+  --moa-type-display-large: 57px;
+  --moa-type-display-large-line: 64px;
+  --moa-type-display-large-tracking: -0.25px;
+  --moa-type-display-medium: 45px;
+  --moa-type-display-medium-line: 52px;
+  --moa-type-display-medium-tracking: 0px;
+  --moa-type-display-small: 36px;
+  --moa-type-display-small-line: 44px;
+  --moa-type-display-small-tracking: 0px;
+  --moa-type-headline-large: 32px;
+  --moa-type-headline-large-line: 40px;
+  --moa-type-headline-large-tracking: 0px;
+  --moa-type-headline-medium: 28px;
+  --moa-type-headline-medium-line: 36px;
+  --moa-type-headline-medium-tracking: 0px;
   --moa-type-headline-small: 24px;
   --moa-type-headline-small-line: 32px;
+  --moa-type-headline-small-tracking: 0px;
   --moa-type-title-large: 22px;
   --moa-type-title-large-line: 28px;
+  --moa-type-title-large-tracking: 0px;
   --moa-type-title-medium: 16px;
   --moa-type-title-medium-line: 24px;
+  --moa-type-title-medium-tracking: 0.15px;
   --moa-type-title-small: 14px;
   --moa-type-title-small-line: 20px;
+  --moa-type-title-small-tracking: 0.1px;
   --moa-type-body-large: 16px;
   --moa-type-body-large-line: 24px;
+  --moa-type-body-large-tracking: 0.5px;
   --moa-type-body-medium: 14px;
   --moa-type-body-medium-line: 20px;
+  --moa-type-body-medium-tracking: 0.25px;
   --moa-type-body-small: 12px;
   --moa-type-body-small-line: 16px;
+  --moa-type-body-small-tracking: 0.4px;
   --moa-type-label-large: 14px;
   --moa-type-label-large-line: 20px;
+  --moa-type-label-large-tracking: 0.1px;
   --moa-type-label-medium: 12px;
   --moa-type-label-medium-line: 16px;
+  --moa-type-label-medium-tracking: 0.5px;
   --moa-type-label-small: 11px;
   --moa-type-label-small-line: 16px;
+  --moa-type-label-small-tracking: 0.5px;
   --moa-weight-regular: 400;
   --moa-weight-medium: 500;
   --moa-weight-semibold: 600;
+  --moa-weight-bold: 700; /* M3 emphasized 档（选中/强调），非常规正文 */
+  /* 每档默认字重（M3：display/headline/title-large/body=400，
+     title-medium/small 与 label=500）；组件可直接引用免写死。 */
+  --moa-type-display-weight: var(--moa-weight-regular);
+  --moa-type-headline-weight: var(--moa-weight-regular);
+  --moa-type-title-large-weight: var(--moa-weight-regular);
+  --moa-type-title-weight: var(--moa-weight-medium);
+  --moa-type-body-weight: var(--moa-weight-regular);
+  --moa-type-label-weight: var(--moa-weight-medium);
 
   /* ---- 动效（§7 曲线与时长阶梯） ---- */
   --moa-ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -173,6 +250,33 @@
   --moa-disabled-opacity: 0.38;
 
   color-scheme: light;
+}
+
+/* ---- Pad 大屏密度（只调语义密度，不调字号/阶梯本身） ----
+ * medium ≥600（小平板竖屏/sw600dp）：页边距 16→24、顶栏横向 padding
+ * 同步 24（M3：compact margin 16、medium 起 24）。
+ * expanded ≥840（平板横屏双栏）：栏间距 24（M3 expanded spacer 24）、
+ * 导航项 52→56（M3 drawer active indicator / list 单行高 56）、
+ * 卡片内边距 16→20 给大屏呼吸感（space-5，仍在 4px 网格）。
+ * large ≥1200：section 间距 24→32；content 上限保持 1440 不再放宽，
+ * 避免正文行宽失控（M3 建议正文 40–60 字/行靠边距与栏宽控制）。 */
+@media (min-width: 600px) {
+  :root {
+    --moa-page-margin: var(--moa-space-6);
+    --moa-appbar-padding-x: 24px;
+  }
+}
+@media (min-width: 840px) {
+  :root {
+    --moa-pane-gap: var(--moa-space-6);
+    --moa-nav-item-height: 56px;
+    --moa-card-padding: var(--moa-space-5);
+  }
+}
+@media (min-width: 1200px) {
+  :root {
+    --moa-section-gap: var(--moa-space-8);
+  }
 }
 
 /* 深色静态值（同种子 §5.4）；JS 生成后以 inline 变量覆盖，两者一致。 */
@@ -243,6 +347,7 @@ body {
   background: var(--moa-color-surface);
   color: var(--moa-color-on-surface);
   -webkit-font-smoothing: antialiased;
+  font-optical-sizing: auto;
   transition:
     background-color var(--moa-duration-medium2) var(--moa-ease-standard),
     color var(--moa-duration-medium2) var(--moa-ease-standard);
