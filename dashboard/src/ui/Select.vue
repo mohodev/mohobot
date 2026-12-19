@@ -299,13 +299,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* Anchor: outlined text field, height kept at 52px to stay level with
+/* Anchor: outlined text field, height 56px to stay level with M3 filled
    TextField/Combobox rows; hover outline on-surface, focus/open primary
    2px (1px border + 1px inset ring), error likewise. */
 .moa-select {
   position: relative;
   display: flex; align-items: center;
-  min-height: 52px;
+  min-height: 56px;
   border: 1px solid var(--moa-color-outline);
   border-radius: var(--moa-radius-control);
   background: var(--moa-color-surface-container-lowest);
