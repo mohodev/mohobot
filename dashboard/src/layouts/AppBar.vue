@@ -231,13 +231,24 @@ onMounted(() => {
         </template>
       </Menu>
       <Menu :items="accountItems" align="end" @select="onAccountSelect">
-        <template #activator="{ toggle }">
-          <button class="moa-appbar-account" type="button" @click="toggle">
+        <template #activator="{ toggle, open }">
+          <button
+            class="moa-appbar-account"
+            :class="{ 'is-open': open }"
+            type="button"
+            :aria-label="t('shell.account')"
+            @click="toggle"
+          >
             <span class="moa-appbar-avatar" aria-hidden="true">
               {{ (username || 'm').slice(0, 1).toUpperCase() }}
             </span>
-            <span class="moa-appbar-username">{{ username }}</span>
-            <Icon name="chevronDown" :size="16" />
+            <span class="moa-appbar-account-text">
+              <span class="moa-appbar-username">{{ username }}</span>
+              <span class="moa-appbar-account-sub">{{ t('shell.account') }}</span>
+            </span>
+            <span class="moa-appbar-account-chevron" aria-hidden="true">
+              <Icon name="chevronDown" :size="20" />
+            </span>
           </button>
         </template>
       </Menu>
@@ -329,52 +340,107 @@ onMounted(() => {
   z-index: 800;
 }
 .moa-appbar-menu-btn { display: none; }
+/* Brand / account header, modelled on the AOSP Settings homepage account
+   entry (SettingsHomepageActivity + AvatarViewMixin, android.googlesource.com
+   platform/packages/apps/Settings) condensed into the 56px app bar, using
+   the Material 3 list-item anatomy: leading avatar, label + supporting
+   text, trailing icon, whole item as the single action
+   (m3.material.io/components/lists/guidelines). Leading avatar is the
+   40dp round list avatar (material-web.io/components/list); the row keeps
+   a 48px interactive height, and state layers use the M3 fixed opacities
+   hover 8% / focus 10% / press 10%
+   (m3.material.io/foundations/interaction/states/state-layers). */
 .moa-appbar-brand {
   display: flex; align-items: center; gap: var(--moa-space-3);
+  min-height: 48px;
+  padding: var(--moa-space-1) var(--moa-space-3) var(--moa-space-1) var(--moa-space-1);
+  border-radius: var(--moa-radius-full);
   cursor: pointer; user-select: none;
+  transition: background-color var(--moa-duration-short4) var(--moa-ease-standard);
+}
+.moa-appbar-brand:hover {
+  background: color-mix(in srgb, var(--moa-color-on-surface) 8%, transparent);
+}
+.moa-appbar-brand:active {
+  background: color-mix(in srgb, var(--moa-color-on-surface) 10%, transparent);
 }
 .moa-appbar-logo {
   display: flex; align-items: center; justify-content: center;
-  width: 36px; height: 36px;
-  border-radius: var(--moa-radius-md);
+  width: 40px; height: 40px; flex: none;
+  border-radius: var(--moa-radius-lg);
   background: var(--moa-color-primary);
   color: var(--moa-color-on-primary);
 }
 .moa-appbar-title {
   font-size: var(--moa-type-title-medium);
-  font-weight: var(--moa-weight-medium);
+  line-height: var(--moa-type-title-medium-line);
+  font-weight: var(--moa-weight-semibold);
+  letter-spacing: 0.01em;
 }
 .moa-appbar-spacer { flex: 1; }
 .moa-appbar-cluster {
   display: flex; align-items: center; gap: var(--moa-space-1);
 }
 .moa-appbar-account {
-  display: flex; align-items: center; gap: var(--moa-space-2);
-  min-height: 40px;
-  padding: 0 var(--moa-space-3) 0 var(--moa-space-1);
+  display: flex; align-items: center; gap: var(--moa-space-3);
+  min-height: 48px;
+  padding: var(--moa-space-1) var(--moa-space-2) var(--moa-space-1) var(--moa-space-1);
   border: 0; border-radius: var(--moa-radius-full);
   background: transparent;
   color: var(--moa-color-on-surface);
+  font: inherit; text-align: start;
   cursor: pointer;
   transition: background-color var(--moa-duration-short4) var(--moa-ease-standard);
 }
-.moa-appbar-account:hover {
+.moa-appbar-account:hover,
+.moa-appbar-account.is-open {
   background: color-mix(in srgb, var(--moa-color-on-surface) 8%, transparent);
+}
+.moa-appbar-account:active {
+  background: color-mix(in srgb, var(--moa-color-on-surface) 10%, transparent);
+}
+.moa-appbar-account:focus-visible {
+  background: color-mix(in srgb, var(--moa-color-on-surface) 10%, transparent);
+  outline: 2px solid var(--moa-color-primary);
+  outline-offset: 2px;
 }
 .moa-appbar-avatar {
   display: flex; align-items: center; justify-content: center;
-  width: 32px; height: 32px;
+  width: 40px; height: 40px; flex: none;
   border-radius: var(--moa-radius-full);
   background: var(--moa-color-primary-container);
   color: var(--moa-color-on-primary-container);
-  font-size: var(--moa-type-label-large);
+  font-size: var(--moa-type-title-medium);
+  line-height: var(--moa-type-title-medium-line);
   font-weight: var(--moa-weight-medium);
 }
+/* Title + summary stack, as in a two-line Preference / list item:
+   headline on-surface, supporting text on-surface-variant. */
+.moa-appbar-account-text {
+  display: flex; flex-direction: column; justify-content: center;
+  min-width: 0;
+}
 .moa-appbar-username {
-  font-size: var(--moa-type-label-large);
+  font-size: var(--moa-type-title-small);
+  line-height: var(--moa-type-title-small-line);
   font-weight: var(--moa-weight-medium);
-  max-width: 140px;
+  max-width: 160px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.moa-appbar-account-sub {
+  font-size: var(--moa-type-body-small);
+  line-height: var(--moa-type-body-small-line);
+  color: var(--moa-color-on-surface-variant);
+  max-width: 160px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.moa-appbar-account-chevron {
+  display: flex; align-items: center; flex: none;
+  color: var(--moa-color-on-surface-variant);
+  transition: transform var(--moa-duration-short4) var(--moa-ease-standard);
+}
+.moa-appbar-account.is-open .moa-appbar-account-chevron {
+  transform: rotate(180deg);
 }
 .moa-account-form { display: flex; flex-direction: column; gap: var(--moa-space-4); }
 .moa-account-error { margin: 0; color: var(--moa-color-error); }
@@ -394,7 +460,10 @@ onMounted(() => {
 }
 @media (max-width: 960px) {
   .moa-appbar-menu-btn { display: inline-flex; }
-  .moa-appbar-username { display: none; }
+  /* Avatar-only account trigger, like the Settings homepage avatar. */
+  .moa-appbar-account-text,
+  .moa-appbar-account-chevron { display: none; }
+  .moa-appbar-account { padding-inline-end: var(--moa-space-1); }
 }
 @media (max-width: 640px) {
   .moa-appbar-title { display: none; }
