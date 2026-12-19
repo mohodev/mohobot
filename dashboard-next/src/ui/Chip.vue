@@ -47,6 +47,7 @@ defineEmits<{ close: [] }>();
 .moa-chip {
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
   gap: var(--moa-space-2);
   min-height: 32px;
   padding: 0 var(--moa-space-3);

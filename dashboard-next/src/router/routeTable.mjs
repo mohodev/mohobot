@@ -69,9 +69,9 @@ export const mainRoutes = {
       ],
     },
     { path: '/extension/:pluginId', redirect: { kind: 'extensionDetails' } },
-    { name: 'Platforms', path: '/platforms', ...stub('P3', 'nav.platforms') },
-    { name: 'Providers', path: '/providers', ...stub('P3', 'nav.providers') },
-    { name: 'Configs', path: '/config', ...stub('P3', 'nav.config') },
+    { name: 'Platforms', path: '/platforms', component: 'platforms', titleKey: 'nav.platforms' },
+    { name: 'Providers', path: '/providers', component: 'providers', titleKey: 'nav.providers' },
+    { name: 'Configs', path: '/config', component: 'config', titleKey: 'nav.config' },
     { path: '/normal', redirect: '/config' },
     { path: '/system', redirect: '/settings#system-config' },
     {

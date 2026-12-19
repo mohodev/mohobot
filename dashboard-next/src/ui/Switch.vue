@@ -2,8 +2,14 @@
 import Icon from './Icon.vue';
 
 // M3 switch: 52x32 track, thumb grows 16 -> 24 when on.
+// hideLabel: label 只作 aria-label（表格行内开关，行首已有名称时用）。
 withDefaults(
-  defineProps<{ modelValue?: boolean; label?: string; disabled?: boolean }>(),
+  defineProps<{
+    modelValue?: boolean;
+    label?: string;
+    hideLabel?: boolean;
+    disabled?: boolean;
+  }>(),
   {},
 );
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
@@ -25,7 +31,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
         <Icon v-if="modelValue" name="check" :size="14" />
       </span>
     </button>
-    <span v-if="label || $slots.default" class="moa-switch-label">
+    <span v-if="!hideLabel && (label || $slots.default)" class="moa-switch-label">
       <slot>{{ label }}</slot>
     </span>
   </label>

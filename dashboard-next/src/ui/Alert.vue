@@ -1,22 +1,26 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import Icon from './Icon.vue';
 import IconButton from './IconButton.vue';
 import type { IconName } from './icons';
 
 // Inline banner (notification-card language, SystemUI §3): tonal container
-// surface + leading icon; actions go in the default slot's trailing area
-// via #actions. Dismiss is opt-in (closable + @close).
-withDefaults(
+// surface + leading icon; optional title, #actions trailing slot.
+// `tone` and `kind` are aliases (page packages used both spellings).
+const props = withDefaults(
   defineProps<{
     tone?: 'info' | 'success' | 'warning' | 'error';
+    kind?: 'info' | 'success' | 'warning' | 'error';
+    title?: string;
     icon?: IconName;
     closable?: boolean;
     closeLabel?: string;
   }>(),
-  { tone: 'info', closeLabel: 'close' },
+  { closeLabel: 'close' },
 );
 defineEmits<{ close: [] }>();
 
+const effectiveTone = computed(() => props.tone ?? props.kind ?? 'info');
 const TONE_ICONS: Record<string, IconName> = {
   info: 'info',
   success: 'check',
@@ -26,9 +30,12 @@ const TONE_ICONS: Record<string, IconName> = {
 </script>
 
 <template>
-  <div class="moa-alert" :class="`is-${tone}`" role="alert">
-    <Icon :name="icon ?? TONE_ICONS[tone]" :size="20" class="moa-alert-icon" />
-    <div class="moa-alert-body"><slot /></div>
+  <div class="moa-alert" :class="`is-${effectiveTone}`" role="alert">
+    <Icon :name="icon ?? TONE_ICONS[effectiveTone]" :size="20" class="moa-alert-icon" />
+    <div class="moa-alert-body">
+      <div v-if="title" class="moa-alert-title">{{ title }}</div>
+      <div class="moa-alert-text"><slot /></div>
+    </div>
     <div v-if="$slots.actions" class="moa-alert-actions">
       <slot name="actions" />
     </div>
@@ -45,7 +52,7 @@ const TONE_ICONS: Record<string, IconName> = {
 <style scoped>
 .moa-alert {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--moa-space-3);
   padding: var(--moa-space-3) var(--moa-space-4);
   border-radius: var(--moa-radius-card);
@@ -68,8 +75,9 @@ const TONE_ICONS: Record<string, IconName> = {
   background: var(--moa-color-error-container);
   color: var(--moa-color-on-error-container);
 }
-.moa-alert-icon { flex-shrink: 0; }
+.moa-alert-icon { flex-shrink: 0; margin-top: 1px; }
 .moa-alert-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.moa-alert-title { font-weight: var(--moa-weight-semibold); }
 .moa-alert-actions {
   display: flex;
   align-items: center;

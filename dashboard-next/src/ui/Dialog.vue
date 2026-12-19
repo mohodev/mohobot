@@ -85,6 +85,9 @@ onBeforeUnmount(() => {
   display: flex; flex-direction: column;
   width: 100%;
   max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border-radius: var(--moa-radius-dialog);
   background: var(--moa-color-surface-container-high);
   color: var(--moa-color-on-surface);
@@ -103,6 +106,8 @@ onBeforeUnmount(() => {
 }
 .moa-dialog-body {
   overflow-y: auto; min-height: 0;
+  overflow-y: auto;
+  min-height: 0;
   font-size: var(--moa-type-body-medium);
   line-height: var(--moa-type-body-medium-line);
   color: var(--moa-color-on-surface-variant);

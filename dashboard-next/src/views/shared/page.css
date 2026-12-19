@@ -1,0 +1,142 @@
+/* P3 页面包共享布局（机器人/模型提供商/配置文件）。
+   只引用 --moa-* token；页面 SFC 以 <style scoped src> 或 import 引入后
+   再写各自的局部样式。视觉：QS 磁贴网格、通知卡式提示条、surface 色面层级。 */
+
+.p3-page {
+  max-width: var(--moa-content-max-width);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--moa-space-4);
+  min-width: 0;
+}
+
+.p3-head {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--moa-space-3);
+  flex-wrap: wrap;
+}
+.p3-head-text { flex: 1; min-width: 200px; }
+.p3-title {
+  margin: 0;
+  font-size: var(--moa-type-headline-small);
+  line-height: var(--moa-type-headline-small-line);
+  font-weight: var(--moa-weight-semibold);
+}
+.p3-subtitle {
+  margin: var(--moa-space-1) 0 0;
+  color: var(--moa-color-on-surface-variant);
+  font-size: var(--moa-type-body-medium);
+}
+.p3-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--moa-space-2);
+  flex-wrap: wrap;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.p3-search { width: 260px; max-width: 100%; }
+
+.p3-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--moa-space-4);
+}
+.p3-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--moa-space-4);
+}
+@media (max-width: 640px) {
+  .p3-form-row { grid-template-columns: 1fr; }
+}
+
+.p3-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--moa-tile-gap);
+}
+@media (max-width: 900px) {
+  .p3-stat-grid { grid-template-columns: repeat(2, 1fr); }
+}
+.p3-stat {
+  min-height: var(--moa-tile-height);
+  padding: var(--moa-tile-padding) var(--moa-tile-padding-start);
+  border-radius: var(--moa-radius-tile);
+  background: var(--moa-tile-inactive-bg);
+  color: var(--moa-tile-inactive-fg);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--moa-space-1);
+  min-width: 0;
+}
+.p3-stat.is-active {
+  background: var(--moa-tile-active-bg);
+  color: var(--moa-tile-active-fg);
+}
+.p3-stat-label {
+  font-size: var(--moa-type-label-medium);
+  opacity: 0.78;
+}
+.p3-stat-value {
+  font-size: var(--moa-type-title-large);
+  line-height: var(--moa-type-title-large-line);
+  font-weight: var(--moa-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.p3-section-title {
+  margin: 0 0 var(--moa-space-3);
+  font-size: var(--moa-type-title-medium);
+  line-height: var(--moa-type-title-medium-line);
+  font-weight: var(--moa-weight-semibold);
+  display: flex;
+  align-items: center;
+  gap: var(--moa-space-2);
+}
+.p3-muted { color: var(--moa-color-on-surface-variant); }
+.p3-mono { font-family: var(--moa-font-family-mono); font-size: var(--moa-type-body-small); }
+.p3-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--moa-space-1);
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+.p3-page .moa-chip-label { white-space: nowrap; }
+.p3-chip-row { display: flex; gap: var(--moa-space-2); flex-wrap: wrap; align-items: center; }
+
+.p3-kv {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) 1fr;
+  gap: var(--moa-space-2) var(--moa-space-4);
+  font-size: var(--moa-type-body-medium);
+}
+.p3-kv dt { color: var(--moa-color-on-surface-variant); }
+.p3-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .p3-kv { grid-template-columns: 1fr; gap: var(--moa-space-1); }
+}
+
+.p3-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--moa-color-outline);
+}
+.p3-status-dot.is-ok { background: var(--moa-color-success); }
+.p3-status-dot.is-error { background: var(--moa-color-error); }
+.p3-status-dot.is-warning { background: var(--moa-color-warning); }
+
+.p3-dialog-scroll {
+  max-height: min(70dvh, 720px);
+  overflow-y: auto;
+  padding-inline-end: var(--moa-space-1);
+}
