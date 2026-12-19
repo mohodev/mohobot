@@ -5,7 +5,11 @@ import type { IconName } from './icons';
 
 // Notification cards (SystemUI §3): 28px radius, 40px icon circle,
 // title/body 14px, secondary 12px, surface-container-high, no heavy shadow.
-// Enter like heads-up: translateY(-32px) -> 0 + fade, 300ms emphasized.
+// Enter like a heads-up notification: flies down from above the app bar
+// (translateY(-32px) + scale .98 -> rest) while alpha settles first —
+// SystemUI HUN enter is ~233ms total with alpha done in ~83ms, exit
+// ~150ms; mapped onto the M3 ladder as short2 alpha / medium2 travel in,
+// short3 out, emphasized curves both ways.
 const toast = useToastStore();
 const KIND_ICON: Record<ToastKind, IconName> = {
   info: 'info',
@@ -111,15 +115,37 @@ const KIND_ICON: Record<ToastKind, IconName> = {
 }
 .moa-toast-enter-active {
   transition:
-    opacity var(--moa-duration-medium2) var(--moa-ease-emphasized-decelerate),
+    opacity var(--moa-duration-short2) var(--moa-ease-emphasized-decelerate),
     transform var(--moa-duration-medium2) var(--moa-ease-emphasized-decelerate);
 }
 .moa-toast-leave-active {
+  /* Take the card out of flow so siblings glide up (move) instead of
+     jumping once the leave finishes. */
+  position: absolute;
+  inset-inline: 0;
   transition:
-    opacity var(--moa-duration-short4) var(--moa-ease-emphasized-accelerate),
-    transform var(--moa-duration-short4) var(--moa-ease-emphasized-accelerate);
+    opacity var(--moa-duration-short3) var(--moa-ease-emphasized-accelerate),
+    transform var(--moa-duration-short3) var(--moa-ease-emphasized-accelerate);
 }
-.moa-toast-enter-from { opacity: 0; transform: translateY(-32px); }
-.moa-toast-leave-to { opacity: 0; transform: translateX(24px); }
-.moa-toast-move { transition: transform var(--moa-duration-medium2) var(--moa-ease-standard); }
+.moa-toast-enter-from {
+  opacity: 0;
+  transform: translateY(-32px) scale(0.98);
+  transform-origin: top center;
+}
+.moa-toast-leave-to {
+  opacity: 0;
+  transform: translateY(-16px) scale(0.98);
+  transform-origin: top center;
+}
+.moa-toast-move {
+  transition: transform var(--moa-duration-medium1) var(--moa-ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moa-toast-enter-active,
+  .moa-toast-leave-active,
+  .moa-toast-move {
+    transition: none;
+  }
+}
 </style>
