@@ -26,6 +26,7 @@ import type { Registries } from '../core/registries.js';
 import type { Registry, RegisterOptions } from '../core/registry.js';
 import type { EmbedCard, MohoMessage, OutboundMessage } from '../core/types.js';
 import type { SessionManagerLike } from '../session/types.js';
+import type { ChatTool } from '../ai/tools.js';
 import type { ResolvedBotConfig } from '../config/schema.js';
 import type { ScopedStorage } from '../storage/types.js';
 import type {
@@ -106,6 +107,13 @@ export interface PluginManagerOptions {
    * tests inject a fresh instance for isolation.
    */
   viewActions?: ViewActionService;
+  /**
+   * Called after a plugin load/unload/disable changes the set of
+   * plugin-registered chat tools, so the runtime can re-sync them into the
+   * live ChatToolRegistry. Not called during loadAll before the runtime has
+   * a registry - it syncs once itself after creating it.
+   */
+  onChatToolsChanged?: () => void;
 }
 
 interface LoadedHttpRoute {
@@ -173,6 +181,7 @@ interface LoadedPlugin {
   context: PluginContext;
   commands: Map<string, PluginCommand>;
   httpRoutes: LoadedHttpRoute[];
+  chatTools: ChatTool[];
   lifecycle: { controller: AbortController; token: symbol; active: boolean };
 }
 
@@ -443,6 +452,7 @@ export class PluginManager {
 
     const commands = new Map<string, PluginCommand>();
     const httpRoutes: LoadedHttpRoute[] = [];
+    const chatTools: ChatTool[] = [];
     const stagedEntry: LoadedPlugin = {
       record: {
         id,
@@ -457,9 +467,10 @@ export class PluginManager {
       context: undefined as never,
       commands,
       httpRoutes,
+      chatTools,
       lifecycle: { controller: new AbortController(), token: Symbol(id), active: true },
     };
-    stagedEntry.context = this.#makeContext(id, commands, httpRoutes, manifest, stagedEntry.lifecycle);
+    stagedEntry.context = this.#makeContext(id, commands, httpRoutes, chatTools, manifest, stagedEntry.lifecycle);
 
     try {
       await this.#withTimeout(
@@ -487,6 +498,7 @@ export class PluginManager {
       'plugin loaded',
     );
     this.#opts.events.emit('plugin:loaded', { pluginId: id });
+    this.#opts.onChatToolsChanged?.();
     return true;
   }
 
@@ -497,6 +509,7 @@ export class PluginManager {
     this.#plugins.delete(id);
     this.#logger.info({ plugin: id }, 'plugin unloaded');
     this.#opts.events.emit('plugin:unloaded', { pluginId: id });
+    this.#opts.onChatToolsChanged?.();
   }
 
   async unloadAll(): Promise<void> {
@@ -514,6 +527,7 @@ export class PluginManager {
     this.#viewActions.unregisterOwner(entry.lifecycle.token);
     this.#logger.error({ plugin: id, reason }, 'plugin disabled');
     this.#opts.events.emit('plugin:error', { pluginId: id, error: reason, phase: 'disabled' });
+    this.#opts.onChatToolsChanged?.();
   }
 
   list(): PluginRecord[] {
@@ -527,6 +541,15 @@ export class PluginManager {
       for (const [name, command] of entry.commands) {
         if (!out.has(name)) out.set(name, { pluginId: entry.record.id, command });
       }
+    }
+    return out;
+  }
+
+  /** Chat tools registered by active plugins, for runtime registry sync. */
+  chatTools(): Array<{ pluginId: string; tool: ChatTool }> {
+    const out: Array<{ pluginId: string; tool: ChatTool }> = [];
+    for (const entry of this.#active()) {
+      for (const tool of entry.chatTools) out.push({ pluginId: entry.record.id, tool });
     }
     return out;
   }
@@ -769,6 +792,7 @@ export class PluginManager {
     }
     entry.commands.clear();
     entry.httpRoutes.length = 0;
+    entry.chatTools.length = 0;
     this.#viewActions.unregisterOwner(entry.lifecycle.token);
 
     // Reap anything this plugin registered, otherwise a hot reload would hit
@@ -789,6 +813,7 @@ export class PluginManager {
     id: string,
     commands: Map<string, PluginCommand>,
     httpRoutes: LoadedHttpRoute[],
+    chatTools: ChatTool[],
     manifest: PluginManifest,
     lifecycle: LoadedPlugin['lifecycle'],
   ): PluginContext {
@@ -807,6 +832,20 @@ export class PluginManager {
         if (!isActive()) return;
         if (!command?.name) return;
         commands.set(command.name.toLowerCase(), command);
+      },
+      registerChatTool: (tool) => {
+        if (!isActive()) return;
+        const name = tool?.definition?.function?.name;
+        if (typeof name !== 'string' || !/^[a-zA-Z0-9_]+$/.test(name)) {
+          throw new Error(`registerChatTool: invalid tool name ${JSON.stringify(name)} for plugin ${id}`);
+        }
+        if (typeof tool.handler !== 'function') {
+          throw new Error(`registerChatTool: handler must be a function (${name})`);
+        }
+        if (chatTools.some((existing) => existing.definition.function.name === name)) {
+          throw new Error(`registerChatTool: duplicate tool ${name} for plugin ${id}`);
+        }
+        chatTools.push(tool);
       },
       registerHttpRoute: (route, handler, options) => {
         if (!isActive()) return;

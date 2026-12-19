@@ -262,6 +262,13 @@ describe('ConfigLoader', () => {
     expect(cfg.bots[0]?.ai).not.toHaveProperty('maxTokens');
   });
 
+  it('projects a dashboard duck default provider onto the duck plugin', async () => {
+    await writeGlobal('logLevel: info\n'); await writeBot('main.yaml', 'name: Main\n'); await mkdir(path.join(rootDir, 'data'), { recursive: true });
+    await writeFile(path.join(rootDir, 'data', 'config.json'), JSON.stringify({ provider_sources: [{ id: 'duck', provider: 'duck', enable: true, api_base: 'https://duck.ai', key: ['duck-placeholder'] }], provider: [{ id: 'duck/luna', enable: true, provider_source_id: 'duck', model: 'gpt-6-luna' }], provider_settings: { default_provider_id: 'duck/luna' } }), 'utf8');
+    const cfg = await newLoader().load();
+    expect(cfg.bots[0]?.ai).toMatchObject({ provider: 'duck', model: 'gpt-6-luna', baseUrl: 'https://duck.ai' });
+  });
+
   it('lets global.yaml override data/provider.yaml defaults', async () => {
     await mkdir(path.join(rootDir, 'data'), { recursive: true });
     await writeFile(

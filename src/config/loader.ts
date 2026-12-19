@@ -919,7 +919,7 @@ export class ConfigLoader {
     // provider/stream/timeout/retries leaves the global/bot value in place
     // instead of resetting it to a projection default.
     const override: Record<string, unknown> = {
-      provider: sourceProvider ? (sourceProvider === 'kilo' ? 'kilo' : 'openai-compatible') : undefined,
+      provider: sourceProvider ? (sourceProvider === 'duck' ? 'duck' : sourceProvider === 'kilo' ? 'kilo' : 'openai-compatible') : undefined,
       baseUrl, apiKey, model,
       timeoutMs: timeoutSeconds && timeoutSeconds > 0 ? Math.round(timeoutSeconds * 1000) : undefined,
       retries: retries !== undefined && retries >= 0 ? Math.min(10, Math.round(retries)) : undefined,

@@ -119,6 +119,55 @@ describe('PluginManager', () => {
     expect([...pm.commands().keys()]).toContain('hi');
   });
 
+  it('collects plugin chat tools, notifies on change, and reaps on unload', async () => {
+    await writePlugin(
+      'toolbox',
+      `export default {
+         name: 'toolbox',
+         onLoad(ctx) {
+           ctx.registerChatTool({
+             definition: { type: 'function', function: { name: 'my_tool', description: 'd', parameters: { type: 'object', properties: {} } } },
+             handler: async () => ({ ok: true }),
+           });
+         },
+       };`,
+      { name: 'toolbox', version: '1.0.0' },
+    );
+    let changes = 0;
+    const pm = makeManager({ onChatToolsChanged: () => { changes += 1; } });
+    await pm.loadAll();
+
+    expect(pm.chatTools().map((t) => [t.pluginId, t.tool.definition.function.name])).toEqual([
+      ['toolbox', 'my_tool'],
+    ]);
+    expect(changes).toBeGreaterThan(0);
+
+    await pm.unload('toolbox');
+    expect(pm.chatTools()).toEqual([]);
+  });
+
+  it('rejects duplicate plugin chat tool names at load', async () => {
+    await writePlugin(
+      'duptools',
+      `export default {
+         name: 'duptools',
+         onLoad(ctx) {
+           const tool = {
+             definition: { type: 'function', function: { name: 'same_tool', description: 'd', parameters: { type: 'object', properties: {} } } },
+             handler: async () => ({}),
+           };
+           ctx.registerChatTool(tool);
+           ctx.registerChatTool(tool);
+         },
+       };`,
+      { name: 'duptools', version: '1.0.0' },
+    );
+    const pm = makeManager();
+    await pm.loadAll();
+    expect(pm.chatTools()).toEqual([]);
+    expect(pm.list().find((r) => r.id === 'duptools')?.state).not.toBe('loaded');
+  });
+
   it('works without a plugin.json manifest', async () => {
     await writePlugin('bare', `export default { name: 'bare' };`);
     const pm = makeManager();

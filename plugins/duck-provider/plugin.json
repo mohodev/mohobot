@@ -1,0 +1,19 @@
+{
+  "name": "duck-provider",
+  "version": "1.0.0",
+  "description": "Registers the 'duck' AI provider (duck.ai free models, no API key, jsdom challenge solver) and the duckduckgo_search web-search tool. Personal/testing use only.",
+  "author": "moa",
+  "main": "index.ts",
+  "enabled": true,
+  "priority": 50,
+  "config": {
+    "baseUrl": "https://duck.ai",
+    "defaultModel": "gpt-6-luna",
+    "timeoutMs": 90000,
+    "stream": true,
+    "maxChallengeAttempts": 6,
+    "maxChars": 16000,
+    "searchMaxResults": 5,
+    "searchTimeoutMs": 12000
+  }
+}

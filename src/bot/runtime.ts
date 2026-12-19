@@ -145,6 +145,8 @@ export class BotRuntime implements Managed {
   /** Live chat-tool registry handed to the pipeline; MCP tools sync into it. */
   #chatTools?: ChatToolRegistry;
   #mcpToolNames: string[] = [];
+  /** Names of plugin-registered chat tools currently synced into #chatTools. */
+  #pluginToolNames: string[] = [];
   #archiver?: ContextArchiver;
   #deletionCoordinator?: MemoryDeletionCoordinator;
   #unsubscribe: Array<() => void> = [];
@@ -274,6 +276,10 @@ export class BotRuntime implements Managed {
         },
         sessions: this.#sessions,
         getProvider: () => this.#provider,
+        // Hot load/unload/disable re-syncs plugin chat tools into the live
+        // registry; during loadAll #chatTools does not exist yet and the
+        // initial sync below picks them up.
+        onChatToolsChanged: () => this.#syncPluginChatTools(),
       });
       // View instances/receipts persist in the shared KV storage so
       // cards survive restarts (handler registry stays process-local).
@@ -542,6 +548,10 @@ export class BotRuntime implements Managed {
         this.#logger.info({ disabled: applied.disabled }, 'chat tools disabled by commands/tools policy');
       }
     }
+    // Plugin-registered chat tools (e.g. duck-provider's duckduckgo_search).
+    // Registered after the policy load; ChatToolRegistry.register consults
+    // the stored policy, so a disabled plugin tool lands in the stash.
+    this.#syncPluginChatTools();
     let talkGovernorStore: SqliteTalkGovernorStateStore | undefined;
     if (this.#deps.storage) {
       talkGovernorStore = new SqliteTalkGovernorStateStore(this.#deps.storage);
@@ -1035,6 +1045,7 @@ export class BotRuntime implements Managed {
     this.#pipeline = undefined;
     this.#chatTools = undefined;
     this.#mcpToolNames = [];
+    this.#pluginToolNames = [];
     this.#plugins = undefined;
     this.#provider = undefined;
     this.#sessions = undefined;
@@ -1045,6 +1056,42 @@ export class BotRuntime implements Managed {
   /** Apply a new config on the next (re)start. Used by hot reload. */
   applyConfig(config: ResolvedBotConfig): void {
     this.#config = config;
+  }
+
+  /**
+   * Sync plugin-registered chat tools into the live registry. Called once
+   * after the registry is built and again on every plugin load/unload/
+   * disable (PluginManager onChatToolsChanged). Previously synced names are
+   * removed first, so reloads replace rather than duplicate; a name that
+   * collides with a builtin/MCP tool is skipped with a warning.
+   */
+  #syncPluginChatTools(): void {
+    if (!this.#chatTools || !this.#plugins) return;
+    for (const name of this.#pluginToolNames) this.#chatTools.unregister(name);
+    this.#pluginToolNames = [];
+    for (const { pluginId, tool } of this.#plugins.chatTools()) {
+      const name = tool.definition.function.name;
+      if (this.#chatTools.known(name)) {
+        this.#logger.warn(
+          { plugin: pluginId, tool: name },
+          'plugin chat tool name collides with an existing tool; skipped',
+        );
+        continue;
+      }
+      tool.policyKey ??= `plugin:${pluginId}:${name}`;
+      try {
+        this.#chatTools.register(tool);
+        this.#pluginToolNames.push(name);
+      } catch (error) {
+        this.#logger.warn(
+          { plugin: pluginId, tool: name, err: String(error) },
+          'plugin chat tool registration failed; skipped',
+        );
+      }
+    }
+    if (this.#pluginToolNames.length > 0) {
+      this.#logger.info({ tools: this.#pluginToolNames }, 'plugin chat tools synced');
+    }
   }
 
   /**

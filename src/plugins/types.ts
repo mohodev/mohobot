@@ -24,6 +24,7 @@ export type {
 } from './view-actions.js';
 import type { SessionManagerLike } from '../session/types.js';
 import type { AIProvider } from '../ai/types.js';
+import type { ChatTool } from '../ai/tools.js';
 import type { ResolvedBotConfig } from '../config/schema.js';
 import type { ScopedStorage } from '../storage/types.js';
 
@@ -136,6 +137,15 @@ export interface PluginContext {
   send(out: OutboundMessage): Promise<void>;
   /** Register a text command (prefix handled by the pipeline). */
   registerCommand(command: PluginCommand): void;
+  /**
+   * Register an LLM chat tool (function calling) offered to tool-capable
+   * providers in the reply path when ai.tools is enabled. Reaped on
+   * unload/reload/disable exactly like commands; duplicate or invalid tool
+   * names throw, failing the load explicitly. The runtime stamps a
+   * `plugin:<id>:<name>` policyKey when the tool does not carry one, so the
+   * commands/tools governance policy can disable it like any builtin.
+   */
+  registerChatTool(tool: ChatTool): void;
   /**
    * Register an HTTP extension route served under
    * `/api/v1/plugins/extensions/{pluginId}{route}` (AstrBot
