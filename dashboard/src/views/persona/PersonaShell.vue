@@ -39,6 +39,12 @@ function onTab(value: string) {
 </template>
 
 <style scoped>
-.persona-shell { max-width: 1200px; margin: 0 auto; width: 100%; }
+.persona-shell { max-width: 1200px; margin: 0 auto; width: 100%; min-width: 0; }
+@media (min-width: 600px) and (max-width: 839px) {
+  .persona-shell { max-width: var(--moa-content-max-width-medium); }
+}
+@media (max-width: 599px) {
+  .persona-tabs { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
 .persona-tabs { margin-bottom: var(--moa-space-5); }
 </style>

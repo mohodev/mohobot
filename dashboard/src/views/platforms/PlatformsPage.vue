@@ -662,7 +662,7 @@ async function tryRegistration() {
   background: var(--moa-color-primary-container);
   color: var(--moa-color-on-primary-container);
 }
-.platforms-detail-copy { flex: 1; min-width: 160px; }
+.platforms-detail-copy { flex: 1; min-width: min(160px, 100%); }
 .platforms-detail-title {
   margin: 0;
   font-size: var(--moa-type-title-large);
@@ -681,7 +681,7 @@ async function tryRegistration() {
 .platforms-cleanup-title { margin: 0 0 var(--moa-space-2); font-size: var(--moa-type-title-small); }
 .platforms-cleanup-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(var(--moa-form-columns), minmax(0, 1fr));
   gap: var(--moa-space-2) var(--moa-space-4);
   margin-top: var(--moa-space-3);
 }
@@ -696,5 +696,9 @@ async function tryRegistration() {
   overflow-wrap: anywhere;
   max-height: 320px;
   overflow-y: auto;
+}
+@media (max-width: 599px) {
+  .platforms-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+  .platforms-actions-spacer { display: none; }
 }
 </style>

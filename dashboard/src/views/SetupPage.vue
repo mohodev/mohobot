@@ -246,6 +246,9 @@ onBeforeUnmount(() => {
   resize: none;
   word-break: break-all;
 }
-.moa-token-actions { display: flex; align-items: center; gap: var(--moa-space-3); }
+.moa-token-actions { display: flex; align-items: center; gap: var(--moa-space-3); flex-wrap: wrap; }
+@media (max-width: 599px) {
+  .moa-token-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+}
 .moa-token-copied { color: var(--moa-color-success); }
 </style>

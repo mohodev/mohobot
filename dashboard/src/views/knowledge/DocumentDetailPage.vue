@@ -285,7 +285,7 @@ onMounted(() => {
   margin: 0; font-size: var(--moa-type-title-medium); color: var(--moa-color-on-surface);
 }
 .doc-info-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: var(--moa-space-4);
 }
 .doc-info-grid div { display: flex; flex-direction: column; gap: var(--moa-space-1); min-width: 0; }
@@ -319,5 +319,11 @@ onMounted(() => {
   padding: var(--moa-space-4); border-radius: var(--moa-radius-md);
   background: var(--moa-color-surface-container-low); color: var(--moa-color-on-surface);
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto;
+}
+@media (max-width: 599px) {
+  .doc-info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--moa-space-3); }
+  .chunk-meta div { grid-template-columns: 96px minmax(0, 1fr); }
+  .chunk-content { padding: var(--moa-space-3); }
+  .chunks-head { flex-wrap: wrap; }
 }
 </style>

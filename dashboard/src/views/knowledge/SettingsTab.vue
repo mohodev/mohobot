@@ -148,10 +148,10 @@ onMounted(loadProviders);
   font-size: var(--moa-type-title-medium); color: var(--moa-color-on-surface);
 }
 .settings-section:first-of-type { margin-top: 0; }
-.settings-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--moa-space-3); }
+.settings-grid { display: grid; grid-template-columns: repeat(var(--moa-form-columns), minmax(0, 1fr)); gap: var(--moa-space-3); }
 .settings-tips { margin-top: var(--moa-space-4); }
 .settings-actions { display: flex; justify-content: flex-end; }
-@media (max-width: 640px) {
-  .settings-grid { grid-template-columns: 1fr; }
+@media (max-width: 599px) {
+  .settings-actions > .moa-btn.is-filled { flex: 1 1 100%; }
 }
 </style>

@@ -550,6 +550,7 @@ onMounted(loadAll);
 .muted.small { font-size: var(--moa-type-body-small); }
 .page-head-actions { display: flex; align-items: center; gap: var(--moa-space-3); flex-wrap: wrap; }
 .cards-grid {
+  /* 统计卡：compact 2 / medium 2 / expanded 3（见下方断点） */
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--moa-space-4); margin: var(--moa-space-4) 0 var(--moa-space-5);
 }
@@ -584,8 +585,12 @@ onMounted(loadAll);
   .cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .columns { grid-template-columns: 1fr; }
 }
-@media (max-width: 640px) {
-  .cards-grid { grid-template-columns: 1fr; }
-  .window-value { width: auto; }
+@media (max-width: 599px) {
+  .cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--moa-tile-gap); }
+  .window-value { width: auto; min-width: 0; overflow-wrap: anywhere; }
+  .window-label { width: 56px; }
+  .page-head-actions { width: 100%; }
+  .page-head-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+  .kv-row { flex-wrap: wrap; gap: var(--moa-space-1) var(--moa-space-4); }
 }
 </style>

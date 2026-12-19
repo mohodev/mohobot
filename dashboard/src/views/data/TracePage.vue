@@ -350,7 +350,7 @@ onMounted(() => {
   display: flex; align-items: center; gap: var(--moa-space-4);
   flex-wrap: wrap; margin-bottom: var(--moa-space-4);
 }
-.search { min-width: 260px; }
+.search { min-width: min(260px, 100%); flex: 1 1 220px; }
 .block-alert, .block-progress { margin-bottom: var(--moa-space-4); }
 .list-footer {
   display: flex; justify-content: center; padding: var(--moa-space-3);
@@ -386,5 +386,11 @@ code { font-family: var(--moa-font-family-mono); font-size: var(--moa-type-body-
 @media (max-width: 900px) {
   .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kv-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 599px) {
+  /* compact 表单单列；筛选搜索整行 */
+  .settings-grid { grid-template-columns: 1fr; }
+  .search { flex-basis: 100%; }
+  .filters { gap: var(--moa-space-3); }
 }
 </style>

@@ -61,5 +61,8 @@ function onTab(value: string) {
 
 <style scoped>
 .data-workspace { max-width: var(--moa-content-max-width); margin: 0 auto; min-width: 0; }
+@media (min-width: 600px) and (max-width: 839px) {
+  .data-workspace { max-width: var(--moa-content-max-width-medium); }
+}
 .data-tabs { margin-bottom: var(--moa-space-5); overflow-x: auto; }
 </style>

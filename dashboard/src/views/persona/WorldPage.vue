@@ -393,7 +393,7 @@ onMounted(load);
 
 <style scoped>
 .page-toolbar {
-  display: flex; justify-content: flex-end; gap: var(--moa-space-2);
+  display: flex; justify-content: flex-end; gap: var(--moa-space-2); flex-wrap: wrap;
   margin-bottom: var(--moa-space-4);
 }
 .page-error { margin-bottom: var(--moa-space-4); }
@@ -417,7 +417,7 @@ onMounted(load);
 .form-stack { display: flex; flex-direction: column; gap: var(--moa-space-3); align-items: flex-start; }
 .form-stack > * { width: 100%; }
 .form-stack > button { width: auto; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--moa-space-3); }
+.form-grid { display: grid; grid-template-columns: repeat(var(--moa-form-columns), minmax(0, 1fr)); gap: var(--moa-space-3); }
 .form-grid > * { min-width: 0; }
 .form-actions { display: flex; gap: var(--moa-space-2); flex-wrap: wrap; margin-top: var(--moa-space-3); }
 .form-hint {
@@ -434,7 +434,9 @@ onMounted(load);
 @media (max-width: 900px) {
   .world-grid { grid-template-columns: 1fr; }
 }
-@media (max-width: 560px) {
-  .form-grid { grid-template-columns: 1fr; }
+@media (max-width: 599px) {
+  .state-list > div { grid-template-columns: 96px minmax(0, 1fr); }
+  .page-toolbar > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+  .form-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
 }
 </style>

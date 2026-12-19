@@ -270,6 +270,8 @@ async function disableTotp() {
   padding: var(--moa-space-3);
 }
 .totp-qr img {
+  max-width: 100%;
+  height: auto;
   border-radius: var(--moa-radius-card);
   background: #fff;
 }

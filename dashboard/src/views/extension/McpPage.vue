@@ -595,7 +595,7 @@ async function syncModelScope() {
 }
 .search {
   flex: 1;
-  min-width: 240px;
+  min-width: min(240px, 100%);
 }
 .toolbar-actions {
   display: flex;
@@ -712,5 +712,14 @@ async function syncModelScope() {
 .sync-result p {
   margin: 0 0 var(--moa-space-1);
   overflow-wrap: anywhere;
+}
+@media (max-width: 599px) {
+  .search { flex-basis: 100%; }
+  .toolbar-actions { flex-wrap: wrap; width: 100%; }
+  .toolbar-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+}
+@media (max-width: 599px) {
+  .server-row { flex-wrap: wrap; }
+  .select-bar { flex-wrap: wrap; }
 }
 </style>

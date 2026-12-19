@@ -184,4 +184,10 @@ async function remove(group: Group) {
   background: var(--moa-color-surface-container-high);
 }
 .groups-form-actions { display: flex; justify-content: flex-end; gap: var(--moa-space-2); }
+@media (max-width: 599px) {
+  .groups-item { flex-wrap: wrap; padding-inline: var(--moa-space-3); }
+  .groups-form { padding: var(--moa-space-3); }
+  .groups-form-actions { flex-wrap: wrap; }
+  .groups-form-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+}
 </style>

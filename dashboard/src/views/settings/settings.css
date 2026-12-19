@@ -5,11 +5,17 @@
 .set-page {
   max-width: 1080px;
   margin: 0 auto;
+  min-width: 0;
+}
+.set-page > * { min-width: 0; }
+/* medium：内容限宽 840 居中 */
+@media (min-width: 600px) and (max-width: 839px) {
+  .set-page { max-width: var(--moa-content-max-width-medium); }
 }
 .set-title {
   margin: 0 0 var(--moa-space-5);
-  font-size: var(--moa-type-headline-small);
-  line-height: var(--moa-type-headline-small-line);
+  font-size: var(--moa-page-title-size);
+  line-height: var(--moa-page-title-line);
   font-weight: 600;
   color: var(--moa-color-on-surface);
 }
@@ -167,7 +173,7 @@
 }
 .set-form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: var(--moa-space-3);
   align-items: end;
 }
@@ -242,6 +248,8 @@
   color: var(--moa-color-on-surface-variant);
   overflow-wrap: anywhere;
 }
+/* 208 导航双栏在 medium 窄段（600–760）会挤压内容，保持 ≤760 单列、
+   导航横排换行；compact 另加主按钮整行。 */
 @media (max-width: 760px) {
   .set-layout {
     grid-template-columns: 1fr;
@@ -256,5 +264,10 @@
   }
   .set-row-control {
     justify-content: flex-start;
+    flex-wrap: wrap;
   }
+}
+@media (max-width: 599px) {
+  .set-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+  .set-title { margin-bottom: var(--moa-space-4); }
 }

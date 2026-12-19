@@ -367,7 +367,7 @@ async function detectEmbeddingDim() {
 .special-inline > :first-child { flex: 1; min-width: 0; }
 .special-options {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: var(--moa-space-2) var(--moa-space-4);
   max-height: 280px;
   overflow-y: auto;
@@ -379,5 +379,9 @@ async function detectEmbeddingDim() {
 .special-code :deep(textarea) {
   font-family: var(--moa-font-family-mono);
   font-size: var(--moa-type-body-small);
+}
+@media (max-width: 599px) {
+  .special-inline { flex-wrap: wrap; }
+  .special-options { grid-template-columns: 1fr; }
 }
 </style>

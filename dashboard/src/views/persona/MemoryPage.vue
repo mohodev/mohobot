@@ -237,7 +237,7 @@ onMounted(load);
   display: flex; align-items: flex-end; gap: var(--moa-space-2);
   margin-bottom: var(--moa-space-4); flex-wrap: wrap;
 }
-.filter-field { width: 200px; }
+.filter-field { width: min(200px, 100%); }
 .page-error { margin-bottom: var(--moa-space-4); }
 .mono { font-family: var(--moa-font-mono); overflow-wrap: anywhere; }
 .row-actions { display: inline-flex; gap: var(--moa-space-1); }
@@ -262,5 +262,9 @@ onMounted(load);
   background: var(--moa-color-surface-container-low);
   color: var(--moa-color-on-surface);
   white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--moa-type-body-small);
+}
+@media (max-width: 599px) {
+  .page-toolbar > * { flex: 1 1 100%; }
+  .state-list > div { grid-template-columns: 96px minmax(0, 1fr); }
 }
 </style>

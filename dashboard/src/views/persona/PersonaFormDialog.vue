@@ -354,4 +354,9 @@ watch(
 @media (max-width: 860px) {
   .form-grid { grid-template-columns: 1fr; }
 }
+@media (max-width: 599px) {
+  .form-grid { gap: var(--moa-space-4); }
+  .dialog-row { flex-wrap: wrap; }
+  .dialog-row > :first-child { flex: 1 1 100%; min-width: 0; }
+}
 </style>

@@ -243,6 +243,8 @@ async function removeSource(source: SourceRow) {
 }
 .source-main {
   flex: 1;
+  min-width: 0;
+  min-height: var(--moa-touch-target);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -276,5 +278,8 @@ async function removeSource(source: SourceRow) {
 }
 .add-form > button {
   width: auto;
+}
+@media (max-width: 599px) {
+  .source-row { flex-wrap: wrap; }
 }
 </style>

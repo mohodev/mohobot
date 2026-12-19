@@ -129,7 +129,7 @@ function onDrop(event: DragEvent) {
 <style scoped>
 .tree-row {
   display: flex; align-items: center; gap: var(--moa-space-1);
-  min-height: 40px; padding-right: var(--moa-space-1);
+  min-height: var(--moa-touch-target); padding-right: var(--moa-space-1);
   border-radius: var(--moa-radius-full);
   color: var(--moa-color-on-surface-variant); cursor: pointer;
   transition: background-color var(--moa-duration-short4) var(--moa-ease-standard);
@@ -150,10 +150,10 @@ function onDrop(event: DragEvent) {
 }
 .tree-toggle, .tree-menu-btn {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; border: 0; border-radius: var(--moa-radius-full);
+  width: 40px; height: var(--moa-touch-target); border: 0; border-radius: var(--moa-radius-full);
   background: transparent; color: inherit; cursor: pointer; flex: none;
 }
-.tree-toggle-spacer { width: 28px; flex: none; }
+.tree-toggle-spacer { width: 40px; flex: none; }
 .tree-folder-icon { flex: none; }
 .tree-name {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

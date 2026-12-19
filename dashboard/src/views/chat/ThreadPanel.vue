@@ -331,7 +331,7 @@ function onKeydown(event: KeyboardEvent): void {
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  width: clamp(320px, 30vw, 440px);
+  width: min(clamp(320px, 30vw, 440px), 92vw);
   border-inline-start: 1px solid var(--moa-color-outline-variant);
   background: var(--moa-color-surface-container-low);
 }
@@ -379,6 +379,7 @@ function onKeydown(event: KeyboardEvent): void {
   gap: var(--moa-space-2);
   align-items: flex-end;
   padding: var(--moa-space-3);
+  padding-bottom: calc(var(--moa-space-3) + var(--moa-safe-bottom));
   border-top: 1px solid var(--moa-color-outline-variant);
 }
 .thread-composer textarea {

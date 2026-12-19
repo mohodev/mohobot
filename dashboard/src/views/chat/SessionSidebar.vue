@@ -360,6 +360,7 @@ function sessionTime(session: ChatSession): string {
   font-size: var(--moa-type-body-medium);
   text-align: start;
   cursor: pointer;
+  min-height: var(--moa-touch-target);
   padding: var(--moa-space-2) 0;
 }
 .nav-row-title {

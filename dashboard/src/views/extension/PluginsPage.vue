@@ -651,7 +651,7 @@ onMounted(async () => {
 }
 .plugin-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: var(--moa-tile-gap);
 }
 .failed-card h2 {
@@ -736,5 +736,14 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: var(--moa-space-2);
+}
+@media (min-width: 600px) and (max-width: 839px) {
+  /* medium 双列卡片：下限降到 280，800 档可排两列 */
+  .plugin-grid { grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); }
+}
+@media (max-width: 599px) {
+  .plugin-grid { grid-template-columns: 1fr; }
+  .toolbar-actions { flex-wrap: wrap; width: 100%; }
+  .toolbar-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
 }
 </style>

@@ -361,7 +361,7 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
-.toolbar { display: flex; align-items: center; margin-bottom: var(--moa-space-4); }
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--moa-space-2); margin-bottom: var(--moa-space-4); }
 .spacer { flex: 1; }
 .block-alert, .block-progress { margin-bottom: var(--moa-space-4); }
 .sessions-tabs { margin-bottom: var(--moa-space-4); overflow-x: auto; }
@@ -373,9 +373,13 @@ onMounted(loadAll);
   flex-wrap: wrap; margin-bottom: var(--moa-space-4);
 }
 .umo-row:last-of-type { margin-bottom: 0; }
-.umo-search { min-width: 220px; }
-.umo-scope { min-width: 160px; }
-.umo-provider { min-width: 240px; }
+.umo-search { min-width: min(220px, 100%); }
+.umo-scope { min-width: min(160px, 100%); }
+.umo-provider { min-width: min(240px, 100%); }
 code { font-family: var(--moa-font-family-mono); font-size: var(--moa-type-body-small); overflow-wrap: anywhere; }
 .cell-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 599px) {
+  .umo-row > * { flex: 1 1 100%; }
+  .toolbar > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+}
 </style>

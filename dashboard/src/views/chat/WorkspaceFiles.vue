@@ -262,7 +262,7 @@ watch(
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  width: clamp(300px, 28vw, 420px);
+  width: min(clamp(300px, 28vw, 420px), 92vw);
   border-inline-start: 1px solid var(--moa-color-outline-variant);
   background: var(--moa-color-surface-container-low);
 }
@@ -306,6 +306,7 @@ watch(
   font: inherit;
   font-size: var(--moa-type-body-medium);
   text-align: start;
+  min-height: var(--moa-touch-target);
   padding-top: var(--moa-space-2);
   padding-bottom: var(--moa-space-2);
   padding-inline-end: var(--moa-space-2);

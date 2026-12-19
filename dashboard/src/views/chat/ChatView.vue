@@ -1555,7 +1555,7 @@ onBeforeUnmount(() => {
 }
 .chat-sidebar {
   flex: none;
-  width: 300px;
+  width: min(300px, 86vw);
   border-inline-end: 1px solid var(--moa-color-outline-variant);
   background: var(--moa-color-surface-container-low);
   min-height: 0;
@@ -1607,7 +1607,8 @@ onBeforeUnmount(() => {
 .messages-inner {
   max-width: 880px;
   margin: 0 auto;
-  padding: var(--moa-space-4);
+  /* compact 边距 16 / medium 起 24（--moa-page-margin） */
+  padding: var(--moa-space-4) var(--moa-page-margin);
   display: flex;
   flex-direction: column;
 }
@@ -1659,7 +1660,10 @@ onBeforeUnmount(() => {
 }
 .chat-footer {
   flex: none;
-  padding: var(--moa-space-3) var(--moa-space-4) var(--moa-space-4);
+  /* 输入区贴底 + safe-area；高度由 dvh 容器收缩实现键盘避让
+     （.chat-page height:100% 跟随布局，chatbox 为 100dvh） */
+  padding: var(--moa-space-3) var(--moa-page-margin)
+    calc(var(--moa-space-4) + var(--moa-safe-bottom));
 }
 .chat-footer-inner {
   max-width: 880px;
@@ -1670,7 +1674,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  width: clamp(300px, 28vw, 400px);
+  width: min(clamp(300px, 28vw, 400px), 92vw);
   border-inline-start: 1px solid var(--moa-color-outline-variant);
   background: var(--moa-color-surface-container-low);
 }
@@ -1723,6 +1727,8 @@ onBeforeUnmount(() => {
   gap: var(--moa-space-2);
   border: 0;
   border-radius: var(--moa-radius-full);
+  min-height: var(--moa-touch-target);
+  max-width: calc(100vw - 32px);
   padding: var(--moa-space-2) var(--moa-space-4);
   background: var(--moa-color-inverse-surface);
   color: var(--moa-color-inverse-on-surface);
@@ -1735,6 +1741,13 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--moa-space-4);
+}
+@media (max-width: 599px) {
+  .chat-header { padding-inline: var(--moa-space-3); }
+  .regenerate-bar { padding-left: var(--moa-space-2); flex-wrap: wrap; }
+  .message-editor-actions { flex-wrap: wrap; }
+  .message-editor-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+  .chat-empty { padding: var(--moa-space-6) 0; }
 }
 @media (max-width: 900px) {
   .chat-sidebar {

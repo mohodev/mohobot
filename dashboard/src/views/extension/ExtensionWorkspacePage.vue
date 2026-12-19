@@ -65,11 +65,20 @@ function onTabChange(tab: string) {
   max-width: var(--moa-content-max-width);
   margin: 0 auto;
   width: 100%;
+  min-width: 0;
+}
+.workspace > * { min-width: 0; }
+@media (min-width: 600px) and (max-width: 839px) {
+  .workspace { max-width: var(--moa-content-max-width-medium); }
+}
+@media (max-width: 599px) {
+  .workspace { gap: var(--moa-space-4); }
 }
 .workspace-head h1 {
   margin: 0;
-  font-size: var(--moa-type-headline-small);
-  line-height: var(--moa-type-headline-small-line);
+  font-size: var(--moa-page-title-size);
+  line-height: var(--moa-page-title-line);
+  overflow-wrap: anywhere;
 }
 .workspace-head p {
   margin: var(--moa-space-1) 0 0;

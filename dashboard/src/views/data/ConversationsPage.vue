@@ -764,7 +764,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.toolbar { display: flex; align-items: center; gap: var(--moa-space-3); margin-bottom: var(--moa-space-4); }
+.toolbar { display: flex; align-items: center; gap: var(--moa-space-3); flex-wrap: wrap; margin-bottom: var(--moa-space-4); }
 .muted { color: var(--moa-color-on-surface-variant); }
 .spacer { flex: 1; }
 .block-alert { margin-bottom: var(--moa-space-4); }
@@ -779,7 +779,7 @@ onBeforeUnmount(() => {
   font-size: var(--moa-type-label-large); font-weight: var(--moa-weight-medium);
 }
 .chip-row { display: flex; flex-wrap: wrap; gap: var(--moa-space-2); }
-.chip-button { border: 0; background: transparent; padding: 0; cursor: pointer; }
+.chip-button { border: 0; background: transparent; padding: 0; cursor: pointer; min-height: var(--moa-touch-target); display: inline-flex; align-items: center; }
 .list-toolbar {
   display: flex; align-items: center; gap: var(--moa-space-3); flex-wrap: wrap;
   padding: var(--moa-space-3) var(--moa-space-4);
@@ -846,5 +846,11 @@ onBeforeUnmount(() => {
 @media (max-width: 1200px) {
   .workspace, .workspace.has-preview { grid-template-columns: 1fr; }
   .conversation-list, .history { max-height: none; }
+}
+@media (max-width: 599px) {
+  .session-row, .conversation-row { padding-inline: var(--moa-space-3); }
+  .conversation-row.grouped { padding-inline-start: var(--moa-space-6); }
+  .history-record { padding: var(--moa-space-3); }
+  .toolbar > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
 }
 </style>

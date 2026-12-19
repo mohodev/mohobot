@@ -8,6 +8,12 @@
   gap: var(--moa-space-4);
   max-width: var(--moa-content-max-width);
   margin: 0 auto;
+  min-width: 0;
+}
+.p7-page > * { min-width: 0; }
+/* medium：内容限宽 840 居中 */
+@media (min-width: 600px) and (max-width: 839px) {
+  .p7-page { max-width: var(--moa-content-max-width-medium); }
 }
 .p7-head {
   display: flex;
@@ -17,9 +23,10 @@
 }
 .p7-title {
   margin: 0;
-  font-size: var(--moa-type-headline-small);
-  line-height: var(--moa-type-headline-small-line);
+  font-size: var(--moa-page-title-size);
+  line-height: var(--moa-page-title-line);
   font-weight: var(--moa-weight-medium);
+  overflow-wrap: anywhere;
 }
 .p7-subtitle {
   margin: 0;
@@ -41,37 +48,36 @@
   flex-direction: column;
   gap: var(--moa-space-4);
 }
+/* 三档列数（M3 window size classes）：卡片 compact 单列 /
+   medium 双列 / expanded grid-3 三列；磁贴与 grid-4 走
+   --moa-tile-columns（2/3/4，QS 手机 2 列）。 */
 .p7-grid-2 {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: var(--moa-space-4);
   align-items: start;
 }
 .p7-grid-3 {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: var(--moa-space-3);
 }
 .p7-grid-4 {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--moa-tile-columns), minmax(0, 1fr));
   gap: var(--moa-space-3);
 }
 .p7-tile-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--moa-tile-columns), minmax(0, 1fr));
   gap: var(--moa-tile-gap);
 }
-@media (min-width: 1100px) {
-  .p7-tile-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (min-width: 600px) {
+  .p7-grid-2, .p7-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 840px) {
+  .p7-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .p7-tile-grid.is-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 900px) {
-  .p7-grid-2, .p7-grid-3 { grid-template-columns: 1fr; }
-  .p7-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 560px) {
-  .p7-tile-grid, .p7-grid-4 { grid-template-columns: 1fr; }
 }
 .p7-section-title {
   margin: 0 0 var(--moa-space-3);
@@ -128,6 +134,14 @@
   flex-wrap: wrap;
   gap: var(--moa-space-1);
 }
+@media (max-width: 599px) {
+  /* compact：主按钮整行下沉；kv 首列收窄；定宽字段吃满 */
+  .p7-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+  .p7-kv td { padding-inline: var(--moa-space-2); }
+  .p7-kv td:first-child { width: 112px; }
+  .p7-field-narrow, .p7-field-mid { width: 100%; }
+  .p7-head > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+}
 .p7-stat {
   text-align: center;
   padding: var(--moa-space-4) var(--moa-space-3);
@@ -152,7 +166,9 @@
   cursor: pointer;
   font-size: var(--moa-type-title-small);
   font-weight: var(--moa-weight-medium);
-  padding: var(--moa-space-1) 0;
+  /* 触控 ≥48（tokens 全局 summary 同档，这里显式对齐） */
+  min-height: var(--moa-touch-target);
+  padding: var(--moa-space-3) 0;
 }
 .p7-details-body {
   margin-top: var(--moa-space-3);

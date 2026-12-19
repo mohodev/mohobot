@@ -213,4 +213,8 @@ onMounted(load);
   .overview-grid { grid-template-columns: 1fr; }
   .overview-list > div { grid-template-columns: 120px 1fr; }
 }
+@media (max-width: 599px) {
+  .overview-list > div { grid-template-columns: 96px minmax(0, 1fr); }
+  .kb-detail-tabs { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
 </style>

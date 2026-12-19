@@ -373,7 +373,8 @@ function formatToolValue(value: unknown): string {
   gap: var(--moa-space-2);
   border: 0;
   background: none;
-  padding: 0;
+  min-height: var(--moa-touch-target);
+  padding: var(--moa-space-2) 0;
   cursor: pointer;
   color: var(--moa-color-on-surface-variant);
   font: inherit;
@@ -579,4 +580,11 @@ function formatToolValue(value: unknown): string {
 .markdown :deep(.hljs-attr) { color: var(--moa-color-primary); }
 .markdown :deep(.hljs-variable),
 .markdown :deep(.hljs-template-variable) { color: var(--moa-color-error); }
+@media (max-width: 599px) {
+  /* compact：气泡吃满剩余宽（头像 36 + gap 12），内边距 12 */
+  .message-main { max-width: calc(100% - 48px); }
+  .bubble { padding: var(--moa-space-3); }
+  .message-meta { flex-wrap: wrap; }
+  .message-actions { flex-wrap: wrap; }
+}
 </style>

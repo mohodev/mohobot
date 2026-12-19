@@ -491,14 +491,18 @@ onUnmounted(() => clearInterval(timer));
 </template>
 
 <style scoped>
-.welcome { max-width: var(--moa-content-max-width); margin: 0 auto; }
+.welcome { max-width: var(--moa-content-max-width); margin: 0 auto; min-width: 0; }
+.welcome > * { min-width: 0; }
+@media (min-width: 600px) and (max-width: 839px) {
+  .welcome { max-width: var(--moa-content-max-width-medium); }
+}
 .welcome-head {
   display: flex; align-items: flex-start; justify-content: space-between;
   gap: var(--moa-space-4); flex-wrap: wrap; margin-bottom: var(--moa-space-5);
 }
 .welcome-head-text h1 {
-  margin: 0; font-size: var(--moa-type-headline-small);
-  line-height: var(--moa-type-headline-small-line);
+  margin: 0; font-size: var(--moa-page-title-size);
+  line-height: var(--moa-page-title-line);
   font-weight: var(--moa-weight-semibold); overflow-wrap: anywhere;
 }
 .welcome-head-text p, .muted {
@@ -507,7 +511,7 @@ onUnmounted(() => clearInterval(timer));
 }
 .health-pill {
   display: inline-flex; align-items: center; gap: var(--moa-space-2);
-  min-height: 40px; padding: 0 var(--moa-space-4);
+  min-height: var(--moa-touch-target); padding: 0 var(--moa-space-4);
   border: 0; border-radius: var(--moa-radius-full); cursor: pointer;
   background: var(--moa-color-surface-container-high);
   color: var(--moa-color-on-surface);
@@ -543,7 +547,8 @@ onUnmounted(() => clearInterval(timer));
   font-weight: var(--moa-weight-semibold);
 }
 .guide-grid {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* 内容卡：compact 单列 / medium 双列 / expanded 三列 */
+  display: grid; grid-template-columns: repeat(var(--moa-card-columns), minmax(0, 1fr));
   gap: var(--moa-tile-gap);
 }
 .guide-card {
@@ -585,7 +590,8 @@ onUnmounted(() => clearInterval(timer));
 .resource-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .resource-value small { color: var(--moa-color-on-surface-variant); }
 .tile-grid {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* QS 磁贴：compact 2 / medium 3 / expanded 4 列 */
+  display: grid; grid-template-columns: repeat(var(--moa-tile-columns), minmax(0, 1fr));
   gap: var(--moa-tile-gap);
 }
 .resource-link { text-decoration: none; color: inherit; min-width: 0; }
@@ -606,9 +612,11 @@ onUnmounted(() => clearInterval(timer));
   .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panels { grid-template-columns: 1fr; }
 }
-@media (max-width: 760px) {
-  .guide-grid, .tile-grid { grid-template-columns: 1fr; }
-  .metrics-grid { grid-template-columns: 1fr; }
+@media (max-width: 599px) {
+  /* compact：指标磁贴保持 2 列（QS 密度），资源行单列堆叠 */
+  .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--moa-tile-gap); }
   .resource-row { grid-template-columns: 1fr; gap: var(--moa-space-1); }
+  .welcome-head { margin-bottom: var(--moa-space-4); }
+  .health-pill { flex: 1 1 100%; justify-content: center; }
 }
 </style>

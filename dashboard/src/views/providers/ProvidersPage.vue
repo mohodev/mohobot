@@ -950,4 +950,7 @@ onMounted(load);
   background: var(--moa-color-surface-container-high);
 }
 .providers-fetch-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 599px) {
+  .providers-fetch-item { flex-wrap: wrap; }
+}
 </style>

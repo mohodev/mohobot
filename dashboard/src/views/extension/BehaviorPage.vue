@@ -463,7 +463,7 @@ onMounted(load);
 }
 .search {
   flex: 1;
-  min-width: 240px;
+  min-width: min(240px, 100%);
 }
 .summary {
   color: var(--moa-color-on-surface-variant);
@@ -511,5 +511,10 @@ onMounted(load);
 .state-chip.is-muted {
   background: var(--moa-color-surface-container-high);
   color: var(--moa-color-on-surface-variant);
+}
+@media (max-width: 599px) {
+  .search { flex-basis: 100%; }
+  .toolbar-actions { flex-wrap: wrap; width: 100%; }
+  .toolbar-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
 }
 </style>

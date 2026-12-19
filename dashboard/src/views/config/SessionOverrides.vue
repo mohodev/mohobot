@@ -446,4 +446,8 @@ async function save() {
   overflow-wrap: anywhere;
 }
 .overrides-mode { display: flex; gap: var(--moa-space-2); }
+@media (max-width: 599px) {
+  .overrides-profile { flex-wrap: wrap; }
+  .overrides-mode { flex-wrap: wrap; }
+}
 </style>

@@ -139,8 +139,11 @@ onMounted(load);
 
 <style scoped>
 .page-toolbar {
-  display: flex; justify-content: flex-end; margin-bottom: var(--moa-space-4);
+  display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--moa-space-2); margin-bottom: var(--moa-space-4);
 }
 .page-error { margin-bottom: var(--moa-space-4); }
 .row-actions { display: inline-flex; gap: var(--moa-space-1); }
+@media (max-width: 599px) {
+  .page-toolbar > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+}
 </style>

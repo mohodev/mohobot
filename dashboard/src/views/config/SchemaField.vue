@@ -579,7 +579,7 @@ function resetToDefault() {
   color: var(--moa-color-on-surface-variant);
   font-size: var(--moa-type-body-small);
 }
-.schema-number-input { width: 110px; flex: none; }
+.schema-number-input { width: min(110px, 40vw); flex: none; }
 .schema-list-row,
 .schema-dict-row {
   display: flex;
@@ -593,5 +593,11 @@ function resetToDefault() {
 .schema-code :deep(textarea) {
   font-family: var(--moa-font-family-mono);
   font-size: var(--moa-type-body-small);
+}
+@media (max-width: 599px) {
+  /* compact：嵌套卡边距收窄，字典/列表行允许换行 */
+  .schema-object, .schema-template-entry { padding: var(--moa-space-3); }
+  .schema-dict-row, .schema-list-add { flex-wrap: wrap; }
+  .schema-slider-row { flex-wrap: wrap; }
 }
 </style>

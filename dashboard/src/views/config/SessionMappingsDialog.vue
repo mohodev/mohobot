@@ -524,12 +524,12 @@ function overrideCount(item: Rec): number {
 <style scoped>
 .mappings-note { margin: 0; color: var(--moa-color-on-surface-variant); overflow-wrap: anywhere; }
 .mappings-toolbar { display: flex; gap: var(--moa-space-2); flex-wrap: wrap; align-items: center; }
-.mappings-search { flex: 1; min-width: 200px; max-width: 340px; }
+.mappings-search { flex: 1; min-width: min(200px, 100%); max-width: 340px; }
 .mappings-target { display: flex; flex-direction: column; gap: var(--moa-space-1); align-items: flex-start; overflow-wrap: anywhere; }
 .mappings-subtitle { margin: 0; font-size: var(--moa-type-title-small); }
 .mappings-pick-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: var(--moa-space-2) var(--moa-space-4);
   max-height: 240px;
   overflow-y: auto;
@@ -540,4 +540,10 @@ function overrideCount(item: Rec): number {
 .mappings-manual { display: flex; gap: var(--moa-space-2); align-items: flex-end; }
 .mappings-manual > :first-child { flex: 1; min-width: 0; }
 .mappings-spacer { flex: 1; }
+@media (max-width: 599px) {
+  .mappings-search { flex-basis: 100%; max-width: none; }
+  .mappings-pick-list { grid-template-columns: 1fr; }
+  .mappings-manual { flex-wrap: wrap; }
+  .mappings-toolbar > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+}
 </style>

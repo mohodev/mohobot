@@ -442,7 +442,8 @@ defineExpose({ focus });
   position: absolute;
   bottom: calc(100% + var(--moa-space-2));
   inset-inline: 0;
-  max-height: 320px;
+  /* 键盘弹出时不顶出可视区 */
+  max-height: min(320px, 50dvh);
   overflow-y: auto;
   padding: var(--moa-space-2);
   border-radius: var(--moa-radius-menu);
@@ -453,8 +454,9 @@ defineExpose({ focus });
 .suggestion {
   display: flex;
   gap: var(--moa-space-3);
-  align-items: baseline;
+  align-items: center;
   width: 100%;
+  min-height: var(--moa-touch-target);
   padding: var(--moa-space-2) var(--moa-space-3);
   border: 0;
   border-radius: var(--moa-radius-control);
@@ -506,7 +508,7 @@ defineExpose({ focus });
   display: flex;
   align-items: center;
   gap: var(--moa-space-2);
-  max-width: 280px;
+  max-width: min(280px, 100%);
   padding: var(--moa-space-1) var(--moa-space-1) var(--moa-space-1) var(--moa-space-3);
   border-radius: var(--moa-radius-notification-inner);
   background: var(--moa-color-surface-container);
@@ -591,7 +593,7 @@ defineExpose({ focus });
   display: flex;
   align-items: center;
   gap: var(--moa-space-1);
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .model-button {
   min-width: 0;
@@ -604,5 +606,13 @@ defineExpose({ focus });
 }
 .composer-spacer {
   flex: 1;
+}
+@media (max-width: 599px) {
+  /* compact：模型名截断收窄，附件名可缩，语音条换行 */
+  .model-label { max-width: 96px; }
+  .attachment { max-width: 100%; }
+  .attachment-name { min-width: 0; }
+  .voice-bar { flex-wrap: wrap; }
+  .composer-input { max-height: 40dvh; }
 }
 </style>

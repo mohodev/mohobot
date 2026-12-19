@@ -18,6 +18,16 @@
  * m3.material.io/foundations/layout/breakpoints/expanded、
  * m3.material.io/components/lists；AOSP Settings 双栏见
  * packages/apps/Settings activityembedding（sw600dp 限定符）。
+ *
+ * resp-4 内容区三档密度（M3 window size classes，
+ * m3.material.io/foundations/layout/applying-layout/window-size-classes）：
+ * compact <600（手机，边距 16、QS 磁贴 2 列、单列堆叠）、
+ * medium 600–839（小平板/折叠屏，边距 24、磁贴 3 列、双列卡片、
+ * 内容 max-width 840 居中）、expanded ≥840（Pad，保持既有观感：
+ * 磁贴 4 列、卡片内边距 20）。页标题 compact 降一档
+ * （headline-small 24 -> title-large 22；大标题 headline-large 32 ->
+ * headline-medium 28），medium 起恢复。下方语义 token 只随档位变，
+ * 阶梯 token 本身恒定；文件末尾附 views 共用工具类与防溢出/触控规则。
  */
 
 :root {
@@ -118,7 +128,7 @@
   --moa-page-margin: var(--moa-space-4);
   --moa-pane-gap: var(--moa-space-4);
   --moa-pane-fixed-width: 360px;
-  --moa-section-gap: var(--moa-space-6);
+  --moa-section-gap: var(--moa-space-4); /* compact 16，medium 起 24 */
   --moa-card-padding: var(--moa-space-4);
   --moa-list-item-height: 56px; /* M3 list 单行；双行 72 / 三行 88 */
   --moa-list-item-height-2line: 72px;
@@ -127,6 +137,20 @@
   --moa-breakpoint-expanded: 840px;
   --moa-breakpoint-large: 1200px;
   --moa-breakpoint-xlarge: 1600px;
+  /* 三档语义密度（compact 基线；medium/expanded 在下方 @media 覆写）。
+     列数 token 供 repeat(var(--moa-*-columns), minmax(0, 1fr)) 使用，
+     必须是裸整数。tile = QS/Hub 磁贴（高 80、圆角 28 见壳层尺寸），
+     card = 内容卡片网格，form = 表单字段网格。 */
+  --moa-tile-columns: 2;
+  --moa-card-columns: 1;
+  --moa-form-columns: 1;
+  --moa-page-title-size: var(--moa-type-title-large);
+  --moa-page-title-line: var(--moa-type-title-large-line);
+  --moa-headline-size: var(--moa-type-headline-medium);
+  --moa-headline-line: var(--moa-type-headline-medium-line);
+  --moa-content-max-width-medium: 840px;
+  --moa-table-min-width: 560px; /* compact 表格横滚下限，防列挤压 */
+  --moa-safe-bottom: env(safe-area-inset-bottom, 0px);
 
   /* ---- 壳层尺寸（§1/§10.1/§10.2） ---- */
   --moa-appbar-height: 56px; /* taskbar_frame_height */
@@ -264,6 +288,14 @@
   :root {
     --moa-page-margin: var(--moa-space-6);
     --moa-appbar-padding-x: 24px;
+    --moa-section-gap: var(--moa-space-6);
+    --moa-tile-columns: 3;
+    --moa-card-columns: 2;
+    --moa-form-columns: 2;
+    --moa-page-title-size: var(--moa-type-headline-small);
+    --moa-page-title-line: var(--moa-type-headline-small-line);
+    --moa-headline-size: var(--moa-type-headline-large);
+    --moa-headline-line: var(--moa-type-headline-large-line);
   }
 }
 @media (min-width: 840px) {
@@ -271,6 +303,8 @@
     --moa-pane-gap: var(--moa-space-6);
     --moa-nav-item-height: 56px;
     --moa-card-padding: var(--moa-space-5);
+    --moa-tile-columns: 4;
+    --moa-card-columns: 3;
   }
 }
 @media (min-width: 1200px) {
@@ -376,5 +410,158 @@ textarea {
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---- resp-4 全局防溢出 / 媒体 / 代码块 ----
+ * overflow-x: clip（非 hidden）不创建滚动容器、不破坏 sticky。
+ * 这是兜底，views 内仍应以 min-width:0 / 横滚容器自理。 */
+html,
+body {
+  overflow-x: clip;
+}
+img,
+video,
+iframe {
+  max-width: 100%;
+}
+img,
+video {
+  height: auto;
+}
+pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+:not(pre) > code {
+  overflow-wrap: anywhere;
+}
+
+/* ---- resp-4 views 共用工具类（新页面优先用这些，勿再写死列数） ---- */
+.moa-resp-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--moa-tile-columns), minmax(0, 1fr));
+  gap: var(--moa-tile-gap);
+}
+.moa-resp-card-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--moa-card-columns), minmax(0, 1fr));
+  gap: var(--moa-space-4);
+}
+.moa-resp-form-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--moa-form-columns), minmax(0, 1fr));
+  gap: var(--moa-space-4);
+}
+.moa-resp-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.moa-resp-truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.moa-resp-wrap-anywhere {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* 按钮组：换行；compact 主按钮（filled）整行下沉，次按钮保持并排。 */
+.moa-resp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--moa-space-2);
+}
+@media (max-width: 599px) {
+  .moa-resp-actions > .moa-btn.is-filled {
+    flex: 1 1 100%;
+    order: 1;
+  }
+}
+/* views 内自写小按钮/链接的触控扩面（视觉不变，padding 撑到 48）。 */
+.moa-resp-touch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--moa-touch-target);
+  min-height: var(--moa-touch-target);
+  padding: var(--moa-space-3);
+}
+summary {
+  min-height: var(--moa-touch-target);
+  padding-block: var(--moa-space-3);
+  cursor: pointer;
+}
+
+/* ---- resp-4 compact 表格：横滚 + 首列粘滞 ----
+ * 选横滚而非卡片式：后台表格列多、需横向对照，卡片式会丢列对齐；
+ * 首列（通常是名称/ID）粘滞保证横滚时仍知道在看哪一行。
+ * ui/Table 自带 .moa-table-wrap 横滚容器，这里只补 compact 下限宽
+ * 与粘滞列，不改 ui/。粘滞列底色取容器色，行 hover 不透到首列。 */
+@media (max-width: 599px) {
+  .moa-table-wrap,
+  .set-table-wrap,
+  .moa-resp-table-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .moa-table-wrap .moa-table,
+  .set-table-wrap table,
+  .moa-resp-table-scroll table {
+    min-width: var(--moa-table-min-width);
+  }
+  .moa-table-wrap .moa-table th,
+  .moa-table-wrap .moa-table td {
+    padding-inline: var(--moa-space-3);
+  }
+  .moa-table-wrap .moa-table th:first-child,
+  .moa-table-wrap .moa-table td:first-child,
+  .set-table-wrap table th:first-child,
+  .set-table-wrap table td:first-child,
+  .moa-resp-table-scroll table th:first-child,
+  .moa-resp-table-scroll table td:first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    background-color: var(--moa-color-surface-container-lowest);
+  }
+  .moa-table-wrap .moa-table th:first-child,
+  .set-table-wrap table th:first-child,
+  .moa-resp-table-scroll table th:first-child {
+    z-index: 2;
+    background-color: var(--moa-color-surface-container);
+  }
+}
+
+/* ---- resp-4 触控靶区：ui 按钮 40 / sm 32 / chip 32 的透明扩面 ----
+ * 只扩 hit area 不改视觉尺寸（Pad 观感不回归）；纵向扩、横向不扩，
+ * 避免吃掉相邻按钮的点击。compact/medium 或粗指针设备生效。 */
+@media (max-width: 839px), (pointer: coarse) {
+  .moa-btn,
+  .moa-icon-btn,
+  .moa-chip {
+    position: relative;
+  }
+  .moa-btn::after,
+  .moa-icon-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
+  .moa-btn.is-sm::after,
+  .moa-icon-btn.is-sm::after {
+    inset: -8px 0;
+  }
+  .moa-chip::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+  /* chip 内关闭按钮须在扩面层之上，否则点不到。 */
+  .moa-chip > * {
+    z-index: 1;
   }
 }

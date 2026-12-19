@@ -86,6 +86,8 @@ const themeIcon = computed(() =>
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   padding: var(--moa-space-6);
+  /* 键盘避让/安全区：底部留白随 safe-area */
+  padding-bottom: calc(var(--moa-space-6) + var(--moa-safe-bottom));
   border-radius: var(--moa-radius-notification);
   background: var(--moa-color-surface-container-lowest);
   color: var(--moa-color-on-surface);
@@ -110,9 +112,18 @@ const themeIcon = computed(() =>
 .moa-auth-tools { display: flex; gap: var(--moa-space-1); }
 .moa-auth-title {
   margin: 0;
-  font-size: var(--moa-type-headline-small);
-  line-height: var(--moa-type-headline-small-line);
+  font-size: var(--moa-page-title-size);
+  line-height: var(--moa-page-title-line);
   font-weight: var(--moa-weight-regular);
+}
+@media (max-width: 599px) {
+  /* compact：卡片边距 16、贴边距收窄给表单更多宽 */
+  .moa-auth-page { padding: var(--moa-space-3); }
+  .moa-auth-card {
+    padding: var(--moa-space-4);
+    padding-bottom: calc(var(--moa-space-4) + var(--moa-safe-bottom));
+    max-height: calc(100dvh - 24px);
+  }
 }
 .moa-auth-subtitle {
   margin: var(--moa-space-2) 0 0;

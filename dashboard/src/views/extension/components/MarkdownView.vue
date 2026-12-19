@@ -25,7 +25,7 @@ const html = computed(() => renderMarkdown(props.source || ''));
   margin: var(--moa-space-5) 0 var(--moa-space-2);
   line-height: 1.3;
 }
-.markdown :deep(h1) { font-size: 24px; }
+.markdown :deep(h1) { font-size: var(--moa-page-title-size); }
 .markdown :deep(h2) { font-size: 20px; }
 .markdown :deep(h3) { font-size: 17px; }
 .markdown :deep(h4) { font-size: 15px; }
@@ -66,12 +66,15 @@ const html = computed(() => renderMarkdown(props.source || ''));
 }
 .markdown :deep(img) {
   max-width: 100%;
+  height: auto;
   border-radius: var(--moa-radius-md, 12px);
 }
 .markdown :deep(table) {
   border-collapse: collapse;
   display: block;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .markdown :deep(th),
 .markdown :deep(td) {
@@ -83,5 +86,10 @@ const html = computed(() => renderMarkdown(props.source || ''));
   border: none;
   border-top: 1px solid var(--moa-color-outline-variant);
   margin: var(--moa-space-5) 0;
+}
+@media (max-width: 599px) {
+  .markdown :deep(pre) { padding-inline: var(--moa-space-3); }
+  .markdown :deep(blockquote) { padding-left: var(--moa-space-3); margin-inline: 0; }
+  .markdown :deep(ul), .markdown :deep(ol) { padding-left: var(--moa-space-5); }
 }
 </style>

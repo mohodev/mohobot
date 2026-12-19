@@ -136,12 +136,16 @@ function toggleAll(next: boolean) {
 .plugin-set-search { margin-inline-start: auto; width: 220px; max-width: 100%; }
 .plugin-set-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: var(--moa-space-2) var(--moa-space-4);
   max-height: 360px;
   overflow-y: auto;
   padding: var(--moa-space-3);
   border-radius: var(--moa-radius-control);
   background: var(--moa-color-surface-container-high);
+}
+@media (max-width: 599px) {
+  .plugin-set-search { margin-inline-start: 0; width: 100%; }
+  .plugin-set-list { grid-template-columns: 1fr; }
 }
 </style>

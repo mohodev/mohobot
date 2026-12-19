@@ -170,7 +170,10 @@ onMounted(load);
   display: flex; align-items: flex-end; gap: var(--moa-space-2);
   margin-bottom: var(--moa-space-4); flex-wrap: wrap;
 }
-.bot-field { width: 220px; }
+.bot-field { width: min(220px, 100%); }
 .page-error { margin-bottom: var(--moa-space-4); }
 .dialog-form { display: flex; flex-direction: column; gap: var(--moa-space-4); }
+@media (max-width: 599px) {
+  .page-toolbar > * { flex: 1 1 100%; }
+}
 </style>

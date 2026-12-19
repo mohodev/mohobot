@@ -286,9 +286,14 @@ onMounted(load);
   display: flex; align-items: flex-end; flex-wrap: wrap;
   gap: var(--moa-space-4); margin-top: var(--moa-space-3);
 }
-.character-field { display: flex; align-items: flex-end; gap: var(--moa-space-2); flex: 1; min-width: 260px; }
-.character-field > :first-child { flex: 1; }
+.character-field { display: flex; align-items: flex-end; gap: var(--moa-space-2); flex: 1; min-width: min(260px, 100%); }
+.character-field > :first-child { flex: 1; min-width: 0; }
 .character-chips { display: flex; flex-wrap: wrap; gap: var(--moa-space-2); margin: var(--moa-space-3) 0; }
 .character-add { display: flex; align-items: flex-end; gap: var(--moa-space-2); margin-top: var(--moa-space-3); }
-.character-add > :first-child { flex: 1; }
+.character-add > :first-child { flex: 1; min-width: 0; }
+@media (max-width: 599px) {
+  .character-field, .character-add { flex-wrap: wrap; }
+  .bot-controls { gap: var(--moa-space-3); }
+  .bot-controls > * { flex: 1 1 100%; }
+}
 </style>

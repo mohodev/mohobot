@@ -175,4 +175,9 @@ function scoreText(result: Row) {
 @media (max-width: 760px) {
   .retrieval-grid { grid-template-columns: 1fr; }
 }
+@media (max-width: 599px) {
+  .retrieval-actions > .moa-btn.is-filled { flex: 1 1 100%; }
+  .result-content { padding: var(--moa-space-3); }
+  .result-score { margin-left: 0; }
+}
 </style>

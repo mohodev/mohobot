@@ -764,7 +764,7 @@ function setFieldValue(key: string, value: unknown) {
 
 <style scoped src="../shared/page.css"></style>
 <style scoped>
-.config-profile-select { min-width: 180px; }
+.config-profile-select { min-width: min(180px, 100%); }
 .p3-head-actions .p3-search { width: 210px; }
 .config-layout {
   display: grid;
@@ -834,7 +834,7 @@ function setFieldValue(key: string, value: unknown) {
   margin-bottom: var(--moa-space-3);
 }
 .config-ai-tab {
-  min-height: 36px;
+  min-height: var(--moa-touch-target);
   padding: 0 var(--moa-space-4);
   border: 0;
   border-radius: var(--moa-radius-full);
@@ -882,4 +882,9 @@ function setFieldValue(key: string, value: unknown) {
   font-size: var(--moa-type-body-small);
 }
 .config-spacer { flex: 1; }
+@media (max-width: 599px) {
+  .config-profile-select { flex: 1 1 100%; }
+  .config-ai-disabled { flex-wrap: wrap; padding: var(--moa-space-4); }
+  .config-profile-item { flex-wrap: wrap; padding-inline: var(--moa-space-3); }
+}
 </style>

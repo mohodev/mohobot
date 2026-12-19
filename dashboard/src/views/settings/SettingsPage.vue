@@ -816,8 +816,8 @@ onUnmounted(() => {
 
 <style scoped>
 .set-seed-swatch {
-  width: 36px;
-  height: 36px;
+  width: var(--moa-touch-target);
+  height: var(--moa-touch-target);
   border-radius: var(--moa-radius-full);
   border: 2px solid var(--moa-color-outline-variant);
   cursor: pointer;
@@ -829,8 +829,8 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 .set-color-input {
-  width: 44px;
-  height: 44px;
+  width: var(--moa-touch-target);
+  height: var(--moa-touch-target);
   border: 1px solid var(--moa-color-outline-variant);
   border-radius: var(--moa-radius-md);
   background: var(--moa-color-surface-container-high);

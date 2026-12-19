@@ -261,4 +261,8 @@ onBeforeUnmount(() => {
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .preview-meta { color: var(--moa-color-on-surface-variant); font-size: var(--moa-type-body-small); }
+@media (max-width: 599px) {
+  .preview-head { flex-wrap: wrap; }
+  .preview-prompt { padding: var(--moa-space-3); }
+}
 </style>

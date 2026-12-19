@@ -577,4 +577,12 @@ onMounted(load);
 .doc {
   margin-top: var(--moa-space-4);
 }
+@media (max-width: 599px) {
+  .head { flex-wrap: wrap; gap: var(--moa-space-3); }
+  .logo { width: 56px; height: 56px; }
+  .actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+  .component-row { flex-wrap: wrap; }
+  .subcommands { margin-left: var(--moa-space-3); }
+  .info-row a { overflow-wrap: anywhere; }
+}
 </style>

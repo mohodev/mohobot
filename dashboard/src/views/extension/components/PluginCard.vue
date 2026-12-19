@@ -255,10 +255,17 @@ const menuItems = computed<MenuItem[]>(() => {
   color: var(--moa-color-on-surface-variant);
 }
 .update-chip {
+  position: relative;
   border: none;
   background: var(--moa-color-tertiary-container);
   color: var(--moa-color-on-tertiary-container);
   cursor: pointer;
   font: inherit;
+}
+/* 可点 chip 透明扩面到 48（视觉 28 不变） */
+.update-chip::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0;
 }
 </style>

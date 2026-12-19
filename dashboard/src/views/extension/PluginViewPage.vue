@@ -47,4 +47,7 @@ const { t } = useI18n();
   font-size: var(--moa-type-body-medium);
   overflow-wrap: anywhere;
 }
+@media (max-width: 599px) {
+  .page-head { flex-wrap: wrap; }
+}
 </style>

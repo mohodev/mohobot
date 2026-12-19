@@ -360,7 +360,7 @@ onMounted(() => {
   flex: 1;
 }
 .number-input {
-  width: 140px;
+  width: min(140px, 40vw);
   flex: none;
 }
 .option-list {
@@ -391,5 +391,10 @@ onMounted(() => {
 }
 .json-field :deep(textarea) {
   font-family: var(--moa-font-family-mono);
+}
+@media (max-width: 599px) {
+  .number-row { flex-wrap: wrap; gap: var(--moa-space-2); }
+  .object-children.nested { padding-left: var(--moa-space-3); }
+  .file-row { flex-wrap: wrap; }
 }
 </style>

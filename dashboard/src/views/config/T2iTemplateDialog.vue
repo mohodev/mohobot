@@ -257,7 +257,7 @@ async function preview() {
   display: flex;
   align-items: center;
   gap: var(--moa-space-2);
-  min-height: 44px;
+  min-height: var(--moa-touch-target);
   padding: var(--moa-space-2) var(--moa-space-3);
   border: 0;
   border-radius: var(--moa-radius-control);
@@ -284,4 +284,9 @@ async function preview() {
   overflow-x: auto;
 }
 .t2i-preview :deep(svg) { max-width: 100%; height: auto; }
+@media (max-width: 599px) {
+  .t2i-preview-row { flex-wrap: wrap; }
+  .t2i-preview-text { flex: 1 1 100%; min-width: 0; }
+  .t2i-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+}
 </style>

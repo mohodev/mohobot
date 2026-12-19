@@ -824,12 +824,12 @@ function onPreviewEdit() {
 }
 .manager-title {
   margin: 0 0 var(--moa-space-1);
-  font-size: var(--moa-type-headline-small);
-  line-height: var(--moa-type-headline-small-line);
+  font-size: var(--moa-page-title-size);
+  line-height: var(--moa-page-title-line);
   font-weight: var(--moa-weight-semibold); color: var(--moa-color-on-surface);
 }
 .manager-subtitle { margin: 0; color: var(--moa-color-on-surface-variant); }
-.manager-actions { display: flex; gap: var(--moa-space-2); }
+.manager-actions { display: flex; gap: var(--moa-space-2); flex-wrap: wrap; }
 .manager-error { margin-bottom: var(--moa-space-4); }
 .manager-layout { display: flex; gap: var(--moa-space-6); align-items: flex-start; }
 .manager-sidebar {
@@ -844,7 +844,7 @@ function onPreviewEdit() {
 .folder-tree { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
 .tree-root {
   display: flex; align-items: center; gap: var(--moa-space-2);
-  min-height: 40px; padding: 0 var(--moa-space-3);
+  min-height: var(--moa-touch-target); padding: 0 var(--moa-space-3);
   border-radius: var(--moa-radius-full);
   color: var(--moa-color-on-surface-variant); cursor: pointer;
 }
@@ -865,7 +865,9 @@ function onPreviewEdit() {
   margin-bottom: var(--moa-space-4); color: var(--moa-color-on-surface-variant);
 }
 .breadcrumb button {
-  border: 0; background: transparent; padding: var(--moa-space-1);
+  border: 0; background: transparent;
+  min-height: var(--moa-touch-target);
+  padding: var(--moa-space-3) var(--moa-space-2);
   font: inherit; color: inherit; cursor: pointer; border-radius: var(--moa-radius-sm);
 }
 .breadcrumb button:hover { color: var(--moa-color-primary); }
@@ -894,7 +896,7 @@ function onPreviewEdit() {
 .card-text small { color: var(--moa-color-on-surface-variant); }
 .card-menu-btn {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 36px; height: 36px; border: 0; border-radius: var(--moa-radius-full);
+  width: var(--moa-touch-target); height: var(--moa-touch-target); border: 0; border-radius: var(--moa-radius-full); flex: none;
   background: transparent; color: var(--moa-color-on-surface-variant); cursor: pointer;
 }
 .card-menu-btn:hover { background: color-mix(in srgb, var(--moa-color-on-surface) 8%, transparent); }
@@ -918,7 +920,7 @@ function onPreviewEdit() {
 }
 .move-row {
   display: flex; align-items: center; gap: var(--moa-space-2);
-  min-height: 44px; padding: 0 var(--moa-space-4);
+  min-height: var(--moa-touch-target); padding: 0 var(--moa-space-4);
   border: 0; border-radius: var(--moa-radius-full); background: transparent;
   color: var(--moa-color-on-surface); font: inherit; text-align: start; cursor: pointer;
 }
@@ -936,7 +938,11 @@ function onPreviewEdit() {
   .manager-sidebar { width: 100%; position: static; }
   .folder-tree { max-height: 240px; }
 }
-@media (max-width: 700px) {
+@media (max-width: 599px) {
+  /* compact 单列；medium 起双列卡片 */
   .card-grid { grid-template-columns: minmax(0, 1fr); }
+  .manager-actions { width: 100%; }
+  .manager-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+  .folder-tree { max-height: 200px; }
 }
 </style>

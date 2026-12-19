@@ -256,8 +256,8 @@ onUnmounted(() => {
 .filters {
   display: flex; align-items: flex-end; gap: var(--moa-space-3); flex-wrap: wrap;
 }
-.level-select { min-width: 140px; }
-.component-field { min-width: 190px; }
+.level-select { min-width: min(140px, 100%); }
+.component-field { min-width: min(190px, 100%); }
 .block-alert, .block-progress { margin-bottom: var(--moa-space-4); }
 .log-list {
   max-height: calc(100dvh - 330px); min-height: 300px; overflow-y: auto;
@@ -274,4 +274,10 @@ onUnmounted(() => {
 .log-level { flex-shrink: 0; min-height: 22px; font-size: var(--moa-type-label-small); }
 .log-component { color: var(--moa-color-on-surface-variant); flex-shrink: 0; }
 .log-msg { white-space: pre-wrap; }
+@media (max-width: 599px) {
+  /* compact：筛选单列整行，日志时间/级别可换行不挤消息 */
+  .filters > * { flex: 1 1 100%; }
+  .log-list { padding-inline: var(--moa-space-3); max-height: calc(100dvh - 280px); }
+  .log-line { flex-wrap: wrap; }
+}
 </style>

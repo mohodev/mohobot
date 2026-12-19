@@ -159,6 +159,9 @@ function trackCursor(event: Event) {
   background: transparent;
   padding: 0;
   cursor: pointer;
+  min-height: var(--moa-touch-target);
+  display: inline-flex;
+  align-items: center;
 }
 .cron-preset:disabled { cursor: not-allowed; }
 .cron-grid {
@@ -167,7 +170,7 @@ function trackCursor(event: Event) {
   gap: var(--moa-space-3);
   align-items: start;
 }
-@media (max-width: 640px) {
+@media (max-width: 599px) {
   .cron-grid { grid-template-columns: 1fr; }
 }
 .cron-cells {

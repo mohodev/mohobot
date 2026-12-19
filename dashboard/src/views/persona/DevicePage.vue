@@ -218,7 +218,8 @@ onMounted(load);
   color: var(--moa-color-on-surface); font-weight: var(--moa-weight-medium);
 }
 .tile-grid {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--moa-tile-gap);
+  /* QS 磁贴：compact 2 / medium 3 / expanded 4 列 */
+  display: grid; grid-template-columns: repeat(var(--moa-tile-columns), minmax(0, 1fr)); gap: var(--moa-tile-gap);
   margin-bottom: var(--moa-space-4);
 }
 .state-list { margin: 0; display: flex; flex-direction: column; }
@@ -231,13 +232,15 @@ onMounted(load);
 .switch-row { display: flex; gap: var(--moa-space-6); margin-top: var(--moa-space-3); flex-wrap: wrap; }
 .empty-text { color: var(--moa-color-on-surface-variant); margin: 0; }
 .form-hint { color: var(--moa-color-on-surface-variant); margin-top: 0; }
-.form-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--moa-space-3); }
+.form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--moa-space-3); }
 .form-actions { margin-top: var(--moa-space-4); }
-@media (max-width: 900px) {
-  .tile-grid { grid-template-columns: repeat(2, 1fr); }
-  .form-grid { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 839px) {
+  .form-grid { grid-template-columns: repeat(var(--moa-form-columns), minmax(0, 1fr)); }
 }
-@media (max-width: 560px) {
-  .form-grid { grid-template-columns: 1fr; }
+@media (max-width: 599px) {
+  .state-list > div { grid-template-columns: 96px minmax(0, 1fr); }
+  .page-toolbar { flex-wrap: wrap; }
+  .page-toolbar > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+  .switch-row { gap: var(--moa-space-3); }
 }
 </style>

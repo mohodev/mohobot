@@ -24,9 +24,14 @@
   gap: var(--moa-space-6);
   min-width: 0;
 }
-@media (max-width: 640px) {
+@media (max-width: 599px) {
   .p3-page { gap: var(--moa-space-4); }
 }
+/* medium：内容限宽 840 居中（边距 24 由 --moa-page-margin 给） */
+@media (min-width: 600px) and (max-width: 839px) {
+  .p3-page { max-width: var(--moa-content-max-width-medium); }
+}
+.p3-page > * { min-width: 0; }
 
 .p3-head {
   display: flex;
@@ -36,12 +41,13 @@
   /* 页标题相对下方分组卡左缘内缩 8dp，同分类标题的组外内缩 */
   padding-inline: var(--moa-space-2);
 }
-.p3-head-text { flex: 1; min-width: 200px; }
+.p3-head-text { flex: 1; min-width: min(200px, 100%); }
 .p3-title {
   margin: 0;
-  font-size: var(--moa-type-headline-small);
-  line-height: var(--moa-type-headline-small-line);
+  font-size: var(--moa-page-title-size);
+  line-height: var(--moa-page-title-line);
   font-weight: var(--moa-weight-medium);
+  overflow-wrap: anywhere;
 }
 .p3-subtitle {
   /* homepage_title_margin_bottom 8dp */
@@ -59,6 +65,12 @@
   justify-content: flex-end;
 }
 .p3-search { width: 260px; max-width: 100%; }
+@media (max-width: 599px) {
+  /* compact：操作区整行下沉，搜索吃满剩余宽，主按钮整行 */
+  .p3-head-actions { margin-left: 0; width: 100%; justify-content: flex-start; }
+  .p3-head-actions .p3-search { flex: 1 1 160px; width: auto; min-width: 0; }
+  .p3-head-actions > .moa-btn.is-filled { flex: 1 1 100%; order: 1; }
+}
 
 .p3-form {
   display: flex;
@@ -67,20 +79,15 @@
 }
 .p3-form-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(var(--moa-form-columns), minmax(0, 1fr));
   gap: var(--moa-space-4);
-}
-@media (max-width: 640px) {
-  .p3-form-row { grid-template-columns: 1fr; }
 }
 
 .p3-stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* QS 统计磁贴：compact 2 / medium 3 / expanded 4 列 */
+  grid-template-columns: repeat(var(--moa-tile-columns), minmax(0, 1fr));
   gap: var(--moa-tile-gap);
-}
-@media (max-width: 900px) {
-  .p3-stat-grid { grid-template-columns: repeat(2, 1fr); }
 }
 .p3-stat {
   min-height: var(--moa-tile-height);
@@ -137,7 +144,8 @@
 .p3-page .moa-card { border-radius: var(--moa-radius-xl); }
 .p3-page .moa-card.pad-lg { padding: var(--moa-space-6); }
 .p3-page .moa-card.pad-md { padding: var(--moa-space-4); }
-@media (max-width: 640px) {
+@media (max-width: 599px) {
+  /* compact 卡片边距 16 */
   .p3-page .moa-card.pad-lg { padding: var(--moa-space-4); }
 }
 
@@ -169,9 +177,8 @@
   display: flex;
   align-items: center;
   gap: var(--moa-space-1);
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  white-space: nowrap;
 }
 .p3-page .moa-chip-label { white-space: nowrap; }
 .p3-chip-row { display: flex; gap: var(--moa-space-2); flex-wrap: wrap; align-items: center; }
@@ -186,7 +193,7 @@
 .p3-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 /* 键值行按列表项节奏：上下各 8dp，行间由 grid gap 补齐 */
 .p3-kv dt, .p3-kv dd { padding-block: var(--moa-space-2); }
-@media (max-width: 640px) {
+@media (max-width: 599px) {
   .p3-kv { grid-template-columns: 1fr; gap: var(--moa-space-1); }
   .p3-kv dt { padding-bottom: 0; }
   .p3-kv dd { padding-top: 0; }

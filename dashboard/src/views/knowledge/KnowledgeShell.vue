@@ -45,18 +45,25 @@ const displayTitle = computed(
 </template>
 
 <style scoped>
-.kb-shell { max-width: 1040px; margin: 0 auto; width: 100%; }
+.kb-shell { max-width: 1040px; margin: 0 auto; width: 100%; min-width: 0; }
+@media (min-width: 600px) and (max-width: 839px) {
+  .kb-shell { max-width: var(--moa-content-max-width-medium); }
+}
 .kb-head { margin-bottom: var(--moa-space-6); }
 .kb-title {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--moa-space-1);
   margin: 0 0 var(--moa-space-1);
-  font-size: var(--moa-type-headline-small);
-  line-height: var(--moa-type-headline-small-line);
+  font-size: var(--moa-page-title-size);
+  line-height: var(--moa-page-title-line);
   font-weight: var(--moa-weight-semibold);
   color: var(--moa-color-on-surface);
 }
 .kb-title-parent {
-  border: 0; background: transparent; padding: 0; cursor: pointer;
+  border: 0; background: transparent; cursor: pointer;
+  /* 触控 ≥48：padding 扩面，负 margin 抵消视觉位移 */
+  min-height: var(--moa-touch-target);
+  padding: var(--moa-space-3) var(--moa-space-2);
+  margin: calc(-1 * var(--moa-space-3)) calc(-1 * var(--moa-space-2));
   font: inherit; color: inherit;
 }
 .kb-title-parent:hover { color: var(--moa-color-primary); }
