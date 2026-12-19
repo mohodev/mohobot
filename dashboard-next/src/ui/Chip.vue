@@ -9,6 +9,8 @@ withDefaults(
     selected?: boolean;
     disabled?: boolean;
     closable?: boolean;
+    /** Status tint (container surface); overrides the selected tint. */
+    tone?: 'neutral' | 'primary' | 'success' | 'warning' | 'error';
   }>(),
   { variant: 'assist' },
 );
@@ -18,7 +20,11 @@ defineEmits<{ close: [] }>();
 <template>
   <span
     class="moa-chip"
-    :class="[`is-${variant}`, { 'is-selected': selected, 'is-disabled': disabled }]"
+    :class="[
+      `is-${variant}`,
+      tone && tone !== 'neutral' ? `tone-${tone}` : '',
+      { 'is-selected': selected && (!tone || tone === 'neutral'), 'is-disabled': disabled },
+    ]"
     :aria-pressed="variant === 'filter' ? !!selected : undefined"
   >
     <Icon v-if="selected && variant === 'filter'" name="check" :size="16" />
@@ -50,11 +56,32 @@ defineEmits<{ close: [] }>();
   color: var(--moa-color-on-surface-variant);
   font-size: var(--moa-type-label-large);
   font-weight: var(--moa-weight-medium);
+  white-space: nowrap;
   transition: background-color var(--moa-duration-short4) var(--moa-ease-standard);
 }
 .moa-chip.is-selected {
   background: var(--moa-color-secondary-container);
   color: var(--moa-color-on-secondary-container);
+  border-color: transparent;
+}
+.moa-chip.tone-primary {
+  background: var(--moa-color-primary-container);
+  color: var(--moa-color-on-primary-container);
+  border-color: transparent;
+}
+.moa-chip.tone-success {
+  background: var(--moa-color-success-container);
+  color: var(--moa-color-on-success-container);
+  border-color: transparent;
+}
+.moa-chip.tone-warning {
+  background: var(--moa-color-warning-container);
+  color: var(--moa-color-on-warning-container);
+  border-color: transparent;
+}
+.moa-chip.tone-error {
+  background: var(--moa-color-error-container);
+  color: var(--moa-color-on-error-container);
   border-color: transparent;
 }
 .moa-chip.is-disabled { opacity: var(--moa-disabled-opacity); }

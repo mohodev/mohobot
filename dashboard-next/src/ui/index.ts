@@ -20,5 +20,7 @@ export { default as Chip } from './Chip.vue';
 export { default as Progress } from './Progress.vue';
 export { default as EmptyState } from './EmptyState.vue';
 export { default as Pagination } from './Pagination.vue';
+export { default as Alert } from './Alert.vue';
+export { default as StatCard } from './StatCard.vue';
 export { default as FormField } from './FormField.vue';
 export { ICONS, type IconName } from './icons';

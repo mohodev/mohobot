@@ -88,6 +88,21 @@ export const ICONS = {
   wifi: '<path d="M3 10a13 13 0 0 1 18 0M6 13.5a8.5 8.5 0 0 1 12 0M9 17a4 4 0 0 1 6 0"/><circle cx="12" cy="19.8" r="1" fill="currentColor" stroke="none"/>',
   battery:
     '<rect x="3" y="8" width="15" height="8" rx="2.5"/><path d="M21 11v2"/><rect x="5.5" y="10.5" width="8" height="3" rx="1" fill="currentColor" stroke="none"/>',
+  rocket:
+    '<path d="M12 15c5-3.5 7-8.5 7-12-3.5 0-8.5 2-12 7l-2.5 5.5z"/><circle cx="14.5" cy="9.5" r="2"/><path d="M5 15c-1.2.5-2 2-2 4 2 0 3.5-.8 4-2M9 19c.5 1.2 2 2 4 2 0-2-.8-3.5-2-4"/>',
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="10" y="10" width="4" height="4"/><path d="M9 6V3M15 6V3M9 21v-3M15 21v-3M6 9H3M6 15H3M21 9h-3M21 15h-3"/>',
+  hardDrive:
+    '<path d="M4 13l2.2-6.5A2 2 0 0 1 8.1 5h7.8a2 2 0 0 1 1.9 1.5L20 13v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"/><path d="M4 13h16"/><circle cx="17.5" cy="16.5" r="0.8" fill="currentColor" stroke="none"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>',
+  scroll:
+    '<path d="M7 4h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7"/><path d="M7 4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2 2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><path d="M12.5 9H17M12.5 13H17"/>',
+  waypoints:
+    '<circle cx="5.5" cy="18.5" r="2.5"/><circle cx="12" cy="5.5" r="2.5"/><circle cx="18.5" cy="15" r="2.5"/><path d="M7.5 16.5l2.8-8.7M14.2 7.2l2.6 5.3M8 18.5h8"/>',
+  bug: '<rect x="7" y="8" width="10" height="12" rx="5"/><path d="M12 8V5M8.5 5.5L10 8M15.5 5.5L14 8M7 12H3.5M7 16.5H4M17 12h3.5M17 16.5h3M12 12v8"/>',
+  code: '<path d="M8.5 7L4 12l4.5 5M15.5 7L20 12l-4.5 5"/>',
+  gauge: '<path d="M4 19a9 9 0 1 1 16 0"/><path d="M12 15l4.5-5.5"/><circle cx="12" cy="15" r="1.4"/>',
+  broom:
+    '<path d="M14.5 3.5l6 6M13 5l6 6-2.5 2.5-6-6z"/><path d="M10.5 7.5L4 14l-1 6 6-1 6.5-6.5"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;
