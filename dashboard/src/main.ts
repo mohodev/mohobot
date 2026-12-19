@@ -21,3 +21,16 @@ useAppearanceStore(pinia).init();
 document.documentElement.lang = getLocale();
 
 app.mount('#app');
+
+// Splash exit (Android SplashScreen exit animation mapping): once the
+// first route is ready, fade the splash out over duration-medium2
+// (300ms, standard easing — inlined in index.html) and remove it.
+// Never blocks: a hard timeout dismisses it even if routing stalls.
+function dismissSplash() {
+  const splash = document.getElementById('moa-splash');
+  if (!splash || splash.classList.contains('is-leaving')) return;
+  splash.classList.add('is-leaving');
+  window.setTimeout(() => splash.remove(), 320);
+}
+router.isReady().then(() => requestAnimationFrame(dismissSplash));
+window.setTimeout(dismissSplash, 2500);

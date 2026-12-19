@@ -4,7 +4,7 @@
 // avatar, notification-group language), user messages are primary-toned
 // and right-aligned. Markdown is sanitized (see markdown.ts).
 import { computed, ref } from 'vue';
-import { Button, Chip, Icon, IconButton } from '@/ui';
+import { Button, Chip, FadeImage, Icon, IconButton } from '@/ui';
 import { useI18n } from '@/i18n';
 import { messageBlocks, plainTextOf } from './chatCore.mjs';
 import { renderMarkdown } from './markdown';
@@ -173,12 +173,11 @@ function formatToolValue(value: unknown): string {
                 </span>
               </blockquote>
 
-              <img
+              <FadeImage
                 v-else-if="part.type === 'image' && part.embedded_url"
                 class="media-image"
                 :src="part.embedded_url"
                 :alt="part.filename || ''"
-                loading="lazy"
               />
               <audio
                 v-else-if="part.type === 'record' && part.embedded_url"
@@ -423,6 +422,7 @@ function formatToolValue(value: unknown): string {
 .media-image,
 .media-video {
   display: block;
+  min-height: 120px;
   max-width: 100%;
   max-height: 420px;
   border-radius: var(--moa-radius-notification-inner);

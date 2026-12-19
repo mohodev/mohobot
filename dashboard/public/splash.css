@@ -1,0 +1,32 @@
+/* 启动屏 splash（Android 12+ SplashScreen 规格映射）：window 背景 =
+   surface 角色（种子 #6750A4 tonalSpot 静态值，浅 #fdf7ff / 深
+   #141218），品牌图标居中（Android 规格图标 240dp 含遮罩、实际
+   图形约 160dp；web 映射 96px 圆角盘），内容就绪后 main.ts 淡出
+   移除。独立文件而非内联 <style>：后端 CSP style-src-elem 'self'
+   会拦内联样式元素；外链同源 CSS 首帧前加载，不阻塞、不闪白。 */
+#moa-splash {
+  position: fixed; inset: 0; z-index: 9999;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 20px;
+  background: #fdf7ff;
+  transition: opacity 300ms cubic-bezier(0.2, 0, 0, 1);
+}
+#moa-splash.is-leaving { opacity: 0; pointer-events: none; }
+#moa-splash .moa-splash-icon {
+  width: 96px; height: 96px; border-radius: 28px;
+  animation: moa-splash-in 400ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
+}
+#moa-splash .moa-splash-name {
+  font: 500 22px/28px system-ui, sans-serif; color: #1d1b20;
+}
+@keyframes moa-splash-in {
+  from { transform: scale(0.92); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+@media (prefers-color-scheme: dark) {
+  #moa-splash { background: #141218; }
+  #moa-splash .moa-splash-name { color: #e6e0e9; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #moa-splash, #moa-splash .moa-splash-icon { transition: none; animation: none; }
+}

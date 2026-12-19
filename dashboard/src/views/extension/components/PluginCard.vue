@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Card, Chip, Icon, IconButton, Menu, Switch, type MenuItem } from '@/ui';
+import { Card, Chip, FadeImage, Icon, IconButton, Menu, Switch, type MenuItem } from '@/ui';
 import { useI18n } from '@/i18n';
 import { pluginDescription, pluginDisplayName, type PluginRow } from '../shared';
 
@@ -76,10 +76,11 @@ const menuItems = computed<MenuItem[]>(() => {
     <div class="card-head">
       <button class="card-main" type="button" @click="emit('open', plugin)">
         <span class="logo">
-          <img
+          <FadeImage
             v-if="plugin.logo && !logoFailed"
+            class="logo-img"
             :src="plugin.logo"
-            alt=""
+            radius="var(--moa-radius-lg)"
             @error="logoFailed = true"
           />
           <Icon v-else name="puzzle" :size="26" />
@@ -175,7 +176,7 @@ const menuItems = computed<MenuItem[]>(() => {
   color: var(--moa-color-on-primary-container);
   overflow: hidden;
 }
-.logo img {
+.logo-img {
   width: 100%;
   height: 100%;
   object-fit: cover;

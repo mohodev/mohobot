@@ -140,6 +140,36 @@ medium 起点一致。
   决策（图标集、离线策略、后端托管路径），不在自适应改造内
   擅自引入。
 
+## 加载动画（骨架屏 / 下拉刷新 / 启动屏 / 图片渐入）
+
+- **骨架屏** `ui/Skeleton.vue`（list/cards/detail/text 四变体）：
+  M3 与 Compose material3 均无官方 Skeleton 组件，模式源自
+  Accompanist placeholder（已弃用，官方建议手写 shimmer）；
+  moa 映射：底色 surface-variant、高光 surface-container-highest
+  左→右扫过、1.4s 周期（Accompanist 默认 1000ms，放慢防密集
+  列表频闪）、圆角走 shape scale token。reduced-motion 静止。
+  接入真实加载路径：欢迎机器人表、机器人列表、提供商来源表、
+  插件卡片网格、知识库列表、插件详情、Chat 会话历史；
+  已有数据时刷新保留旧内容 + 线性 Progress，不闪骨架。
+- **下拉刷新** `ui/PullToRefresh.vue`：AndroidX
+  SwipeRefreshLayout（触发距离 64dp、40dp 指示盘）+ M3
+  pull-to-refresh（指示器随下拉分数生长/旋转、过阈值吸附刷新态、
+  emphasized-decelerate 收回）；moa 映射阈值 72px、阻尼 0.5、
+  指示器为 M3 circular Progress（下拉中 determinate=分数，
+  刷新中 indeterminate）置于 surface-container 圆盘。仅
+  compact（<600px）粗指针且滚动在顶部时触发，桌面不触发。
+  接入欢迎/机器人/提供商/插件/知识库五页真实 load。
+- **启动屏** `dashboard/index.html` 内联 + `src/main.ts` 淡出：
+  Android 12+ SplashScreen 映射——window 背景 surface 角色静态值
+  （浅 #fdf7ff / 深 #141218）、品牌图标居中（Android 规格 240dp
+  含遮罩，web 映射 96px 圆角盘）、入场 emphasized-decelerate
+  400ms 缩放、首路由就绪后 300ms standard 淡出，2.5s 硬超时
+  兜底不阻塞；CSS 内联 head 首帧生效不闪白。
+- **图片渐入** `ui/FadeImage.vue`：surface-variant 占位块保盒
+  防 CLS，加载完成 duration-medium2（300ms）standard 淡入；
+  接入插件 logo（卡片/详情）与 Chat 消息图片，失败回退图标槽。
+
+
 ## 来源
 
 - SystemUI dimens：https://android.googlesource.com/platform/frameworks/base/+/master/packages/SystemUI/res/values/dimens.xml

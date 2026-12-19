@@ -15,7 +15,8 @@ import {
   Icon,
   IconButton,
   Pagination,
-  Progress,
+  PullToRefresh,
+  Skeleton,
   Select,
   TextField,
   entityIcon,
@@ -251,6 +252,7 @@ onMounted(() => {
 </script>
 
 <template>
+  <PullToRefresh :refreshing="loading" @refresh="load()">
   <div class="kb-list-page">
     <div class="kb-toolbar">
       <Button variant="tonal" icon="refresh" :loading="loading" @click="load()">
@@ -259,10 +261,7 @@ onMounted(() => {
       <Button icon="plus" @click="openCreate">{{ t('knowledge.create') }}</Button>
     </div>
 
-    <div v-if="loading && kbList.length === 0" class="kb-loading">
-      <Progress variant="circular" :size="48" />
-      <p>{{ t('common.loading') }}</p>
-    </div>
+    <Skeleton v-if="loading && kbList.length === 0" variant="list" :rows="4" />
 
     <Card v-else-if="loadError && kbList.length === 0" variant="filled" padding="lg">
       <EmptyState icon="alert" :title="t('knowledge.loadError')">
@@ -394,6 +393,7 @@ onMounted(() => {
       </template>
     </Dialog>
   </div>
+  </PullToRefresh>
 </template>
 
 <style scoped>

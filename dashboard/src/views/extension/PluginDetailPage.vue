@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Button, Card, Chip, EmptyState, Icon, Progress, Switch, Tabs } from '@/ui';
+import { Button, Card, Chip, EmptyState, FadeImage, Icon, Progress, Skeleton, Switch, Tabs } from '@/ui';
 import { pluginApi } from '@/api/v1';
 import { useI18n } from '@/i18n';
 import { useConfirmStore } from '@/stores/confirm';
@@ -219,7 +219,7 @@ onMounted(load);
       {{ t('extension.actions.backToList') }}
     </Button>
 
-    <div v-if="loading && !plugin" class="state"><Progress variant="circular" /></div>
+    <Skeleton v-if="loading && !plugin" variant="detail" :rows="6" />
     <EmptyState
       v-else-if="loadError && !plugin"
       icon="alert"
@@ -231,10 +231,11 @@ onMounted(load);
       <Card padding="lg">
         <div class="head">
           <span class="logo">
-            <img
+            <FadeImage
               v-if="plugin.logo && !logoFailed"
+              class="logo-img"
               :src="plugin.logo"
-              alt=""
+              radius="var(--moa-radius-lg)"
               @error="logoFailed = true"
             />
             <Icon v-else name="puzzle" :size="34" />
@@ -476,7 +477,7 @@ onMounted(load);
   color: var(--moa-color-on-primary-container);
   overflow: hidden;
 }
-.logo img {
+.logo-img {
   width: 100%;
   height: 100%;
   object-fit: cover;

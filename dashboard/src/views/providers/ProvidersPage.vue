@@ -12,6 +12,8 @@ import {
   Dialog,
   Menu,
   Progress,
+  PullToRefresh,
+  Skeleton,
   SearchInput,
   Select,
   Switch,
@@ -618,6 +620,7 @@ onMounted(load);
 </script>
 
 <template>
+  <PullToRefresh :refreshing="loading" @refresh="load">
   <div class="p3-page">
     <header class="p3-head">
       <div class="p3-head-text">
@@ -652,8 +655,9 @@ onMounted(load);
 
     <Card variant="filled" padding="lg">
       <h2 class="p3-section-title">{{ t('providers.sourcesTitle') }}</h2>
-      <Progress v-if="loading" />
-      <Table
+      <Progress v-if="loading && filteredSources.length" />
+      <Skeleton v-if="loading && !filteredSources.length" variant="list" :rows="4" />
+      <Table v-else
         :columns="sourceColumns"
         :rows="filteredSources as never[]"
         row-key="id"
@@ -934,6 +938,7 @@ onMounted(load);
       </template>
     </Dialog>
   </div>
+  </PullToRefresh>
 </template>
 
 <style scoped src="../shared/page.css"></style>

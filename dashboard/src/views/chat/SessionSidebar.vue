@@ -10,6 +10,7 @@ import {
   IconButton,
   Menu,
   Progress,
+  Skeleton,
   SearchInput,
   type MenuItem,
   entityIcon,
@@ -298,6 +299,7 @@ function sessionTime(session: ChatSession): string {
       >
         {{ t('chat.loadMore') }}
       </Button>
+      <Skeleton v-else-if="loading && !visibleSessions.length" variant="list" :rows="5" />
       <Progress v-else-if="loading" class="sidebar-loading" />
     </div>
   </div>

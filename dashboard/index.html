@@ -28,8 +28,15 @@
     <meta name="description" content="moa Dashboard" />
     <meta name="robots" content="noindex, nofollow" />
     <title>moa Dashboard</title>
+    <!-- 启动屏 splash：样式在 public/splash.css（CSP style-src-elem
+         'self' 拦内联 <style>），main.ts 就绪后淡出。 -->
+    <link rel="stylesheet" href="/splash.css" />
   </head>
   <body>
+    <div id="moa-splash" aria-hidden="true">
+      <img class="moa-splash-icon" src="/favicon.svg" alt="" />
+      <div class="moa-splash-name">moa</div>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

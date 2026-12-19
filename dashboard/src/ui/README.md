@@ -36,6 +36,9 @@ P6 新增图标：`image`、`reply`、`wrench`、`chevronUp`、`audio`、`branch
 | `ConfirmDialog` | 确认框宿主（已挂 App.vue） | 配合 `useConfirmStore().confirm({ title, message?, confirmText?, cancelText?, danger? }): Promise<boolean>` |
 | `Chip` | 标签/筛选片/状态片 | `variant: assist\|filter\|input\|suggestion`, `icon`, `selected`, `closable` + `@close`, `disabled`, `tone: neutral\|primary\|success\|warning\|error`（状态容器色） |
 | `Progress` | 进度条/环 | `value?: 0-100`（不传=不定式）, `variant: linear\|circular`, `size` |
+| `Skeleton` | 骨架屏 shimmer | `variant: list\|cards\|detail\|text`, `rows` |
+| `PullToRefresh` | 手机下拉刷新（仅 compact 粗指针） | `refreshing`, `@refresh`，默认槽为页面内容 |
+| `FadeImage` | 图片/头像占位渐入 | `src`, `alt`, `radius`, `@error/@load`，失败回退默认槽 |
 | `EmptyState` | 空状态 | `icon`, `title`, `description`, 默认槽放动作按钮 |
 | `FormField` | 表单字段外壳（label/hint/error） | `label`, `hint`, `error`, `required`, `htmlFor`；TextField/Select 已内含，自定义控件时用 |
 | `Alert` | 内联横幅（通知卡语言，tonal 容器色面） | `tone\|kind\|variant: info\|success\|warning\|error`（别名）, `title`, `icon`, `closable` + `@close`, `closeLabel`, `#actions` 槽 |

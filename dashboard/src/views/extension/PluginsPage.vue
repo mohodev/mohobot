@@ -7,7 +7,8 @@ import {
   EmptyState,
   Icon,
   IconButton,
-  Progress,
+  PullToRefresh,
+  Skeleton,
   SearchInput,
   Tabs,
 } from '@/ui';
@@ -466,6 +467,7 @@ onMounted(async () => {
 </script>
 
 <template>
+  <PullToRefresh :refreshing="loading" @refresh="load">
   <div class="plugins-page">
     <div class="toolbar">
       <Tabs
@@ -498,9 +500,7 @@ onMounted(async () => {
         v-model="search"
         :placeholder="t('extension.plugins.searchPlaceholder')"
       />
-      <div v-if="loading && !plugins.length" class="state">
-        <Progress variant="circular" />
-      </div>
+      <Skeleton v-if="loading && !plugins.length" variant="cards" :rows="6" />
       <EmptyState
         v-else-if="loadError"
         icon="alert"
@@ -624,6 +624,7 @@ onMounted(async () => {
       @bound="onBound"
     />
   </div>
+  </PullToRefresh>
 </template>
 
 <style scoped>

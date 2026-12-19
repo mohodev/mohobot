@@ -15,6 +15,8 @@ import {
   EmptyState,
   Icon,
   Progress,
+  PullToRefresh,
+  Skeleton,
   Switch,
   Table,
   TextField,
@@ -307,6 +309,7 @@ async function tryRegistration() {
 </script>
 
 <template>
+  <PullToRefresh :refreshing="loading" @refresh="load()">
   <div class="p3-page">
     <header class="p3-head">
       <div class="p3-head-text">
@@ -319,7 +322,7 @@ async function tryRegistration() {
       </div>
     </header>
 
-    <Progress v-if="loading" />
+    <Progress v-if="loading && bots.length" />
     <Alert v-if="error" kind="error" closable :close-label="t('common.close')" @close="error = ''">{{ error }}</Alert>
     <Alert v-if="notice" kind="info" closable :close-label="t('common.close')" @close="notice = ''">{{ notice }}</Alert>
 
@@ -348,6 +351,7 @@ async function tryRegistration() {
             <Chip v-if="!bot.enabled" variant="suggestion">{{ t('common.disabled') }}</Chip>
           </button>
         </div>
+        <Skeleton v-else-if="loading" variant="list" :rows="4" />
         <EmptyState
           v-else-if="!loading"
           icon="bot"
@@ -579,6 +583,7 @@ async function tryRegistration() {
       </template>
     </Dialog>
   </div>
+  </PullToRefresh>
 </template>
 
 <style scoped src="../shared/page.css"></style>

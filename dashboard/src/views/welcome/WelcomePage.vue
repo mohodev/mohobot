@@ -5,7 +5,7 @@ import { useI18n } from '@/i18n';
 import { useAuthStore } from '@/stores/auth';
 import { providerApi, statsApi } from '@/api/v1';
 import { mohoV1 } from '@/api/moho-v1';
-import { Alert, Button, Card, Chip, Dialog, Icon, Progress, StatCard, Table, Tile } from '@/ui';
+import { Alert, Button, Card, Chip, Dialog, Icon, Progress, PullToRefresh, Skeleton, StatCard, Table, Tile } from '@/ui';
 import type { IconName } from '@/ui';
 import { errorMessage, fmtBytes, fmtDateTime, fmtNum, fmtUptime } from '@/utils/format';
 import { botIssues, gatewayState, type BotSnapshotLike } from './botHealth.mjs';
@@ -269,6 +269,7 @@ onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
+  <PullToRefresh :refreshing="loading" @refresh="refreshAll">
   <div class="welcome">
     <header class="welcome-head">
       <div class="welcome-head-text">
@@ -353,6 +354,7 @@ onUnmounted(() => clearInterval(timer));
           <template #cell-gateway="{ row }">{{ gatewayLabel(row as BotSnapshotLike) }}</template>
           <template #cell-sessions="{ row }">{{ row.sessions ?? '—' }}</template>
         </Table>
+        <Skeleton v-else-if="loading" variant="list" :rows="3" />
         <p v-else class="muted">{{ t('welcome.bots.empty') }}</p>
         <template #footer>
           <Button variant="tonal" @click="router.push('/platforms')">
@@ -488,6 +490,7 @@ onUnmounted(() => clearInterval(timer));
       </template>
     </Dialog>
   </div>
+  </PullToRefresh>
 </template>
 
 <style scoped>
