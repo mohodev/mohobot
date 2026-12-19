@@ -1,14 +1,31 @@
 /* P3 页面包共享布局（机器人/模型提供商/配置文件）。
    只引用 --moa-* token；页面 SFC 以 <style scoped src> 或 import 引入后
-   再写各自的局部样式。视觉：QS 磁贴网格、通知卡式提示条、surface 色面层级。 */
+   再写各自的局部样式。视觉：QS 磁贴网格、通知卡式提示条、surface 色面层级。
+
+   pad-5 分类/分组规格对照 com.android.settings（Pad 双栏）：
+   - PreferenceCategory 标题色 = primary（SettingsLib
+     settingslib_text_color_preference_category_title ->
+     settingslib_materialColorPrimary），字号 label-large 14/20 medium；
+   - preference_category_material：paddingTop 16dp、marginBottom 16dp、
+     起始内边距 listPreferredItemPaddingStart（16dp 档）；分类标题在
+     分组外侧、相对分组左缘内缩 8dp（SettingsLib expressive 类别内缩）；
+   - Settings res/values/dimens.xml：homepage_preference_corner_radius
+     28dp、homepage_padding_horizontal_two_pane 24dp、
+     homepage_title_margin_bottom 8dp、
+     homepage_preference_text_padding_start 16dp；
+   - M3 列表项 label/leading 左内边距 16dp。1dp = 1px，只用 token。 */
 
 .p3-page {
   max-width: var(--moa-content-max-width);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--moa-space-4);
+  /* 组间距：Pad 双栏 24dp 档（homepage_padding_horizontal_two_pane 同档） */
+  gap: var(--moa-space-6);
   min-width: 0;
+}
+@media (max-width: 640px) {
+  .p3-page { gap: var(--moa-space-4); }
 }
 
 .p3-head {
@@ -16,18 +33,22 @@
   align-items: flex-end;
   gap: var(--moa-space-3);
   flex-wrap: wrap;
+  /* 页标题相对下方分组卡左缘内缩 8dp，同分类标题的组外内缩 */
+  padding-inline: var(--moa-space-2);
 }
 .p3-head-text { flex: 1; min-width: 200px; }
 .p3-title {
   margin: 0;
   font-size: var(--moa-type-headline-small);
   line-height: var(--moa-type-headline-small-line);
-  font-weight: var(--moa-weight-semibold);
+  font-weight: var(--moa-weight-medium);
 }
 .p3-subtitle {
-  margin: var(--moa-space-1) 0 0;
+  /* homepage_title_margin_bottom 8dp */
+  margin: var(--moa-space-2) 0 0;
   color: var(--moa-color-on-surface-variant);
   font-size: var(--moa-type-body-medium);
+  line-height: var(--moa-type-body-medium-line);
 }
 .p3-head-actions {
   display: flex;
@@ -90,14 +111,57 @@
   white-space: nowrap;
 }
 
+/* PreferenceCategory 分类标题：primary 色 + label-large，
+   上 padding 16 / 下 margin 16（preference_category_material），
+   起始内缩 8dp，不与下方列表项文字对齐（原生类别标题即如此）。
+   卡内首个标题不叠加卡片自身的上内边距。 */
 .p3-section-title {
-  margin: 0 0 var(--moa-space-3);
-  font-size: var(--moa-type-title-medium);
-  line-height: var(--moa-type-title-medium-line);
-  font-weight: var(--moa-weight-semibold);
+  margin: 0 0 var(--moa-space-4);
+  padding-top: var(--moa-space-4);
+  padding-inline-start: var(--moa-space-2);
+  color: var(--moa-color-primary);
+  font-size: var(--moa-type-label-large);
+  line-height: var(--moa-type-label-large-line);
+  font-weight: var(--moa-weight-medium);
   display: flex;
   align-items: center;
   gap: var(--moa-space-2);
+}
+.p3-section-title:first-child { padding-top: 0; }
+/* 非首个分类与上一组之间再加一档组间距（16 padding + 16 margin） */
+.p3-section-title:not(:first-child) { margin-top: var(--moa-space-4); }
+
+/* 分组卡片化容器：Settings 首页分组圆角 28dp
+   （homepage_preference_corner_radius）；Pad 内边距横 24 / 列表项 16。
+   仅作用于 p3 页面内的 Card 根节点，不改 Card 组件本身。 */
+.p3-page .moa-card { border-radius: var(--moa-radius-xl); }
+.p3-page .moa-card.pad-lg { padding: var(--moa-space-6); }
+.p3-page .moa-card.pad-md { padding: var(--moa-space-4); }
+@media (max-width: 640px) {
+  .p3-page .moa-card.pad-lg { padding: var(--moa-space-4); }
+}
+
+/* 列表式分组（供后续页面采用）：项间 2dp 缝、内角 4dp、外角 28dp，
+   项内边距 16dp（M3 列表 label/leading 左内边距）。 */
+.p3-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.p3-group-item {
+  padding: var(--moa-space-4);
+  border-radius: var(--moa-radius-xs);
+  background: var(--moa-color-surface-container-low);
+  color: var(--moa-color-on-surface);
+  min-width: 0;
+}
+.p3-group-item:first-child {
+  border-start-start-radius: var(--moa-radius-xl);
+  border-start-end-radius: var(--moa-radius-xl);
+}
+.p3-group-item:last-child {
+  border-end-start-radius: var(--moa-radius-xl);
+  border-end-end-radius: var(--moa-radius-xl);
 }
 .p3-muted { color: var(--moa-color-on-surface-variant); }
 .p3-mono { font-family: var(--moa-font-family-mono); font-size: var(--moa-type-body-small); }
@@ -120,8 +184,12 @@
 }
 .p3-kv dt { color: var(--moa-color-on-surface-variant); }
 .p3-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* 键值行按列表项节奏：上下各 8dp，行间由 grid gap 补齐 */
+.p3-kv dt, .p3-kv dd { padding-block: var(--moa-space-2); }
 @media (max-width: 640px) {
   .p3-kv { grid-template-columns: 1fr; gap: var(--moa-space-1); }
+  .p3-kv dt { padding-bottom: 0; }
+  .p3-kv dd { padding-top: 0; }
 }
 
 .p3-status-dot {
