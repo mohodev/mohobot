@@ -31,8 +31,8 @@ const TONE_ICONS: Record<string, IconName> = {
 </script>
 
 <template>
-  <div class="moa-alert" :class="`is-${effectiveTone}`" role="alert">
-    <Icon :name="icon ?? TONE_ICONS[effectiveTone]" :size="20" class="moa-alert-icon" />
+  <div class="moa-alert" :class="`is-${effectiveTone}`" :role="effectiveTone === 'error' ? 'alert' : 'status'">
+    <span class="moa-alert-icon" aria-hidden="true"><Icon :name="icon ?? TONE_ICONS[effectiveTone]" :size="24" /></span>
     <div class="moa-alert-body">
       <div v-if="title" class="moa-alert-title">{{ title }}</div>
       <div class="moa-alert-text"><slot /></div>
@@ -51,12 +51,15 @@ const TONE_ICONS: Record<string, IconName> = {
 </template>
 
 <style scoped>
+/* Settings inline banner / notification-card language: tonal container
+   surface, 20px (large-increased) corners, leading icon in a tinted disc. */
 .moa-alert {
   display: flex;
   align-items: flex-start;
   gap: var(--moa-space-3);
-  padding: var(--moa-space-3) var(--moa-space-4);
-  border-radius: var(--moa-radius-card);
+  padding: var(--moa-space-4);
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: var(--moa-radius-lg-increased);
   font-size: var(--moa-type-body-medium);
   line-height: var(--moa-type-body-medium-line);
 }
@@ -76,12 +79,24 @@ const TONE_ICONS: Record<string, IconName> = {
   background: var(--moa-color-error-container);
   color: var(--moa-color-on-error-container);
 }
-.moa-alert-icon { flex-shrink: 0; margin-top: 1px; }
-.moa-alert-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.moa-alert-title { font-weight: var(--moa-weight-semibold); }
+.moa-alert-icon {
+  display: flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; flex-shrink: 0;
+  margin: -4px 0 -4px -4px;
+  border-radius: var(--moa-radius-full);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.moa-alert-body { flex: 1; min-width: 0; overflow-wrap: anywhere; align-self: center; }
+.moa-alert-title {
+  font-size: var(--moa-type-title-small);
+  line-height: var(--moa-type-title-small-line);
+  font-weight: var(--moa-weight-semibold);
+  margin-bottom: 2px;
+}
 .moa-alert-actions {
   display: flex;
   align-items: center;
+  align-self: center;
   gap: var(--moa-space-2);
   flex-shrink: 0;
 }
