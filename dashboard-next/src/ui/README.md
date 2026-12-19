@@ -22,7 +22,7 @@ icons.ts 加简单几何路径，24×24、2px 描边，不要贴第三方图标 
 | `TextField` | 文本输入（自带 label/hint/error） | `v-model`, `label`, `hint`, `error`, `placeholder`, `type`, `icon`, `multiline`, `rows`, `revealable`（密码眼睛）, `autocomplete`, `inputmode`, `@enter`，`#trailing` 槽 |
 | `SearchInput` | 全圆搜索框 | `v-model`, `placeholder`, `disabled`, `@submit` |
 | `Select` | 原生 select 换皮 | `v-model`, `options: {value,label,disabled?}[]`, `label/hint/error/placeholder` |
-| `Switch` | M3 开关 52×32 | `v-model: boolean`, `label` 或默认槽, `disabled` |
+| `Switch` | M3 开关 52×32 | `v-model: boolean`, `label` 或默认槽, `hideLabel`（label 只作 aria-label，表格行内用）, `disabled` |
 | `Checkbox` | 复选框（含半选） | `v-model: boolean`, `label`, `indeterminate`, `disabled` |
 | `Card` | 卡片（色面层级，无重阴影） | `variant: filled\|elevated\|outlined`, `padding: none\|md\|lg`, `#header` / `#footer` 槽 |
 | `Tile` | QS 磁贴式入口/开关卡（80 高、28 圆角） | `icon`, `label`, `sublabel`, `active`（primary 实心）, `unavailable`（套 alpha）, `disabled`, `#trailing` 槽 |
@@ -36,6 +36,8 @@ icons.ts 加简单几何路径，24×24、2px 描边，不要贴第三方图标 
 | `Progress` | 进度条/环 | `value?: 0-100`（不传=不定式）, `variant: linear\|circular`, `size` |
 | `EmptyState` | 空状态 | `icon`, `title`, `description`, 默认槽放动作按钮 |
 | `FormField` | 表单字段外壳（label/hint/error） | `label`, `hint`, `error`, `required`, `htmlFor`；TextField/Select 已内含，自定义控件时用 |
+| `Alert` | 页内提示条（tonal 容器色面） | `kind: info\|success\|warning\|error`, `title`, `icon`, `closable` + `@close`, `closeLabel` |
+| `Slider` | 滑杆（原生 range，键盘可达） | `v-model: number`, `min/max/step`, `disabled`, `label` |
 | `Pagination` | 分页器 | `v-model: number`（当前页）, `totalPages`, `siblings=1` |
 
 ## 常用组合

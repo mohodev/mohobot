@@ -88,6 +88,10 @@ export const ICONS = {
   wifi: '<path d="M3 10a13 13 0 0 1 18 0M6 13.5a8.5 8.5 0 0 1 12 0M9 17a4 4 0 0 1 6 0"/><circle cx="12" cy="19.8" r="1" fill="currentColor" stroke="none"/>',
   battery:
     '<rect x="3" y="8" width="15" height="8" rx="2.5"/><path d="M21 11v2"/><rect x="5.5" y="10.5" width="8" height="3" rx="1" fill="currentColor" stroke="none"/>',
+  code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
+  volume:
+    '<path d="M4 10v4h3.5L12 18V6l-4.5 4z"/><path d="M15.5 9.5a4 4 0 0 1 0 5M18 7a7.5 7.5 0 0 1 0 10"/>',
+  link: '<path d="M10.5 13.5a4.2 4.2 0 0 0 6 0l3-3a4.24 4.24 0 1 0-6-6l-1.5 1.5"/><path d="M13.5 10.5a4.2 4.2 0 0 0-6 0l-3 3a4.24 4.24 0 1 0 6 6l1.5-1.5"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;

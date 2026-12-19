@@ -28,6 +28,10 @@ const COMPONENTS: Record<string, () => Promise<unknown>> = {
   setup: () => import('@/views/SetupPage.vue'),
   notFound: () => import('@/views/NotFoundPage.vue'),
   stub: () => import('@/views/StubPage.vue'),
+  // P3 page package: bots + model providers + config profiles.
+  platforms: () => import('@/views/platforms/PlatformsPage.vue'),
+  providers: () => import('@/views/providers/ProvidersPage.vue'),
+  config: () => import('@/views/config/ConfigPage.vue'),
 };
 
 type Redirect = RouteRecordRaw['redirect'];
